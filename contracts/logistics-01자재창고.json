@@ -8791,7 +8791,7 @@
        "type": "string"
       },
       "x-code-key": "CD-STOCK-TRANSFER-TYPE",
-      "description": "재고 이동 유형 — 일반 이동(NORMAL) · 불량 반출(DEFECT_RETURN). ⭐ M-01-10 §4 가 「불량 반출일 때만 사유 칸을 연다」로 «동작»을 이 값에 걸었다 — 값이 늘면 화면 분기가 따라가지 못한다. ⛔ 시스템 소유다 — 고객이 W-06-06 에서 이 값을 편집하면 안 된다. 값 목록은 GET /mdm/code-values?codeGroupCode=STOCK_TRANSFER_TYPE 로 받는다(공유계약 G-32 · 2026-09-02 등재). ⚠ 채번 식별자(codeGroupId)를 하드코딩하지 않는다 — 환경마다 다르다."
+      "description": "재고 이동 유형 — 일반 이동(NORMAL) · 불량 반출(DEFECT_RETURN) · 공장간 반송(INTERPLANT_RETURN — 도착 검사에서 불합격한 자재를 보낸 공장의 불량창고로 돌려보낸다 · 사용자 결정 2026-12-25). ⭐ M-01-10 §4 가 「불량 반출일 때만 사유 칸을 연다」로 «동작»을 이 값에 걸었다 — 값이 늘면 화면 분기가 따라가지 못한다. ⛔ 시스템 소유다 — 고객이 W-06-06 에서 이 값을 편집하면 안 된다. 값 목록은 GET /mdm/code-values?codeGroupCode=STOCK_TRANSFER_TYPE 로 받는다(공유계약 G-32 · 2026-09-02 등재). ⚠ 채번 식별자(codeGroupId)를 하드코딩하지 않는다 — 환경마다 다르다."
      },
      {
       "name": "statusCode",
@@ -8885,7 +8885,7 @@
      "logistics"
     ],
     "summary": "반출 등록",
-    "description": "반출 스캔이 곧 이동 문서를 만드는 행위이므로 생성과 반출이 한 오퍼레이션이다. 아직 도착하지 않은 이동 중(IN_TRANSIT) 재고는 내지 않는다 — 400 INVALID(lines[i].lotId · omf-all-around#468). ⭐ 마지막 생산 창고 OQC(P-04-11) 판정이 불합격 · 보류인 LOT 은 불량창고로만 옮긴다 — 아니면 409 LOT_OQC_NOT_PASSED(사용자 결정 2026-12-16). 불합격 LOT 은 창고 유형이 재작업창고(REWORK)인 창고로도 옮긴다(omf-all-around#523). 나눈 LOT 은 나뉘기 전 원래 LOT 의 판정을 이어받는다. 「정상」으로 처분됐어도 OQC 를 다시 합격해야 한다. 검사하지 않은 LOT 은 막지 않는다. ERP 재고이동: 출발 · 도착 창고의 공장이 다르면 반출 때 보내지 않고 도착한 양만 받은 업무일의 하루 합산으로 보낸다 — 수불유형 T21, 공장은 보낸 공장 · 도착 공장은 받은 공장(사용자 결정 2026-12-24). 자재 창고 ↔ 생산 창고도 하루 합산(T02 · T01)이고, 그 밖의 같은 공장 이동은 반출 때 T01 로 보낸다. 근거: M-01-10 §5-6 ⭐ 공장간 이동(출발 · 도착 창고의 공장이 다름 · 사용자 결정 2026-12-24)에만 거는 규칙: 불량창고 · 재공창고는 출발지도 도착지도 될 수 없다(400 INVALID fromWarehouseId · toWarehouseId). 정상이고 보류가 없는 LOT 만 보낸다(400 STATE_LOCKED lines[i].lotId). 입하 LOT 이 있는 자재는 그 입하 LOT 이 최종 마감(입고 마감)된 것만 보낸다 — 아니면 400 STATE_LOCKED lines[i].lotId(사용자 결정 2026-12-25 · 입하를 거치지 않은 LOT 은 걸리지 않는다). LOT 은 통째로 한 줄에 보낸다 — 그 LOT 의 재고가 이 자리 하나뿐이고 요청 수량이 그 전부여야 한다(아니면 400 INVALID lines[i].requestedQty · 일부만 보내려면 먼저 LOT 을 나눈다). 집었거나 예약 · 묶인 재고는 400 STATE_LOCKED. 받는 공장에 같은 번호의 LOT 이 있으면 400 UNIQUE_VIOLATION(lines[i].lotId). 같은 공장 안의 이동에는 걸지 않는다. ⭐ 불량으로 입고한 재고(잔액 품질 상태가 불량 — 수입검사 불합격 LOT 을 불량창고에 넣은 것)는 불량창고 · 재작업창고로만 옮긴다 — 아니면 409 DEFECTIVE_STOCK_STAYS. 재검 합격으로 LOT 이 정상이 됐어도 같다: 일반 창고로 꺼내는 길은 재고 재등록(POST /logistics/stock-reinstatements) · 반품 · 폐기다(12-25 점검 10). ⭐ 단말(PDA)은 출발 창고가 단말 공장이어야 한다 — 도착 창고는 다른 공장이어도 된다. 그때 창고가 지정된 단말은 자기 창고에서만 보낸다(아니면 401 PERMISSION_DENIED).",
+    "description": "반출 스캔이 곧 이동 문서를 만드는 행위이므로 생성과 반출이 한 오퍼레이션이다. 아직 도착하지 않은 이동 중(IN_TRANSIT) 재고는 내지 않는다 — 400 INVALID(lines[i].lotId · omf-all-around#468). ⭐ 마지막 생산 창고 OQC(P-04-11) 판정이 불합격 · 보류인 LOT 은 불량창고로만 옮긴다 — 아니면 409 LOT_OQC_NOT_PASSED(사용자 결정 2026-12-16). 불합격 LOT 은 창고 유형이 재작업창고(REWORK)인 창고로도 옮긴다(omf-all-around#523). 나눈 LOT 은 나뉘기 전 원래 LOT 의 판정을 이어받는다. 「정상」으로 처분됐어도 OQC 를 다시 합격해야 한다. 검사하지 않은 LOT 은 막지 않는다. ERP 재고이동: 출발 · 도착 창고의 공장이 다르면 반출 때 보내지 않고 도착한 양만 받은 업무일의 하루 합산으로 보낸다 — 수불유형 T21, 공장은 보낸 공장 · 도착 공장은 받은 공장(사용자 결정 2026-12-24). 자재 창고 ↔ 생산 창고도 하루 합산(T02 · T01)이고, 그 밖의 같은 공장 이동은 반출 때 T01 로 보낸다. 근거: M-01-10 §5-6 ⭐ 공장간 이동(출발 · 도착 창고의 공장이 다름 · 사용자 결정 2026-12-24)에만 거는 규칙: 불량창고 · 재공창고는 출발지도 도착지도 될 수 없다(400 INVALID fromWarehouseId · toWarehouseId). 정상이고 보류가 없는 LOT 만 보낸다(400 STATE_LOCKED lines[i].lotId). 입하 LOT 이 있는 자재는 그 입하 LOT 이 최종 마감(입고 마감)된 것만 보낸다 — 아니면 400 STATE_LOCKED lines[i].lotId(사용자 결정 2026-12-25 · 입하를 거치지 않은 LOT 은 걸리지 않는다). LOT 은 통째로 한 줄에 보낸다 — 그 LOT 의 재고가 이 자리 하나뿐이고 요청 수량이 그 전부여야 한다(아니면 400 INVALID lines[i].requestedQty · 일부만 보내려면 먼저 LOT 을 나눈다). 집었거나 예약 · 묶인 재고는 400 STATE_LOCKED. 받는 공장에 같은 번호의 LOT 이 있으면 400 UNIQUE_VIOLATION(lines[i].lotId). 같은 공장 안의 이동에는 걸지 않는다. ⭐ 불량으로 입고한 재고(잔액 품질 상태가 불량 — 수입검사 불합격 LOT 을 불량창고에 넣은 것)는 불량창고 · 재작업창고로만 옮긴다 — 아니면 409 DEFECTIVE_STOCK_STAYS. 재검 합격으로 LOT 이 정상이 됐어도 같다: 일반 창고로 꺼내는 길은 재고 재등록(POST /logistics/stock-reinstatements) · 반품 · 폐기다(12-25 점검 10). ⭐ 공장간 반송(transferTypeCode=INTERPLANT_RETURN · 사용자 결정 2026-12-25): 다른 공장에서 받아 도착 검사에서 불합격한 자재를 「반품」 처분(returnDecisionId)으로 보낸 공장의 불량창고에 돌려보낸다. 위 공장간 이동 규칙 대신 이 규칙을 건다 — returnDecisionId 가 공장간 이동 도착 검사 부적합의 반품 처분이 아니면 400 INVALID(returnDecisionId). 출발 창고는 그 LOT 이 있는 창고다(일반 창고 · 불량창고 모두). 도착 창고는 그 자재를 보낸 공장의 불량창고여야 한다(아니면 400 INVALID toWarehouseId). 줄의 LOT 은 그 처분의 부적합에 담긴 LOT 이어야 하고(400 INVALID lines[i].lotId) 통째로 한 줄에 보낸다(400 INVALID lines[i].requestedQty). 보류 · 불량 LOT 이어도 보낸다. 이미 반송한 LOT 은 400 STATE_LOCKED, 받는 공장에 같은 번호의 LOT 이 있으면 400 UNIQUE_VIOLATION. ERP 로 보내지 않는다(반출 · 도착 모두 — ERP 처리 방식은 정해지지 않았다). ⭐ 단말(PDA)은 출발 창고가 단말 공장이어야 한다 — 도착 창고는 다른 공장이어도 된다. 그때 창고가 지정된 단말은 자기 창고에서만 보낸다(아니면 401 PERMISSION_DENIED).",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -32093,7 +32093,7 @@
       "x-source-column": "transfer_type_code",
       "type": "string",
       "maxLength": 50,
-      "description": "재고 이동 유형 — 일반 이동(NORMAL) · 불량 반출(DEFECT_RETURN). ⭐ M-01-10 §4 가 「불량 반출일 때만 사유 칸을 연다」로 «동작»을 이 값에 걸었다 — 값이 늘면 화면 분기가 따라가지 못한다. ⛔ 시스템 소유다 — 고객이 W-06-06 에서 이 값을 편집하면 안 된다. 값 목록은 GET /mdm/code-values?codeGroupCode=STOCK_TRANSFER_TYPE 로 받는다(공유계약 G-32 · 2026-09-02 등재). ⚠ 채번 식별자(codeGroupId)를 하드코딩하지 않는다 — 환경마다 다르다.",
+      "description": "재고 이동 유형 — 일반 이동(NORMAL) · 불량 반출(DEFECT_RETURN) · 공장간 반송(INTERPLANT_RETURN — 도착 검사에서 불합격한 자재를 보낸 공장의 불량창고로 돌려보낸다 · 사용자 결정 2026-12-25). ⭐ M-01-10 §4 가 「불량 반출일 때만 사유 칸을 연다」로 «동작»을 이 값에 걸었다 — 값이 늘면 화면 분기가 따라가지 못한다. ⛔ 시스템 소유다 — 고객이 W-06-06 에서 이 값을 편집하면 안 된다. 값 목록은 GET /mdm/code-values?codeGroupCode=STOCK_TRANSFER_TYPE 로 받는다(공유계약 G-32 · 2026-09-02 등재). ⚠ 채번 식별자(codeGroupId)를 하드코딩하지 않는다 — 환경마다 다르다.",
       "x-no-example": true,
       "x-internal-note": "status_code 가 app.code_t 맨몸이라 값 집합이 데이터에 없다(#64 계열). enum 을 못박으면 값이 정해질 때 계약이 깨진다 — 공유계약 G-2 를 계약에도 적용한다.",
       "x-code-key": "CD-STOCK-TRANSFER-TYPE"
@@ -32252,7 +32252,7 @@
       "x-source-column": "transfer_type_code",
       "type": "string",
       "maxLength": 50,
-      "description": "재고 이동 유형 — 일반 이동(NORMAL) · 불량 반출(DEFECT_RETURN). ⭐ M-01-10 §4 가 「불량 반출일 때만 사유 칸을 연다」로 «동작»을 이 값에 걸었다 — 값이 늘면 화면 분기가 따라가지 못한다. ⛔ 시스템 소유다 — 고객이 W-06-06 에서 이 값을 편집하면 안 된다. 값 목록은 GET /mdm/code-values?codeGroupCode=STOCK_TRANSFER_TYPE 로 받는다(공유계약 G-32 · 2026-09-02 등재). ⚠ 채번 식별자(codeGroupId)를 하드코딩하지 않는다 — 환경마다 다르다.",
+      "description": "재고 이동 유형 — 일반 이동(NORMAL) · 불량 반출(DEFECT_RETURN) · 공장간 반송(INTERPLANT_RETURN — 도착 검사에서 불합격한 자재를 보낸 공장의 불량창고로 돌려보낸다 · 사용자 결정 2026-12-25). ⭐ M-01-10 §4 가 「불량 반출일 때만 사유 칸을 연다」로 «동작»을 이 값에 걸었다 — 값이 늘면 화면 분기가 따라가지 못한다. ⛔ 시스템 소유다 — 고객이 W-06-06 에서 이 값을 편집하면 안 된다. 값 목록은 GET /mdm/code-values?codeGroupCode=STOCK_TRANSFER_TYPE 로 받는다(공유계약 G-32 · 2026-09-02 등재). ⚠ 채번 식별자(codeGroupId)를 하드코딩하지 않는다 — 환경마다 다르다.",
       "x-no-example": true,
       "x-internal-note": "status_code 가 app.code_t 맨몸이라 값 집합이 데이터에 없다(#64 계열). enum 을 못박으면 값이 정해질 때 계약이 깨진다 — 공유계약 G-2 를 계약에도 적용한다.",
       "x-code-key": "CD-STOCK-TRANSFER-TYPE"
@@ -32289,6 +32289,16 @@
       ],
       "format": "date-time",
       "example": "2026-08-06T09:12:00+09:00"
+     },
+     "returnDecisionId": {
+      "x-source-column": "return_decision_id",
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64",
+      "description": "공장간 반송(transferTypeCode=INTERPLANT_RETURN)일 때만 싣는다 — 어느 반품 처분(quality.disposition_decision)의 반송인가. 반송인데 비우면 400 REQUIRED, 반송이 아닌데 실으면 400 INVALID.",
+      "example": 5001
      },
      "businessDate": {
       "type": "string",

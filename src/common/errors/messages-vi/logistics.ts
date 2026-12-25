@@ -123,6 +123,11 @@ export const LOGISTICS_VI: Readonly<Record<string, string>> = {
   // 수입검사 불합격 뒤 처리(사용자 결정 2026-12-25) — 공급사 반품 · 재작업 재등록
   '반품 처분이 아닌 판정으로는 공급사 반품 출고를 할 수 없습니다.': 'Quyết định xử lý này không phải trả hàng nên không xuất trả nhà cung cấp được.',
   '공장간 이동으로 받은 자재는 보낸 공장으로 반송합니다.': 'Vật tư nhận qua chuyển kho giữa các nhà máy thì trả về nhà máy đã gửi.',
+  '반송이 아닌 이동에는 반품 처분을 싣지 않습니다.': 'Phiếu chuyển kho không phải trả về thì không gắn quyết định trả hàng.',
+  '반송할 반품 처분을 고르세요.': 'Hãy chọn quyết định trả hàng cần trả về.',
+  '공장간 이동 도착 검사의 반품 처분이 아닙니다.': 'Đây không phải quyết định trả hàng của kiểm tra hàng chuyển từ nhà máy khác đến.',
+  '반송은 보낸 공장의 불량창고로만 보냅니다.': 'Hàng trả về chỉ gửi đến kho hàng lỗi của nhà máy đã gửi.',
+  '이미 반송한 LOT 입니다.': 'LOT này đã được trả về rồi.',
   '반품 처분은 공급사 반품 출고로만 내보냅니다.': 'Quyết định trả hàng chỉ được xuất bằng phiếu xuất trả nhà cung cấp.',
   '이 반품 처분의 LOT 이 아닙니다.': 'LOT này không thuộc quyết định trả hàng này.',
   '반품 처분 수량을 넘습니다(처분 {0} · 이미 낸 양 {1}).': 'Vượt số lượng của quyết định trả hàng (quyết định {0}, đã xuất {1}).',
