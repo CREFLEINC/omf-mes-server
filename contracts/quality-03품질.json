@@ -649,7 +649,7 @@
      "quality"
     ],
     "summary": "불합격 처리 이력 목록",
-    "description": "사용자 결정 2026-12-25 — 수입검사에서 불합격한 건(부적합) 하나가 한 줄이다. 공급사 입하 검사(SUPPLIER) · 공장간 이동의 도착 검사(TRANSFER) · 공장간 반송으로 보낸 공장에 돌아온 불량(RETURNED)을 한 목록에서 본다. 정렬은 최근에 열린 건부터다. 수입검사와 무관한 부적합(공정 · 출하 · 판정 의뢰)은 내지 않는다.",
+    "description": "사용자 결정 2026-12-25 — 수입검사에서 불합격한 건(부적합) 하나가 한 줄이다. 공급사 입하 검사(SUPPLIER) · 공장간 이동의 도착 검사(TRANSFER) · 공장간 반송으로 보낸 공장에 돌아온 불량(RETURNED)을 한 목록에서 보고, 처분 · 반품(반송) · 교환이 어디까지 갔는지를 stageCode 로 낸다. ⛔ 화면이 세어 판정하지 않는다 — 서버가 낸다. stageCode 는 위에서부터 먼저 맞는 것이다: AWAITING_DISPOSITION(처분 수량 합 < 불합격 수량) → AWAITING_EXECUTION(처분은 났는데 실행이 덜 끝남 — 폐기 · 반품은 전기된 출고와 반출한 반송의 합이 처분 수량에 못 미침, 정상 · 특채는 불량창고에 재고가 남았고 재등록 잔량이 있음, 재작업은 재검사 합격 전이거나 합격 뒤 불량창고 재고의 재등록이 남음) → AWAITING_REPLACEMENT(교환 · 재작업으로 내보낸 반품의 다시 들어온 수량이 나간 수량에 못 미침) → DONE. 「반품만」은 내보내면 끝이다. 정렬은 최근에 열린 건부터다. 수입검사와 무관한 부적합(공정 · 출하 · 판정 의뢰)은 내지 않는다.",
     "parameters": [
      {
       "name": "plantId",
@@ -672,6 +672,20 @@
        ]
       },
       "description": "어디서 온 것인가"
+     },
+     {
+      "name": "stageCode",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "AWAITING_DISPOSITION",
+        "AWAITING_EXECUTION",
+        "AWAITING_REPLACEMENT",
+        "DONE"
+       ]
+      },
+      "description": "지금 상태"
      },
      {
       "name": "itemId",
@@ -7251,7 +7265,13 @@
      "itemCode",
      "itemName",
      "rejectedQty",
-     "uomId"
+     "uomId",
+     "decidedQty",
+     "sentOutQty",
+     "replacedQty",
+     "stageCode",
+     "dispositions",
+     "linked"
     ],
     "properties": {
      "nonconformanceId": {
@@ -7356,6 +7376,107 @@
      "uomId": {
       "type": "integer",
       "format": "int64"
+     },
+     "decidedQty": {
+      "type": "number",
+      "description": "처분한 수량 합"
+     },
+     "sentOutQty": {
+      "type": "number",
+      "description": "내보낸 수량 — 반품 처분으로 나간 전기된 공급사 반품 출고와 반출한 공장간 반송의 합. 폐기는 세지 않는다"
+     },
+     "replacedQty": {
+      "type": "number",
+      "description": "다시 들어온 수량 — 내보낸 것의 교환품으로 표시된 입하 LOT · 공장간 이동 수량 합"
+     },
+     "stageCode": {
+      "type": "string",
+      "enum": [
+       "AWAITING_DISPOSITION",
+       "AWAITING_EXECUTION",
+       "AWAITING_REPLACEMENT",
+       "DONE"
+      ],
+      "description": "지금 상태 — 처분 대기 · 처리 대기 · 교환 대기 · 끝. 판정 순서는 오퍼레이션 설명에 있다"
+     },
+     "dispositions": {
+      "type": "array",
+      "description": "이 건의 처분들 — 낸 순서",
+      "items": {
+       "type": "object",
+       "required": [
+        "dispositionDecisionId",
+        "dispositionTypeCode",
+        "decisionQty",
+        "returnPlanCode",
+        "returnMethodCode",
+        "sentQty",
+        "replacedQty"
+       ],
+       "properties": {
+        "dispositionDecisionId": {
+         "type": "integer",
+         "format": "int64"
+        },
+        "dispositionTypeCode": {
+         "type": "string"
+        },
+        "decisionQty": {
+         "type": "number"
+        },
+        "returnPlanCode": {
+         "type": [
+          "string",
+          "null"
+         ],
+         "description": "반품 처분의 구분(RETURN_ONLY · EXCHANGE · SUPPLIER_REWORK) — 반품이 아니거나 안 적었으면 null"
+        },
+        "returnMethodCode": {
+         "type": [
+          "string",
+          "null"
+         ],
+         "description": "반품 처분을 무엇으로 내보내는가(SUPPLIER_RETURN · INTERPLANT_RETURN) — 반품이 아니면 null"
+        },
+        "sentQty": {
+         "type": "number",
+         "description": "이 처분으로 나간 수량 — 전기된 폐기 · 공급사 반품 출고와 반출한 공장간 반송"
+        },
+        "replacedQty": {
+         "type": "number",
+         "description": "이 처분으로 나간 것의 교환품으로 다시 들어온 수량"
+        }
+       }
+      }
+     },
+     "linked": {
+      "type": "array",
+      "description": "이어진 건 — RETURNED_FROM(이 돌아온 불량의 원래 건 · 받는 공장의 도착 검사 부적합) · RETURNED_AS(이 건을 반송해 보낸 공장에 선 돌아온 불량 건) · SORTED_FROM(선별로 이 건이 갈라져 나온 원래 건)",
+      "items": {
+       "type": "object",
+       "required": [
+        "relationCode",
+        "nonconformanceId",
+        "nonconformanceNo"
+       ],
+       "properties": {
+        "relationCode": {
+         "type": "string",
+         "enum": [
+          "RETURNED_FROM",
+          "RETURNED_AS",
+          "SORTED_FROM"
+         ]
+        },
+        "nonconformanceId": {
+         "type": "integer",
+         "format": "int64"
+        },
+        "nonconformanceNo": {
+         "type": "string"
+        }
+       }
+      }
      }
     }
    },

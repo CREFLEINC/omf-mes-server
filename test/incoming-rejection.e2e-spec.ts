@@ -32,7 +32,7 @@ describe('불합격 처리 이력 (e2e)', () => {
     await app.close();
   });
 
-  type Row = Record<string, unknown> & { nonconformanceId: number };
+  type Row = Record<string, unknown> & { nonconformanceId: number; stageCode: string };
   const list = async (query: Record<string, unknown> = {}) =>
     (await fx.session(fx.http.get('/api/quality/incoming-rejections')).query({ itemId: Number(fx.ids.item), size: 100, ...query }).expect(200)).body as { items: Row[]; page: { total: number } };
   const rowOf = async (nonconformanceId: bigint | number): Promise<Row> => {
@@ -40,15 +40,17 @@ describe('불합격 처리 이력 (e2e)', () => {
     if (found === undefined) throw new Error('목록에 없는 건');
     return found;
   };
+  const idOf = (response: { body: unknown }, key: string) => (response.body as Record<string, number>)[key];
   const transferIdOf = (response: { body: unknown }) => (response.body as { stockTransfer: { stockTransferId: number } }).stockTransfer.stockTransferId;
 
-  it('⭐ 공급사 입하 · 공장간 도착 · 돌아온 불량이 한 목록에 나온다', async () => {
+  it('⭐ 공급사 입하 · 공장간 도착 · 돌아온 불량이 한 목록에 나오고 서로 이어져 보인다', async () => {
     const far = await fx.otherPlant();
     const supplied = await fx.rejectedInDefectWarehouse(1);
     const moved = await fx.returnDecided(1);
     const returnId = transferIdOf(await fx.returnToSender(moved.decisionId, moved.arrival.lots));
     await fx.arrive(returnId);
     const home = await prisma.nonconformance.findFirstOrThrow({ where: { return_stock_transfer_id: BigInt(returnId) } });
+    const original = await prisma.nonconformance.findUniqueOrThrow({ where: { nonconformance_id: moved.nonconformanceId } });
     // 수입검사와 무관한 부적합은 이 목록에 없다.
     const unrelated = await prisma.nonconformance.create({
       data: { nonconformance_no: `${PREFIX}-NC-ETC`, item_id: fx.ids.item, severity_code: 'MAJOR', description: '공정 부적합', status_code: 'PENDING_DECISION', opened_at: new Date() },
@@ -56,19 +58,84 @@ describe('불합격 처리 이력 (e2e)', () => {
 
     expect(await rowOf(supplied.nonconformanceId)).toMatchObject({
       originCode: 'SUPPLIER', plantId: Number(fx.ids.plant), supplierId: Number(supplied.supplierId), inboundLotId: supplied.inboundLotId,
-      fromPlantId: null, stockTransferId: null, itemId: Number(fx.ids.item), rejectedQty: 10,
+      fromPlantId: null, stockTransferId: null, itemId: Number(fx.ids.item), rejectedQty: 10, decidedQty: 0, dispositions: [], linked: [],
     });
     expect(await rowOf(moved.nonconformanceId)).toMatchObject({
       originCode: 'TRANSFER', plantId: Number(far.plantId), fromPlantId: Number(fx.ids.plant), supplierId: null, inboundLotId: null, rejectedQty: 10,
+      dispositions: [expect.objectContaining({ dispositionDecisionId: moved.decisionId, dispositionTypeCode: 'RETURN', returnMethodCode: 'INTERPLANT_RETURN', decisionQty: 10 })],
+      linked: [{ relationCode: 'RETURNED_AS', nonconformanceId: Number(home.nonconformance_id), nonconformanceNo: home.nonconformance_no }],
     });
     expect((await rowOf(moved.nonconformanceId)).stockTransferId).not.toBe(returnId);
     expect(await rowOf(home.nonconformance_id)).toMatchObject({
       originCode: 'RETURNED', plantId: Number(fx.ids.plant), fromPlantId: Number(far.plantId), stockTransferId: returnId, supplierId: null, rejectedQty: 10,
+      linked: [{ relationCode: 'RETURNED_FROM', nonconformanceId: Number(original.nonconformance_id), nonconformanceNo: original.nonconformance_no }],
     });
     expect((await list()).items.map((row) => row.nonconformanceId)).not.toContain(Number(unrelated.nonconformance_id));
   });
 
-  it('공장 · 출처 · 공급사 · 기간으로 거르고, 전체 건수는 거른 결과를 센다', async () => {
+  it('⭐ 공급사 교환 — 처분 대기 → 처리 대기 → 교환 대기 → 끝', async () => {
+    const rejected = await fx.rejectedInDefectWarehouse(1);
+    const stage = async () => { const row = await rowOf(rejected.nonconformanceId); return [row.stageCode, row.sentOutQty, row.replacedQty]; };
+    expect(await stage()).toEqual(['AWAITING_DISPOSITION', 0, 0]);
+
+    const decisionId = idOf(await fx.decide(rejected.nonconformanceId, 'RETURN', 10, 201, { returnPlanCode: 'EXCHANGE' }), 'dispositionDecisionId');
+    expect(await stage()).toEqual(['AWAITING_EXECUTION', 0, 0]);
+
+    await fx.supplierReturn(rejected, [[rejected.lots[0], 10]], { decisionId });
+    expect(await stage()).toEqual(['AWAITING_REPLACEMENT', 10, 0]);
+
+    // 같은 공급사의 다음 입하가 마감되면 교환품으로 이어진다.
+    await fx.closedInbound(1, { supplierId: rejected.supplierId });
+    expect(await stage()).toEqual(['DONE', 10, 10]);
+    expect((await rowOf(rejected.nonconformanceId)).dispositions).toEqual([
+      { dispositionDecisionId: decisionId, dispositionTypeCode: 'RETURN', decisionQty: 10, returnPlanCode: 'EXCHANGE', returnMethodCode: 'SUPPLIER_RETURN', sentQty: 10, replacedQty: 10 },
+    ]);
+  });
+
+  it('「반품만」은 다 내보내면 끝이다 — 일부만 나갔으면 처리 대기다', async () => {
+    const rejected = await fx.rejectedInDefectWarehouse(2);
+    const decisionId = idOf(await fx.decide(rejected.nonconformanceId, 'RETURN', 20, 201, { returnPlanCode: 'RETURN_ONLY' }), 'dispositionDecisionId');
+    await fx.supplierReturn(rejected, [[rejected.lots[0], 10]], { decisionId });
+    expect(await rowOf(rejected.nonconformanceId)).toMatchObject({ stageCode: 'AWAITING_EXECUTION', rejectedQty: 20, decidedQty: 20, sentOutQty: 10 });
+
+    await fx.supplierReturn(rejected, [[rejected.lots[1], 10]], { decisionId });
+    expect(await rowOf(rejected.nonconformanceId)).toMatchObject({ stageCode: 'DONE', sentOutQty: 20, replacedQty: 0 });
+
+    // 등록만 하고 전기하지 않은 반품 출고는 아직 나간 것이 아니다.
+    const waiting = await fx.rejectedInDefectWarehouse(1);
+    const pending = idOf(await fx.decide(waiting.nonconformanceId, 'RETURN', 10, 201, { returnPlanCode: 'RETURN_ONLY' }), 'dispositionDecisionId');
+    await fx.supplierReturn(waiting, [[waiting.lots[0], 10]], { decisionId: pending }, 201, { postImmediately: false });
+    expect(await rowOf(waiting.nonconformanceId)).toMatchObject({ stageCode: 'AWAITING_EXECUTION', sentOutQty: 0 });
+  });
+
+  it('폐기는 폐기 출고까지, 정상은 재고 재등록까지 가야 끝이다 — 폐기는 내보낸 수량에 세지 않는다', async () => {
+    const scrapped = await fx.rejectedInDefectWarehouse(1);
+    const scrap = idOf(await fx.decide(scrapped.nonconformanceId, 'SCRAP', 10), 'dispositionDecisionId');
+    expect((await rowOf(scrapped.nonconformanceId)).stageCode).toBe('AWAITING_EXECUTION');
+    await fx.issue({ issueTypeCode: 'OTHER', sourceDocumentTypeCode: 'DISPOSITION_DECISION', sourceDocumentId: scrap, reasonCode: 'IQC_FAIL' }, [[scrapped.lots[0], 10]]);
+    expect(await rowOf(scrapped.nonconformanceId)).toMatchObject({ stageCode: 'DONE', sentOutQty: 0 });
+
+    const kept = await fx.rejectedInDefectWarehouse(1);
+    const normal = idOf(await fx.decide(kept.nonconformanceId, 'NORMAL', 10), 'dispositionDecisionId');
+    expect((await rowOf(kept.nonconformanceId)).stageCode).toBe('AWAITING_EXECUTION');
+    await fx.reinstate(kept.lots[0].lotId, normal, 10, 201, 'RETEST_PASS');
+    expect((await rowOf(kept.nonconformanceId)).stageCode).toBe('DONE');
+  });
+
+  it('⭐ 공장간 교환 — 반송해야 교환 대기가 되고, 보낸 공장에서 다시 와야 끝이다', async () => {
+    const moved = await fx.returnDecided(1, 'EXCHANGE');
+    const stage = async () => { const row = await rowOf(moved.nonconformanceId); return [row.stageCode, row.sentOutQty, row.replacedQty]; };
+    expect(await stage()).toEqual(['AWAITING_EXECUTION', 0, 0]);
+
+    await fx.returnToSender(moved.decisionId, moved.arrival.lots);
+    expect(await stage()).toEqual(['AWAITING_REPLACEMENT', 10, 0]);
+
+    const { stockTransferId } = await fx.sentToOtherPlant(1);
+    await fx.arrive(stockTransferId);
+    expect(await stage()).toEqual(['DONE', 10, 10]);
+  });
+
+  it('공장 · 출처 · 상태 · 공급사 · 기간으로 거르고, 전체 건수는 거른 결과를 센다', async () => {
     const far = await fx.otherPlant();
     const rejected = await fx.rejectedInDefectWarehouse(1);
     const moved = await fx.returnDecided(1);
@@ -80,6 +147,9 @@ describe('불합격 처리 이력 (e2e)', () => {
     expect(await idsOf({ originCode: 'TRANSFER' })).not.toContain(mine);
     expect(await idsOf({ plantId: Number(far.plantId) })).toContain(theirs);
     expect(await idsOf({ plantId: Number(far.plantId) })).not.toContain(mine);
+    expect(await idsOf({ stageCode: 'AWAITING_DISPOSITION' })).toContain(mine);
+    expect(await idsOf({ stageCode: 'AWAITING_DISPOSITION' })).not.toContain(theirs);
+    expect(await idsOf({ stageCode: 'AWAITING_EXECUTION' })).toContain(theirs);
     expect(await idsOf({ supplierId: Number(rejected.supplierId) })).toContain(mine);
     expect(await idsOf({ supplierId: Number(rejected.supplierId) })).not.toContain(theirs);
     const opened = (await prisma.nonconformance.findUniqueOrThrow({ where: { nonconformance_id: rejected.nonconformanceId } })).opened_at;
@@ -87,8 +157,8 @@ describe('불합격 처리 이력 (e2e)', () => {
     expect(await idsOf({ openedFrom: opened.toISOString(), openedTo: new Date(opened.getTime() + 1).toISOString() })).toContain(mine);
     expect(await idsOf({ openedFrom: new Date(opened.getTime() - 60_000).toISOString(), openedTo: opened.toISOString() })).not.toContain(mine);
 
-    const paged = await list({ originCode: 'SUPPLIER', size: 1 });
+    const paged = await list({ stageCode: 'AWAITING_DISPOSITION', size: 1 });
     expect(paged.items).toHaveLength(1);
-    expect(paged.page.total).toBe((await idsOf({ originCode: 'SUPPLIER' })).length);
+    expect(paged.page.total).toBe((await idsOf({ stageCode: 'AWAITING_DISPOSITION' })).length);
   });
 });
