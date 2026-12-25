@@ -9182,6 +9182,85 @@
     }
    }
   },
+  "/logistics/stock-transfers/{stockTransferId}/replacement-candidates": {
+   "get": {
+    "tags": [
+     "logistics"
+    ],
+    "summary": "재고 이동 교환품 후보(지난번 반송)",
+    "description": "사용자 결정 2026-12-25 — 이 공장간 이동을 「지난번 반송의 교환품」으로 이을 수 있는 공장간 반송(INTERPLANT_RETURN). 받는 공장이 보낸 공장으로 돌려보낸 반송 가운데 이 이동이 받은 품목 · 단위의 것이고 오래된 것부터다. 「반품만」으로 처분했거나 구분을 안 적은 반송도 싣는다 — 도착 확정의 자동 표시는 교환 · 재작업(EXCHANGE · SUPPLIER_REWORK)만 잇지만, 교환품이 실제로 왔으면 사람이 잇는다. 반송이 보낸 공장에 도착했는지는 보지 않는다. 도착 확정 전이거나 같은 공장 안의 이동이면 빈 목록이다.",
+    "parameters": [
+     {
+      "name": "stockTransferId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "재고 이동(다시 온 이동)"
+     }
+    ],
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "후보",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "items"
+         ],
+         "properties": {
+          "items": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/StockTransferReplacementCandidate"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음 — M-01-10 · W-01-01 · W-03-10 가운데 하나가 필요하다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "없는 재고 이동",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/logistics/stock-transfers/{stockTransferId}:arrive": {
    "parameters": [
     {
@@ -36714,6 +36793,69 @@
      "withoutPo": {
       "type": "boolean",
       "description": "이 수량은 P/O 에 배정하지 않는다(InboundLotReplacementCandidate.withoutPo 와 같은 뜻)"
+     }
+    }
+   },
+   "StockTransferReplacementCandidate": {
+    "type": "object",
+    "description": "교환품 후보 — 받는 공장이 보낸 공장으로 돌려보낸 공장간 반송 한 건(사용자 결정 2026-12-25). 반송 한 건은 품목이 하나다",
+    "required": [
+     "returnStockTransferId",
+     "returnStockTransferNo",
+     "shippedAt",
+     "itemId",
+     "returnPlanCode",
+     "nonconformanceId",
+     "nonconformanceNo",
+     "returnedQty",
+     "thisTransferQty",
+     "maxQty"
+    ],
+    "properties": {
+     "returnStockTransferId": {
+      "type": "integer",
+      "format": "int64",
+      "description": "공장간 반송 전표"
+     },
+     "returnStockTransferNo": {
+      "type": "string"
+     },
+     "shippedAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "반송 반출 일시"
+     },
+     "itemId": {
+      "type": "integer",
+      "format": "int64",
+      "description": "반송한 품목"
+     },
+     "returnPlanCode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "그 반송의 반품 처분 구분(RETURN_ONLY · EXCHANGE · SUPPLIER_REWORK) — 구분을 안 적었으면 null. 교환 · 재작업만 도착 확정이 자동으로 잇는다"
+     },
+     "nonconformanceId": {
+      "type": "integer",
+      "format": "int64",
+      "description": "그 반품 처분의 부적합(받는 공장의 도착 검사 부적합)"
+     },
+     "nonconformanceNo": {
+      "type": "string"
+     },
+     "returnedQty": {
+      "type": "number",
+      "description": "반송해 나간 수량"
+     },
+     "thisTransferQty": {
+      "type": "number",
+      "description": "이 이동에 이어진 수량 — 없으면 0"
+     },
+     "maxQty": {
+      "type": "number",
+      "description": "이 이동에 이을 수 있는 최대 수량 = returnedQty − 다른 이동에 이어진 수량(thisTransferQty 포함)"
      }
     }
    },
