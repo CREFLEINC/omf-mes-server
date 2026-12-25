@@ -74,7 +74,9 @@ export class TransferArriveService {
   async arrive(
     stockTransferId: number, body: StockTransferArrive, context: ArriveContext,
   ): Promise<StockTransferDetail> {
-    await assertWorkerNoExists(this.prisma, context.workerNo);
+    // 관리웹(계정 세션)은 사번이 없다 — 행위자는 계정이다. 사번을 실었으면 단말과 같이 실재를 본다.
+    const bySession = (context.actor?.appUserId ?? context.appUserId) !== undefined;
+    if (!bySession || context.workerNo !== undefined) await assertWorkerNoExists(this.prisma, context.workerNo);
     if (body.lines.length === 0) {
       throw one(field('lines', ERROR_CODE.LINE_REQUIRED, '도착 라인이 1건 이상이어야 합니다.'));
     }
