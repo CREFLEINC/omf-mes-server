@@ -322,5 +322,6 @@ const arriveInput = (over: Partial<PostTransferArriveInput> = {}): PostTransferA
   lines: [arriveLine()],
   businessDate: DAY,
   occurredAt: AT,
+  erpMoveDaily: false,
   ...over,
 });

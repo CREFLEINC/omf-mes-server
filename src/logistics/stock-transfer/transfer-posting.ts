@@ -152,7 +152,7 @@ export async function postTransferIssue(
     sourceDocumentId: Number(input.stockTransferId),
     // ⭐ 헤더값이 아니라 «결정적» 키다. 도착은 `:ARRIVE` 라 같은 영업일에도 안 부딪힌다.
     idempotencyKey: `${SOURCE_DOCUMENT_TYPE}:${input.stockTransferNo}:ISSUE`,
-    ...(daily ? { erpMoveDaily: true } : {}),
+    ...(daily ? { erpMove: false } : {}),
     createdBy: appUserId,
     lines: lines.map((line, index) => {
       // ⚠ 품질·소유 축은 계약이 안 싣는 칸이라 «잠근 잔액 행»에서 되읽는다(문의 031).
@@ -271,6 +271,8 @@ export interface TransferArriveLineInput {
 export interface PostTransferArriveInput {
   stockTransferId: bigint; stockTransferNo: string; toWarehouseId: bigint;
   lines: TransferArriveLineInput[]; businessDate: string; occurredAt: Date;
+  /** 받은 양만 ERP 로 보내는 이동인가(`stock_transfer.erp_move_daily`) — 아니면 반출 때 이미 보냈다. */
+  erpMoveDaily: boolean;
 }
 
 /** 잠금 키 7칸 + 잔액 유일 인덱스가 갖는 나머지 4칸. */
@@ -333,6 +335,7 @@ export async function postTransferArrive(
     sourceDocumentTypeCode: SOURCE_DOCUMENT_TYPE,
     sourceDocumentId: Number(input.stockTransferId),
     idempotencyKey: `${SOURCE_DOCUMENT_TYPE}:${input.stockTransferNo}:ARRIVE`,
+    ...(input.erpMoveDaily ? { erpMove: true } : {}),
     createdBy: appUserId,
     lines: lines.map(({ origin, ...line }) => ({
       itemId: Number(line.itemId), lotId: Number(line.lotId),

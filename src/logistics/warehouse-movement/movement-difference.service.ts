@@ -107,7 +107,7 @@ export class MovementDifferenceService implements OnModuleInit {
       idempotencyKey: `${RESOLUTION}:${resolutionId}`,
       createdBy: appUserId,
       // 하루 합산 이동은 ERP 가 아직 보낸 창고에 둬서 되돌릴 것이 없다. 반출 때 보낸 이동은 받을 창고 → 보낸 창고로 보낸다.
-      ...(target.movesDaily ? { erpMoveDaily: true } : {}),
+      ...(target.movesDaily ? { erpMove: false } : {}),
       lines: [{
         itemId: Number(target.itemId), lotId: Number(target.lotId), qty: body.qty, uomId: Number(target.uomId),
         from: inTransitSide(origin),
