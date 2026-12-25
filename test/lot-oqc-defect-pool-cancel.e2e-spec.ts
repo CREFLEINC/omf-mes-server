@@ -1,5 +1,4 @@
 /** 여러 LOT 에서 뺀 불량을 모은 불량 LOT 의 판정 취소(POP P-04-11 · 사용자 결정 2026-12-26) — 그 판정이 뺀 수량만 돌아간다. */
-import { InventoryPostingService } from '../src/core/inventory-posting';
 import { LotOqcCancelFixture, lotOqcCancelFixture } from './support/lot-oqc-cancel-fixture';
 import { defectPoolFixture } from './support/lot-oqc-defect-pool-fixture';
 import { contractValidator } from './support/wip-lot-fixture';
@@ -11,7 +10,7 @@ describe('모은 불량 LOT 의 OQC 판정 취소 (e2e)', () => {
 
   beforeAll(async () => {
     x = await lotOqcCancelFixture();
-    p = await defectPoolFixture(x, x.app.get(InventoryPostingService));
+    p = await defectPoolFixture(x);
   }, 120_000);
   afterAll(() => x.close());
 
