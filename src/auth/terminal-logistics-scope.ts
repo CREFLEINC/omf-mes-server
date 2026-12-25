@@ -105,6 +105,8 @@ export const TERMINAL_LOGISTICS_OPERATIONS: Readonly<Record<string, readonly Ter
   'POST /logistics/shipment-request-lots/{shipmentRequestLotId}:unpick': ['MOBILE'],
   'PUT /logistics/shipment-request-lots/{shipmentRequestLotId}/management-code': ['MOBILE'],
   'POST /logistics/shopfloor-receipts': ['MOBILE'],
+  // 잘못 확정한 수령을 받은 창고의 PDA 가 결재 없이 취소한다(사용자 결정 2026-12-25 · PDA 출고 취소와 같은 기준).
+  'POST /logistics/shopfloor-receipts/{shopfloorReceiptId}:cancel': ['MOBILE'],
   'POST /logistics/stock-transfers': ['MOBILE'],
   'POST /logistics/stock-transfers/{stockTransferId}:arrive': ['MOBILE'],
   // 같은 창고 안 위치 이동(M-01-10) — PDA 는 «자기에게 지정된 창고» 안에서만 옮긴다(사용자 결정 2026-12-09).
@@ -208,11 +210,16 @@ export async function assertTerminalLogisticsScope(
     case 'GET /logistics/shipment-requests':
     case 'GET /logistics/shipment-requests:lookup': // 지시서 코드 해석 — 서비스가 단말 공장 지시서만 찾는다(남의 공장은 404).
     case 'GET /logistics/shipments':
-    case 'GET /logistics/shopfloor-receipts':
     case 'GET /logistics/stock-transfers':
     case 'GET /logistics/product-lot-splits:lookup':
     case 'GET /logistics/product-lot-splits':
     case 'POST /logistics/product-lot-splits':
+      break;
+    // 도착 창고로 거를 때는 자기 창고만 — 조건을 안 보내는 옛 조회(W/O · 출고로 찾기)는 그대로 단말 공장 범위다.
+    case 'GET /logistics/shopfloor-receipts':
+      if (q.destinationWarehouseId !== undefined && q.destinationWarehouseId !== '' && id(q.destinationWarehouseId) !== (terminal.warehouseId ?? null)) {
+        throw denied('이 기기에 지정된 창고로 받은 수령만 볼 수 있습니다.');
+      }
       break;
     // 재고 조회(P-06-02)와 같은 기준 — 창고 없는 POP(생산 라인 단말)은 읽지 못한다. 목록 서비스가 단말 창고로 좁힌다.
     case 'GET /logistics/picking-orders':
@@ -362,6 +369,16 @@ export async function assertTerminalLogisticsScope(
       await check(await prisma.shipment_request_lot.findFirst({ where: {
         shipment_request_lot_id: id(p.shipmentRequestLotId), shipment_request_line: lineScope,
       }, select: { shipment_request_lot_id: true } })); break;
+    // 받은 창고의 작업자면 누구나 — 받은 사람이 아니어도 된다. 도착 위치가 없는 수령은 어느 창고 것인지 가릴 수 없어 관리웹에서만 취소한다.
+    case 'POST /logistics/shopfloor-receipts/{shopfloorReceiptId}:cancel': {
+      const own = terminal.warehouseId ?? null;
+      const mine = own === null ? null : await prisma.shopfloor_receipt.findFirst({
+        where: { shopfloor_receipt_id: id(p.shopfloorReceiptId), location: { warehouse_id: own, warehouse: { plant_id: plant } } },
+        select: { shopfloor_receipt_id: true },
+      });
+      if (mine === null) throw denied('이 기기에 지정된 창고로 받은 수령만 취소할 수 있습니다.');
+      break;
+    }
     case 'POST /logistics/shopfloor-receipts':
       // 창고 보충 출고 수령(피처 004)은 W/O 를 보내지 않는다.
       await Promise.all([issue(b.goodsIssueId), optional(workOrder, b.workOrderId)]); break;

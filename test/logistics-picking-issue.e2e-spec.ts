@@ -23,6 +23,7 @@ import { configureApp } from '../src/app.setup';
 import { hashPassword } from '../src/auth/password';
 import { PICKING_SPLIT_SOURCE, splitLotWithin } from '../src/core/lot';
 import { allocateStock } from '../src/core/picking';
+import { ShopfloorReceiptCancelService } from '../src/logistics/shopfloor-receipt/shopfloor-receipt-cancel.service';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { CancelEligibilityService } from '../src/logistics/document-progress/cancel-eligibility.service';
 import { lockCancelledIssuePicking, restoreCancelledIssue } from '../src/logistics/goods-issue/issue-cancel-restore';
@@ -202,7 +203,7 @@ describe('피킹 출고가 원천 전표를 닫고 기출고를 올린다 (PICK-
     expect(await onHand(ids.materialLocation)).toBe(before);
   });
 
-  it('생산창고 출고는 WIP 없이 수령하고 기존 POP 수령 조회와 투입으로 이어진다', async () => {
+  it('생산창고 출고는 WIP 없이 수령하고 기존 POP 수령 조회와 투입으로 이어지며, 투입한 뒤에는 수령을 취소하지 못한다', async () => {
     await prisma.warehouse.update({
       where: { warehouse_id: ids.materialWarehouse }, data: { warehouse_type_code: 'PRODUCTION' },
     });
@@ -261,6 +262,18 @@ describe('피킹 출고가 원천 전표를 닫고 기출고를 올린다 (PICK-
       expect(consumed.body.shopfloorReceiptLineId).toBe(received.lines[0].shopfloorReceiptLineId);
       expect(await onHand(ids.materialLocation)).toBe(sourceBefore - 100);
       expect(await onHand(ids.wipLocation)).toBe(wipBefore);
+
+      // 투입 스캔은 원장을 움직이지 않는다 — 수령 취소가 투입 기록을 안 보면 수령만 사라지고 투입은 남는다.
+      const user = await prisma.app_user.findUniqueOrThrow({ where: { login_id: LOGIN_ID } });
+      const { lot_no: lotNo } = await prisma.lot.findUniqueOrThrow({ where: { lot_id: lotId } });
+      const cancelReceipt = () => app.get(ShopfloorReceiptCancelService).cancel(
+        received.shopfloorReceipt.shopfloorReceiptId, { versionNo: received.shopfloorReceipt.versionNo, cancelReason: '잘못 받음' }, { appUserId: Number(user.app_user_id) });
+      await expect(cancelReceipt()).rejects.toMatchObject({ errors: [expect.objectContaining({
+        code: 'STATE_LOCKED', message: `투입한 LOT 이 있어 수령을 취소할 수 없습니다. 투입을 먼저 취소하세요. LOT: ${lotNo}`,
+      })] });
+      // 투입 취소가 원 투입에 남기는 상태 — 취소한 투입은 수령을 붙잡지 않는다.
+      await prisma.material_consumption.update({ where: { material_consumption_id: consumed.body.materialConsumptionId }, data: { status_code: 'CANCELLED' } });
+      expect((await cancelReceipt()).shopfloorReceipt.statusCode).toBe('CANCELLED');
     } finally {
       await prisma.warehouse.update({
         where: { warehouse_id: ids.materialWarehouse }, data: { warehouse_type_code: 'MATERIAL' },

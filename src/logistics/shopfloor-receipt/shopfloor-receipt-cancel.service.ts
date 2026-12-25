@@ -3,8 +3,11 @@ import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE } from '../../common/errors';
 import { assertUpdated } from '../../common/optimistic-lock';
+import { recordTerminalWorkerAudit } from '../../audit/terminal-worker-audit';
+import { COUNTED_CONSUMPTION } from '../../core/lot/counted-consumption';
 import { InventoryPostingService } from '../../core/inventory-posting';
 import { PrismaService } from '../../prisma/prisma.service';
+import { LogisticsWriteActor } from '../logistics-write-actor';
 import { ShopfloorReceiptQueryService } from './shopfloor-receipt-query.service';
 import { ShopfloorReceiptDetail } from './shopfloor-receipt-view';
 
@@ -31,10 +34,12 @@ export class ShopfloorReceiptCancelService {
     private readonly queries: ShopfloorReceiptQueryService,
   ) {}
 
-  async cancel(id: number, body: ShopfloorReceiptCancel, appUserId: number): Promise<ShopfloorReceiptDetail> {
+  async cancel(id: number, body: ShopfloorReceiptCancel, actor: LogisticsWriteActor): Promise<ShopfloorReceiptDetail> {
+    // PDA 취소는 계정이 없다 — 작업자는 `cancelled_worker_id` 에, 단말은 감사 사건에 남는다.
+    const userId = actor.appUserId === undefined ? null : BigInt(actor.appUserId);
     await this.prisma.$transaction(async (tx) => {
-      const [row] = await tx.$queryRaw<{ status_code: string; version_no: number }[]>`
-        SELECT status_code, version_no FROM logistics.shopfloor_receipt WHERE shopfloor_receipt_id = ${id} FOR UPDATE`;
+      const [row] = await tx.$queryRaw<{ status_code: string; version_no: number; created_at: Date }[]>`
+        SELECT status_code, version_no, created_at FROM logistics.shopfloor_receipt WHERE shopfloor_receipt_id = ${id} FOR UPDATE`;
       if (row === undefined) throw new NotFoundException('없는 생산창고 입고입니다.');
       if (row.status_code === CANCELLED) throw locked('이미 취소한 수령입니다.');
       if (row.version_no !== body.versionNo) assertUpdated(0);
@@ -44,11 +49,22 @@ export class ShopfloorReceiptCancelService {
         select: {
           inventory_transaction_line: { select: { inventory_transaction_line_id: true, inventory_transaction_id: true, business_date: true } },
           putaway_task: { select: { status_code: true } },
+          lot_id: true,
           lot: { select: { lot_no: true } },
         },
       });
       const putAway = lines.filter((line) => line.putaway_task.some((task) => ![PUTAWAY_PENDING, CANCELLED].includes(task.status_code)));
       if (putAway.length > 0) throw locked(`적치를 마친 수령은 취소할 수 없습니다. LOT: ${lotNos(putAway)}`);
+
+      // 투입 스캔은 원장을 움직이지 않아 아래 원장 검사에 안 걸린다 — 수령만 사라지고 투입은 남는다.
+      const consumed = await tx.material_consumption.findMany({
+        where: { lot_id: { in: lines.map((line) => line.lot_id) }, ...COUNTED_CONSUMPTION, recorded_at: { gt: row.created_at } },
+        select: { lot_id: true }, distinct: ['lot_id'],
+      });
+      if (consumed.length > 0) {
+        const lotIds = new Set(consumed.map((c) => c.lot_id));
+        throw locked(`투입한 LOT 이 있어 수령을 취소할 수 없습니다. 투입을 먼저 취소하세요. LOT: ${lotNos(lines.filter((line) => lotIds.has(line.lot_id)))}`);
+      }
 
       const ledger = lines.flatMap((line) => (line.inventory_transaction_line === null ? [] : [line.inventory_transaction_line]));
       if (ledger.length > 0) {
@@ -59,20 +75,23 @@ export class ShopfloorReceiptCancelService {
           // 수령 원장의 업무일이다 — `:cancel` 이 업무일을 받지 않는다(C-8 · 문서 취소와 같다).
           businessDate: ledger[0].business_date.toISOString().slice(0, 10),
           occurredAt: new Date(),
-          createdBy: appUserId,
+          ...(actor.appUserId === undefined ? {} : { createdBy: actor.appUserId }),
         });
       }
 
       await tx.putaway_task.updateMany({
         where: { shopfloor_receipt_line: { shopfloor_receipt_id: id }, status_code: PUTAWAY_PENDING },
-        data: { status_code: CANCELLED, updated_by: BigInt(appUserId), version_no: { increment: 1 } },
+        data: { status_code: CANCELLED, updated_by: userId, version_no: { increment: 1 } },
       });
       await tx.shopfloor_receipt.update({
         where: { shopfloor_receipt_id: id },
         data: {
-          status_code: CANCELLED, cancelled_at: new Date(), cancelled_by: BigInt(appUserId), cancel_reason: body.cancelReason,
-          updated_by: BigInt(appUserId), version_no: { increment: 1 },
+          status_code: CANCELLED, cancelled_at: new Date(), cancelled_by: userId, cancelled_worker_id: actor.workerId ?? null,
+          cancel_reason: body.cancelReason, updated_by: userId, version_no: { increment: 1 },
         },
+      });
+      if (actor.terminalAudit !== undefined) await recordTerminalWorkerAudit(tx, {
+        actor: actor.terminalAudit, targetTypeCode: 'SHOPFLOOR_RECEIPT', targetId: BigInt(id), eventTypeCode: 'CANCEL',
       });
     });
     return this.queries.get(id);

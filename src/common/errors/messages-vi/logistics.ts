@@ -275,6 +275,15 @@ export const LOGISTICS_VI: Readonly<Record<string, string>> = {
   '이 기기에 지정된 창고에서 직접 낸 자재 요청만 취소할 수 있습니다.': 'Chỉ hủy được yêu cầu vật tư do chính kho đã gán cho máy này tạo.',
   '자재 창고가 피킹을 시작한 요청은 취소할 수 없습니다.': 'Không thể hủy yêu cầu mà kho vật tư đã bắt đầu soạn hàng.',
   '끝났거나 닫힌 요청은 고칠 수 없습니다.': 'Không thể sửa yêu cầu đã kết thúc hoặc đã đóng.',
+  // 생산 창고 PDA 수령 취소(사용자 결정 2026-12-25)
+  '이 기기에 지정된 창고로 받은 수령만 취소할 수 있습니다.': 'Chỉ hủy được phiếu nhận hàng đã nhận vào kho đã gán cho máy này.',
+  '이 기기에 지정된 창고로 받은 수령만 볼 수 있습니다.': 'Chỉ xem được phiếu nhận hàng đã nhận vào kho đã gán cho máy này.',
+  '없는 생산창고 입고입니다.': 'Không tìm thấy phiếu nhận hàng vào kho sản xuất.',
+  '이미 취소한 수령입니다.': 'Phiếu nhận hàng này đã bị hủy.',
+  '적치를 마친 수령은 취소할 수 없습니다. LOT: {0}': 'Không thể hủy phiếu nhận hàng đã xếp lên kệ. LOT: {0}',
+  '투입한 LOT 이 있어 수령을 취소할 수 없습니다. 투입을 먼저 취소하세요. LOT: {0}':
+    'Có LOT đã đưa vào sản xuất nên không thể hủy phiếu nhận hàng. Hãy hủy đưa vào sản xuất trước. LOT: {0}',
+  '수령 뒤 옮기거나 쓴 LOT 이 있어 취소할 수 없습니다. LOT: {0}': 'Có LOT đã được chuyển hoặc sử dụng sau khi nhận nên không thể hủy. LOT: {0}',
   '자재 창고에 보낼 수 있는 남은 수량이 없습니다.': 'Kho vật tư không còn số lượng có thể xuất.',
   '자재 피킹 출고만 PDA 에서 취소할 수 있습니다.': 'Trên PDA chỉ hủy được phiếu xuất kho lấy hàng vật tư.',
   '이미 취소된 출고입니다.': 'Phiếu xuất kho này đã hủy rồi.',
