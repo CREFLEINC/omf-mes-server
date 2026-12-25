@@ -59,6 +59,8 @@ interface Target {
   inboundLotIqc: boolean;
   /** 수입검사(IQC) 부적합 — 공급사가 있는 자재다. 반품 처분은 여기에만 있다. */
   iqc: boolean;
+  /** 공장간 이동 도착 검사의 부적합 — 돌려보낼 곳이 공급사가 아니라 보낸 공장이다. */
+  transferArrival: boolean;
 }
 
 /**
@@ -117,6 +119,10 @@ export class DispositionWriteService {
       // 반품은 공급사로 돌려보내는 처분이다 — 공급사가 있는 수입검사 부적합에만 있다(사용자 결정 2026-12-25).
       if (body.dispositionTypeCode === 'RETURN' && !target.iqc) {
         throw one(field('dispositionTypeCode', ERROR_CODE.INVALID, '반품 처분은 수입검사(IQC) 부적합에만 할 수 있습니다.'));
+      }
+      // 다른 공장에서 넘어온 자재의 불합격은 보낸 공장으로 돌려보낸다 — 받는 공장에서 폐기하거나 고치지 않는다(사용자 결정 2026-12-25).
+      if (target.transferArrival && (body.dispositionTypeCode === 'REWORK' || body.dispositionTypeCode === 'SCRAP')) {
+        throw one(field('dispositionTypeCode', ERROR_CODE.INVALID, '다른 공장에서 받은 자재의 부적합은 반품, 정상, 특채로만 처분합니다.'));
       }
       const qty = assertShape(body, target);
       // 계약 「409 는 둘이다 — 남은 수량을 넘길 때, 그리고 이미 닫힌 부적합일 때」.
@@ -279,6 +285,7 @@ async function readTarget(tx: Tx, id: bigint): Promise<Target> {
     sortedChild: (nc.source_nonconformance_id ?? null) !== null,
     inboundLotIqc: isBundleIqcTarget(nc.inspection_request?.target_type_code ?? ''),
     iqc: nc.inspection_request?.inspection_type_code === 'IQC',
+    transferArrival: nc.inspection_request?.target_type_code === 'TRANSFER_ARRIVAL',
   };
 }
 
