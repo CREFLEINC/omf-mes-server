@@ -163,7 +163,8 @@ describe('역할·기능 권한 (e2e)', () => {
     // P-05-03(POP 금형 QR 라벨 발행 · 사용자 지시 2026-12-11) — 150.
     // P-04-11(POP 생산 창고 OQC · 사용자 결정 2026-12-16) — 151.
     // W-06-27(XRF 재질별 한도 · 사용자 결정 2026-12-17) — 152.
-    expect(response.body.items).toHaveLength(152);
+    // P-06-05(창고 POP 출고 요청 · 사용자 결정 2026-12-25) — 153.
+    expect(response.body.items).toHaveLength(153);
     for (const retired of ['W-CO-05', 'P-02-08', 'P-02-09', 'P-02-13', 'W-01-12', 'W-01-04', 'P-04-05', 'P-04-04', 'M-04-03', 'P-04-01', 'P-04-02']) {
       expect(response.body.items.map((p: { code: string }) => p.code)).not.toContain(retired);
     }

@@ -23,7 +23,7 @@ const NONE: TerminalProcessFlags = {
  * 공정 플래그 축이 없어 이 표에서는 언제나 담기는 화면 — 매핑이 0행이어도 이만큼은 나온다.
  * P-01-02(분할 LOT 라벨)·P-06-02(재고 조회)는 플래그 축이 없을 뿐, 창고가 지정된 단말에만 보인다 — 그 거르기는 `TerminalService.accessibleScreenCodes` 가 한다.
  */
-const ALWAYS = ['P-01-01', 'P-01-02', 'P-01-03', 'P-02-12', 'P-04-07', 'P-04-09', 'P-05-01', 'P-05-02', 'P-05-03', 'P-06-01', 'P-06-02', 'P-06-04'];
+const ALWAYS = ['P-01-01', 'P-01-02', 'P-01-03', 'P-02-12', 'P-04-07', 'P-04-09', 'P-05-01', 'P-05-02', 'P-05-03', 'P-06-01', 'P-06-02', 'P-06-04', 'P-06-05'];
 
 const flags = (on: Partial<TerminalProcessFlags>): TerminalProcessFlags => ({ ...NONE, ...on });
 
@@ -113,10 +113,11 @@ describe('POP 화면 이동 후보 (D3)', () => {
     // 사용자 결정 2026-12-09 가 `P-04-10`(검사 이력)을 `P-04-09` 뒤에 더했다: 24 → 25.
     // 사용자 지시 2026-12-11 이 `P-05-03`(금형 QR 라벨 발행)을 `P-05-02` 뒤에 더했다: 25 → 26.
     // 사용자 결정 2026-12-16 이 `P-04-11`(생산 창고 OQC)을 `P-04-10` 뒤에 더했다: 26 → 27.
-    expect(codes).toHaveLength(27);
-    expect(new Set(codes).size).toBe(27);
+    // 사용자 결정 2026-12-25 가 `P-06-05`(창고 POP 출고 요청)를 `P-06-04` 뒤에 더했다: 27 → 28.
+    expect(codes).toHaveLength(28);
+    expect(new Set(codes).size).toBe(28);
     for (const retired of ['P-02-08', 'P-02-09', 'P-02-13', 'P-04-05', 'P-04-04', 'P-04-01']) expect(codes).not.toContain(retired);
-    expect(codes.at(-1)).toBe('P-06-04');
+    expect(codes.at(-1)).toBe('P-06-05');
     expect(codes).not.toContain('P-CO-01');
   });
 });
@@ -129,11 +130,11 @@ describe('창고 화면 — 분할 LOT 라벨(P-01-02)·반납 입고(P-01-03 ·
 
   it('공정이 0개인 창고 POP 에는 세 화면이 다 있고, 창고 없는 POP 에는 셋 다 없다', async () => {
     // 직접 등록 LOT 라벨(P-06-03)도 창고 POP 에 열린다(사용자 결정 2026-12-15) — 카탈로그 차례대로 P-06-02 뒤다.
-    expect(await service(5n).accessibleScreenCodes(1)).toEqual([...ALWAYS.slice(0, -1), 'P-06-03', 'P-06-04']);
-    expect(await service(null).accessibleScreenCodes(1)).toEqual(ALWAYS.filter((code) => !['P-01-02', 'P-01-03', 'P-06-02'].includes(code)));
+    expect(await service(5n).accessibleScreenCodes(1)).toEqual([...ALWAYS.slice(0, -2), 'P-06-03', 'P-06-04', 'P-06-05']);
+    expect(await service(null).accessibleScreenCodes(1)).toEqual(ALWAYS.filter((code) => !['P-01-02', 'P-01-03', 'P-06-02', 'P-06-05'].includes(code)));
   });
 
-  it.each(['P-01-02', 'P-01-03', 'P-06-02'])('%s 는 공정 설정과 무관하다 — 공정을 다 켜도 창고가 없으면 안 보이고, 창고가 있으면 공정과 함께 보인다', async (code) => {
+  it.each(['P-01-02', 'P-01-03', 'P-06-02', 'P-06-05'])('%s 는 공정 설정과 무관하다 — 공정을 다 켜도 창고가 없으면 안 보이고, 창고가 있으면 공정과 함께 보인다', async (code) => {
     const all = flags({ can_start_work: true, can_input_material: true, can_input_result: true, can_print_label: true, can_complete_work: true, can_return_material: true });
     expect(await service(null, [all]).accessibleScreenCodes(1)).not.toContain(code);
     expect(await service(5n, [all]).accessibleScreenCodes(1)).toContain(code);

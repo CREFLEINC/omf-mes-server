@@ -44,7 +44,8 @@ export const TERMINAL_LOGISTICS_OPERATIONS: Readonly<Record<string, readonly Ter
   'GET /logistics/material-issue-requests/{materialIssueRequestId}': ['MOBILE'],
   // POP 은 창고가 지정된 단말만 — 창고 POP 홈이 그 창고의 열린 출고 요청을 보인다(omf-mes-client#2758 · 사용자 결정 2026-12-25).
   'GET /logistics/picking-orders': ['POP', 'MOBILE'],
-  'GET /logistics/picking-orders/{pickingOrderId}': ['MOBILE'],
+  // POP 은 창고 POP 「출고 요청」 탭(P-06-05)이 요청 하나를 펼쳐 본다 — 읽기만, 목록과 같은 범위(사용자 결정 2026-12-25).
+  'GET /logistics/picking-orders/{pickingOrderId}': ['POP', 'MOBILE'],
   'GET /logistics/purchase-orders': ['MOBILE'],
   'GET /logistics/purchase-orders/{purchaseOrderId}': ['MOBILE'],
   'GET /logistics/putaway-tasks': ['MOBILE'],
@@ -238,7 +239,15 @@ export async function assertTerminalLogisticsScope(
         { work_order: { production_line: { plant_id: plant } } },
         { work_order_id: null, source_warehouse: { plant_id: plant } },
       ] }, select: { material_issue_request_id: true } })); break;
+    // 목록(`pickingOrderWhere`)처럼 창고 POP 은 단말 창고에서 나가는 지시서만 — PDA 는 지금처럼 공장만 본다.
     case 'GET /logistics/picking-orders/{pickingOrderId}':
+      if (terminal.terminalTypeCode === 'POP') {
+        const own = terminal.warehouseId ?? null;
+        if (own === null) throw denied();
+        await check(await prisma.picking_order.findFirst({ where: { picking_order_id: id(p.pickingOrderId), warehouse_id: own, warehouse: { plant_id: plant } }, select: { picking_order_id: true } }));
+        break;
+      }
+      await pickOrder(p.pickingOrderId); break;
     case 'POST /logistics/picking-orders/{pickingOrderId}:pick-lot':
     case 'POST /logistics/picking-orders/{pickingOrderId}:unpick-lot':
     case 'GET /logistics/picking-orders/{pickingOrderId}/completion-preview':

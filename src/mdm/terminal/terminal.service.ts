@@ -21,7 +21,7 @@ import {
 } from '../../common/master';
 
 const INSPECTION_SHEET_SCREEN = 'P-02-15';
-const WAREHOUSE_SCREENS: readonly string[] = ['P-01-02', 'P-01-03', 'P-06-02'];
+const WAREHOUSE_SCREENS: readonly string[] = ['P-01-02', 'P-01-03', 'P-06-02', 'P-06-05'];
 
 /** 계약 `Terminal` 과 동형. 설비 코드·명을 함께 실어 왕복 한 번을 없앤다(계약). */
 interface TerminalView {
@@ -474,7 +474,7 @@ export class TerminalService {
       },
     });
     const terminal = await this.prisma.terminal.findUnique({ where: { terminal_id: terminalId }, select: { plant_id: true, warehouse_id: true } });
-    // 창고 화면 — 분할 LOT 라벨(P-01-02)·반납 입고(P-01-03 · 둘 다 사용자 결정 2026-12-10)·재고 조회(P-06-02 · 2026-12-02)는 창고가 지정된 단말에만. 공정 플래그와 무관하다.
+    // 창고 화면 — 분할 LOT 라벨(P-01-02)·반납 입고(P-01-03 · 둘 다 사용자 결정 2026-12-10)·재고 조회(P-06-02 · 2026-12-02)·출고 요청(P-06-05 · 2026-12-25)은 창고가 지정된 단말에만. 공정 플래그와 무관하다.
     // 직접 등록 LOT 라벨(P-06-03)은 라벨 공정 단말 «또는» 창고 단말이다(사용자 결정 2026-12-15).
     const hasWarehouse = (terminal?.warehouse_id ?? null) !== null;
     const codes = accessibleScreenCodes(rows, hasWarehouse).filter((code) => hasWarehouse || !WAREHOUSE_SCREENS.includes(code));

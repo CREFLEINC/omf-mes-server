@@ -115,6 +115,9 @@ export const POP_SCREEN_REQUIREMENTS: readonly PopScreenRequirement[] = [
   { code: 'P-06-03', flag: 'can_print_label', orWarehouse: true },
   // ⭐ P-06-04(라벨 발행 이력 · 사용자 결정 2026-12-09)도 설계 밖 조회 화면이다 — 공장 축이라 모든 POP 에 보인다(서버가 단말 공장의 라벨만 낸다).
   { code: 'P-06-04', flag: null },
+  // ⭐ P-06-05(출고 요청 · 사용자 결정 2026-12-25)도 설계 밖 조회 화면이다 — P-06-02 처럼 «창고가 지정된» POP 단말에만 보인다.
+  //    피킹은 PDA 가 하고 이 화면은 그 창고의 피킹 지시 목록 · 상세를 읽기만 한다(`terminal-logistics-scope.ts`).
+  { code: 'P-06-05', flag: null },
 ];
 
 /** 판정에 들어가는 한 행 — 단말의 공정 하나가 가진 플래그들. */
