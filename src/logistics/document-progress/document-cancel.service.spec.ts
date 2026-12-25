@@ -273,6 +273,7 @@ describe('DocumentCancelService', () => {
     expect(actions).toEqual([
       'document-post', 'document-request-cancel', 'document-cancel',
       'document-cancel-revert-registered', 'document-cancel-revert-posted', 'goods-issue-direct-cancel',
+      'goods-issue-scan-post', 'goods-issue-cancel-registered',
     ]);
   });
 });
