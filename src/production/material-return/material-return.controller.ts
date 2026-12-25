@@ -6,7 +6,7 @@ import { materialReturnActorOf } from '../../auth/terminal-material-return-scope
 import { Contract } from '../../common/contract';
 import type { PagedResponse } from '../../common/pagination';
 import {
-  MaterialReturnListQuery, MaterialReturnLocationLookup, MaterialReturnLotLookup, MaterialReturnQueryService, MaterialReturnWorkOrder, MaterialReturnWorkOrderLot,
+  MaterialReturnListQuery, MaterialReturnLocationLookup, MaterialReturnLotLookup, MaterialReturnQueryService, MaterialReturnWorkOrder, MaterialReturnWorkOrderLot, MaterialReturnWorkOrderQuery,
 } from './material-return-query.service';
 import { MaterialReturnView } from './material-return-view';
 import { MaterialReturnReceive, MaterialReturnService } from './material-return.service';
@@ -48,7 +48,7 @@ export class MaterialReturnController {
   @Get('work-orders')
   @Contract('GET /production/material-returns/work-orders')
   workOrders(
-    @Req() request: Request, @Query() query: { q?: string; plantId?: number; page?: number; size?: number },
+    @Req() request: Request, @Query() query: MaterialReturnWorkOrderQuery,
   ): Promise<PagedResponse<MaterialReturnWorkOrder>> {
     const plantId = terminalPlant(request) ?? (query.plantId === undefined ? null : BigInt(query.plantId));
     return this.queries.workOrders(plantId, query);
@@ -56,8 +56,10 @@ export class MaterialReturnController {
 
   @Get('work-orders/:workOrderId/lots')
   @Contract('GET /production/material-returns/work-orders/{workOrderId}/lots')
-  workOrderLots(@Req() request: Request, @Param('workOrderId', ParseIntPipe) workOrderId: number): Promise<{ items: MaterialReturnWorkOrderLot[] }> {
-    return this.queries.workOrderLots(terminalPlant(request), workOrderId);
+  workOrderLots(
+    @Req() request: Request, @Param('workOrderId', ParseIntPipe) workOrderId: number, @Query('scope') scope?: 'fieldReturn',
+  ): Promise<{ items: MaterialReturnWorkOrderLot[] }> {
+    return this.queries.workOrderLots(terminalPlant(request), workOrderId, scope);
   }
 
   @Get(':materialReturnId')
