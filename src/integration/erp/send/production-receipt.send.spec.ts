@@ -100,6 +100,12 @@ describe('productionReceiptBuilder', () => {
       .rejects.toThrow('송신을 보류');
   });
 
+  it('ERP 에서 받은 ERP W/O 가 취소돼도 붙잡는다 — 보낼 실적이 없는 마감은 붙잡지 않는다', async () => {
+    const order = { status_code: 'CANCELLED' };
+    await expect(build({ order })).rejects.toThrow('송신을 보류');
+    expect(await build({ order, sums: { good_qty: null, defect_qty: null, scrap_qty: null } })).toEqual([]);
+  });
+
   it('uses the normal close message for work closed after linking', async () => {
     const rows = await build({ order: { erp_linked_at: new Date('2026-10-21T15:00:00Z') } });
     expect(rows).toHaveLength(2);
