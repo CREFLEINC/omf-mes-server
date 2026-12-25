@@ -223,8 +223,8 @@ export class TransferArriveService {
 
     const header = await tx.stock_transfer.findUniqueOrThrow({
       where: { stock_transfer_id: locked.stock_transfer_id },
-      // 반송 도착이면 방금 세운 「돌아온 불량」 부적합을 응답에 싣는다 — 화면이 그 부적합으로 잇는다.
-      include: { returned_nonconformance: TRANSFER_PLANTS.returned_nonconformance },
+      // 반송 도착이면 방금 세운 「돌아온 불량」 부적합을, 교환품이 도착했으면 방금 붙인 표시를 응답에 싣는다.
+      include: TRANSFER_PLANTS,
     });
     const lines = await tx.stock_transfer_line.findMany({
       where: { stock_transfer_id: locked.stock_transfer_id }, orderBy: { line_no: 'asc' },

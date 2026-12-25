@@ -100,11 +100,15 @@ const FROM = `${FROM_CORE}
        LIMIT 1
     ) derived ON TRUE`;
 
-/** 이 반품 처분으로 나간 출고의 교환품으로 다시 들어온 수량 — 입하 LOT 의 교환품 표시 합. */
-const REPLACED_QTY = `(SELECT coalesce(sum(rep.replaced_qty), 0)
+/** 이 반품 처분으로 나간 것의 교환품으로 다시 들어온 수량 — 공급사 반품이면 입하 LOT 의, 공장간 반송이면 다시 온 이동의 교환품 표시 합. */
+const REPLACED_QTY = `((SELECT coalesce(sum(rep.replaced_qty), 0)
           FROM logistics.inbound_lot_replacement rep
           JOIN logistics.goods_issue rgi ON rgi.goods_issue_id = rep.goods_issue_id
-         WHERE rgi.source_document_type_code = 'DISPOSITION_DECISION' AND rgi.source_document_id = d.disposition_decision_id)`;
+         WHERE rgi.source_document_type_code = 'DISPOSITION_DECISION' AND rgi.source_document_id = d.disposition_decision_id)
+       + (SELECT coalesce(sum(trep.replaced_qty), 0)
+            FROM logistics.stock_transfer_replacement trep
+            JOIN logistics.stock_transfer rtr ON rtr.stock_transfer_id = trep.return_stock_transfer_id
+           WHERE rtr.return_decision_id = d.disposition_decision_id))`;
 
 const SELECT_COLUMNS = `
       d.disposition_decision_id, d.nonconformance_id, d.disposition_type_code, d.decision_qty,

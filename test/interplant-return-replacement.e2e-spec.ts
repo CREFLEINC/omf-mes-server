@@ -238,4 +238,41 @@ describe('공장간 교환 · 재작업 (e2e)', () => {
       expect(await prisma.stock_transfer_replacement.count({ where: { return_stock_transfer_id: BigInt(returnTransferId) } })).toBe(0);
     });
   });
+
+  describe('조회 칸', () => {
+    beforeEach(settleEarlierReturns);
+
+    it('⭐ 다시 온 이동 · 반송 전표 · 반품 처분이 교환품이 얼마나 돌아왔는지 보여 준다', async () => {
+      const one = await fx.returnDecided(2, 'EXCHANGE');
+      const returnId = transferIdOf(await fx.returnToSender(one.decisionId, one.arrival.lots));
+      const returnNo = (await prisma.stock_transfer.findUniqueOrThrow({ where: { stock_transfer_id: BigInt(returnId) } })).stock_transfer_no;
+      const transferOf = async (id: number) =>
+        (await fx.session(fx.http.get(`/api/logistics/stock-transfers/${String(id)}`)).expect(200)).body.stockTransfer as Record<string, unknown>;
+      const decisionOf = async () =>
+        (await fx.session(fx.http.get(`/api/quality/disposition-decisions/${String(one.decisionId)}`)).expect(200)).body as Record<string, unknown>;
+      expect(await transferOf(returnId)).toMatchObject({ returnPlanCode: 'EXCHANGE', replacedQty: 0, replacements: [] });
+      expect(await decisionOf()).toMatchObject({ returnMethodCode: 'INTERPLANT_RETURN', replacedQty: 0 });
+
+      // 20 을 돌려보냈고 10 만 다시 왔다 — 도착 확정 응답이 방금 붙은 표시를 싣는다.
+      const { stockTransferId: again } = await fx.sentToOtherPlant(1);
+      const arrived = (await fx.arrive(again)).body.stockTransfer as Record<string, unknown>;
+
+      const link = { returnStockTransferId: returnId, returnStockTransferNo: returnNo, qty: 10, auto: true };
+      expect(arrived).toMatchObject({ returnPlanCode: null, replacedQty: 0, replacements: [link] });
+      expect(await transferOf(again)).toMatchObject({ replacements: [link] });
+      expect(await transferOf(returnId)).toMatchObject({ replacedQty: 10, replacements: [] });
+      expect(await decisionOf()).toMatchObject({ replacedQty: 10 });
+      const listed = (await fx.session(fx.http.get('/api/logistics/stock-transfers').query({ size: 100 })).expect(200)).body.items as Record<string, unknown>[];
+      expect(listed.find((row) => row.stockTransferId === again)).toMatchObject({ replacements: [link] });
+      expect(listed.find((row) => row.stockTransferId === returnId)).toMatchObject({ returnPlanCode: 'EXCHANGE', replacedQty: 10 });
+
+      // 나머지 10 이 마저 오면 반송한 양을 다 채운다. 사람이 고친 표시는 auto = false 로 보인다.
+      const rest = await resent(1);
+      expect(await transferOf(returnId)).toMatchObject({ replacedQty: 20 });
+      expect(await decisionOf()).toMatchObject({ decisionQty: 20, replacedQty: 20 });
+      await fx.setTransferReplacements(rest, [[returnId, 5]]);
+      expect(await transferOf(rest)).toMatchObject({ replacements: [{ ...link, qty: 5, auto: false }] });
+      expect(await decisionOf()).toMatchObject({ replacedQty: 15 });
+    });
+  });
 });

@@ -32571,6 +32571,48 @@
        "null"
       ],
       "description": "returnNonconformanceId 의 부적합 번호. 없으면 null."
+     },
+     "returnPlanCode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "공장간 반송이면 그 반품 처분의 구분(RETURN_ONLY · EXCHANGE · SUPPLIER_REWORK) — 보낸 공장이 교환품을 다시 보내는지를 뜻한다. 반송이 아니거나 구분을 안 적었으면 null. 사용자 결정 2026-12-25."
+     },
+     "replacedQty": {
+      "type": "number",
+      "description": "공장간 반송만 — 이 반송의 교환품으로 다시 들어온 수량(다시 온 이동의 교환품 표시 합). 반송한 수량과 같아지면 교환이 다 돌아온 것이다. 반송이 아니거나 돌아온 것이 없으면 0."
+     },
+     "replacements": {
+      "type": "array",
+      "description": "이 이동이 「지난번 반송의 교환품」으로 이어진 반송들(사용자 결정 2026-12-25). 공장간 이동의 도착 확정이 자동으로 붙이고 PUT …/replacements 로 고친다. 표시가 없으면 빈 배열.",
+      "items": {
+       "type": "object",
+       "required": [
+        "returnStockTransferId",
+        "returnStockTransferNo",
+        "qty",
+        "auto"
+       ],
+       "properties": {
+        "returnStockTransferId": {
+         "type": "integer",
+         "format": "int64",
+         "description": "지난번 공장간 반송 전표"
+        },
+        "returnStockTransferNo": {
+         "type": "string"
+        },
+        "qty": {
+         "type": "number",
+         "description": "이 이동 가운데 그 반송의 교환품인 수량"
+        },
+        "auto": {
+         "type": "boolean",
+         "description": "도착 확정이 자동으로 붙인 표시인가 — 사람이 고친 표시는 false"
+        }
+       }
+      }
      }
     },
     "x-internal-note": "한 행에 shipped_at·received_at 이 둘 다 있다 — 두 문서가 아니라 한 문서의 두 전이다(02-URL동작규약 §2-4). ⚠ 창고 간(from_warehouse_id ≠ to_warehouse_id)만 받는다 — 창고 «안» Location·파렛트 간 이동을 담을 헤더가 없어 M-01-07 임시 적치의 복귀 경로가 막힌다. 후보 ① CHECK를 from_location_id ≠ to_location_id 로 완화 ② handling_unit_content 파렛트 재편성 이력 신설. 근거: 공유계약 §I-19 · M-01-10 §5-1 · omf-mes#82"
