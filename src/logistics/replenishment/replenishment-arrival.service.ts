@@ -5,6 +5,7 @@ import { ContractException, ERROR_CODE, field } from '../../common/errors';
 import { PagedResponse, pageRequest, pagedResponse } from '../../common/pagination';
 import { localDate, zonedToUtc } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
+import { issueRemaining } from '../shopfloor-receipt/issue-remaining';
 import { ShopfloorReceiptDetail } from '../shopfloor-receipt/shopfloor-receipt-view';
 import { AlreadyReceivedError, ShopfloorReceiptCreateLine, ShopfloorReceiptService } from '../shopfloor-receipt/shopfloor-receipt.service';
 
@@ -161,13 +162,16 @@ export class ReplenishmentArrivalService {
       );
     } catch (error) {
       if (error instanceof AlreadyReceivedError) {
-        throw new ContractException(HttpStatus.CONFLICT, [{ scope: 'screen', code: 'ALREADY_RECEIVED', message: '이미 수령한 출고입니다.' }]);
+        throw new ContractException(HttpStatus.CONFLICT, [{ scope: 'screen', code: 'ALREADY_RECEIVED', message: error.message }]);
       }
       throw error;
     }
   }
 
-  /** 일괄 수령 — 건마다 따로 확정(한 건 실패가 나머지를 막지 않는다). 줄마다 받은 수량 = 출고 수량, 차이 없음. */
+  /**
+   * 일괄 수령 — 건마다 따로 확정(한 건 실패가 나머지를 막지 않는다). 줄마다 남은 양을 다 받는다.
+   * 덜 받은 출고의 나머지는 받지 않는다 — 안 온 물건을 한꺼번에 받은 것으로 만들 수 있다(사용자 결정 2026-12-25).
+   */
   async bulk(body: ArrivalBulkReceive, appUserId: number): Promise<{ results: BulkResult[] }> {
     if (body.goodsIssueIds.length > BULK_LIMIT) {
       throw new ContractException(HttpStatus.BAD_REQUEST, [field('goodsIssueIds', ERROR_CODE.RANGE, `한 번에 ${BULK_LIMIT}건까지 받습니다.`)]);
@@ -181,7 +185,10 @@ export class ReplenishmentArrivalService {
 
   private async bulkOne(goodsIssueId: number, body: ArrivalBulkReceive, appUserId: number): Promise<BulkResult> {
     try {
-      const lines = await this.prisma.goods_issue_line.findMany({ where: { goods_issue_id: goodsIssueId }, orderBy: { line_no: 'asc' } });
+      const issue = await issueRemaining(this.prisma, goodsIssueId);
+      if (issue.received) return { goodsIssueId, outcome: 'ALREADY_RECEIVED', message: '이미 수령한 출고입니다.' };
+      const lines = issue.lines.filter((line) => line.remainingQty.greaterThan(0));
+      if (issue.lines.length > 0 && lines.length === 0) return { goodsIssueId, outcome: 'FAILED', message: '받을 수량이 남지 않은 출고입니다.' };
       const created = await this.receive(
         goodsIssueId,
         {
@@ -189,12 +196,12 @@ export class ReplenishmentArrivalService {
           receivedAt: body.receivedAt,
           occurredAt: body.receivedAt,
           lines: lines.map((line) => ({
-            goodsIssueLineId: Number(line.goods_issue_line_id),
-            itemId: Number(line.item_id),
-            lotId: Number(line.lot_id),
-            issuedQty: line.issue_qty.toNumber(),
-            receivedQty: line.issue_qty.toNumber(),
-            uomId: Number(line.uom_id),
+            goodsIssueLineId: Number(line.goodsIssueLineId),
+            itemId: Number(line.itemId),
+            lotId: Number(line.lotId),
+            issuedQty: Number(line.remainingQty),
+            receivedQty: Number(line.remainingQty),
+            uomId: Number(line.uomId),
           })),
         },
         appUserId,
