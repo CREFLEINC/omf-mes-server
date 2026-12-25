@@ -60,7 +60,6 @@ export const INSPECTION_VI: Readonly<Record<string, string>> = {
   'LOT 이 여러 자리에 있습니다. 불량을 뺄 자리를 고르세요.': 'LOT đang ở nhiều vị trí. Hãy chọn vị trí để lấy hàng lỗi ra.',
   '이 LOT 에서 불량을 뺄 수 있는 자리가 아닙니다.': 'Không phải vị trí có thể lấy hàng lỗi ra của LOT này.',
   '시리얼 관리 품목은 LOT 에서 불량만 뺄 수 없습니다.': 'Mặt hàng quản lý theo sê-ri thì không lấy riêng hàng lỗi ra khỏi LOT được.',
-  '이 단말은 LOT 라벨을 뽑을 수 없어 불량을 뺄 수 없습니다. 관리자에게 단말의 라벨 출력 설정을 요청하세요.': 'Máy này không in được nhãn LOT nên không lấy hàng lỗi ra được. Hãy yêu cầu quản trị viên bật chức năng in nhãn cho máy.',
   '아직 재고로 잡히지 않은 LOT 이라 불량을 뺄 수 없습니다. 제품 입고를 먼저 하세요.': 'LOT chưa có trong tồn kho nên không lấy hàng lỗi ra được. Hãy nhập kho thành phẩm trước.',
   '창고로 이동 중인 LOT 입니다. 도착을 확정한 뒤 불량을 빼세요.': 'LOT đang chuyển đến kho. Hãy xác nhận đã đến rồi lấy hàng lỗi ra.',
   '채울 수량은 뺀 수량({0})을 넘을 수 없습니다.': 'Số lượng bù vào không được vượt số lượng đã lấy ra ({0}).',

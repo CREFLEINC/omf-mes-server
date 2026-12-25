@@ -68,13 +68,12 @@ describe('생산 창고 OQC 빼기와 채우기 다시 읽기 (e2e)', () => {
     expect(await x.look(lot.lotNo)).toMatchObject({
       blockedCode: null, removalBlockedCode: null, removalLocations: [{ locationId: Number(x.f.ids.loc1a), warehouseId: Number(x.f.ids.wh1), availableQty: 25 }],
     });
-    const at = { terminal_id: x.f.pop.terminalId, can_print_label: true };
-    const labelled = await x.prisma.terminal_process.findMany({ where: at, select: { process_id: true } });
-    await x.prisma.terminal_process.updateMany({ where: at, data: { can_print_label: false } });
+    const serial = (code: string) => x.prisma.item.update({ where: { item_id: x.f.ids.itemA }, data: { serial_control_type_code: code } });
+    await serial('SERIAL');
     try {
-      expect(await x.look(lot.lotNo)).toMatchObject({ blockedCode: null, removalBlockedCode: 'LABEL_NOT_ALLOWED', removalLocations: [] });
+      expect(await x.look(lot.lotNo)).toMatchObject({ blockedCode: null, removalBlockedCode: 'SERIAL_LOT', removalLocations: [] });
     } finally {
-      await x.prisma.terminal_process.updateMany({ where: { terminal_id: x.f.pop.terminalId, process_id: { in: labelled.map((row) => row.process_id) } }, data: { can_print_label: true } });
+      await serial('NONE');
     }
   });
 });

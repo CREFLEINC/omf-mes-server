@@ -63,7 +63,7 @@ export async function lotOqcRemovalWithin(
   tx: Prisma.TransactionClient,
   body: LotOqcRemovalBody,
   qty: Prisma.Decimal,
-  at: { plantId: bigint; terminalId: bigint; lot: Parameters<typeof lotOqcRemovalFacts>[2] & { item_id: bigint }; withDefect: boolean; inspectedQty: Prisma.Decimal },
+  at: { plantId: bigint; lot: Parameters<typeof lotOqcRemovalFacts>[2] & { item_id: bigint }; withDefect: boolean; inspectedQty: Prisma.Decimal },
 ): Promise<LotOqcRemoval> {
   // 잔액을 먼저 잠근다 — 확인한 뒤에 다른 출고가 그 자리의 수량을 집어 가지 못한다.
   const refills = body.refills ?? [];
