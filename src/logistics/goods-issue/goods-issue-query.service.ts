@@ -4,7 +4,9 @@ import { Prisma } from '@prisma/client';
 import { ERROR_CODE, field, one } from '../../common/errors';
 import { filter } from '../../common/master';
 import { PagedResponse, pageRequest, pagedResponse } from '../../common/pagination';
+import { PRODUCTION_WAREHOUSE } from '../../core/material-issue/production-warehouse';
 import { PrismaService } from '../../prisma/prisma.service';
+import { TerminalListScope } from '../terminal-list-scope';
 import {
   GoodsIssueDetail,
   GoodsIssueLineView,
@@ -50,6 +52,27 @@ const AWAITING_SHOPFLOOR_RECEIPT: Prisma.goods_issueWhereInput = {
   status_code: 'POSTED',
   shopfloor_receipt: { none: { status_code: { not: 'CANCELLED' } } },
 };
+
+/**
+ * PDA 생산창고 입고(M-01-09)가 단말 창고로 부르는 목록(`awaitingShopfloorReceiptOnly` · `destinationWarehouseId`)과 같은 조건.
+ * 창고 없는 단말은 공장의 생산 창고 전체다. 도착 위치 없는 W/O 출고는 받을 창고가 없어 세지 않는다.
+ */
+export async function awaitingShopfloorReceiptWhere(
+  db: Prisma.TransactionClient, scope: TerminalListScope,
+): Promise<Prisma.goods_issueWhereInput> {
+  const locations = await db.location.findMany({
+    where: scope.warehouseId === null
+      ? { warehouse: { plant_id: scope.plantId, warehouse_type_code: PRODUCTION_WAREHOUSE } }
+      : { warehouse_id: scope.warehouseId },
+    select: { location_id: true },
+  });
+  return {
+    ...AWAITING_SHOPFLOOR_RECEIPT,
+    warehouse: { plant_id: scope.plantId },
+    destination_type_code: 'LOCATION',
+    destination_id: { in: locations.map((location) => location.location_id) },
+  };
+}
 
 /** 자재 / 제품 재고 관리의 폐기 처리 이력(omf-all-around#375) — 그 품목 유형의 라인이 하나라도 있는 전표. `lotId` 축과 겹치지 않게 AND 로 묶는다. */
 const itemTypeWhere = (codes: string[] | undefined): Prisma.goods_issueWhereInput =>

@@ -80,6 +80,8 @@ interface Seed {
   /** LOT 40n 부터 차례로 붙는 상태값이다. */
   lotStatuses?: string[];
   heldLots?: bigint[];
+  /** 원장 줄을 실은 출고 라인 수 — 안 주면 보낸 줄 전부다. */
+  written?: number;
 }
 
 function fake(seed: Seed = {}) {
@@ -100,10 +102,10 @@ function fake(seed: Seed = {}) {
           status_code,
         })),
     },
-    lot_hold: { count: async ({ where }: { where: { lot_id: bigint; released_at: null } }) => {
+    lot_hold: { findMany: async ({ where }: { where: { lot_id: { in: bigint[] }; released_at: null } }) => {
       expect(where.released_at).toBeNull();
       order.push('hold-check');
-      return seed.heldLots?.includes(where.lot_id) ? 1 : 0;
+      return where.lot_id.in.filter((lotId) => seed.heldLots?.includes(lotId)).map((lot_id) => ({ lot_id }));
     } },
     warehouse: {
       findUniqueOrThrow: async ({ where }: { where: { warehouse_id: bigint } }) => ({
@@ -122,7 +124,6 @@ function fake(seed: Seed = {}) {
         })),
     },
     goods_issue_line: {
-      update: async (args: Row) => void backfilled.push(args),
       aggregate: async () => ({ _max: { line_no: 1 } }),
       // 돌려주는 순서를 뒤집는다 — 줄을 자리로 짝지으면 분할 LOT 이 남의 줄을 가리킨다.
       createManyAndReturn: async ({ data }: { data: Row[] }) => {
@@ -130,7 +131,16 @@ function fake(seed: Seed = {}) {
         return data.map((row, index) => ({ goods_issue_line_id: 901n + BigInt(index), line_no: row.line_no })).reverse();
       },
     },
-    $executeRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => void lotWrites.push({ sql: strings.join('?'), values }),
+    $executeRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
+      if (!strings.join('?').includes('UPDATE logistics.goods_issue_line')) return void lotWrites.push({ sql: strings.join('?'), values });
+      // 줄마다 첫 조각을 한 문장으로 싣는다 — 칸마다 배열이라 줄 단위로 펴서 본다.
+      const [lineIds, ledgerLineIds, lotIds, qtys] = values as [bigint[], bigint[], bigint[], string[]];
+      backfilled.push(...lineIds.map((lineId, index) => ({
+        where: { goods_issue_line_id: lineId },
+        data: { inventory_transaction_line_id: ledgerLineIds[index], lot_id: lotIds[index], issue_qty: new Prisma.Decimal(qtys[index]) },
+      })));
+      return seed.written ?? lineIds.length;
+    },
     // 적치 지시 정리(12-13 S-2)는 e2e 가 본다 — 남은 잔액을 다시 읽어야 판정된다.
     putaway_task: { findMany: async () => [] },
     $queryRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
@@ -455,6 +465,23 @@ describe('출고 전기', () => {
 
     await expect(postIssue(tx, posting, input(), 1)).rejects.toThrow('원장이 이미 있다');
     expect(backfilled).toHaveLength(0);
+  });
+
+  it('전기 — 줄 여럿의 원장 줄을 한 문장으로 싣는다(줄마다 자기 원장 줄 · LOT 과 수량은 그대로)', async () => {
+    const { tx, posting, backfilled } = fake();
+
+    await postIssue(tx, posting, input({ lines: [line(), line({ goodsIssueLineId: 901n, issueQty: new Prisma.Decimal(4) })] }), 1);
+
+    expect(backfilled).toEqual([
+      { where: { goods_issue_line_id: 900n }, data: { inventory_transaction_line_id: 5000n, lot_id: LOT, issue_qty: new Prisma.Decimal(10) } },
+      { where: { goods_issue_line_id: 901n }, data: { inventory_transaction_line_id: 5001n, lot_id: LOT, issue_qty: new Prisma.Decimal(4) } },
+    ]);
+  });
+
+  it('전기 — 원장 줄을 못 받은 출고 라인이 있으면 던져 되돌린다', async () => {
+    const { tx, posting } = fake({ written: 0 });
+
+    await expect(postIssue(tx, posting, input(), 1)).rejects.toThrow('출고 라인 1개 중 0개만 원장 줄을 받았다');
   });
 
   it('전기 — 원장 라인 수가 출고 라인과 다르면 던져 되돌린다', async () => {

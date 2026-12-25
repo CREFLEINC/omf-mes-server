@@ -135,7 +135,7 @@ async function orderMeta(db: Prisma.TransactionClient, rows: readonly PickingOrd
       : db.material_issue_request.findMany({
           where: { material_issue_request_id: { in: requestIds } },
           select: {
-            material_issue_request_id: true, issue_work_date: true,
+            material_issue_request_id: true, issue_request_no: true, created_at: true, required_at: true, issue_work_date: true,
             work_order: { select: WORK_ORDER_PLAN_SELECT },
             demand_work_order: { select: DEMAND_WORK_ORDER_SELECT },
             location: {
@@ -172,6 +172,9 @@ async function orderMeta(db: Prisma.TransactionClient, rows: readonly PickingOrd
       itemCount: new Set(request?.material_issue_request_line.map((line) => line.item_id) ?? []).size,
       pickedLotCount: new Set(picked.filter((line) => line.picking_order_id === row.picking_order_id).map((line) => line.lot_id)).size,
       stockAvailable: !empty.has(row.picking_order_id),
+      issueRequestNo: request?.issue_request_no ?? null,
+      requestedAt: request?.created_at.toISOString() ?? null,
+      requiredAt: request?.required_at?.toISOString() ?? null,
       ...requestSummary(request),
     };
   };

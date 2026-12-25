@@ -232,40 +232,54 @@ export function splitLotNoFamily(parentLotNo: string): SplitLotNoFamily {
 }
 
 /**
- * 부분 출고 분할 LOT 번호 — 부모 번호의 수량 칸을 분할 수량으로 바꾸고 번호 칸에 `-S{n}` 을 붙인다.
+ * 부분 출고 분할 LOT 번호 — 부모 번호의 수량 칸을 분할 수량으로 바꾸고 번호 칸에 `-S{n}` 을 붙인다. 조각 순서대로 매긴다.
  * `n` 은 같은 가족(품목·날짜·공급사·번호 칸이 같고 수량은 무관)의 `-S` 최댓값 + 1 이다 — 원조 번호 칸이
  * 같은 다른 수량의 LOT 이 있어도 번호가 겹치지 않는다(`uq_lot`).
  * 64자를 넘으면 원조 번호 칸 + `-S{원조 기준 차례}` 로 줄인다(부모는 `parent_lot_id` 가 든다).
  * 5칸이 아닌 옛 번호는 `원번호-S{n}` 이다.
+ * ⭐ 가족은 번호 칸(밑)마다 한 번만 훑고 그 뒤는 센 값을 올린다 — 조각마다 다시 훑으면 소포장 500조각이 25만 번을 가른다.
  */
-export function splitMaterialLotNo(parentLotNo: string, qty: Prisma.Decimal, family: readonly string[]): string {
+export function splitMaterialLotNos(parentLotNo: string, qtys: readonly Prisma.Decimal[], family: readonly string[]): string[] {
   const parts = splitParts(parentLotNo);
+  const taken = new Map<string, number>();
+  const next = (base: string, tailOf: (lotNo: string) => string | null): number => {
+    if (!taken.has(base)) taken.set(base, maxOrdinal(family, tailOf));
+    return (taken.get(base) as number) + 1;
+  };
   if (parts === null) {
-    const n = nextOrdinal(family, (no) => (no.startsWith(parentLotNo) ? no.slice(parentLotNo.length) : null));
-    return `${parentLotNo}-S${String(n)}`;
+    return qtys.map(() => {
+      const n = next('', (no) => (no.startsWith(parentLotNo) ? no.slice(parentLotNo.length) : null));
+      taken.set('', n);
+      return `${parentLotNo}-S${String(n)}`;
+    });
   }
   const [item, , date, supplier, serial] = parts;
-  const head = [item, decimalLotQty(qty), date, supplier, ''].join(MATERIAL_LOT_SEPARATOR);
-  const build = (base: string) => {
-    const n = nextOrdinal(family, (no) => {
+  const build = (head: string, base: string) => {
+    const n = next(base, (no) => {
       const other = no.split(MATERIAL_LOT_SEPARATOR);
       const same = other.length === 5 && other[0] === item && other[2] === date && other[3] === supplier;
       return same && other[4].startsWith(`${base}-S`) ? other[4].slice(base.length) : null;
     });
-    return `${head}${base}-S${String(n)}`;
+    return { base, n, lotNo: `${head}${base}-S${String(n)}` };
   };
-  const full = build(serial);
-  return full.length <= MATERIAL_LOT_MAX_LENGTH ? full : build(serial.slice(0, 4));
+  return qtys.map((qty) => {
+    const head = [item, decimalLotQty(qty), date, supplier, ''].join(MATERIAL_LOT_SEPARATOR);
+    const full = build(head, serial);
+    // 쓴 밑의 차례만 올린다 — 길어서 버린 번호는 차례를 먹지 않는다.
+    const used = full.lotNo.length <= MATERIAL_LOT_MAX_LENGTH ? full : build(head, serial.slice(0, 4));
+    taken.set(used.base, used.n);
+    return used.lotNo;
+  });
 }
 
 /** `tailOf` 가 돌려준 꼬리가 정확히 `-S{숫자}` 인 것만 센다 — `-S1-S2` 는 손자라 이 가족의 차례가 아니다. */
-function nextOrdinal(lotNos: readonly string[], tailOf: (lotNo: string) => string | null): number {
+function maxOrdinal(lotNos: readonly string[], tailOf: (lotNo: string) => string | null): number {
   let max = 0;
   for (const lotNo of lotNos) {
     const match = /^-S(\d+)$/.exec(tailOf(lotNo) ?? '');
     if (match) max = Math.max(max, Number(match[1]));
   }
-  return max + 1;
+  return max;
 }
 
 /** `normalizeLotQty` 와 같은 표기 — 계산은 `Decimal` 로 한다(부동소수 오차가 번호에 새지 않게). */

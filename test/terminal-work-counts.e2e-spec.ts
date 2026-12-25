@@ -52,10 +52,10 @@ describe('단말 작업 수 (e2e)', () => {
     await app.close();
   });
 
-  it('US3-1 US3-5 SC-003 모바일 M1(창고 A) — 다섯 키가 같은 단말로 부른 각 목록의 건수와 같다', async () => {
+  it('US3-1 US3-5 SC-003 모바일 M1(창고 A) — 여섯 키가 같은 단말로 부른 각 목록의 건수와 같다', async () => {
     const counts = await countsOf('M1');
-    // 피처 021 이 M-01-16 생산창고 출고(통째 지시서)를 더했다: 4 → 5.
-    expect(Object.keys(counts).sort()).toEqual(['materialPicking', 'productionIssue', 'putaway', 'shipmentPicking', 'stockTransferArrival']);
+    // 피처 021 이 M-01-16 생산창고 출고(통째 지시서)를, client#2727 이 M-01-09 생산창고 입고를 더했다: 4 → 6.
+    expect(Object.keys(counts).sort()).toEqual(['materialPicking', 'productionIssue', 'putaway', 'shipmentPicking', 'shopfloorReceipt', 'stockTransferArrival']);
     expect(contractValidator()(counts)).toBe(true);
 
     // D-11 US5-7 — 적치 = PENDING 지시 + 적치 대기 LOT(공장 기준 — LOT 은 아직 창고에 없다 · 피처 009).
@@ -90,6 +90,23 @@ describe('단말 작업 수 (e2e)', () => {
     expect(counts).toMatchObject({ putaway: 2 + pending, materialPicking: 2, stockTransferArrival: 2, shipmentPicking: 1 });
     expect(counts.putaway).toBe(await total('M3', '/api/logistics/putaway-tasks', { statusCode: 'PENDING', size: 100 })
       + await total('M3', '/api/logistics/putaway-pending-lots', { size: 100 }));
+  });
+
+  it('client#2727 생산창고 입고 — 단말 창고로 오는 출고 목록과 같은 수, 수령하면 줄고 취소하면 다시 는다', async () => {
+    const listed = () => total('M4', '/api/logistics/goods-issues', { awaitingShopfloorReceiptOnly: 'true', destinationWarehouseId: Number(ids.whP), size: 100 });
+    expect((await countsOf('M4')).shopfloorReceipt).toBe(2);
+    expect(await listed()).toBe(2);
+    const receipt = await prisma.shopfloor_receipt.create({
+      data: { shopfloor_receipt_no: `${PREFIX}-SR`, goods_issue_id: ids.issueP1, destination_location_id: ids.locP, received_at: new Date(), status_code: 'REGISTERED' },
+    });
+    expect((await countsOf('M4')).shopfloorReceipt).toBe(1);
+    expect(await listed()).toBe(1);
+    await prisma.shopfloor_receipt.update({ where: { shopfloor_receipt_id: receipt.shopfloor_receipt_id }, data: { status_code: 'CANCELLED', cancelled_at: new Date() } });
+    expect((await countsOf('M4')).shopfloorReceipt).toBe(2);
+  });
+
+  it('client#2727 창고 없는 단말은 공장의 생산 창고 전체를 세고, 도착 위치 없는 W/O 출고는 세지 않는다', async () => {
+    expect((await countsOf('M3')).shopfloorReceipt).toBe(3);
   });
 
   it('US3-6 SC-003 POP P1 — 다섯 키가 같은 단말로 부른 각 목록의 건수와 같다', async () => {
@@ -233,6 +250,26 @@ describe('단말 작업 수 (e2e)', () => {
       });
     }
 
+    // 생산창고 입고(M-01-09) — 생산 창고 P 로 2건 · Q 로 1건, 도착 위치 없는 W/O 출고 1건.
+    for (const name of ['P', 'Q']) {
+      const wh = await prisma.warehouse.create({
+        data: { plant_id: ids.plant, business_unit_id: unit.business_unit_id, warehouse_code: `${PREFIX}-${name}`, warehouse_name: `${PREFIX} 생산${name}`, warehouse_type_code: 'PRODUCTION', management_level_code: 'LOCATION' },
+      });
+      ids[`wh${name}`] = wh.warehouse_id;
+      ids[`loc${name}`] = (
+        await prisma.location.create({ data: { warehouse_id: wh.warehouse_id, location_code: `${PREFIX}-L${name}`, location_name: name, location_type_code: 'BIN' } })
+      ).location_id;
+    }
+    for (const [key, destination] of [['P1', ids.locP], ['P2', ids.locP], ['Q1', ids.locQ], ['WO', null]] as const) {
+      ids[`issue${key}`] = (await prisma.goods_issue.create({
+        data: {
+          goods_issue_no: `${PREFIX}-GI-${key}`, issue_type_code: 'PRODUCTION', source_document_type_code: 'PICKING_ORDER', source_document_id: 1,
+          source_warehouse_id: ids.whA, destination_type_code: destination === null ? null : 'LOCATION', destination_id: destination,
+          issued_at: new Date(), status_code: 'POSTED',
+        },
+      })).goods_issue_id;
+    }
+
     // 재고 이동 — 반출됐고 도착 안 한 것: B→A, A→B 각 1건 + 도착 끝난 A→B 1건.
     for (const [from, to, arrived] of [['B', 'A', false], ['A', 'B', false], ['A', 'B', true]] as const) {
       await prisma.stock_transfer.create({
@@ -333,6 +370,7 @@ describe('단말 작업 수 (e2e)', () => {
     for (const [key, type, warehouse, equipment] of [
       ['M1', 'MOBILE', ids.whA, null],
       ['M3', 'MOBILE', null, null],
+      ['M4', 'MOBILE', ids.whP, null],
       ['P1', 'POP', ids.whA, ids.equipment],
     ] as const) {
       const terminal = await prisma.terminal.create({
@@ -374,6 +412,8 @@ describe('단말 작업 수 (e2e)', () => {
       `DELETE FROM logistics.shipment_request_line WHERE shipment_request_id IN (${requests})`,
       `DELETE FROM logistics.shipment_request WHERE shipment_request_id IN (${requests})`,
       `DELETE FROM logistics.stock_transfer WHERE from_warehouse_id IN (${wh})`,
+      `DELETE FROM logistics.shopfloor_receipt WHERE goods_issue_id IN (SELECT goods_issue_id FROM logistics.goods_issue WHERE source_warehouse_id IN (${wh}))`,
+      `DELETE FROM logistics.goods_issue WHERE source_warehouse_id IN (${wh})`,
       `DELETE FROM logistics.picking_order WHERE warehouse_id IN (${wh})`,
       `DELETE FROM logistics.putaway_task WHERE goods_receipt_line_id IN (SELECT goods_receipt_line_id FROM logistics.goods_receipt_line l JOIN logistics.goods_receipt g USING (goods_receipt_id) WHERE g.warehouse_id IN (${wh}))`,
       `DELETE FROM logistics.goods_receipt_line WHERE goods_receipt_id IN (SELECT goods_receipt_id FROM logistics.goods_receipt WHERE warehouse_id IN (${wh}))`,
