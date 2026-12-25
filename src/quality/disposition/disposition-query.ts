@@ -1,5 +1,5 @@
 import { actionPendingSql, disposalRequestedSql, reinstateRemainingSql } from './disposition-pending';
-import { CONCESSION, NORMAL, POSTED, SCRAP } from './disposition-rollup';
+import { CONCESSION, ISSUE_FOLLOW_UP_TYPES, NORMAL, POSTED } from './disposition-rollup';
 
 /**
  * `GET /quality/disposition-decisions` 의 SQL — 원시 SQL 이다(0단계 선례 `lot-status-query.ts`).
@@ -33,7 +33,7 @@ export interface BuiltQuery {
   params: unknown[];
 }
 
-/** `fu` — 이 결정을 원천으로 하는 «전기된» 폐기 출고 합(§0 #3 · R-3 ⓑ `POSTED` 만 센다). count 도 이 축으로 거른다. */
+/** `fu` — 이 결정을 원천으로 하는 «전기된» 폐기·공급사 반품 출고 합(§0 #3 · R-3 ⓑ `POSTED` 만 센다). count 도 이 축으로 거른다. */
 const FROM_CORE = `
     FROM quality.disposition_decision d
     JOIN quality.nonconformance nc ON nc.nonconformance_id = d.nonconformance_id
@@ -87,8 +87,8 @@ const SELECT_COLUMNS = `
       ${disposalRequestedSql('d')} AS disposal_requested`;
 
 /**
- * ⭐⭐ `reinstatable`(= 정상이거나, 특채이고 그 LOT 에 불량창고 재고가 남은 것)과 `followUpPending`(= `SCRAP` 이고
- * «전기된 폐기 출고 합 < decisionQty»)은 `dispositionFollowUp()` 의 판정과 «한 글자도」 달라선
+ * ⭐⭐ `reinstatable`(= 정상이거나, 특채이고 그 LOT 에 불량창고 재고가 남은 것)과 `followUpPending`(= 폐기·반품이고
+ * «전기된 출고 합 < decisionQty»)은 `dispositionFollowUp()` 의 판정과 «한 글자도」 달라선
  * 안 된다(§2). `numeric(20,6)` 비교는 PostgreSQL 이 정확히 하므로(부동소수 함정은 TS 의
  * `Number()` 산술에만 있다 · ①a Major-2) 여기서는 그대로 비교해도 된다.
  */
@@ -123,8 +123,10 @@ function conditionsOf(filters: DispositionFilters): { where: string; params: unk
   }
   if (filters.followUpPending !== undefined) {
     add(
-      filters.followUpPending ? 'd.disposition_type_code = ? AND fu.posted_qty < d.decision_qty' : '(d.disposition_type_code <> ? OR fu.posted_qty >= d.decision_qty)',
-      SCRAP,
+      filters.followUpPending
+        ? 'd.disposition_type_code = ANY(?::text[]) AND fu.posted_qty < d.decision_qty'
+        : '(d.disposition_type_code <> ALL(?::text[]) OR fu.posted_qty >= d.decision_qty)',
+      ISSUE_FOLLOW_UP_TYPES,
     );
   }
 

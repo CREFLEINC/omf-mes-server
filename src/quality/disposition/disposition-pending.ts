@@ -1,9 +1,10 @@
-import { CONCESSION, NORMAL, SCRAP } from './disposition-rollup';
+import { CONCESSION, NORMAL, RETURN, SCRAP } from './disposition-rollup';
 
 /**
  * 처분 판정의 「처리 대기」(omf-all-around#375 결정 2026-12-02) — 재고 현황의 「처리 대기만」과 처분 판정 목록이 같은 식을 쓴다.
  * - 정상 · 특채: 재등록 잔량 > 0. 한도는 정상이면 판정 수량, 특채면 적용된 특채의 승인 수량이다(`stock-reinstatement-posting.ts` 의 한도와 같다).
  * - 폐기: 살아 있는 폐기 요청이 없고 전기된 폐기 출고가 판정 수량에 못 미친다. 결재가 반려된 등록 전표는 살아 있지 않다(다시 요청할 수 있다).
+ * - 반품: 폐기와 같다 — 살아 있는 공급사 반품 출고가 없고 전기된 반품 출고가 판정 수량에 못 미친다.
  * ⛔ `reinstatable`·`followUpPending` 의 뜻은 바꾸지 않는다 — 이 축은 새 질의 조건으로만 쓴다.
  * 식별자는 이 파일의 리터럴에서만 온다. `d` 는 `quality.disposition_decision` 의 별칭이다.
  */
@@ -43,7 +44,7 @@ const postedDisposalSql = (d: string): string => `(
 /** 처리가 남은 판정인가. */
 export const actionPendingSql = (d: string): string => `(
       (${d}.disposition_type_code IN ('${NORMAL}', '${CONCESSION}') AND ${reinstateRemainingSql(d)} > 0)
-      OR (${d}.disposition_type_code = '${SCRAP}' AND NOT ${disposalRequestedSql(d)} AND ${postedDisposalSql(d)} < ${d}.decision_qty))`;
+      OR (${d}.disposition_type_code IN ('${SCRAP}', '${RETURN}') AND NOT ${disposalRequestedSql(d)} AND ${postedDisposalSql(d)} < ${d}.decision_qty))`;
 
 /** 이 LOT 에 처리가 남은 판정이 있는가 — 재고 현황의 「처리 대기만」. `lotIdSql` 은 LOT id 를 내는 SQL 식이다. */
 export const lotActionPendingSql = (lotIdSql: string): string => `EXISTS (

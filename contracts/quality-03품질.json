@@ -662,10 +662,11 @@
         "SCRAP",
         "NORMAL",
         "SORT",
-        "CONCESSION"
+        "CONCESSION",
+        "RETURN"
        ]
       },
-      "description": "재작업 · 폐기 · 정상",
+      "description": "재작업 · 폐기 · 정상 · 선별 · 특채 · 반품",
       "x-code-key": "CD-DISPOSITION-DECISION-DISPOSITION-TYPE"
      },
      {
@@ -769,7 +770,7 @@
        "type": "boolean",
        "example": true
       },
-      "description": "처리가 남은 결정만 — 재고 현황 「처리 대기만」과 같은 판정이다. 정상·특채: 재등록 잔량 > 0(한도는 정상이면 판정 수량, 특채면 적용된 특채의 승인 수량). 폐기: 살아 있는 폐기 요청(등록·전기완료·취소요청 상태의 폐기 출고 — 결재가 반려된 등록 전표는 빼고)이 없고 전기된 폐기 출고가 판정 수량에 못 미친다. 그 밖의 처분은 대상이 아니다. ⛔ reinstatable·followUpPending 의 뜻은 바꾸지 않는다. 근거: omf-all-around#375 결정 2026-12-02"
+      "description": "처리가 남은 결정만 — 재고 현황 「처리 대기만」과 같은 판정이다. 정상·특채: 재등록 잔량 > 0(한도는 정상이면 판정 수량, 특채면 적용된 특채의 승인 수량). 폐기: 살아 있는 폐기 요청(등록·전기완료·취소요청 상태의 폐기 출고 — 결재가 반려된 등록 전표는 빼고)이 없고 전기된 폐기 출고가 판정 수량에 못 미친다. 반품: 폐기와 같다 — 살아 있는 공급사 반품 출고가 없고 전기된 반품 출고가 판정 수량에 못 미친다. 그 밖의 처분은 대상이 아니다. ⛔ reinstatable·followUpPending 의 뜻은 바꾸지 않는다. 근거: omf-all-around#375 결정 2026-12-02"
      },
      {
       "name": "page",
@@ -3906,7 +3907,7 @@
      "quality"
     ],
     "summary": "처분 판정 저장",
-    "description": "W-03-10 「판정 저장」. 부적합 하나를 수량으로 갈라 여러 번 부를 수 있다 — 일부 재작업 · 일부 폐기가 성립한다. ⭐ 판정 저장과 Lot Status 전이는 한 트랜잭션이다(공유계약 B-8) — 처분만 남고 LOT 이 안 바뀌면 다음 화면이 잘못된 대상을 집는다. 근거: W-03-10 §5-1·§5-2 · DR-008 확정 3-A ⭐ 도착 상태는 처분에 따라 갈린다 — 재작업 → INSPECTION_PENDING(검사 대기) · 폐기 → SCRAPPED(폐기) · 정상 → NORMAL(정상). 값 목록은 GET /mdm/code-values?codeGroupCode=LOT_STATUS 가 갖는다. ⭐ If-Match 값은 이 경로의 GET 이 아니라 부적합 상세(GET /quality/nonconformances/{nonconformanceId} · 제품출하 계약)의 ETag 를 담는다 — 잠그는 대상이 처분 결정 한 건이 아니라 부적합이기 때문이다. ⛔ 이 경로의 목록 GET 에는 ETag 가 없다. ⭐ 판정 하나가 부적합의 LOT 전부(자재 입하 IQC 부적합이면 입하 LOT 의 자재 관리 LOT 전부)를 옮긴다(FR-031). ⭐ SORT(선별 — 자재 관리 LOT 분리 · R-14b): 본문 { dispositionTypeCode: SORT, lotIds[], goodQty?, defectQty?, reason }. 새 흐름 자재 입하 IQC 부적합이고 판정·특채가 하나도 없을 때만(판정·특채 있음·닫힘 409 INVALID_STATE). 한 트랜잭션: 고른 LOT 을 새 입하 LOT 으로 분리(:split-lots 와 같은 공통 효과 — 새 줄·원래 줄 감소·LOT 의 입하 LOT·원천·P/O 배정 이전 「P/O 없음」부터·이벤트 SPLIT), 남은 LOT → 정상(처분 정상과 같은 전이·검사 보류 해제), 이 부적합에서 옮긴 LOT 줄을 빼고 SORT 판정 1건(수량 = 남은 LOT 의 부적합 수량 합, sortGoodQty·sortDefectQty = 보낸 정보 수량) → 닫힘, 새 입하 LOT 에 IQC 요청 COMPLETED·종합 판정 REJECTED·splitFromInspectionRequestId = 원래 요청(옮긴 LOT 에만 매칭된 원래 결과를 확정으로 복사 — 측정치 포함·불량 기록 제외, 원래 결과는 그대로), 요청 이벤트 SPLIT_OUT·SPLIT_IN, 옮긴 LOT 은 불량 그대로 새 부적합 1건(PENDING_DECISION · sortedFromNonconformanceId = 이 부적합 · 결과 연결 = 복사한 불합격 결과 중 순번 최소). 응답 201 에 newInboundLotId·newInboundLotNo·newNonconformanceId·newNonconformanceNo·newInspectionRequestNo. 400: lotIds 가 부적합 LOT 전부(「원래 입하 LOT에 자재 관리 LOT가 하나 이상 남아야 합니다」)·부적합 LOT 이 아닌 것·반품·OQC·이전 데이터 부적합. 옛 수량 분할 본문(lotIds 없음)은 400(FR-038). 근거: 피처 005 §10 · FR-041 · R-14b · omf-all-around#254 · FR-038 · D-14",
+    "description": "W-03-10 「판정 저장」. 부적합 하나를 수량으로 갈라 여러 번 부를 수 있다 — 일부 재작업 · 일부 폐기가 성립한다. ⭐ 판정 저장과 Lot Status 전이는 한 트랜잭션이다(공유계약 B-8) — 처분만 남고 LOT 이 안 바뀌면 다음 화면이 잘못된 대상을 집는다. 근거: W-03-10 §5-1·§5-2 · DR-008 확정 3-A ⭐ 도착 상태는 처분에 따라 갈린다 — 재작업 → INSPECTION_PENDING(검사 대기) · 폐기 → SCRAPPED(폐기) · 정상 → NORMAL(정상) · 반품 → DEFECTIVE(불량 그대로 — 이력 C32). 값 목록은 GET /mdm/code-values?codeGroupCode=LOT_STATUS 가 갖는다. ⭐ If-Match 값은 이 경로의 GET 이 아니라 부적합 상세(GET /quality/nonconformances/{nonconformanceId} · 제품출하 계약)의 ETag 를 담는다 — 잠그는 대상이 처분 결정 한 건이 아니라 부적합이기 때문이다. ⛔ 이 경로의 목록 GET 에는 ETag 가 없다. ⭐ 판정 하나가 부적합의 LOT 전부(자재 입하 IQC 부적합이면 입하 LOT 의 자재 관리 LOT 전부)를 옮긴다(FR-031). ⭐ SORT(선별 — 자재 관리 LOT 분리 · R-14b): 본문 { dispositionTypeCode: SORT, lotIds[], goodQty?, defectQty?, reason }. 새 흐름 자재 입하 IQC 부적합이고 판정·특채가 하나도 없을 때만(판정·특채 있음·닫힘 409 INVALID_STATE). 한 트랜잭션: 고른 LOT 을 새 입하 LOT 으로 분리(:split-lots 와 같은 공통 효과 — 새 줄·원래 줄 감소·LOT 의 입하 LOT·원천·P/O 배정 이전 「P/O 없음」부터·이벤트 SPLIT), 남은 LOT → 정상(처분 정상과 같은 전이·검사 보류 해제), 이 부적합에서 옮긴 LOT 줄을 빼고 SORT 판정 1건(수량 = 남은 LOT 의 부적합 수량 합, sortGoodQty·sortDefectQty = 보낸 정보 수량) → 닫힘, 새 입하 LOT 에 IQC 요청 COMPLETED·종합 판정 REJECTED·splitFromInspectionRequestId = 원래 요청(옮긴 LOT 에만 매칭된 원래 결과를 확정으로 복사 — 측정치 포함·불량 기록 제외, 원래 결과는 그대로), 요청 이벤트 SPLIT_OUT·SPLIT_IN, 옮긴 LOT 은 불량 그대로 새 부적합 1건(PENDING_DECISION · sortedFromNonconformanceId = 이 부적합 · 결과 연결 = 복사한 불합격 결과 중 순번 최소). 응답 201 에 newInboundLotId·newInboundLotNo·newNonconformanceId·newNonconformanceNo·newInspectionRequestNo. 400: lotIds 가 부적합 LOT 전부(「원래 입하 LOT에 자재 관리 LOT가 하나 이상 남아야 합니다」)·부적합 LOT 이 아닌 것·반품·OQC·이전 데이터 부적합. 옛 수량 분할 본문(lotIds 없음)은 400(FR-038). ⭐ RETURN(반품 — 공급사로 돌려보냄 · 사용자 결정 2026-12-25): 수입검사(IQC) 부적합에만 있다 — 그 밖의 부적합이면 400 INVALID(dispositionTypeCode). LOT 은 불량으로 두고 재고는 건드리지 않는다 — 재고는 이 판정을 원천(sourceDocumentTypeCode = DISPOSITION_DECISION)으로 하는 공급사 반품 출고(POST /logistics/goods-issues · SUPPLIER_RETURN)가 뺀다. 폐기·반품 판정은 LOT 의 수입검사 대기 보류를 닫는다(해제 사유 DISPOSITION_SCRAP · DISPOSITION_RETURN). 근거: 피처 005 §10 · FR-041 · R-14b · omf-all-around#254 · FR-038 · D-14",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -3950,7 +3951,7 @@
       }
      },
      "400": {
-      "description": "검증 실패. 고쳐야 풀린다 선별로 생긴 부적합(sortedFromNonconformanceId 있음)에 정상·선별 판정이면 400 INVALID(dispositionTypeCode) — 폐기·재작업·특채만(FR-041). 입하 LOT 검사 부적합의 정상·폐기·재작업은 decisionQty 가 남은 수량과 같아야 한다 — 작으면 400 INVALID(decisionQty) · 판정 하나가 LOT 전부를 옮긴다(FR-038).",
+      "description": "검증 실패. 고쳐야 풀린다 선별로 생긴 부적합(sortedFromNonconformanceId 있음)에 정상·선별 판정이면 400 INVALID(dispositionTypeCode) — 폐기·재작업·특채만(FR-041). 수입검사(IQC) 부적합이 아닌데 반품 판정이면 400 INVALID(dispositionTypeCode). 입하 LOT 검사 부적합의 정상·폐기·재작업·반품은 decisionQty 가 남은 수량과 같아야 한다 — 작으면 400 INVALID(decisionQty) · 판정 하나가 LOT 전부를 옮긴다(FR-038).",
       "content": {
        "application/json": {
         "schema": {
@@ -7012,13 +7013,14 @@
      },
      "dispositionTypeCode": {
       "type": "string",
-      "description": "처분 유형. ✅ **값 목록 확정 2026-09-01(사용자 · omf-mes#336)** — REWORK 재작업 · SCRAP 폐기 · NORMAL 정상 셋이다. ⛔ 선별은 1차 범위 밖이라 값이 와도 실행 화면이 없다(omf-mes#118 종결). ⚠ mdm 계약의 DefectCode.dispositionTypeCode(['REWORKABLE','SCRAP'])와 «같은 그룹이 아니다» — 그쪽은 불량코드가 가진 처분 «성향»이고 이 칸은 실제 처분 «결정»이다. 한 그룹으로 묶지 않는다(공유계약 G-32). ⚠ SCRAP 은 LOT_STATUS 의 SCRAPPED 와 낱말이 닮았으나 축이 다르다 — LOT 의 «상태» ↔ 처분의 «결정». 스키마가 갈려 있어 값 수준에서 섞이지 않는다(✓확정 2026-09-01 사용자). ⛔ 공통코드 그룹으로 받지 않는다 — 진입 목록이 이 값으로 갈리고(W-04-10·W-04-11) 후속 화면이 값마다 붙는다. 고객이 늘리면 후속 없는 처분이 생긴다(공유계약 G-31)",
+      "description": "처분 유형. ✅ **값 목록 확정 2026-09-01(사용자 · omf-mes#336)** — REWORK 재작업 · SCRAP 폐기 · NORMAL 정상 셋이다. RETURN 반품(공급사로 돌려보냄 — 수입검사 부적합만)을 더했다(사용자 결정 2026-12-25). ⛔ 선별은 1차 범위 밖이라 값이 와도 실행 화면이 없다(omf-mes#118 종결). ⚠ mdm 계약의 DefectCode.dispositionTypeCode(['REWORKABLE','SCRAP'])와 «같은 그룹이 아니다» — 그쪽은 불량코드가 가진 처분 «성향»이고 이 칸은 실제 처분 «결정»이다. 한 그룹으로 묶지 않는다(공유계약 G-32). ⚠ SCRAP 은 LOT_STATUS 의 SCRAPPED 와 낱말이 닮았으나 축이 다르다 — LOT 의 «상태» ↔ 처분의 «결정». 스키마가 갈려 있어 값 수준에서 섞이지 않는다(✓확정 2026-09-01 사용자). ⛔ 공통코드 그룹으로 받지 않는다 — 진입 목록이 이 값으로 갈리고(W-04-10·W-04-11) 후속 화면이 값마다 붙는다. 고객이 늘리면 후속 없는 처분이 생긴다(공유계약 G-31)",
       "enum": [
        "REWORK",
        "SCRAP",
        "NORMAL",
        "SORT",
-       "CONCESSION"
+       "CONCESSION",
+       "RETURN"
       ],
       "x-server-ahead": "SORT(선별)은 서버 선행 — 장부 P-53 · omf-all-around#108. 양품은 정상, 불량분은 자식 LOT 으로 떼어 불량·새 부적합으로 넘긴다.",
       "x-code-key": "CD-DISPOSITION-DECISION-DISPOSITION-TYPE"
@@ -7100,7 +7102,7 @@
        "PARTIAL",
        "COMPLETED"
       ],
-      "description": "후속 처리 진행. NOT_STARTED=아직 안 함 · PARTIAL=일부 수량 처리 · COMPLETED=처리 수량 = decisionQty. ⭐ 서버가 후속 전표를 롤업해 낸다(공유계약 L-2). ⛔ 화면이 후속 전표를 세어 판정하지 않는다",
+      "description": "후속 처리 진행. NOT_STARTED=아직 안 함 · PARTIAL=일부 수량 처리 · COMPLETED=처리 수량 = decisionQty. 폐기는 전기된 폐기 출고, 반품은 전기된 공급사 반품 출고를 센다 — 그 밖의 처분은 NOT_STARTED 고정이다. ⭐ 서버가 후속 전표를 롤업해 낸다(공유계약 L-2). ⛔ 화면이 후속 전표를 세어 판정하지 않는다",
       "example": "NOT_STARTED",
       "x-code-key": "CD-DISPOSITION-PROGRESS"
      },
@@ -7199,7 +7201,7 @@
      },
      "disposalRequested": {
       "type": "boolean",
-      "description": "이 결정에 살아 있는 폐기 요청이 있는가 — 등록·전기완료·취소요청 상태의 폐기 출고(결재가 반려된 등록 전표는 빼고). 참이면 같은 결정의 새 폐기 요청은 409 DISPOSAL_ALREADY_REQUESTED 다. 근거: omf-all-around#375"
+      "description": "이 결정에 살아 있는 폐기 요청이 있는가 — 등록·전기완료·취소요청 상태의 폐기 출고(결재가 반려된 등록 전표는 빼고). 반품 결정이면 살아 있는 공급사 반품 출고가 있는가다. 참이면 같은 결정의 새 폐기 요청은 409 DISPOSAL_ALREADY_REQUESTED 다. 근거: omf-all-around#375"
      }
     },
     "required": [
@@ -7259,13 +7261,14 @@
     "properties": {
      "dispositionTypeCode": {
       "type": "string",
-      "description": "처분 유형. ✅ **값 목록 확정 2026-09-01(사용자 · omf-mes#336)** — REWORK 재작업 · SCRAP 폐기 · NORMAL 정상 셋이다. ⛔ 선별은 1차 범위 밖이라 값이 와도 실행 화면이 없다(omf-mes#118 종결). ⚠ mdm 계약의 DefectCode.dispositionTypeCode(['REWORKABLE','SCRAP'])와 «같은 그룹이 아니다» — 그쪽은 불량코드가 가진 처분 «성향»이고 이 칸은 실제 처분 «결정»이다. 한 그룹으로 묶지 않는다(공유계약 G-32). ⚠ SCRAP 은 LOT_STATUS 의 SCRAPPED 와 낱말이 닮았으나 축이 다르다 — LOT 의 «상태» ↔ 처분의 «결정». 스키마가 갈려 있어 값 수준에서 섞이지 않는다(✓확정 2026-09-01 사용자). ⛔ 공통코드 그룹으로 받지 않는다 — 진입 목록이 이 값으로 갈리고(W-04-10·W-04-11) 후속 화면이 값마다 붙는다. 고객이 늘리면 후속 없는 처분이 생긴다(공유계약 G-31) ⭐ SORT(선별)는 자재 입하 IQC 부적합(입하 LOT 검사)에서 불량 자재 관리 LOT 를 새 입하 LOT 으로 분리한다 — 본문은 lotIds(+정보 수량 goodQty·defectQty)이고 decisionQty·uomId 를 받지 않는다(R-14b). 수량으로 LOT 을 나누는 옛 선별 본문(lotIds 없음)은 400(FR-038), 반품·OQC·이전 데이터 부적합의 선별도 400. 근거: 피처 005 §10 · FR-041 · R-14b · omf-all-around#254 · FR-038 · D-14",
+      "description": "처분 유형. ✅ **값 목록 확정 2026-09-01(사용자 · omf-mes#336)** — REWORK 재작업 · SCRAP 폐기 · NORMAL 정상 셋이다. RETURN 반품(공급사로 돌려보냄 — 수입검사 부적합만)을 더했다(사용자 결정 2026-12-25). ⛔ 선별은 1차 범위 밖이라 값이 와도 실행 화면이 없다(omf-mes#118 종결). ⚠ mdm 계약의 DefectCode.dispositionTypeCode(['REWORKABLE','SCRAP'])와 «같은 그룹이 아니다» — 그쪽은 불량코드가 가진 처분 «성향»이고 이 칸은 실제 처분 «결정»이다. 한 그룹으로 묶지 않는다(공유계약 G-32). ⚠ SCRAP 은 LOT_STATUS 의 SCRAPPED 와 낱말이 닮았으나 축이 다르다 — LOT 의 «상태» ↔ 처분의 «결정». 스키마가 갈려 있어 값 수준에서 섞이지 않는다(✓확정 2026-09-01 사용자). ⛔ 공통코드 그룹으로 받지 않는다 — 진입 목록이 이 값으로 갈리고(W-04-10·W-04-11) 후속 화면이 값마다 붙는다. 고객이 늘리면 후속 없는 처분이 생긴다(공유계약 G-31) ⭐ SORT(선별)는 자재 입하 IQC 부적합(입하 LOT 검사)에서 불량 자재 관리 LOT 를 새 입하 LOT 으로 분리한다 — 본문은 lotIds(+정보 수량 goodQty·defectQty)이고 decisionQty·uomId 를 받지 않는다(R-14b). 수량으로 LOT 을 나누는 옛 선별 본문(lotIds 없음)은 400(FR-038), 반품·OQC·이전 데이터 부적합의 선별도 400. 근거: 피처 005 §10 · FR-041 · R-14b · omf-all-around#254 · FR-038 · D-14",
       "enum": [
        "REWORK",
        "SCRAP",
        "NORMAL",
        "SORT",
-       "CONCESSION"
+       "CONCESSION",
+       "RETURN"
       ],
       "x-server-ahead": "SORT(선별)은 서버 선행 — 장부 P-53 · omf-all-around#108. 양품은 정상, 불량분은 자식 LOT 으로 떼어 불량·새 부적합으로 넘긴다.",
       "x-code-key": "CD-DISPOSITION-DECISION-DISPOSITION-TYPE"
