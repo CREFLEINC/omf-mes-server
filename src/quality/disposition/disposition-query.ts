@@ -74,8 +74,9 @@ const DEFECT_STOCK_TO_REINSTATE = `(
 /**
  * 반품 처분을 무엇으로 내보내는가 — 다른 공장에서 받아 도착 검사에서 불합격한 자재는 공장간 반송, 그 밖은 공급사 반품 출고.
  * 보낸 공장에 돌아온 불량(`return_stock_transfer_id`)은 검사 의뢰를 물려받았을 뿐 공급사로 반품한다. 반품이 아니면 NULL.
+ * `d`(처분) · `nc`(그 부적합) 별칭을 쓴다 — 불합격 처리 이력(`incoming-rejection-query.ts`)이 같은 식을 쓴다.
  */
-const RETURN_METHOD = `(CASE WHEN d.disposition_type_code = 'RETURN' THEN
+export const RETURN_METHOD = `(CASE WHEN d.disposition_type_code = 'RETURN' THEN
       CASE WHEN nc.return_stock_transfer_id IS NULL AND EXISTS (
              SELECT 1 FROM quality.inspection_request mir
               WHERE mir.inspection_request_id = nc.inspection_request_id AND mir.target_type_code = 'TRANSFER_ARRIVAL')
@@ -101,7 +102,7 @@ const FROM = `${FROM_CORE}
     ) derived ON TRUE`;
 
 /** 이 반품 처분으로 나간 것의 교환품으로 다시 들어온 수량 — 공급사 반품이면 입하 LOT 의, 공장간 반송이면 다시 온 이동의 교환품 표시 합. */
-const REPLACED_QTY = `((SELECT coalesce(sum(rep.replaced_qty), 0)
+export const REPLACED_QTY = `((SELECT coalesce(sum(rep.replaced_qty), 0)
           FROM logistics.inbound_lot_replacement rep
           JOIN logistics.goods_issue rgi ON rgi.goods_issue_id = rep.goods_issue_id
          WHERE rgi.source_document_type_code = 'DISPOSITION_DECISION' AND rgi.source_document_id = d.disposition_decision_id)
