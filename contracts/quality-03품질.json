@@ -6497,7 +6497,7 @@
        "targetTypeCode",
        "targetId"
       ],
-      "description": "앞 단계가 넘긴 문서 — IQC 는 입하 번호, PQC 는 작업지시 번호, OQC 는 출하 지시 번호(documentNo).",
+      "description": "앞 단계가 넘긴 문서 — IQC 는 입하 번호(공장간 이동 도착 검사는 재고 이동 전표 번호), PQC 는 작업지시 번호, OQC 는 출하 지시 번호(documentNo).",
       "properties": {
        "targetTypeCode": {
         "type": "string"
@@ -7900,8 +7900,24 @@
      "confirmCycle": {
       "type": "integer",
       "minimum": 1,
-      "description": "확정 주기(1 = 처음 검사) — 확정 취소·재작업 재열기 때 +1. inboundLotId 와 함께",
+      "description": "확정 주기(1 = 처음 검사) — 확정 취소·재작업 재열기 때 +1. inboundLotId 와 함께 — 공장간 이동 도착 검사면 stockTransferId 와 함께",
       "example": 1
+     },
+     "stockTransferId": {
+      "type": "integer",
+      "format": "int64",
+      "description": "공장간 이동 도착 검사(targetTypeCode=TRANSFER_ARRIVAL)만 — 그 도착의 재고 이동 전표. 목록 행·상세 모두. 이때 inboundLotId·inboundLotNo·poAllocations·unallocatedQty·inboundLotVersionNo 는 없고, lotCount 는 이 도착으로 받아 검사 대기로 묶인 자재 관리 LOT 수, supplierId·supplierCode·supplierName 은 그 LOT 들의 원래 공급사(보낸 공장이 받은 입하의 공급사)가 한 곳일 때만 싣고 여러 곳이면 null 이다. lots·results·lotJudgments·previewJudgmentCode·nextResultSeqNo·confirmedByName·nonconformanceId·nonconformanceNo 는 입하 LOT 검사와 같은 뜻으로 싣는다(lots[].goodsReceived 는 늘 false — 재고는 도착 확정 때 이미 들어왔다). 목록의 plantId 조건은 받는 공장(도착 창고의 공장), supplierId 는 묶인 LOT 의 원래 공급사, lotId 는 묶인 LOT 으로 건다. 사용자 결정 2026-12-25.",
+      "example": 1001
+     },
+     "stockTransferNo": {
+      "type": "string",
+      "description": "재고 이동 전표 번호 — stockTransferId 와 함께",
+      "example": "ST-20261225-0001"
+     },
+     "fromPlantName": {
+      "type": "string",
+      "description": "보낸 공장 이름 — stockTransferId 와 함께",
+      "example": "PL11"
      },
      "lots": {
       "type": "array",
