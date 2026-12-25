@@ -267,6 +267,8 @@ function serviceStub(seed: Seed = {}) {
   const lines: Row[] = [];
   const posted: PostingInput[] = [];
   const updated: Row[] = [];
+  /** 출고 라인에 원장 줄을 실은 문장 — [줄 id 들, 원장 줄 id 들]. */
+  const backfilled: bigint[][][] = [];
   let approvals = 0;
 
   const tx: Row = {
@@ -295,19 +297,24 @@ function serviceStub(seed: Seed = {}) {
       }),
     },
     goods_issue_line: {
-      create: async ({ data }: { data: Row }) => {
-        lines.push(data);
-        return {
-          goods_issue_line_id: BigInt(900 + lines.length),
-          item_id: BigInt(data.item_id as number),
-          lot_id: BigInt(data.lot_id as number),
-          issue_qty: new Prisma.Decimal(data.issue_qty as number),
-          uom_id: BigInt(data.uom_id as number),
-          source_location_id: BigInt(data.source_location_id as number),
-        };
+      // 돌려주는 순서를 뒤집는다 — 등록은 줄 번호로 요청 순서를 되찾는다.
+      createManyAndReturn: async ({ data }: { data: Row[] }) => {
+        lines.push(...data);
+        return data.map((row, index) => ({
+          goods_issue_line_id: BigInt(901 + index),
+          line_no: row.line_no,
+          item_id: BigInt(row.item_id as number),
+          lot_id: BigInt(row.lot_id as number),
+          issue_qty: new Prisma.Decimal(row.issue_qty as number),
+          uom_id: BigInt(row.uom_id as number),
+          source_location_id: BigInt(row.source_location_id as number),
+        })).reverse();
       },
       findMany: async () => [],
-      update: async () => ({}),
+    },
+    $executeRaw: async (_sql: TemplateStringsArray, lineIds: bigint[], ledgerLineIds: bigint[]) => {
+      backfilled.push([lineIds, ledgerLineIds]);
+      return lineIds.length;
     },
     lot: { findMany: async () => [{ status_code: 'NORMAL' }] },
     warehouse: {
@@ -360,7 +367,7 @@ function serviceStub(seed: Seed = {}) {
     {} as DocumentStateService,
     { next: async () => 'GI-20260504-0001' } as unknown as NumberingService,
   );
-  return { service, headers, lines, posted, updated, gate: (): number => approvals };
+  return { service, headers, lines, posted, updated, backfilled, gate: (): number => approvals };
 }
 
 describe('출고 등록', () => {
@@ -381,6 +388,16 @@ describe('출고 등록', () => {
     expect(lines.some((row) => 'goods_issue_line_id' in row)).toBe(false);
     // 받아서 «저장만» 한다 — 수량 대조는 I-8 몫이다(§7-2).
     expect(lines[0].picking_line_id).toBe(PICKING_LINE);
+  });
+
+  it('등록 — 줄을 한 번에 만들고, 돌아온 순서와 상관없이 요청 순서대로 전기한다', async () => {
+    const { service, posted, backfilled } = serviceStub();
+
+    await service.create(input({ postImmediately: true, lines: [line({ issueQty: 3 }), line({ issueQty: 7 })] }), 1);
+
+    expect(posted[0].lines.map((row) => row.qty)).toEqual([3, 7]);
+    // 스텁은 만든 줄을 거꾸로 돌려준다 — 그래도 첫 줄(901)이 첫 원장 줄(0)을 받는다.
+    expect(backfilled).toEqual([[[901n, 902n], [0n, 1n]]]);
   });
 
   it('등록 — postImmediately 가 거짓이면 businessDate·occurredAt 을 저장하지 않는다', async () => {
