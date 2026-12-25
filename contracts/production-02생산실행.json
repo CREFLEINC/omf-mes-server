@@ -6753,7 +6753,7 @@
      "production"
     ],
     "summary": "W/O 최종 마감 미리보기(안내)",
-    "description": "최종 마감 화면의 소모 대조(피처 020 contracts §1 · FR-005). 저장하지 않는다. :finalize 와 같은 함수로 센다 — 품목마다 기대 소모·출고·반영 반납·폐기·채움·실제 소모·차이·판정, LOT 마다 출고 LOT 줄(lots), 대조 대상 여부(reconcileTarget·trackingSystem)와 지금의 막힘(blockers), 막힘을 푸는 조정안(adjustmentPlan — 채움·투입 확인 제안과 남음 표시 · 사용자 결정 2026-12-12). 화면을 연 뒤의 등록은 :finalize 순간 서버가 다시 센다. 근거: 피처 017 contracts §2 · 피처 020 contracts §1",
+    "description": "최종 마감 화면의 소모 대조(피처 020 contracts §1 · FR-005). 저장하지 않는다. :finalize 와 같은 함수로 센다 — 품목마다 기대 소모·출고·반영 반납·폐기·채움·실제 소모·차이·판정, LOT 마다 출고 LOT 줄(lots), 대조 대상 여부(reconcileTarget·trackingSystem)와 지금의 막힘(blockers), 막힘을 푸는 조정안(adjustmentPlan — 채움·투입 확인 제안과 남음 표시 · 사용자 결정 2026-12-12). 화면을 연 뒤의 등록은 :finalize 순간 서버가 다시 센다. 근거: 피처 017 contracts §2 · 피처 020 contracts §1 ⭐ W/O 진행현황(W-02-08) 상세의 자재 · 마감 탭도 읽는다 — 권한은 W-02-05 또는 W-02-08 이다(사용자 결정 2026-12-25).",
     "parameters": [
      {
       "name": "workOrderId",

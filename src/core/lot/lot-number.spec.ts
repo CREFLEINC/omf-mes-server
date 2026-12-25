@@ -5,9 +5,12 @@ import {
   normalizeLotQty,
   parseMaterialLotNo,
   splitLotNoFamily,
-  splitMaterialLotNo,
+  splitMaterialLotNos,
 } from './lot-number';
 import { Prisma } from '@prisma/client';
+
+const splitMaterialLotNo = (parentLotNo: string, qty: Prisma.Decimal, family: readonly string[]): string =>
+  splitMaterialLotNos(parentLotNo, [qty], family)[0];
 
 describe('materialMesLotNo', () => {
   it('실 자재 코드로 구분자 5칸 번호를 조립한다(#620 회귀 확인 — 옛 형식은 이 코드를 거절했다)', () => {
@@ -263,6 +266,31 @@ describe('splitMaterialLotNo (피처 008 R-5)', () => {
 
   it('5칸이 아닌 옛 번호는 원번호-S{n}', () => {
     expect(splitMaterialLotNo('PIE2E-LOT', qty('100'), ['PIE2E-LOT', 'PIE2E-LOT-S1', 'PIE2E-LOT-S1-S1'])).toBe('PIE2E-LOT-S2');
+  });
+
+  it('조각 여럿 — 한 조각씩 매기며 만든 번호를 가족에 넣은 것과 같은 번호다(긴 번호와 짧은 번호가 섞여도)', () => {
+    const deep = 'ITEM-CODE-13X|1000|260731|SUPPLIER10|0001-S1-S1-S1-S1-S1-S1-S1';
+    const cases: [string, string[], string[]][] = [
+      [ROOT, [ROOT, '040101-00022S|300|260731|100019|0001-S1', '040101-00022S|50|260731|100019|0001-S3'], ['25', '25', '12.5']],
+      // 64자를 넘는 조각만 원조 기준 차례를 쓰고, 그 사이의 짧은 조각은 부모 기준 차례를 잇는다.
+      [deep, [deep, 'ITEM-CODE-13X|300|260731|SUPPLIER10|0001-S1'], ['123.456789', '5', '123.456789', '5']],
+      ['PIE2E-LOT', ['PIE2E-LOT', 'PIE2E-LOT-S1', 'PIE2E-LOT-S1-S1'], ['100', '100']],
+    ];
+    for (const [parent, family, qtys] of cases) {
+      const seen = [...family];
+      const oneByOne = qtys.map((value) => {
+        const no = splitMaterialLotNo(parent, qty(value), seen);
+        seen.push(no);
+        return no;
+      });
+      expect(splitMaterialLotNos(parent, qtys.map(qty), family)).toEqual(oneByOne);
+    }
+    expect(splitMaterialLotNos(deep, ['123.456789', '5', '123.456789', '5'].map(qty), [deep, cases[1][1][1]])).toEqual([
+      'ITEM-CODE-13X|123.456789|260731|SUPPLIER10|0001-S2',
+      'ITEM-CODE-13X|5|260731|SUPPLIER10|0001-S1-S1-S1-S1-S1-S1-S1-S1',
+      'ITEM-CODE-13X|123.456789|260731|SUPPLIER10|0001-S3',
+      'ITEM-CODE-13X|5|260731|SUPPLIER10|0001-S1-S1-S1-S1-S1-S1-S1-S2',
+    ]);
   });
 
   it('가족 조회 조건과 잠금 열쇠는 원조 번호 칸 기준이다', () => {
