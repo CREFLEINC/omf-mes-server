@@ -204,15 +204,39 @@ describe('피처 020 소모 조정·출고 LOT (e2e)', () => {
     expect((await label('RETURN').expect(201)).body.items[0]).toMatchObject({ lotId, issueSeq: 2, reissueReasonCode: 'RETURN' });
   });
 
-  it('#1855 같은 LOT 의 첫 반납을 일부 입고하면 첫 건만 취소가 막힌다', async () => {
+  it('#1855 창고가 다 받은 현장 반납은 취소가 막히고, 일부만 받은 것은 받은 양을 남기고 나머지만 취소된다', async () => {
     const { workOrderId } = await fx.released('x_10', 100, 2);
     const lot = await fx.issuedLot(workOrderId, 50, AT(0, 10));
     const body = { kind: 'FIELD_RETURN', lotId: Number(lot.lotId), qty: 10 };
     const first = await adjust(workOrderId, body).expect(201);
     const next = await adjust(workOrderId, body).expect(201);
-    await fx.returnLot(lot.lotId, 5).expect(201);
+    // 앞선 반납부터 받은 것으로 센다 — 첫 건 10 은 다, 둘째 건은 6 만 받았다.
+    await fx.returnLot(lot.lotId, 16).expect(201);
     expect((await cancel(workOrderId, first.body.adjustmentId).expect(409)).body.message).toBe('창고에서 이미 반납 입고한 반납은 취소할 수 없습니다.');
-    await cancel(workOrderId, next.body.adjustmentId).expect(200);
+    const kept = (await cancel(workOrderId, next.body.adjustmentId).expect(200)).body;
+    expect(kept).toMatchObject({ adjustmentId: next.body.adjustmentId, qty: 6 });
+    expect(kept.cancelledAt).toBeUndefined();
+    expect(await lotRow(workOrderId, lot.lotId)).toMatchObject({ fieldReturnQty: 16, remainingQty: 34 });
+    const { body: list } = await fx.http().get(`/api/production/work-orders/${workOrderId}/close-adjustments`).set('Cookie', fx.cookie).expect(200);
+    expect((list.items as { qty: number; cancelledAt?: string; createdAt: string }[]).map((row) => [row.qty, row.cancelledAt !== undefined, row.createdAt])).toEqual([
+      [4, true, next.body.createdAt], [6, false, next.body.createdAt], [10, false, first.body.createdAt],
+    ]);
+    await cancel(workOrderId, next.body.adjustmentId).expect(409);
+  });
+
+  it('일부만 받은 봉지가 다른 W/O 로 다시 나가도 안 받은 현장 반납을 취소해 최종 마감 막힘을 푼다', async () => {
+    const [one, other] = [await fx.released('x_10', 100, 2), await fx.released('x_10', 100, 2)];
+    const lot = await fx.issuedLot(one.workOrderId, 25, AT(0, 10));
+    const pop = await fx.pop(`R-${fx.wip.next()}`, { can_return_material: true });
+    const field = await popAdjust(pop, one.workOrderId, { kind: 'FIELD_RETURN', lotId: Number(lot.lotId), qty: 22 }).expect(201);
+    await fx.returnLot(lot.lotId, 16).expect(201);
+    await fx.issue(lot.lotId, 16, other.workOrderId, AT(6));
+    const waiting = async () => (await fx.preview(one.workOrderId)).body.returnNotReceivedLotNos as string[];
+    expect(await waiting()).toEqual([lot.lotNo]);
+    expect((await popCancel(pop, one.workOrderId, field.body.adjustmentId).expect(200)).body.qty).toBe(16);
+    expect(await waiting()).toEqual([]);
+    expect(await lotRow(one.workOrderId, lot.lotId)).toMatchObject({ remainingQty: 9 });
+    expect(await lotRow(other.workOrderId, lot.lotId)).toMatchObject({ remainingQty: 16 });
   });
 
   it('Q13·FR-026 W-02-05 만 있는 계정은 등록·취소 403 · 목록·출고 LOT 은 읽는다', async () => {
