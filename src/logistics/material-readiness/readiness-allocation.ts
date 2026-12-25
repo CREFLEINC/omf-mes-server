@@ -42,22 +42,24 @@ type Demand = PlannedLine & { workOrderId: bigint; workOrderNo: string; producti
  * 공장의 배포된 W/O 자재 줄마다 준비 상태(사용자 결정 2026-12-21). 저장하지 않는다. 추적 시스템 W/O 는 요청 줄 대신 남은 BOM 소요다.
  * (생산 창고, 자재)마다 생산일이 빠른 W/O 부터 생산 창고 가용 → 재생재(신재 줄 · 요청 90% 까지) → 이동 중 → 출고 대기 순으로 덮는다.
  * 조회 기간과 상관없이 공장 전체로 배정한다 — 기간 앞의 W/O 가 먼저 가져간 재고를 기간 안 W/O 가 또 갖지 않게.
+ * 자재로는 좁혀도 된다 — 배정이 (생산 창고, 자재)마다 따로다(재생재는 `regrindCover` 가 신재에서 스스로 찾는다).
  */
 export async function readinessLines(
   db: Prisma.TransactionClient,
   plant: { plantId: bigint; timezone: string; days: 5 | 6 },
-  productionWarehouseId?: bigint,
+  only: { productionWarehouseId?: bigint; itemIds?: bigint[] } = {},
 ): Promise<ReadinessLine[]> {
   const warehouses = await db.warehouse.findMany({
-    where: { plant_id: plant.plantId, warehouse_type_code: PRODUCTION_WAREHOUSE, ...(productionWarehouseId === undefined ? {} : { warehouse_id: productionWarehouseId }) },
+    where: { plant_id: plant.plantId, warehouse_type_code: PRODUCTION_WAREHOUSE, ...(only.productionWarehouseId === undefined ? {} : { warehouse_id: only.productionWarehouseId }) },
     select: { warehouse_id: true },
   });
   if (warehouses.length === 0) return [];
   // 필요량 = 요청 − 이미 집은 양 − 다른 W/O 에서 넘겨받은 양. 집은 양은 이미 가용에서 빠졌다.
-  const planned = (await plannedLines(db, { warehouseIds: warehouses.map((w) => w.warehouse_id) })).filter((line) => line.plannedQty.gt(0));
+  const planned = (await plannedLines(db, { warehouseIds: warehouses.map((w) => w.warehouse_id), itemIds: only.itemIds })).filter((line) => line.plannedQty.gt(0));
   const requested = await withWorkOrders(db, planned, plant.timezone);
   const production = new Set(warehouses.map((w) => w.warehouse_id));
-  const flushed = (await backflushDemands(db, plant)).filter((d) => production.has(d.warehouseId)).map(asDemand);
+  const wanted = only.itemIds === undefined ? null : new Set(only.itemIds);
+  const flushed = (await backflushDemands(db, plant)).filter((d) => production.has(d.warehouseId) && (wanted === null || wanted.has(d.itemId))).map(asDemand);
   const demands = [...requested, ...flushed];
   if (demands.length === 0) return [];
   demands.sort((a, b) => a.productionDate.localeCompare(b.productionDate) || a.workOrderNo.localeCompare(b.workOrderNo) || (a.requestLineId < b.requestLineId ? -1 : 1));

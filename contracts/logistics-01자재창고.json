@@ -17267,7 +17267,7 @@
      "logistics"
     ],
     "summary": "적치 대기 LOT 목록",
-    "description": "적치 지시 없이 PDA 에서 적치할 구매 입하 자재 관리 LOT. 단말이면 단말 공장으로 고정한다. ⭐ 창고가 정해진 단말이면 그 창고에 둘 LOT 만 싣는다(현장 지적 2026-12-11 · 사용자 결정): LOT 을 둘 수 있는 창고(공장의 활성 창고 중 불량 LOT 은 불량창고, 정상 LOT 은 불량창고가 아니고 품목 유형에 맞는 창고 — 원자재·부자재(RAW_MATERIAL·SUBSIDIARY_MATERIAL)는 MATERIAL, 완제품(FINISHED·FINISHED_GOODS)은 PRODUCT, 그 밖 유형은 유형 무관) 가운데 그 품목의 지정 위치(:lookup 의 designated 와 같은 규칙)가 있는 창고가 있으면 그 창고들, 없으면 둘 수 있는 창고 전부 — 단말 창고가 그 안에 있을 때만. 창고 없는 단말·세션은 공장 전체. :lookup · location-check · :putaway 는 창고로 거르지 않는다. 정렬: 입하 마감 오래된 순(입하 LOT 없는 이전 흐름 LOT 먼저) → 입하 LOT → LOT 번호. page.total 은 PDA 배지에 더하는 수와 같다. 근거: M-01-05 · M-01-07 ·피처 009 적치 지시 없는 구매 입고 적치 · omf-all-around#294",
+    "description": "적치 지시 없이 PDA 에서 적치할 구매 입하 자재 관리 LOT. 단말이면 단말 공장으로 고정한다. ⭐ 창고가 정해진 단말이면 그 창고에 둘 LOT 만 싣는다(현장 지적 2026-12-11 · 사용자 결정): LOT 을 둘 수 있는 창고(공장의 활성 창고 중 불량 LOT 은 불량창고, 정상 LOT 은 불량창고가 아니고 품목 유형에 맞는 창고 — 원자재·부자재(RAW_MATERIAL·SUBSIDIARY_MATERIAL)는 MATERIAL, 완제품(FINISHED·FINISHED_GOODS)은 PRODUCT, 그 밖 유형은 유형 무관) 가운데 그 품목의 지정 위치(:lookup 의 designated 와 같은 규칙)가 있는 창고가 있으면 그 창고들, 없으면 둘 수 있는 창고 전부 — 단말 창고가 그 안에 있을 때만. 창고 없는 단말·세션은 공장 전체. :lookup · location-check · :putaway 는 창고로 거르지 않는다. 정렬: 입하 마감 오래된 순(입하 LOT 없는 이전 흐름 LOT 먼저) → 입하 LOT → LOT 번호. sort=shortage 면 모자란 자재 먼저 → shortageDate 이른 순 → 앞의 순서이고, 쪽을 나누기 전에 정렬한다. page.total 은 q · lotId 를 주지 않으면 PDA 배지에 더하는 수와 같다. 근거: M-01-05 · M-01-07 ·피처 009 적치 지시 없는 구매 입고 적치 · omf-all-around#294",
     "parameters": [
      {
       "name": "plantId",
@@ -17286,6 +17286,26 @@
        "format": "int64"
       },
       "description": "한 LOT 만"
+     },
+     {
+      "name": "q",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "maxLength": 100
+      },
+      "description": "품목코드 · 품목명 일부. page.total 도 찾은 것만 센다"
+     },
+     {
+      "name": "sort",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "shortage"
+       ]
+      },
+      "description": "shortage = 모자란 자재 먼저. 생략하면 입하 마감 오래된 순"
      },
      {
       "name": "page",
@@ -17327,7 +17347,7 @@
           "items": {
            "type": "array",
            "items": {
-            "$ref": "#/components/schemas/PutawayPendingLot"
+            "$ref": "#/components/schemas/PutawayPendingLotListItem"
            }
           },
           "page": {
@@ -38146,6 +38166,42 @@
       "description": "입하 마감 시각"
      }
     }
+   },
+   "MaterialShortageFields": {
+    "type": "object",
+    "description": "생산에 모자란 자재(사용자 결정 2026-12-25 · client 요청 컨테이너 입하 2번). 품목의 양이지 그 줄의 양이 아니다 — 같은 품목이 여러 줄이면 같은 값이 실리므로 더하지 않는다. 배포된 W/O(추적 시스템 W/O 포함)가 아직 못 받은 양을 도착 기한 순으로 생산 창고 재고(재생재 포함) → 생산 창고로 가는 중 · 출고 대기 → 자재창고 여유 재고로 덮고 남은 양이다 — 자재 준비(GET /logistics/material-readiness/work-orders)와 같은 계산. 단말 창고와 상관없이 공장 전체로 센다. 배포하지 않은 W/O 와 계획은 세지 않는다",
+    "required": [
+     "shortageQty",
+     "shortageDate"
+    ],
+    "properties": {
+     "shortageQty": {
+      "type": "number",
+      "minimum": 0,
+      "description": "모자란 양 — 품목 기본 단위. 모자라지 않으면 0",
+      "example": 70
+     },
+     "shortageDate": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date",
+      "description": "재고가 처음 모자라는 W/O 의 도착 기한(생산일의 2근무일 전 · 자재 준비의 arrivalDueDate). 지난 날짜일 수 있다. 모자라지 않으면 null",
+      "example": "2026-12-29"
+     }
+    }
+   },
+   "PutawayPendingLotListItem": {
+    "description": "적치 대기 LOT 목록 한 행 — LOT 에 모자란 양을 더한다. 이 목록의 LOT 처럼 받았지만 적치하지 않은 양은 빼지 않은 값이다(적치하면 풀릴 부족이다). 불량(DEFECTIVE) LOT 은 적치해도 생산에 쓰지 못하므로 0 · null 이다",
+    "allOf": [
+     {
+      "$ref": "#/components/schemas/PutawayPendingLot"
+     },
+     {
+      "$ref": "#/components/schemas/MaterialShortageFields"
+     }
+    ]
    },
    "PutawayPendingReason": {
     "type": "string",

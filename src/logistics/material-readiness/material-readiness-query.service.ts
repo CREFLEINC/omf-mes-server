@@ -162,7 +162,7 @@ export class MaterialReadinessQueryService {
     const today = localDate(new Date(), plant.timezone_code);
     const days = await weeklyWorkingDays(this.prisma, plantId, today);
     const warehouseId = query.productionWarehouseId === undefined ? undefined : BigInt(query.productionWarehouseId);
-    const all = await readinessLines(this.prisma, { plantId, timezone: plant.timezone_code, days }, warehouseId);
+    const all = await readinessLines(this.prisma, { plantId, timezone: plant.timezone_code, days }, { productionWarehouseId: warehouseId });
     const lines = all.filter(
       (l) => l.productionDate >= query.productionDateFrom && l.productionDate <= query.productionDateTo && (query.workOrderNo === undefined || l.workOrderNo.startsWith(query.workOrderNo)),
     );
