@@ -91,6 +91,25 @@ describe('공장간 이동 도착 검사 조회 (e2e)', () => {
     expect(row.previewJudgmentCode).toBe('REJECTED');
   });
 
+  it('⭐ 쓰다 남은 LOT 이 넘어오면 상세의 LOT 수량은 도착한 수량이고 처음 포장은 내지 않는다 — 통째로 온 LOT 은 그대로다', async () => {
+    const inbound = await fx.closedInbound(2);
+    await fx.judge(inbound, 'ACCEPTED');
+    for (const lot of inbound.lots) await fx.putaway(lot.lotId, fx.ids.normalLocation);
+    await fx.finalize(inbound.inboundLotId);
+    const [used, whole] = inbound.lots;
+    await prisma.lot.updateMany({ where: { lot_id: { in: [BigInt(used.lotId), BigInt(whole.lotId)] } }, data: { package_uom_id: fx.ids.ea, package_count: 2, qty_per_package: 5 } });
+    // 10 가운데 3 을 보낸 공장에서 쓰고 남은 7 을 넘긴다.
+    await fx.issue({ issueTypeCode: 'OTHER', sourceDocumentTypeCode: 'GOODS_RECEIPT', sourceDocumentId: await fx.goodsReceiptIdOf(used.lotId), reasonCode: 'IQC_FAIL' }, [[used, 3]], 201, { warehouseId: fx.ids.normal, locationId: fx.ids.normalLocation });
+    const sent = (await fx.sendToOtherPlant([used, whole], 201, [7, 10])).body as { stockTransfer: { stockTransferId: number } };
+    const arrived = (await fx.arrive(sent.stockTransfer.stockTransferId)).body as { inspectionRequests: { inspectionRequestId: number }[] };
+
+    const detail = (await get(`${REQUESTS}/${String(arrived.inspectionRequests[0].inspectionRequestId)}`).expect(200)).body as { lots: { lotId: number; lotQty: number; package: unknown }[] };
+
+    const byLot = new Map(detail.lots.map((lot) => [lot.lotId, lot]));
+    expect(byLot.get(used.lotId)).toMatchObject({ lotQty: 7, package: null });
+    expect(byLot.get(whole.lotId)).toMatchObject({ lotQty: 10, package: { count: 2, qtyPerPackage: 5 } });
+  });
+
   it('검사 이력의 넘어온 문서가 이동 전표이고, 첫 줄에 도착한 LOT 수와 수량이 나온다', async () => {
     const { arrival } = await fx.arrivedAtOtherPlant(2);
     const transfer = await transferOf(arrival.requestId);

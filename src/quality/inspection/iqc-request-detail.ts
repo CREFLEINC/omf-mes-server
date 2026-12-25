@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client';
 
 import { MaterialPackageView, packageView } from '../../logistics/material-lot-batch/material-lot-view';
 import { PrismaService } from '../../prisma/prisma.service';
+import { confirmMadeNonconformanceWhere } from './iqc-confirm-cancel';
 import { INBOUND_LOT_TARGET, judgedResultsOf, nextResultSequence } from './iqc-inbound-lot-result';
 import { IqcJudgedResult, iqcLotJudgments, iqcOverallJudgment, lightens } from './iqc-overall-judgment';
 
@@ -199,9 +200,9 @@ export async function bundleResultDetail(
     nextResultSequence(prisma, row.inspection_request_id),
     row.confirmed_by == null ? null : prisma.app_user.findUnique({ where: { app_user_id: row.confirmed_by }, select: { user_name: true } }),
     // 지금 확정이 만든 부적합만 — 확정 전이면 없다. 재작업 뒤 다시 확정했으면 앞 확정의 (닫힌) 부적합이 아니라 이번 확정 시각
-    // 이후에 열린 것이다(확정 취소가 고르는 것과 같은 조건 · `confirmMadeNonconformanceIds`).
+    // 이후에 열린 것이다(확정 취소가 고르는 것과 같은 조건).
     row.status_code !== 'COMPLETED' || row.confirmed_at === null ? null : prisma.nonconformance.findFirst({
-      where: { inspection_request_id: row.inspection_request_id, status_code: { not: 'CANCELLED' }, opened_at: { gte: row.confirmed_at } },
+      where: confirmMadeNonconformanceWhere(row.inspection_request_id, row.confirmed_at),
       orderBy: { nonconformance_id: 'desc' },
       select: { nonconformance_id: true, nonconformance_no: true },
     }),
