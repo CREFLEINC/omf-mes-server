@@ -600,6 +600,8 @@ const SEED: CodeGroupSeed[] = [
       { code: 'C33', codeName: 'OQC 판정 취소 → 정상', order: 260 },
       { code: 'C34', codeName: 'OQC 판정 취소 → 검사 대기', order: 270 },
       { code: 'C35', codeName: 'OQC 판정 취소 → 불량', order: 280 },
+      // 공장간 이동 도착 검사 — 마이그 20261225050000 에도 같은 줄이 있다.
+      { code: 'C36', codeName: '공장간 이동 도착 → 검사 대기', order: 290 },
     ],
   },
   {

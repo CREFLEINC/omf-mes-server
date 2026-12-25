@@ -10,6 +10,7 @@ import { SPLIT_REMAIN_MESSAGE, classifySplitResults, splitInboundLot } from '../
 import { localDate } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
 import { recordInspectionRequestEvent } from '../inspection/inspection-request-event';
+import { TRANSFER_ARRIVAL_TARGET } from '../inspection/inspection-request-lots';
 import { assertQtyPrecision } from '../nonconformance/nonconformance-rules';
 import { releaseInspectionHoldsWithin } from './disposition-hold-release';
 import { dispositionByIdQuery } from './disposition-query';
@@ -203,6 +204,10 @@ async function sortSourceOf(prisma: PrismaService, id: bigint): Promise<SortSour
   }
   const request = nc.inspection_request;
   if (request?.inspection_type_code !== 'IQC') throw one(field('dispositionTypeCode', ERROR_CODE.INVALID, '반품·OQC 부적합에는 선별이 없습니다.'));
+  // 도착 검사의 LOT 은 보낸 공장 입하 LOT 의 것이다 — 받는 공장에서 새 입하 LOT 으로 떼어 내는 선별은 두지 않는다(사용자 결정 2026-12-25).
+  if (request.target_type_code === TRANSFER_ARRIVAL_TARGET) {
+    throw one(field('dispositionTypeCode', ERROR_CODE.INVALID, '공장간 이동 도착 검사의 부적합은 선별할 수 없습니다.'));
+  }
   if (request.target_type_code !== 'INBOUND_LOT' || request.inbound_lot === null) {
     throw one(field('dispositionTypeCode', ERROR_CODE.INVALID, '입하 LOT 검사가 아닌(이전 데이터) 부적합에는 선별이 없습니다.'));
   }
