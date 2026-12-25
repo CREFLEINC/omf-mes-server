@@ -32,7 +32,7 @@ export interface InboundLotAllocationCandidateView {
   openedAfterReceiptClose: boolean;
 }
 
-interface LockedInboundLot {
+export interface LockedInboundLot {
   inbound_lot_id: bigint;
   plant_id: bigint;
   supplier_id: bigint;
@@ -154,7 +154,7 @@ export class InboundLotAllocationService {
 }
 
 /** 배정 수정 대상 — `RECEIVED`·`ON_FINALIZE` 만(R-23). */
-function assertEditable(locked: LockedInboundLot): void {
+export function assertEditable(locked: LockedInboundLot): void {
   if (locked.status_code === FINALIZED) throw inboundLotFinalized();
   if (locked.erp_send_mode_code !== NEW_FLOW) {
     throw new ContractException(HttpStatus.CONFLICT, [{ scope: 'screen', code: 'LEGACY_INBOUND_LOT', message: '이전 데이터 입하 LOT 은 입고 마감에서 배정을 고치지 않습니다.' }]);

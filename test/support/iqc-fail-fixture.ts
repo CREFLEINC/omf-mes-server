@@ -279,6 +279,13 @@ export class IqcFailFixture {
     return (await this.http.get(`/api/logistics/inbound-lots/${String(inboundLotId)}/replacement-candidates`).set('Cookie', this.cookie).expect(200)).body.items as Body[];
   }
 
+  /** 교환품 표시 수정 — 표시 전체를 갈아 끼운다. */
+  async setReplacements(inboundLotId: number, replacements: readonly (readonly [number, number])[], status = 200): Promise<request.Response> {
+    const row = await this.prisma.inbound_lot.findUniqueOrThrow({ where: { inbound_lot_id: BigInt(inboundLotId) } });
+    return this.session(this.http.put(`/api/logistics/inbound-lots/${String(inboundLotId)}/replacements`))
+      .send({ versionNo: row.version_no, replacements: replacements.map(([goodsIssueId, qty]) => ({ goodsIssueId, qty })) }).expect(status);
+  }
+
   /** 입하 마감 취소 — 입하 LOT 을 다시 「입하 중」으로. */
   async reopen(inboundLotId: number, status = 200): Promise<request.Response> {
     const row = await this.prisma.inbound_lot.findUniqueOrThrow({ where: { inbound_lot_id: BigInt(inboundLotId) } });
