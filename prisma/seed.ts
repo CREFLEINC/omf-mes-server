@@ -605,6 +605,8 @@ const SEED: CodeGroupSeed[] = [
       { code: 'C35', codeName: 'OQC 판정 취소 → 불량', order: 280 },
       // 공장간 이동 도착 검사 — 마이그 20261225050000 에도 같은 줄이 있다.
       { code: 'C36', codeName: '공장간 이동 도착 → 검사 대기', order: 290 },
+      // 창고 PDA 보류 등록 취소(사용자 결정 2026-12-25) — 마이그 20261225100100 에도 같은 줄이 있다.
+      { code: 'C37', codeName: '보류 등록 취소 → 정상', nameVi: 'Hủy tạm giữ → bình thường', order: 300 },
     ],
   },
   {
