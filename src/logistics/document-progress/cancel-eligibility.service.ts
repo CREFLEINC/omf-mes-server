@@ -18,6 +18,7 @@ export type Tx = Prisma.TransactionClient | PrismaService;
  */
 export const USE_INBOUND_REOPEN = 'USE_INBOUND_REOPEN';
 export const RECEIVED_MESSAGE = '생산 창고가 받은 출고입니다. 생산창고 입고(수령)를 먼저 취소하세요.';
+export const REPLACED_MESSAGE = '교환품이 들어와 이어진 반품 출고입니다. 입고 마감 화면에서 교환품 표시를 먼저 빼세요.';
 export const IN_TRANSIT_RESOLVED_MESSAGE = '이동 중 남은 양을 분실·되돌림 처리했거나 처리 결재 중인 출고는 취소할 수 없습니다.';
 /** 이동 중 남은 양을 줄였거나 줄이려는 처리 — 반려된 처리는 세지 않는다(`movement-difference-target.ts` 의 처리한 양과 같은 기준). */
 const LIVE_RESOLUTION = ['DONE', 'PENDING_APPROVAL'];
@@ -66,6 +67,8 @@ export interface CancelEligibility {
   received?: true;
   /** 이동 중 남은 양을 분실 · 되돌림으로 처리했다 — 출고를 되돌리면 처리한 양이 두 번 돌아오거나 결재가 갈 곳을 잃는다. */
   inTransitResolved?: true;
+  /** 이 반품 출고에 교환품이 이어졌다 — 되돌리면 다시 들어온 자재가 없는 반품의 교환품으로 남는다. */
+  replaced?: true;
   usesInboundReopen?: true;
   /** 출고한 자재를 이미 썼거나 옮겼다 — 되돌리기 어려운 사유(`STATE_LOCKED`)가 투입(`SUCCESSOR_EXISTS` · 후속 목록에 투입이 실린다)보다 먼저다. */
   materialUse?: keyof typeof MATERIAL_USE_MESSAGES;
@@ -135,6 +138,7 @@ export class CancelEligibilityService {
     let hasLocationlessReceipt = false;
     let received = false;
     let inTransitResolved = false;
+    let replaced = false;
     let usesInboundReopen = false;
 
     if (mapping.cancelable) {
@@ -158,6 +162,7 @@ export class CancelEligibilityService {
           where: { goods_issue_id: documentId, status_code: { not: CANCELLED } },
         }) > 0;
       }
+      if (typeCode === 'GOODS_ISSUE') replaced = await tx.inbound_lot_replacement.count({ where: { goods_issue_id: documentId } }) > 0;
       if (typeCode === 'GOODS_ISSUE' && document?.in_transit === true) {
         inTransitResolved = await tx.in_transit_resolution.count({
           where: { goods_issue_line: { goods_issue_id: documentId }, status_code: { in: LIVE_RESOLUTION } },
@@ -196,7 +201,7 @@ export class CancelEligibilityService {
       CANCEL_IN_PROGRESS: statusCode === CANCEL_REQUESTED || cancelApprovalRequestId !== undefined,
       INBOUND_LOT_FINALIZED: finalizedLotNos.length > 0,
       USE_INBOUND_REOPEN: usesInboundReopen,
-      STATE_LOCKED: (statusCode !== undefined && !OPEN_STATUSES.includes(statusCode)) || ownedByShipment || hasLocationlessReceipt || received || inTransitResolved || use.locked !== undefined,
+      STATE_LOCKED: (statusCode !== undefined && !OPEN_STATUSES.includes(statusCode)) || ownedByShipment || hasLocationlessReceipt || received || inTransitResolved || replaced || use.locked !== undefined,
       SUCCESSOR_EXISTS: found.count > 0,
     };
     const blocked = BLOCK_ORDER.find((code) => hit[code]);
@@ -212,6 +217,7 @@ export class CancelEligibilityService {
       ...(hasLocationlessReceipt ? { hasLocationlessReceipt: true } : {}),
       ...(received ? { received: true } : {}),
       ...(inTransitResolved ? { inTransitResolved: true } : {}),
+      ...(replaced ? { replaced: true } : {}),
       ...(usesInboundReopen ? { usesInboundReopen: true } : {}),
       ...(materialUse === undefined ? {} : { materialUse }),
     };

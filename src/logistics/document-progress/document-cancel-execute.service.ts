@@ -10,7 +10,7 @@ import { omitEmpty } from '../../common/http/omit-empty';
 import { assertUpdated } from '../../common/optimistic-lock';
 import { PrismaService } from '../../prisma/prisma.service';
 import { inboundLotFinalized } from '../inbound-lot/inbound-lot-finalizable';
-import { CancelEligibilityService, IN_TRANSIT_RESOLVED_MESSAGE, RECEIVED_MESSAGE, USE_INBOUND_REOPEN, USE_INBOUND_REOPEN_MESSAGE } from './cancel-eligibility.service';
+import { CancelEligibilityService, IN_TRANSIT_RESOLVED_MESSAGE, RECEIVED_MESSAGE, REPLACED_MESSAGE, USE_INBOUND_REOPEN, USE_INBOUND_REOPEN_MESSAGE } from './cancel-eligibility.service';
 import { lockCancelledIssuePicking, restoreCancelledIssue } from '../goods-issue/issue-cancel-restore';
 import { restoreAllocationForCancelledReturn } from '../inbound-lot/inbound-lot-return';
 import { lockIssueDocumentLifecycle } from '../goods-issue/issue-lifecycle-lock';
@@ -99,13 +99,14 @@ export class DocumentCancelExecuteService {
       if (typeCode === 'GOODS_ISSUE') await lockCancelledIssuePicking(tx, documentId);
       // ⭐ J-8 재판정 — 승인 대기 중에 후속이 생겼을 수 있다. ⛔ `cancellable` 이 아니라
       //    `successorCount` 다: 나머지 사유 넷은 「지금 승인된 이 요청」자신을 가리킨다(§6-3).
-      const { successorCount, finalizedLotNos, hasLocationlessReceipt, received, inTransitResolved, usesInboundReopen, materialUse } = await this.eligibility.evaluate(tx, typeCode, documentId);
+      const { successorCount, finalizedLotNos, hasLocationlessReceipt, received, inTransitResolved, replaced, usesInboundReopen, materialUse } = await this.eligibility.evaluate(tx, typeCode, documentId);
       // 최종 마감된 입하 LOT 은 불변이다(R-24) — 승인이 있어도 되돌리지 않는다.
       if (finalizedLotNos !== undefined) throw inboundLotFinalized(finalizedLotNos);
       if (usesInboundReopen) throw screenError(USE_INBOUND_REOPEN, USE_INBOUND_REOPEN_MESSAGE);
       if (hasLocationlessReceipt) throw screenError(ERROR_CODE.STATE_LOCKED, '현장에서 수령한 작업지시 출고는 취소할 수 없습니다.');
       if (received) throw screenError(ERROR_CODE.STATE_LOCKED, RECEIVED_MESSAGE);
       if (inTransitResolved) throw screenError(ERROR_CODE.STATE_LOCKED, IN_TRANSIT_RESOLVED_MESSAGE);
+      if (replaced) throw screenError(ERROR_CODE.STATE_LOCKED, REPLACED_MESSAGE);
       if (materialUse !== undefined) throw screenError(MATERIAL_USE_CODE[materialUse], MATERIAL_USE_MESSAGES[materialUse]);
       if (successorCount > 0) {
         // 걸리면 흔적을 «아무것도» 안 남긴다 — 승인도 문서 상태도 그대로다(계약 J-8).

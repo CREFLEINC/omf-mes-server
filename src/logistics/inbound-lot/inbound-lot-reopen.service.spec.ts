@@ -23,6 +23,7 @@ describe('InboundLotReopenService — 동시 받기와 겹친 마감 취소', ()
       lot: { findMany: jest.fn().mockResolvedValue([{ lot_id: 11n }]) },
       $queryRaw: jest.fn().mockResolvedValue([{ status_code: 'RECEIVED', version_no: 3, inbound_receipt_line_id: 21n, plant_id: 31n }]),
       inbound_receipt_po_allocation: { findMany: jest.fn().mockResolvedValue([]) },
+      inbound_lot_replacement: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
       plant: { findUniqueOrThrow: jest.fn().mockResolvedValue({ timezone_code: 'Asia/Ho_Chi_Minh' }) },
       inbound_lot: { update: jest.fn().mockRejectedValue(updateError) },
     } as unknown as Prisma.TransactionClient;
@@ -64,6 +65,7 @@ describe('InboundLotReopenService — 옛 결재 생략 건', () => {
         .mockResolvedValueOnce([{ status_code: 'RECEIVED' }])
         .mockResolvedValueOnce([{ inspection_request_id: 41n, ...request }]),
       inbound_receipt_po_allocation: { findMany: jest.fn().mockResolvedValue([]) },
+      inbound_lot_replacement: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
       plant: { findUniqueOrThrow: jest.fn().mockResolvedValue({ timezone_code: 'Asia/Ho_Chi_Minh' }) },
       inbound_lot: { update: jest.fn().mockResolvedValue({}) },
       inspection_request: { update },

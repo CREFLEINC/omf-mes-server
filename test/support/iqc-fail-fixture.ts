@@ -274,6 +274,12 @@ export class IqcFailFixture {
     return this.session(this.http.post(`${path}:cancel`)).set('If-Match', await version()).expect(status);
   }
 
+  /** 입하 마감 취소 — 입하 LOT 을 다시 「입하 중」으로. */
+  async reopen(inboundLotId: number, status = 200): Promise<request.Response> {
+    const row = await this.prisma.inbound_lot.findUniqueOrThrow({ where: { inbound_lot_id: BigInt(inboundLotId) } });
+    return this.session(this.http.post(`/api/logistics/inbound-lots/${String(inboundLotId)}:reopen-receipt`)).send({ versionNo: row.version_no }).expect(status);
+  }
+
   /** 발주 줄의 받은 수량. */
   async poReceived(orderLineIds: readonly bigint[]): Promise<number[]> {
     const rows = await this.prisma.purchase_order_line.findMany({ where: { purchase_order_line_id: { in: [...orderLineIds] } } });

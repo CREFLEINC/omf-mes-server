@@ -18,6 +18,7 @@ import { assertInstant } from '../../trace/lot/lot-rules';
 import { CLOSED_ORDER_STATUSES } from '../purchase-order/purchase-order-receipt';
 import { LogisticsWriteActor } from '../logistics-write-actor';
 import { recordInboundLotEvent } from './inbound-lot-event';
+import { linkAwaitingReturns, withoutPoQtyOf } from './inbound-lot-replacement';
 import { InboundLotView, loadInboundLotViews } from './inbound-lot-view';
 import { AutoAllocationResult, allocateByOrderAge } from './po-auto-allocate';
 
@@ -135,7 +136,11 @@ export class InboundLotCloseService {
     if (iqc !== null && input.iqcRequestNo === null) throw new IqcRequestNoNeeded();
 
     const by = input.actor?.appUserId === undefined ? null : BigInt(input.actor.appUserId);
-    const allocation = allocateByOrderAge(line.received_qty, await lockCandidates(tx, locked), await plannedQtyByLine(tx, locked.inbound_lot_id));
+    const replacements = await linkAwaitingReturns(tx, locked, line.received_qty, by);
+    // P/O 자리를 비우지 않은 반품의 교환품은 P/O 에 배정하지 않는다 — ERP 가 이미 받은 것으로 아는 수량이다.
+    const allocation = allocateByOrderAge(
+      line.received_qty.minus(withoutPoQtyOf(replacements)), await lockCandidates(tx, locked), await plannedQtyByLine(tx, locked.inbound_lot_id),
+    );
     for (const row of allocation.allocations) {
       await tx.purchase_order_line.update({
         where: { purchase_order_line_id: row.purchaseOrderLineId }, data: { received_qty: { increment: row.qty }, updated_by: by },
@@ -167,6 +172,7 @@ export class InboundLotCloseService {
       auto: input.auto, lotCount, qty: line.received_qty.toString(),
       allocations: allocation.allocations.map((row) => ({ purchaseOrderLineId: String(row.purchaseOrderLineId), qty: row.qty.toString() })),
       unallocatedQty: allocation.unallocatedQty.toString(),
+      replacements: replacements.map((link) => ({ goodsIssueId: String(link.goodsIssueId), qty: link.qty.toString(), withoutPo: link.withoutPo })),
       voidedLotIds: voidedLotIds.map(String),
       iqcRequestId: iqcRequestId === null ? null : String(iqcRequestId),
     }, input.at);

@@ -9,7 +9,7 @@ import { CustomsPrecheck, askCustoms, assertCustomsFilled } from './inbound-lot-
 import { enqueueInboundLotReceipt } from './inbound-lot-erp';
 import { recordInboundLotEvent } from './inbound-lot-event';
 import { FinalizeBlockerCode, assertVersion, finalizeFactsOf, inboundLotFinalized } from './inbound-lot-finalizable';
-import { returnedQtyOfInboundLot } from './inbound-lot-return';
+import { unallocatableQtyOf } from './inbound-lot-return';
 import { InboundLotView, loadInboundLotViews } from './inbound-lot-view';
 
 /** 계약 `InboundLotFinalize`. */
@@ -99,8 +99,8 @@ export class InboundLotFinalizeService {
       select: { received_qty: true, inbound_receipt_po_allocation: { select: { purchase_order_line_id: true, allocated_qty: true } } },
     });
     const allocated = line.inbound_receipt_po_allocation.reduce((sum, row) => sum.plus(row.allocated_qty), new Prisma.Decimal(0));
-    // 반품해 나간 수량은 확인받을 「P/O 없음」이 아니다(배정에서 이미 뺐다).
-    const unallocated = line.received_qty.minus(await returnedQtyOfInboundLot(tx, id)).minus(allocated);
+    // 반품해 나간 수량 · P/O 없이 받는 교환 수량은 확인받을 「P/O 없음」이 아니다.
+    const unallocated = line.received_qty.minus((await unallocatableQtyOf(tx, id)).total).minus(allocated);
     if (unallocated.greaterThan(0) && body.acknowledgeUnallocated !== true) {
       throw new ContractException(HttpStatus.BAD_REQUEST, [{
         scope: 'screen', code: 'UNALLOCATED_REMAINS',
