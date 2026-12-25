@@ -1,8 +1,9 @@
-import { GraphStep, SPLIT_RELATION, StepEdge, liveAllocatedSumSqlText } from '../../core/lot';
+import { GraphStep, OQC_REMOVAL_SPLIT_SOURCE, SPLIT_RELATION, StepEdge, liveAllocatedSumSqlText } from '../../core/lot';
 import { PrismaService } from '../../prisma/prisma.service';
 import { FINAL_CLOSE_BASIS, TraceBasis } from '../lot/lot-genealogy-query.service';
 import { LIVE_CONSUMPTION, SHIPMENT_CANCELLED, forwardLinksSql } from '../flow/flow-sql';
 import { NOT_FINALIZED } from '../lot/final-close-state';
+import { defectPoolLinks } from './defect-pool-links';
 import { refillLinks } from './refill-links';
 import { lotKey } from './trace-node-facts';
 
@@ -33,13 +34,13 @@ const ids = (frontier: string[]): bigint[] => frontier.map((key) => BigInt(key.s
 const iso = (at: Date | null) => at?.toISOString() ?? null;
 
 /**
- * 정방향 한 단계(피처 015 T018) — 그 단계 LOT 묶음에서 질의 8번: 투입(LOT → W/O), 이음(W/O → 생산 LOT, 지금 `forwardLinksSql`
- * 규칙 그대로), 분할·분리 자식(SPLIT — 008·013, F-5 고침), OQC 에서 제품을 받은 LOT(REFILL), 포장(옛 기록), 출하(취소 제외), 재고 위치, W/O 머리.
+ * 정방향 한 단계(피처 015 T018) — 그 단계 LOT 묶음에서 질의 9번: 투입(LOT → W/O), 이음(W/O → 생산 LOT, 지금 `forwardLinksSql`
+ * 규칙 그대로), 분할·분리 자식(SPLIT — 008·013, F-5 고침 · OQC 가 뺀 불량은 `defectPoolLinks`), OQC 에서 제품을 받은 LOT(REFILL), 포장(옛 기록), 출하(취소 제외), 재고 위치, W/O 머리.
  */
 export function forwardExpand(prisma: PrismaService): (frontier: string[]) => Promise<GraphStep<TraceOtherNode, TraceEdge>> {
   return async (frontier) => {
     const lots = ids(frontier);
-    const [consumed, links, splits, ships, stocks, matched, refills] = await Promise.all([
+    const [consumed, links, splits, ships, stocks, matched, refills, removed] = await Promise.all([
       prisma.$queryRawUnsafe<{ lot_id: bigint; work_order_id: bigint; qty: unknown; first_at: Date; last_at: Date }[]>(
         `SELECT mc.lot_id, mc.work_order_id, SUM(mc.input_qty) AS qty, MIN(mc.occurred_at) AS first_at, MAX(mc.occurred_at) AS last_at
            FROM production.material_consumption mc WHERE mc.lot_id = ANY($1::bigint[]) AND ${LIVE_CONSUMPTION}
@@ -51,8 +52,9 @@ export function forwardExpand(prisma: PrismaService): (frontier: string[]) => Pr
            FROM (${forwardLinksSql('SELECT unnest($1::bigint[])')}) k ORDER BY k.work_order_id, k.target_lot_id`, lots,
       ),
       prisma.$queryRawUnsafe<{ source_lot_id: bigint; target_lot_id: bigint; qty: unknown }[]>(
-        `SELECT r.source_lot_id, r.target_lot_id, r.relation_qty AS qty FROM trace.lot_relation r
-          WHERE r.source_lot_id = ANY($1::bigint[]) AND r.relation_type_code = '${SPLIT_RELATION}' ORDER BY r.occurred_at, r.target_lot_id`, lots,
+        `SELECT r.source_lot_id, r.target_lot_id, r.relation_qty AS qty FROM trace.lot_relation r JOIN trace.lot t ON t.lot_id = r.target_lot_id
+          WHERE r.source_lot_id = ANY($1::bigint[]) AND r.relation_type_code = '${SPLIT_RELATION}' AND t.source_type_code <> '${OQC_REMOVAL_SPLIT_SOURCE}'
+          ORDER BY r.occurred_at, r.target_lot_id`, lots,
       ),
       prisma.$queryRawUnsafe<{
         lot_id: bigint; shipment_id: bigint; shipment_no: string; shipped_at: Date | null; status_code: string;
@@ -79,6 +81,7 @@ export function forwardExpand(prisma: PrismaService): (frontier: string[]) => Pr
           GROUP BY r.source_lot_id, t.source_id`, lots,
       ),
       refillLinks(prisma, 'SOURCE', lots),
+      defectPoolLinks(prisma, 'SOURCE', lots),
     ]);
     const matchOf = new Map(matched.map((row) => [`${row.lot_id}:${row.work_order_id}`, row]));
     const nodes: TraceOtherNode[] = [];
@@ -104,7 +107,7 @@ export function forwardExpand(prisma: PrismaService): (frontier: string[]) => Pr
     for (const row of links) {
       edges.push({ from: `W:${row.work_order_id}`, to: lotKey(row.target_lot_id), kind: 'PRODUCED', qty: row.qty === null ? null : Number(row.qty), basis: row.basis });
     }
-    for (const row of splits) edges.push({ from: lotKey(row.source_lot_id), to: lotKey(row.target_lot_id), kind: 'SPLIT', qty: Number(row.qty), basis: 'RECORDED' });
+    for (const row of [...splits, ...removed]) edges.push({ from: lotKey(row.source_lot_id), to: lotKey(row.target_lot_id), kind: 'SPLIT', qty: Number(row.qty), basis: 'RECORDED' });
     for (const row of refills) edges.push({ from: lotKey(row.source_lot_id), to: lotKey(row.target_lot_id), kind: 'REFILL', qty: Number(row.qty), basis: 'RECORDED' });
     for (const row of ships) {
       const key = `S:${row.shipment_id}`;
@@ -118,7 +121,7 @@ export function forwardExpand(prisma: PrismaService): (frontier: string[]) => Pr
       add(row.node);
       edges.push({ from: lotKey(row.lotId), to: row.node.key, kind: 'STOCKED', qty: row.qty, basis: 'RECORDED' });
     }
-    return { nodes, edges, reached: [...links.map((row) => lotKey(row.target_lot_id)), ...[...splits, ...refills].map((row) => lotKey(row.target_lot_id))] };
+    return { nodes, edges, reached: [...links.map((row) => lotKey(row.target_lot_id)), ...[...splits, ...removed, ...refills].map((row) => lotKey(row.target_lot_id))] };
   };
 }
 

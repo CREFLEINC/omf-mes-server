@@ -5,6 +5,7 @@ import { countedConsumptionSql } from '../../core/lot/counted-consumption';
 import { LIVE_CONSUMPTION, tracedSql } from '../flow/flow-sql';
 import { finalizedSql, legacySql } from '../lot/final-close-state';
 import { TraceEdge, TraceOtherNode, workOrderNodes } from './forward-expand';
+import { defectPoolLinks } from './defect-pool-links';
 import { refillLinks } from './refill-links';
 import { lotKey } from './trace-node-facts';
 
@@ -12,8 +13,8 @@ const keyIds = (frontier: string[], head: string): bigint[] => frontier.filter((
 export const serialKey = (serialId: bigint | number): string => `N:${serialId}`;
 
 /**
- * 역방향 한 단계(피처 015 T026) — 뿌리에서 멀어지는 쪽으로 질의 6번:
- * 분할·분리 자식 → 원래 LOT(SPLIT_FROM), OQC 에서 채운 LOT → 제품을 준 LOT(REFILL_FROM), 원천 W/O LOT → W/O(PRODUCED_BY) → 투입 LOT(CONSUMED — 피처 017 R-8: 최종 마감 전 W/O 는
+ * 역방향 한 단계(피처 015 T026) — 뿌리에서 멀어지는 쪽으로 질의 7번:
+ * 분할·분리 자식 → 원래 LOT(SPLIT_FROM — OQC 가 뺀 불량은 뺀 LOT 모두), OQC 에서 채운 LOT → 제품을 준 LOT(REFILL_FROM), 원천 W/O LOT → W/O(PRODUCED_BY) → 투입 LOT(CONSUMED — 피처 017 R-8: 최종 마감 전 W/O 는
  * 펼치지 않고, 최종 마감 W/O 는 매칭 줄만, 배포 전 마감 W/O(LEGACY)는 계보 있으면 계보·없으면 W/O 투입 전부. 실적 배분이 없으면 잇지 않는다), 생산 원천이 아닌 자재 LOT → 입하 LOT(RECEIVED_FROM·IQC),
  * 시리얼 → LOT(SERIAL_OF)·부품 시리얼(ASSEMBLED, 한 단계).
  */
@@ -21,7 +22,7 @@ export function backwardExpand(prisma: PrismaService): (frontier: string[]) => P
   return async (frontier) => {
     const lots = keyIds(frontier, 'L:');
     const serials = keyIds(frontier, 'N:');
-    const [heads, inputs, inbound, serialRows, refills] = await Promise.all([
+    const [heads, inputs, inbound, serialRows, refills, removed] = await Promise.all([
       prisma.$queryRawUnsafe<{ lot_id: bigint; parent_lot_id: bigint | null; work_order_id: bigint | null; split_qty: unknown; made_qty: unknown }[]>(
         `SELECT lt.lot_id, lt.parent_lot_id, CASE WHEN lt.source_type_code = '${WORK_ORDER_LOT_SOURCE}' AND lt.parent_lot_id IS NULL THEN lt.source_id END AS work_order_id,
                 (SELECT r.relation_qty FROM trace.lot_relation r WHERE r.target_lot_id = lt.lot_id AND r.source_lot_id = lt.parent_lot_id
@@ -72,13 +73,21 @@ export function backwardExpand(prisma: PrismaService): (frontier: string[]) => P
       ),
       serialSteps(prisma, serials),
       refillLinks(prisma, 'TARGET', lots),
+      defectPoolLinks(prisma, 'TARGET', lots),
     ]);
     const nodes: TraceOtherNode[] = [...serialRows.nodes];
     const edges: TraceEdge[] = [...serialRows.edges];
     const reached: string[] = [...serialRows.reached];
     nodes.push(...(await workOrderNodes(prisma, [...new Set([...heads.flatMap((row) => (row.work_order_id === null ? [] : [row.work_order_id])),
       ...inputs.map((row) => row.work_order_id)])])));
+    // 판정을 모두 취소해 폐번한 불량 LOT 은 이음이 없다 — 그때는 처음 뺀 LOT 을 보인다.
+    const pooled = new Set(removed.map((row) => row.target_lot_id));
+    for (const row of removed) {
+      edges.push({ from: lotKey(row.target_lot_id), to: lotKey(row.source_lot_id), kind: 'SPLIT_FROM', qty: Number(row.qty), basis: 'RECORDED' });
+      reached.push(lotKey(row.source_lot_id));
+    }
     for (const row of heads) {
+      if (pooled.has(row.lot_id)) continue;
       if (row.parent_lot_id !== null) {
         edges.push({ from: lotKey(row.lot_id), to: lotKey(row.parent_lot_id), kind: 'SPLIT_FROM', qty: row.split_qty === null ? null : Number(row.split_qty), basis: 'RECORDED' });
         reached.push(lotKey(row.parent_lot_id));
