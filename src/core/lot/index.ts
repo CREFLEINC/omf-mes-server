@@ -34,6 +34,7 @@ export * from './material-lot-revise';
 export * from './material-lot-divide';
 export * from './lot-split';
 export * from './lot-merge';
+export * from './lot-plant';
 export * from './inbound-lot-register';
 export * from './trace-graph';
 export * from './wip-lot';

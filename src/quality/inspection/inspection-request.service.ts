@@ -12,6 +12,7 @@ import { inspectionHistoryPage, inspectionHistoryPeriod, inspectionHistorySearch
 import { InspectionRequestDisplay, inspectionRequestDisplays } from './inspection-request-display';
 import { FOUR_M_CHANGE_INCLUDE, InspectionRequestView, inspectionRequestView } from './inspection-request-view';
 import { InboundLotRequestDetailView, inboundLotRequestDetail, inboundLotSummaries } from './iqc-request-detail';
+import { TransferArrivalSummary, transferArrivalRequestDetail, transferArrivalSummaries } from './transfer-arrival-request-view';
 import { lotOqcListJudgments, lotOqcRequestDetail } from './lot-oqc-request';
 import { ManualLinkView, manualLinkViews, manualRequestDetail } from './manual-request-detail';
 import { oqcClearedRequestIds } from './oqc-cleared-requests';
@@ -65,11 +66,11 @@ const ORDER_BY: Prisma.inspection_requestOrderByWithRelationInput[] = [
 export type InspectionRequestDetailView = InspectionRequestView & {
   inspectionGuides?: InspectionGuideView[];
   aqlPlan?: InspectionAqlPlanView;
-} & Partial<InboundLotRequestDetailView> & Partial<Omit<OqcRequestDetailView, 'lots'>> & { lots?: unknown[] } & InspectionRequestDisplay
+} & Partial<InboundLotRequestDetailView> & Partial<Omit<OqcRequestDetailView, 'lots'>> & { lots?: unknown[] } & InspectionRequestDisplay & Partial<TransferArrivalSummary>
   & Partial<ManualLinkView> & { lotOqcJudgmentCode?: string; lotOqcBlockedCode?: LotOqcBlockedCode };
 
 /** 목록 행 — 출하 OQC 새 흐름 의뢰는 지시서 번호·피킹 LOT 수·LOT 판정 수를 더한다(피처 010). */
-export type InspectionRequestListRow = InspectionRequestView & Partial<OqcRequestSummary> & InspectionRequestDisplay & Partial<ManualLinkView>
+export type InspectionRequestListRow = InspectionRequestView & Partial<OqcRequestSummary> & InspectionRequestDisplay & Partial<ManualLinkView> & Partial<TransferArrivalSummary>
   & { lastInspectedAt?: string; lotOqcJudgmentCode?: string };
 
 @Injectable()
@@ -83,13 +84,14 @@ export class InspectionRequestService {
       // 이력의 검색어는 지시서·LOT 번호까지 본다 — 의뢰 번호만 보는 큐의 `q` 조건은 뺀다.
       AND: [await inspectionRequestListWhere(this.prisma, { ...query, q: undefined }, scope), await inspectionHistorySearchWhere(this.prisma, query.q)],
     }, period, page);
-    const [levels, inboundLots, oqc, displays, manual, lotOqc] = await Promise.all([
+    const [levels, inboundLots, oqc, displays, manual, lotOqc, arrivals] = await Promise.all([
       iqcInspectionLevels(this.prisma, rows), inboundLotSummaries(this.prisma, rows), oqcListSummaries(this.prisma, rows),
       inspectionRequestDisplays(this.prisma, rows), manualLinkViews(this.prisma, rows),
-      lotOqcListJudgments(this.prisma, rows),
+      lotOqcListJudgments(this.prisma, rows), transferArrivalSummaries(this.prisma, rows),
     ]);
     return pagedResponse(rows.map((row, index) => ({
-      ...inspectionRequestView(row, levels[index], inboundLots[index]), ...oqc[index], ...lotOqc[index], ...displays[index],
+      // 도착 검사의 공급사는 묶인 LOT 의 원래 공급사다 — 표시 칸(의뢰 행 기준 · 늘 null)을 덮는다.
+      ...inspectionRequestView(row, levels[index], inboundLots[index] ?? arrivals[index]), ...oqc[index], ...lotOqc[index], ...displays[index], ...arrivals[index],
       // 수동 등록 — 연결은 수동 표에 있어 표시 칸을 덮는다(상세와 같다).
       ...manual.get(row.inspection_request_id),
       ...(lastInspectedAt === undefined ? {} : { lastInspectedAt: lastInspectedAt.get(row.inspection_request_id)?.toISOString() }),
@@ -114,10 +116,10 @@ export class InspectionRequestService {
       include: FOUR_M_CHANGE_INCLUDE,
     });
     if (!row) throw new NotFoundException('없는 검사 의뢰입니다.');
-    const [[level], [inboundLot], inbound, oqc, [display], manual, lotOqc] = await Promise.all([
+    const [[level], [inboundLot], inbound, oqc, [display], manual, lotOqc, [arrival], arrivalDetail] = await Promise.all([
       iqcInspectionLevels(this.prisma, [row]), inboundLotSummaries(this.prisma, [row]), inboundLotRequestDetail(this.prisma, row),
       oqcRequestDetail(this.prisma, row), inspectionRequestDisplays(this.prisma, [row]), manualRequestDetail(this.prisma, row),
-      lotOqcRequestDetail(this.prisma, row),
+      lotOqcRequestDetail(this.prisma, row), transferArrivalSummaries(this.prisma, [row]), transferArrivalRequestDetail(this.prisma, row),
     ]);
     // 안내 문구는 상세에만 싣는다 — 목록 줄마다 기준을 읽지 않는다(omf-all-around#252).
     const [guides, aqlPlan] = await Promise.all([
@@ -125,13 +127,15 @@ export class InspectionRequestService {
       inspectionAqlPlan(this.prisma, row),
     ]);
     return {
-      ...inspectionRequestView(row, level, inboundLot),
+      ...inspectionRequestView(row, level, inboundLot ?? arrival),
       ...(guides.length === 0 ? {} : { inspectionGuides: guides }),
       ...(aqlPlan === null ? {} : { aqlPlan }),
       ...inbound,
       ...oqc,
       ...lotOqc,
       ...display,
+      ...arrival,
+      ...arrivalDetail,
       // 수동 등록 — 연결은 수동 표에 있어 표시 칸을 덮는다(사용자 결정 2026-12-15).
       ...manual,
     };
@@ -210,6 +214,8 @@ function supplierWhere(supplierId: number | undefined): Prisma.inspection_reques
       { inbound_lot: { supplier_id: supplierId } },
       // 수동 등록 건은 연결한 공급사다(사용자 결정 2026-12-15).
       { inspection_request_manual: { supplier_id: supplierId } },
+      // 도착 검사는 묶인 LOT 의 원래 공급사다(사용자 결정 2026-12-25).
+      { inspection_request_lot: { some: { lot: { inbound_lot: { supplier_id: supplierId } } } } },
     ],
   };
 }
@@ -218,7 +224,11 @@ function plantWhere(plantId: number | undefined): Prisma.inspection_requestWhere
   if (plantId === undefined) return {};
   // 수동 등록 건은 연결한 LOT 의 공장이다 — LOT 없이 등록한 건은 공장을 몰라 공장 조건에 안 걸린다(LOT 없는 옛 의뢰와 같다).
   return {
-    OR: [{ lot: { plant_id: plantId } }, { inbound_lot: { plant_id: plantId } }, { inspection_request_manual: { lot: { plant_id: plantId } } }],
+    OR: [
+      { lot: { plant_id: plantId } }, { inbound_lot: { plant_id: plantId } }, { inspection_request_manual: { lot: { plant_id: plantId } } },
+      // 도착 검사는 받는 공장의 일이다 — LOT 이 뒤에 다른 공장으로 가도 바뀌지 않게 도착 창고의 공장으로 본다.
+      { stock_transfer: { warehouse_stock_transfer_to_warehouse_idTowarehouse: { plant_id: plantId } } },
+    ],
   };
 }
 
@@ -239,6 +249,7 @@ function lotWhere(lotId: number | undefined): Prisma.inspection_requestWhereInpu
       { lot_id: BigInt(lotId) },
       { lot_id: null, inbound_lot: { lot: { some: { lot_id: BigInt(lotId) } } } },
       { inspection_request_manual: { lot_id: BigInt(lotId) } },
+      { inspection_request_lot: { some: { lot_id: BigInt(lotId) } } },
     ],
   };
 }
