@@ -5,7 +5,7 @@ import { assertCodeValues, assertNotBlank } from '../../common/master';
 import { DocumentStateService } from '../../core/document-state';
 import { LotLifecycleService, Tx, WORK_ORDER_LOT_SOURCE } from '../../core/lot';
 import { SettledPlan } from '../../core/material-issue/carryover-settle';
-import { cancelDemandRequests, settleWorkOrderRequests } from '../../core/material-issue/request-lifecycle';
+import { settleDemandRequests, settleWorkOrderRequests } from '../../core/material-issue/request-lifecycle';
 import { PrismaService } from '../../prisma/prisma.service';
 import { TransferPlanSettleService } from './close-adjustment/transfer-plan-settle.service';
 import { hasLiveInputs, hasLivePurges, startedByResultOnly, workOrdersWithResults } from './live-inputs';
@@ -98,7 +98,7 @@ export class WorkOrderCancelService {
       },
     });
     await settleWorkOrderRequests(tx, this.documentState, { workOrderId: BigInt(workOrderId), reason: 'WO_CANCELLED', appUserId: appUserId ?? null });
-    await cancelDemandRequests(tx, this.documentState, { workOrderId: BigInt(workOrderId), appUserId: appUserId ?? null });
+    await settleDemandRequests(tx, this.documentState, { workOrderId: BigInt(workOrderId), reason: 'WO_CANCELLED', appUserId: appUserId ?? null });
     await cancelPqcRequests(tx, this.documentState, BigInt(workOrderId), appUserId ?? null);
     // 이관 예정 — 보내는 쪽으로 잡힌 것은 받는 W/O 가 창고에서 다시 집게 돌려주고(커밋 뒤), 받는 쪽으로 잡힌 것은 닫기만 한다.
     const actor = { appUserId: appUserId ?? null, workerId: null };
