@@ -461,6 +461,7 @@ model integration_message {
   erp_outbound_row                 erp_outbound_row[]
   record_provenance                record_provenance[]
   production_order_acknowledgement production_order_acknowledgement[]
+  erp_day_document_line            erp_day_document_line[]
 
   @@index([target_type_code, target_id, created_at(sort: Desc)], map: "ix_integration_target")
   @@index([interface_code, status_code], map: "ix_integration_message_interface_status")
@@ -492,6 +493,36 @@ model erp_move_day_line {
   inventory_transaction_line    inventory_transaction_line @relation(fields: [inventory_transaction_line_id], references: [inventory_transaction_line_id], onDelete: NoAction, onUpdate: NoAction)
 
   @@index([erp_move_day_id], map: "ix_erp_move_day_line_day")
+  @@schema("integration")
+}
+
+model erp_day_document {
+  erp_day_document_id   BigInt                  @id @default(autoincrement())
+  plant_id              BigInt
+  send_date             DateTime                @db.Date
+  relay_table_name      String                  @db.VarChar(50)
+  document_key          String                  @db.VarChar(200)
+  document_values       Json
+  round_no              Int
+  created_at            DateTime                @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+  plant                 plant                   @relation(fields: [plant_id], references: [plant_id], onDelete: NoAction, onUpdate: NoAction)
+  erp_day_document_line erp_day_document_line[]
+
+  @@unique([plant_id, send_date, relay_table_name, document_key, round_no], map: "uq_erp_day_document")
+  @@schema("integration")
+}
+
+model erp_day_document_line {
+  erp_day_document_line_id BigInt              @id @default(autoincrement())
+  erp_day_document_id      BigInt
+  source_message_id        BigInt
+  item_code                String              @db.VarChar(50)
+  qty                      Decimal             @db.Decimal(20, 6)
+  erp_day_document         erp_day_document    @relation(fields: [erp_day_document_id], references: [erp_day_document_id], onDelete: NoAction, onUpdate: NoAction)
+  integration_message      integration_message @relation(fields: [source_message_id], references: [integration_message_id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([erp_day_document_id], map: "ix_erp_day_document_line_document")
+  @@index([source_message_id], map: "ix_erp_day_document_line_source")
   @@schema("integration")
 }
 
@@ -2611,6 +2642,7 @@ model plant {
   material_issue_release_setting material_issue_release_setting?
   @@unique([legal_entity_id, plant_code], map: "uq_plant")
   erp_move_day erp_move_day[]
+  erp_day_document erp_day_document[]
   @@schema("mdm")
 }
 
