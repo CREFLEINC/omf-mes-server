@@ -34,6 +34,8 @@ interface BalanceRow {
   itemId: number;
   lotId: number | null;
   lotNo: string | null;
+  lotCreatedAt: string | null;
+  itemSpec: string | null;
   warehouseId: number | null;
   warehouseName: string | null;
   locationId: number | null;
@@ -163,6 +165,37 @@ describe('재고 잔액 (e2e)', () => {
     const byLot = Object.fromEntries(body.items.map((r) => [r.lotId, r]));
     expect(byLot[lotA]).toMatchObject({ groupBy: 'LOT', onHandQty: 10, lotNo: `${PREFIX}-LOT-A` });
     expect(byLot[lotB].onHandQty).toBe(6);
+  });
+
+  it('⭐ 잔액 줄에 품목 규격이 실린다 — 어느 묶음에서도 같다 (client#2758)', async () => {
+    for (const groupBy of ['ITEM', 'LOT', 'LOCATION']) {
+      const body = await list(`itemId=${itemId}&groupBy=${groupBy}`);
+      expect(body.items.map((r) => r.itemSpec)).toEqual(body.items.map(() => '잔액검사 규격'));
+    }
+  });
+
+  it('⭐ LOT 등록 시각은 줄의 LOT 이 하나일 때만 실린다 — 여러 LOT 을 접은 품목 줄에는 비어 있다 (client#2758)', async () => {
+    const byLot = await list(`itemId=${itemId}&groupBy=LOT`);
+    expect(byLot.items.find((r) => r.lotId === lotB)?.lotCreatedAt).toBe('2026-03-01T01:00:00.000Z');
+    // 창고 B 에는 LOT 이 B 하나라 품목 줄에도 실린다 — lotNo 와 같은 조건이다.
+    expect((await list(`itemId=${itemId}&warehouseId=${hereB.warehouseId}`)).items[0]).toMatchObject({
+      lotNo: `${PREFIX}-LOT-B`, lotCreatedAt: '2026-03-01T01:00:00.000Z',
+    });
+    expect((await list(`itemId=${itemId}`)).items[0]).toMatchObject({ lotNo: null, lotCreatedAt: null });
+  });
+
+  it('⭐ sort=lotCreatedAt 은 먼저 등록한 LOT 이 앞이고, 값 없는 줄은 방향과 상관없이 맨 뒤다 (client#2758)', async () => {
+    // LOT 없는 재고 한 줄 — LOT 등록 시각이 없다.
+    const { inventory_balance_id: _id, lot_id: _lot, available_qty: _generated, ...axes } = await prisma.inventory_balance.findFirstOrThrow({ where: { lot_id: BigInt(lotA) } });
+    const loose = await prisma.inventory_balance.create({ data: { ...axes, on_hand_qty: 1 } });
+    try {
+      const order = async (sort: string): Promise<(number | null)[]> =>
+        (await list(`itemId=${itemId}&groupBy=LOT&sort=${sort}`)).items.map((r) => r.lotId);
+      expect(await order('lotCreatedAt')).toEqual([lotB, noExpiryLot, lotA, null]);
+      expect(await order('lotCreatedAt,desc')).toEqual([lotA, noExpiryLot, lotB, null]);
+    } finally {
+      await prisma.inventory_balance.delete({ where: { inventory_balance_id: loose.inventory_balance_id } });
+    }
   });
 
   it('⭐ 로케이션으로 접으면 위치마다 갈린다', async () => {
@@ -559,6 +592,7 @@ describe('재고 잔액 (e2e)', () => {
       data: {
         item_code: `${PREFIX}-IT`,
         item_name: '잔액검사품목',
+        erp_spec: '잔액검사 규격',
         item_type_code: 'RAW_MATERIAL',
         base_uom_id: uom.uom_id,
         lot_controlled: true,
@@ -569,6 +603,10 @@ describe('재고 잔액 (e2e)', () => {
     lotA = await makeLot(item.item_id, plant.plant_id, uom.uom_id, 'A', '2026-06-01');
     lotB = await makeLot(item.item_id, plant.plant_id, uom.uom_id, 'B', '2026-05-01');
     noExpiryLot = await makeLot(item.item_id, plant.plant_id, uom.uom_id, 'N', null);
+    // LOT 등록 시각 — 번호 순서(A · B · N)와 다르게 B → N → A 로 둔다.
+    for (const [lot, day] of [[lotB, '01'], [noExpiryLot, '02'], [lotA, '03']] as const) {
+      await prisma.lot.update({ where: { lot_id: BigInt(lot) }, data: { created_at: new Date(`2026-03-${day}T01:00:00.000Z`) } });
+    }
 
     hereA = await makeEndpoint(unit.business_unit_id, plant.plant_id, 'A');
     hereB = await makeEndpoint(unit.business_unit_id, plant.plant_id, 'B');

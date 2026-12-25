@@ -190,6 +190,31 @@ describe('피처 020 소모 조정·출고 LOT (e2e)', () => {
     expect(received.body.lines[0]).toMatchObject({ attributionCode: 'NONE_FINALIZED', workOrderId: null });
   });
 
+  it('#1855 마감 전 POP 현장 반납을 상한까지 등록하고, 같은 자재 LOT 라벨을 사유 RETURN 으로 다시 낸다', async () => {
+    const { workOrderId } = await fx.released('x_10', 100, 2);
+    const lot = await fx.issuedLot(workOrderId, 50, AT(0, 10));
+    const pop = await fx.pop(`R-${fx.wip.next()}`, { can_return_material: true });
+    const lotId = Number(lot.lotId);
+    const label = (reissueReasonCode?: string) =>
+      fx.asPop(fx.http().post('/api/app/document-issues').set('Idempotency-Key', randomUUID()), pop)
+        .send({ documentTypeCode: 'MATERIAL_LOT_LABEL', targets: [{ targetTypeCode: 'LOT', targetId: lotId }], reissueReasonCode });
+    await label().expect(201);
+    await popAdjust(pop, workOrderId, { kind: 'FIELD_RETURN', lotId, qty: 50 }).expect(201);
+    await popAdjust(pop, workOrderId, { kind: 'FIELD_RETURN', lotId, qty: 1 }).expect(409);
+    expect((await label('RETURN').expect(201)).body.items[0]).toMatchObject({ lotId, issueSeq: 2, reissueReasonCode: 'RETURN' });
+  });
+
+  it('#1855 같은 LOT 의 첫 반납을 일부 입고하면 첫 건만 취소가 막힌다', async () => {
+    const { workOrderId } = await fx.released('x_10', 100, 2);
+    const lot = await fx.issuedLot(workOrderId, 50, AT(0, 10));
+    const body = { kind: 'FIELD_RETURN', lotId: Number(lot.lotId), qty: 10 };
+    const first = await adjust(workOrderId, body).expect(201);
+    const next = await adjust(workOrderId, body).expect(201);
+    await fx.returnLot(lot.lotId, 5).expect(201);
+    expect((await cancel(workOrderId, first.body.adjustmentId).expect(409)).body.message).toBe('창고에서 이미 반납 입고한 반납은 취소할 수 없습니다.');
+    await cancel(workOrderId, next.body.adjustmentId).expect(200);
+  });
+
   it('Q13·FR-026 W-02-05 만 있는 계정은 등록·취소 403 · 목록·출고 LOT 은 읽는다', async () => {
     const { workOrderId } = await fx.released('x_10', 100, 2);
     const a = await fx.issuedLot(workOrderId, 50, AT(0, 10));
