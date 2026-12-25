@@ -152,7 +152,7 @@ describe('자재별 재고 목록 — 완제품 기준 (e2e)', () => {
       });
     }
     expect(rowOf(listing, 'SF0').availableQty).toBe(5);
-    expect(listing.counts).toEqual({ all: 8, none: 1, short: 1, enough: 4, notRequired: 2 });
+    expect(listing.counts).toEqual({ all: 8, none: 1, short: 1, enough: 4, notRequired: 2, requestShort: 0, incoming: 0 });
 
     const only = await list('productionQty=10&status=NOT_REQUIRED');
     expect(codes(only)).toEqual(['SF0', 'Z0'].map(code));
@@ -237,6 +237,7 @@ describe('자재별 재고 목록 — 완제품 기준 (e2e)', () => {
     });
 
     it('재고 없는 자재를 수량 0 한 줄로 싣는다 — 자재별 재고 목록과 같은 품목이고, 재고가 있는 자재는 줄이 더 생기지 않는다', async () => {
+      await prisma.item.update({ where: { item_id: item.Z0 }, data: { erp_spec: 'Z0 규격' } });
       const body = await read(`groupBy=LOT&${finished()}&includeUnstocked=true`);
 
       expect(named(body.items)).toEqual(codes(await list('sort=itemCode')));
@@ -245,6 +246,8 @@ describe('자재별 재고 목록 — 완제품 기준 (e2e)', () => {
       expect(body.items.find((row) => row.itemCode === code('Z0'))).toMatchObject({
         onHandQty: 0, availableQty: 0, lotId: null, lotNo: null, warehouseId: null, locationId: null, inboundLotId: null, uomId: Number(fx.ids.uom),
         ownershipTypeCode: 'OWNED', ownerPartnerId: null,
+        // 재고 없는 줄에도 규격은 싣는다 — LOT 이 없어 등록 시각은 비어 있다(client#2758).
+        itemSpec: 'Z0 규격', lotCreatedAt: null,
       });
       expect(contractValidator('logistics-01자재창고.json', 'GET /inventory/balances')(body)).toBe(true);
     });
