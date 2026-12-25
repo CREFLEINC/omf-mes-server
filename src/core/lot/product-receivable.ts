@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client';
 
-import { readInProcessRows } from '../inventory-posting/in-process-balance';
+import { inProcessQty, readInProcessRows } from '../inventory-posting/in-process-balance';
 import { WORK_ORDER_LOT_SOURCE } from './lot-source';
 import { liveAllocatedQty } from './result-allocation';
 
@@ -22,7 +22,10 @@ export async function productReceivedQty(
 }
 
 export interface ProductReceivable {
+  /** 제품 입고 한 줄로 넣을 수 있는 양. */
   receivableQty: Prisma.Decimal;
+  /** 아직 제품 입고하지 않은 양 전부 — 재공 잔액이 품질 상태로 갈려 있으면 한 줄 상한보다 크다. OQC 검사 수량이 이것이다. */
+  notReceivedQty: Prisma.Decimal;
   receivedQty: Prisma.Decimal;
 }
 
@@ -45,9 +48,10 @@ export async function productReceivable(
   ]);
   const receivedQty = received.get(lotId) ?? new Prisma.Decimal(0);
   if (lot?.in_process === true) {
-    const [first] = (await readInProcessRows(db, [lotId])).get(lotId) ?? [];
-    return { receivableQty: first?.availableQty ?? new Prisma.Decimal(0), receivedQty };
+    const rows = (await readInProcessRows(db, [lotId])).get(lotId) ?? [];
+    return { receivableQty: rows[0]?.availableQty ?? new Prisma.Decimal(0), notReceivedQty: inProcessQty(rows), receivedQty };
   }
   const good = (await liveAllocatedQty(db, [lotId])).get(lotId) ?? new Prisma.Decimal(0);
-  return { receivableQty: Prisma.Decimal.max(good.minus(receivedQty), 0), receivedQty };
+  const receivableQty = Prisma.Decimal.max(good.minus(receivedQty), 0);
+  return { receivableQty, notReceivedQty: receivableQty, receivedQty };
 }
