@@ -62,6 +62,10 @@ export interface PickingOrderView {
   plannedShift: { shiftId: number; shiftCode: string; shiftName: string; startTime: string; endTime: string } | null;
   productionLine: { productionLineId: number; lineCode: string; lineName: string; nameVi: string | null } | null;
   workOrderItem: { itemId: number; itemCode: string; itemName: string; nameVi: string | null } | null;
+  /** 원천 출고 요청의 번호 · 등록 시각 · 도착 기한(client#2727) — 출하 피킹은 null. 도착 기한은 요청에 적지 않았으면 null. */
+  issueRequestNo: string | null;
+  requestedAt: string | null;
+  requiredAt: string | null;
 }
 
 export interface PickingLineView {

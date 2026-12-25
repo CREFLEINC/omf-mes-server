@@ -319,7 +319,8 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   'GET /logistics/shipments': ['P-04-09'],
   'GET /logistics/shipments/{shipmentId}': ['P-04-09'],
   // ⭐ P-04-10(검사 이력)도 설계 밖 POP 화면이다(사용자 결정 2026-12-09) — OQC 의뢰를 `inspectionHistory=true` 로, 상세와 옛 의뢰의 결과 목록을 그대로 읽는다. 위와 같이 근거로 남긴다.
-  'GET /quality/inspection-requests': ['P-04-10'],
+  // W-02-08 은 W/O 진행현황 상세의 검사 탭이다 — `workOrderId` 로 읽는다(omf-mes-client#2728). 계약이 403 을 선언하지 않아 가드가 보지 않지만 근거로 남긴다.
+  'GET /quality/inspection-requests': ['P-04-10', 'W-02-08'],
   'GET /quality/inspection-requests/{inspectionRequestId}': ['P-04-10'],
   'GET /quality/inspection-results': ['P-04-10'],
   'POST /app/roles/{roleId}:activate': ['W-CO-02'],
@@ -587,7 +588,8 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   // 최종 마감(피처 017 · omf-all-around#363) — 관리웹 계정만. 단말은 이 오퍼레이션을 쓸 수 없다(단말 목록에 없다).
   'POST /production/work-orders/{workOrderId}:finalize': ['W-02-05-FINAL'],
   // 최종 마감 화면의 안내 — W/O 마감 화면(W-02-05)이 조회한다.
-  'GET /production/work-orders/{workOrderId}/final-close-preview': ['W-02-05'],
+  // W/O 진행현황(W-02-08) 상세의 자재 · 마감 탭도 같은 대조를 읽는다(사용자 결정 2026-12-25 · omf-mes-client#2728).
+  'GET /production/work-orders/{workOrderId}/final-close-preview': ['W-02-05', 'W-02-08'],
   // 최종 마감 소모 조정(피처 020 · omf-all-around#370) — 관리웹 최종 마감 구역(조회 W-02-05 · 등록·취소 W-02-05-FINAL)과
   // POP 반납 처리(P-02-16 · 현장 반납만 — 서비스가 종류를 가른다). POP 단말은 계정 권한이 아니라 단말 공정 매핑 can_return_material 로 연다.
   // P-02-17(작업 이력)의 「반납」 탭이 `workHistory=true&kind=FIELD_RETURN` 으로 읽는다(사용자 결정 2026-12-09).
