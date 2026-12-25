@@ -134,8 +134,9 @@ describe('ContractRegistry', () => {
   // 자재별 재고 목록 GET /inventory/material-stocks(사용자 승인 2026-12-25): 746.
   // 자재를 쓰는 품목 목록 GET /planning/boms:where-used(사용자 승인 2026-12-25): 747.
   // 생산 창고 OQC 판정 취소 POST /quality/lot-oqc-inspections/{inspectionResultId}:cancel(사용자 결정 2026-12-25): 748.
-  it('계약 7파일에서 오퍼레이션 748건을 적재한다', () => {
-    expect(registry.size).toBe(748);
+  // ERP 하루 묶음에 든 전표 GET /integration/messages/{integrationMessageId}/day-sources(사용자 결정 2026-12-25): 749.
+  it('계약 7파일에서 오퍼레이션 749건을 적재한다', () => {
+    expect(registry.size).toBe(749);
   });
 
   it('METHOD path 키가 유일하다 — 파일이 겹쳐도 덮어쓰지 않는다', () => {

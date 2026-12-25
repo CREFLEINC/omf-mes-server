@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 
 import { InventoryPostingService } from '../../core/inventory-posting';
+import { erpProductOrders } from '../../core/lot';
 import { inProcessSourcesWithin } from './in-process-source';
 import { assertProducedQtyWithin } from './produced-qty-limit';
 
@@ -24,6 +25,7 @@ const SOURCE_DOCUMENT_TYPE = 'GOODS_RECEIPT';
 /** 생성과 전기가 같은 순간이라 `REGISTERED` 로 머무는 자리가 없다. */
 const POSTED = 'POSTED';
 const PUTAWAY_PENDING = 'PENDING';
+const PRODUCT_RECEIPT = 'PRODUCT';
 /**
  * ⚠ **요청이 소유 구분을 싣지 않는다.** 잔량 차원(`uq_inventory_balance_dim`)에는 그 축이
  * 있는데 `GoodsReceiptLineCreate` 에는 칸이 없어 서버가 고를 수밖에 없다. 자사소유로 둔다 —
@@ -143,6 +145,7 @@ export async function postReceipt(
     sourceDocumentId: Number(receipt.goods_receipt_id),
     idempotencyKey: `${SOURCE_DOCUMENT_TYPE}:${receiptNo}`,
     createdBy: appUserId,
+    ...((await awayFromErpWarehouse(tx, input)) ? { erpMove: true } : {}),
     // 도착지만 있고 출발지가 없다 — 그것이 「들어왔다」의 표현이다(원장은 유형 표를 두지 않는다).
     // 재공에 있던 LOT 만 출발지(재공)가 있다 — 「재공에서 창고로 옮겼다」.
     lines: input.lines.map((line, index) => ({
@@ -192,6 +195,20 @@ export async function postReceipt(
   }
 
   return receipt.goods_receipt_id;
+}
+
+/**
+ * 만든 제품을 ERP W/O 의 창고가 아닌 곳에 넣는가 — ERP 는 생산입고를 ERP W/O 의 창고에 넣으므로, 실제 창고로 옮긴 것을 재고이동으로
+ * 보낸다(사용자 결정 2026-12-25). 같은 창고면 보낼 것이 없어 넣지 않는다.
+ */
+async function awayFromErpWarehouse(tx: Prisma.TransactionClient, input: GoodsReceiptCreate): Promise<boolean> {
+  if (input.receiptTypeCode !== PRODUCT_RECEIPT) return false;
+  const orders = [...(await erpProductOrders(tx, input.lines.map((line) => BigInt(line.lotId)))).values()];
+  if (orders.length === 0) return false;
+  const warehouse = await tx.warehouse.findUniqueOrThrow({
+    where: { warehouse_id: BigInt(input.warehouseId) }, select: { warehouse_code: true, plant_id: true },
+  });
+  return orders.some((order) => order.warehouseCode !== warehouse.warehouse_code || order.plantId !== warehouse.plant_id);
 }
 
 /**

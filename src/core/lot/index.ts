@@ -24,6 +24,7 @@ export {
   WORK_ORDER_LOT_SOURCE,
 } from './lot-source';
 export * from './production-root';
+export * from './erp-product-order';
 export * from './lot-usable';
 export * from './material-lot-label-qty';
 export * from './material-lot-supplier';

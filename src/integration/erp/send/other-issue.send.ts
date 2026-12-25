@@ -5,6 +5,7 @@ import { OutboundBuilder, OutboundMessage } from '../outbound-builder';
 import { RowDraft } from '../outbound-rows';
 import { OTHER_ISSUE } from '../rcv-tables';
 import { ofIncomingRejection } from './incoming-rejection';
+import { fromErpWarehouse, lastReceivedAt } from './produced-stock';
 import { relayDateTime } from './relay-time';
 import { StockLedger, cancelRows, readLedger, stockDrafts } from './stock-ledger';
 import { SHORTAGE_SEND_TARGET, shortageRows } from './tracking-shortage.send';
@@ -13,6 +14,9 @@ import { Purpose, consumption, finalConsumptionRows, sentPerIssue } from './work
 /** 이동 중 분실 원장 유형 — 물류 도메인 상수(`movement-difference.service.ts`)와 같은 값이다. */
 const IN_TRANSIT_LOSS = 'IN_TRANSIT_LOSS';
 
+/** W/O 가 쓴 것 — 출고 · 마감 채움. */
+const CONSUMED: readonly string[] = ['I01', 'I03'];
+
 /**
  * 기타출고(`T_IF_RCV_OTHER_ISSUE_KO324`) — 창고에서 빠지기만 한 원장 거래 하나(`IF-OTHER-ISSUE-SEND`)를 품목마다 한 행으로.
  * 수불유형(2026-12-11 사용자 결정): W/O 출고·flowtrack 백플러시(못 뺀 몫 포함 · `tracking-shortage.send.ts`) I01 · W/O 마감 채움 I03 · 폐기 I96 ·
@@ -20,8 +24,9 @@ const IN_TRANSIT_LOSS = 'IN_TRANSIT_LOSS';
  * - W/O 피킹 출고는 W/O 최종 마감 때 실제 소모로 한 번 보낸다(대상 W/O · 2026-12-14 사용자 결정 · `work-order-consumption.ts`).
  *   취소된 W/O 는 정산한 폐기분을 I96 으로 보낸다.
  *   출고 때 이미 보낸 W/O 만 끝까지 출고 때 보낸다.
- * - 보내지 않는다: 출하(제품출하가 따로 간다) · 공급사 반품 · 거래처로 나간 기타출고 · 재공창고에서 나간 것(반제품은 ERP 에 없다) ·
+ * - 보내지 않는다: 출하(제품출하가 따로 간다) · 공급사 반품 · 거래처로 나간 기타출고 · 재공창고에서 투입한 반제품(ERP 에 없다) ·
  *   ERP W/O 없는 W/O 의 소모(생산입고와 같다) · 수입검사 불합격 자재의 폐기(구매입고가 나간 적 없는 재고다 · `incoming-rejection.ts`).
+ * - 재공창고에서 폐기하거나 조정한 제품은 ERP W/O 의 창고에서 뺀다(`produced-stock.ts`).
  * - 되돌린 거래는 원 거래 행마다 취소 행(C)이다.
  * - 이동 중 파손 · 분실 I90 — 하루 합산 이동이면 보낸 창고에서 뺀다(`lossSender`).
  */
@@ -35,15 +40,18 @@ async function build(prisma: PrismaService, message: OutboundMessage): Promise<R
   const ledger = await readLedger(prisma, message);
   if (ledger.reversalOf !== null) return cancelRows(prisma, OTHER_ISSUE, IF_OTHER_ISSUE, ledger.reversalOf);
   if (ledger.reversed) return [];
-  const lines = ledger.lines.flatMap((line) =>
-    line.from !== null && line.to === null && line.from.typeCode !== 'IN_PROCESS' ? [{ ...line, from: line.from }] : [],
-  );
-  if (lines.length === 0) return [];
+  const leaving = ledger.lines.filter((line) => line.from !== null && line.to === null);
+  if (leaving.length === 0) return [];
   const purpose = await purposeOf(prisma, ledger);
   if (purpose === null) return [];
+  const lines = await fromErpWarehouse(
+    prisma, CONSUMED.includes(purpose.movType) ? leaving.filter((line) => line.from?.typeCode !== 'IN_PROCESS') : leaving,
+  );
+  if (lines.length === 0) return [];
   if (lines.some((line) => !line.inBaseUnit)) throw new Error(`원장 ${ledger.transactionNo} 의 단위가 품목 기본단위와 달라 환산이 필요하다`);
   const sender = ledger.typeCode === IN_TRANSIT_LOSS ? await lossSender(prisma, ledger.sourceId) : null;
 
+  const notBefore = lastReceivedAt(lines);
   return stockDrafts(
     OTHER_ISSUE,
     { documentNo: 'OTHRER_ISSUE_NO', qty: 'ISSUE_QTY' },
@@ -64,7 +72,7 @@ async function build(prisma: PrismaService, message: OutboundMessage): Promise<R
       itemCode: line.itemCode,
       qty: line.qty,
     })),
-  );
+  ).map((draft) => ({ ...draft, notBefore }));
 }
 
 async function purposeOf(prisma: PrismaService, ledger: StockLedger): Promise<Purpose | null> {

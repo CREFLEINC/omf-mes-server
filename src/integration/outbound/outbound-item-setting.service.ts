@@ -142,7 +142,7 @@ export class OutboundItemSettingService {
     return new Map(definitions.map((d) => [d.interface_definition_id, d.interface_code]));
   }
 
-  /** 송신 메시지를 인터페이스·상태별로 한 번에 센다. 키는 `코드|상태`. */
+  /** 송신 메시지를 인터페이스·상태별로 한 번에 센다. 키는 `코드|상태`. 하루 묶음에 든 낱개는 묶음으로 세어 뺀다. */
   private async countByStatus(interfaceCodes: string[]): Promise<Map<string, number>> {
     if (interfaceCodes.length === 0) return new Map();
     const counted = await this.prisma.integration_message.groupBy({
@@ -150,6 +150,7 @@ export class OutboundItemSettingService {
       where: {
         interface_code: { in: interfaceCodes },
         status_code: { in: [MESSAGE_STATUS.PENDING, MESSAGE_STATUS.FAILED] },
+        erp_day_document_line: { none: {} },
       },
       _count: { _all: true },
     });

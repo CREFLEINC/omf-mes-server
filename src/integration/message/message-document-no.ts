@@ -1,6 +1,13 @@
 import { Prisma } from '@prisma/client';
 
-type Db = Pick<Prisma.TransactionClient, 'work_order' | 'inventory_transaction' | 'goods_receipt' | 'inbound_lot' | 'shipment' | 'tracking_transmission'>;
+import { DAY_DOCUMENT_TARGET, dayDocumentNo } from '../erp/day/day-document';
+import { dayTableNamed } from '../erp/day/day-tables';
+import { RelayValues } from '../erp/outbound-rows';
+
+type Db = Pick<
+  Prisma.TransactionClient,
+  'work_order' | 'inventory_transaction' | 'goods_receipt' | 'inbound_lot' | 'shipment' | 'tracking_transmission' | 'erp_day_document'
+>;
 type Lookup = (db: Db, ids: bigint[]) => Promise<{ id: bigint; no: string }[]>;
 
 /** 송신 메시지의 대상 표에서 사람이 읽는 문서 번호를 찾는다(점검 57). 없는 대상 유형은 null 이다. */
@@ -27,6 +34,15 @@ const OUTBOUND_LOOKUPS: Record<string, Lookup> = {
     (await db.tracking_transmission.findMany({
       where: { tracking_transmission_id: { in: ids } }, select: { tracking_transmission_id: true, work_order: { select: { work_order_no: true } } },
     })).flatMap((row) => (row.work_order === null ? [] : [{ id: row.tracking_transmission_id, no: row.work_order.work_order_no }])),
+  // 하루 묶음 — ERP 에 적히는 전표번호. 생산입고에는 전표번호 칸이 없어 ERP W/O 번호다.
+  [DAY_DOCUMENT_TARGET]: async (db, ids) =>
+    (await db.erp_day_document.findMany({
+      where: { erp_day_document_id: { in: ids } }, select: { erp_day_document_id: true, relay_table_name: true, document_values: true },
+    })).map((row) => ({
+      id: row.erp_day_document_id,
+      no: dayTableNamed(row.relay_table_name).documentNoColumn === null
+        ? String((row.document_values as RelayValues).PRODT_ORDER_NO) : dayDocumentNo(row.erp_day_document_id),
+    })),
 };
 
 interface MessageForDocumentNo {

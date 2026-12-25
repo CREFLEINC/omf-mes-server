@@ -43,16 +43,20 @@ export class DayRelay {
 
 /** ERP 하루 묶음 시험의 공장 · 창고 · 품목. 날짜를 옛날로 잡아 같은 DB 의 다른 시험 메시지를 묶지 않는다. */
 export class ErpDayFixture {
-  readonly run = `D${randomUUID().slice(0, 5).toUpperCase()}`;
   readonly prisma = new PrismaService();
   readonly outbox = new OutboxService();
   readonly relay = new DayRelay();
   readonly posting = new InventoryPostingService(this.outbox);
-  readonly lease = new SyncLease(this.prisma, `e2e-${this.run}`);
+  readonly lease: SyncLease;
   readonly plants: bigint[] = [];
   private seq = 0;
   private uomId = 0n;
   private adjustmentId = 0n;
+
+  /** 코드 앞에 붙는 말. 실제 중계 표에 넣는 시험은 칸 길이(공장 4 · 창고 7)에 맞게 짧게 준다. */
+  constructor(readonly run = `D${randomUUID().slice(0, 5).toUpperCase()}`) {
+    this.lease = new SyncLease(this.prisma, `e2e-${run}`);
+  }
 
   async setup(): Promise<void> {
     await this.prisma.$connect();
@@ -147,8 +151,9 @@ export class ErpDayFixture {
     return new DayCollector(this.prisma, this.outbox, builders);
   }
 
-  runner(builders: readonly OutboundBuilder[] = [otherIssueBuilder(this.prisma)]): ErpSendRunner {
-    return new ErpSendRunner(true, this.prisma, this.lease, this.relay as never, builders, RCV_TABLES, async () => 0, undefined, this.collector(builders));
+  /** `alone` 은 묶지 않고 낱개로 보내는 것이다. */
+  runner(builders: readonly OutboundBuilder[] = [otherIssueBuilder(this.prisma)], alone: readonly OutboundBuilder[] = []): ErpSendRunner {
+    return new ErpSendRunner(true, this.prisma, this.lease, this.relay as never, [...builders, ...alone], RCV_TABLES, async () => 0, undefined, this.collector(builders));
   }
 
   /** 이 시험 공장의 묶음을 만든 순서로 — 날짜 · 회차 · 전표 값 · 품목마다 합. */

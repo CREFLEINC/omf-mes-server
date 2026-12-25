@@ -4,11 +4,13 @@ import { Prisma } from '@prisma/client';
 import { isAutoWorkOrderPlant } from '../../app/policy/plant-policy-text';
 import { ConflictException, ContractException, ERROR_CODE, field } from '../../common/errors';
 import { IF_WO_CLOSE, MES_LINK_SUFFIX, OutboxService, outboxMessageKey } from '../../core/outbox';
+import { failedDayError } from '../../integration/erp/day/day-status';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CONFIRMED_PLAN_QTY_SQL, DRAFT_PLAN_QTY_SQL } from '../production-plan/plan-quantity';
 import { PRODUCTION_ORDER_AUDIT_TARGET } from '../plan-proposal/proposal-audit';
 import { localDate } from '../production-plan/plan-window';
 import { finishConsumptionBeforeLink, queueLinkedConsumption } from './link-consumption';
+import { queueLinkedProducts } from './link-products';
 import { scopeWhere, scopedPlantIds } from './production-order-scope';
 
 function rejected(message: string): never {
@@ -69,13 +71,15 @@ export class InternalOrderLinkService {
     const order = await this.internalOrder(this.prisma, id, actor);
     const lines = await this.prisma.$queryRaw<{ id: bigint; number: string; closedAt: Date; messageStatus: string | null; messageError: string | null; sentAt: Date | null }[]>`
       SELECT w.work_order_id AS id, w.work_order_no AS number, w.closed_at AS "closedAt",
-        backfill.status_code AS "messageStatus", backfill.last_error_message AS "messageError",
+        CASE WHEN bundle.error IS NULL THEN backfill.status_code ELSE 'FAILED' END AS "messageStatus",
+        COALESCE(NULLIF(bundle.error, ''), backfill.last_error_message) AS "messageError",
         backfill.sent_at AS "sentAt"
       FROM production.work_order w
       JOIN planning.production_plan p ON p.production_plan_id = w.production_plan_id
       JOIN planning.routing_operation ro ON ro.routing_operation_id = w.routing_operation_id
       LEFT JOIN integration.integration_message backfill
         ON backfill.message_key = ${IF_WO_CLOSE + ':'} || w.work_order_no || ${MES_LINK_SUFFIX}
+      LEFT JOIN LATERAL (SELECT ${failedDayError(Prisma.sql`backfill.integration_message_id`)} AS error) bundle ON TRUE
       WHERE p.production_order_id = ${order.production_order_id}
         AND w.closed_at IS NOT NULL AND w.status_code = 'CLOSED'
         AND w.closed_at <= COALESCE(${order.erp_linked_at}::timestamptz, clock_timestamp())
@@ -140,6 +144,11 @@ export class InternalOrderLinkService {
         },
       });
       await finishConsumptionBeforeLink(tx, order.production_order_id);
+      // 마감하지 않은 W/O 의 생산입고는 고르지 않아도 나간다. 마감한 W/O 는 보내기로 고를 때 넣는다(`queueReceipts`).
+      const open = await tx.work_order.findMany({
+        where: { production_plan: { production_order_id: order.production_order_id }, closed_at: null }, select: { work_order_id: true },
+      });
+      await queueLinkedProducts(tx, this.outbox, open.map((work) => work.work_order_id));
       await tx.production_order.update({
         where: { production_order_id: erp.production_order_id },
         data: { linked_internal_order_id: order.production_order_id, version_no: { increment: 1 } },
@@ -185,6 +194,7 @@ export class InternalOrderLinkService {
         });
       }
       await queueLinkedConsumption(tx, this.outbox, eligible.map((work) => work.id), actor);
+      await queueLinkedProducts(tx, this.outbox, eligible.map((work) => work.id));
     });
   }
 }

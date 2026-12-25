@@ -54,7 +54,8 @@ export async function dayDocumentRows(prisma: PrismaService, message: OutboundMe
   return [...cancels, ...created];
 }
 
-function rowValues(
+/** 묶음 한 장의 값에 품목과 수량을 채운 중계 행. */
+export function rowValues(
   day: DayTable, document: { erp_day_document_id: bigint; document_values: Prisma.JsonValue }, itemCode: string, qty: Prisma.Decimal,
 ): RelayValues {
   return {

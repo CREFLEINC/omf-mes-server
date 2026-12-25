@@ -17,6 +17,8 @@ export interface RowDraft {
   cancels?: ReservedRow;
   /** 품목 칸이 없는 표(생산입고)의 품목 — 하루 묶음이 무엇을 보냈는지 적는다. */
   itemCode?: string;
+  /** 이때보다 앞 날짜로 보내지 않는다 — 만든 제품은 생산입고가 든 날보다 먼저 나갈 수 없다. */
+  notBefore?: Date;
 }
 
 /** `integration.erp_outbound_row.status_code` — DB CHECK 와 같은 넷. */
