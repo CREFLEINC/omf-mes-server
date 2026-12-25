@@ -15,6 +15,7 @@ import { salesOrderTable } from './apply/sales-order.apply';
 import { CUSTOMS_LOOKUP, CustomsClearances, CustomsLookup } from './customs-clearance';
 import { CustomsClearanceService } from './customs-clearance.service';
 import { CustomsLookupModule } from './customs-lookup.module';
+import { DayCollector } from './day/day-collector';
 import { ERP_SYNC_LANES, ErpSyncStatusService } from './erp-sync-status.service';
 import { ErpWarehouseService } from './erp-warehouse.service';
 import { ERP_SEND_LEASE, ErpSendRunner } from './erp-send.runner';
@@ -88,6 +89,7 @@ import { SyncState } from './sync-state';
       useFactory: (config: ConfigService, prisma: PrismaService, customs: CustomsLookup | null, outbox: OutboxService): ErpSendRunner => {
         const settings = erpSyncConfig(config);
         const closer = new MoveDayCloser(prisma, outbox);
+        const byDay = [productionReceiptBuilder(prisma), matMoveBuilder(prisma), otherIssueBuilder(prisma)];
         // 연결 풀을 받기와 나눈다 — 한쪽의 긴 회차가 다른 쪽 연결을 붙들지 않게.
         return new ErpSendRunner(
           settings.sendEnabled,
@@ -95,15 +97,14 @@ import { SyncState } from './sync-state';
           new SyncLease(prisma, ERP_SEND_LEASE),
           new RelayClient(settings.relay),
           [
-            productionReceiptBuilder(prisma),
+            ...byDay,
             goodsIssueBuilder(prisma),
             goodsReceiptBuilder(prisma, new CustomsClearances(prisma, customs)),
-            otherIssueBuilder(prisma),
-            matMoveBuilder(prisma),
           ],
           RCV_TABLES,
           () => enqueueMissingInboundLotReceipts(prisma, outbox),
           (now) => closer.close(now),
+          new DayCollector(prisma, outbox, byDay),
         );
       },
     },

@@ -47,6 +47,8 @@ function fake(ledgerChanges: Row = {}, sent: ReservedRow[] = [], reinstatedFor: 
   };
   return {
     inventory_transaction: { findUniqueOrThrow: async () => ledger },
+    // 받은 양만 보내는 이동의 수령 · 도착이 아니다(`sentWarehouses`) — 그 이동은 erp-move-day e2e 가 본다.
+    $queryRaw: async () => [],
     stock_transfer: { findUnique: async () => ({ disposition_decision_id: reinstatedFor === null ? null : 5n }) },
     disposition_decision: { findUnique: async () => ({ nonconformance: { inspection_request: { inspection_type_code: reinstatedFor } } }) },
     erp_outbound_row: {

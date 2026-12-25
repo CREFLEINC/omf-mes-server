@@ -18,6 +18,7 @@ import { configureApp } from '../src/app.setup';
 import { hashPassword } from '../src/auth/password';
 import { OUTBOUND_ITEMS } from '../src/integration/outbound/outbound-item';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { failedDayBundle } from './support/failed-day-bundle';
 
 const LOGIN_ID = 'e2e-outbound-probe';
 const NOPERM_ID = 'e2e-outbound-noperm';
@@ -244,17 +245,22 @@ describe('송신 항목 설정 (e2e)', () => {
     for (const [suffix, status] of [['A', 'FAILED'], ['B', 'FAILED'], ['C', 'PENDING'], ['D', 'PROCESSING']]) {
       await outboundMessage(`${PREFIX}-${suffix}`, `${PREFIX}_IF`, status);
     }
+    // 하루 묶음에 든 낱개는 그 묶음으로 센다(사용자 결정 2026-12-25).
+    await outboundMessage(`${PREFIX}-E`, `${PREFIX}_IF`, 'PENDING');
+    const merged = await prisma.integration_message.findUniqueOrThrow({ where: { message_key: `${PREFIX}-E` } });
+    const removeBundle = await failedDayBundle(prisma, merged.integration_message_id, '품목 없음');
 
     const response = await request(app.getHttpServer())
       .get('/api/integration/outbound-item-settings')
       .set('Cookie', cookie)
       .expect(200);
+    await removeBundle();
     const item = response.body.items.find((i: Setting) => i.outboundItemCode === 'RETURN');
     // 확인 문구가 이 값을 쓴다 — 남은 것이 있는데 끄면 그대로 멈춘다(계약).
     expect(item).toMatchObject({
       interfaceCode: `${PREFIX}_IF`,
       pendingMessageCount: 1,
-      failedMessageCount: 2,
+      failedMessageCount: 3,
     });
   });
 

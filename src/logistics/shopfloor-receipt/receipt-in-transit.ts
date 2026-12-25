@@ -86,6 +86,7 @@ export async function postInTransitReceipt(
     plantId: Number(axis.plantId),
     sourceDocumentTypeCode: SOURCE_DOCUMENT_TYPE,
     sourceDocumentId: Number(receipt.shopfloorReceiptId),
+    erpMove: true,
     idempotencyKey: `${SOURCE_DOCUMENT_TYPE}:${receipt.shopfloorReceiptNo}`,
     createdBy: appUserId,
     lines: lines.map(({ row, origin }) => ({

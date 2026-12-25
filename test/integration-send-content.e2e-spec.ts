@@ -7,14 +7,16 @@ import { Test } from '@nestjs/testing';
 import { integration_message } from '@prisma/client';
 import Ajv2020 from 'ajv/dist/2020';
 import addFormats from 'ajv-formats';
+import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { IF_OTHER_ISSUE, IF_WO_CLOSE } from '../src/core/outbox';
+import { DAY_DOCUMENT_TARGET, dayMessageKey } from '../src/integration/erp/day/day-document';
 import { OutboundRows } from '../src/integration/erp/outbound-rows';
-import { PROD_RSLT } from '../src/integration/erp/rcv-tables';
+import { OTHER_ISSUE, PROD_RSLT } from '../src/integration/erp/rcv-tables';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { FinalCloseFixture } from './support/final-close-fixture';
 
@@ -66,6 +68,8 @@ describe('ERP 로 보내는 내용 조회 (e2e)', () => {
     prisma.production_order.updateMany({ where: { production_order_no: `${PREFIX}-PO-X` }, data });
   const content = (message: integration_message, cookie = fx.cookie) =>
     fx.http().get(`/api/integration/messages/${message.integration_message_id}/send-content`).set('Cookie', cookie);
+  const sourcesOf = (message: integration_message, cookie = fx.cookie) =>
+    fx.http().get(`/api/integration/messages/${message.integration_message_id}/day-sources`).set('Cookie', cookie);
   const list = (query: Record<string, string>) =>
     fx.http().get('/api/integration/messages').query({ statusCode: 'PENDING', ...query }).set('Cookie', fx.cookie);
 
@@ -88,6 +92,39 @@ describe('ERP 로 보내는 내용 조회 (e2e)', () => {
       stateCode: 'READY', erpOrderNo: ERP_ORDER, movementTypeCode: 'I01', storageLocationCodes: [`${PREFIX}-WH`], goodQty: null, defectQty: null, lineCount: 1,
       lines: [{ itemCode: `${PREFIX}-A`, qty: 100, uomCode: expect.any(String), storageLocationCode: `${PREFIX}-WH` }],
     });
+  });
+
+  it('하루 묶음 — 합친 자재 한 줄이 보인다', async () => {
+    const { erp_day_document_id: id } = await prisma.erp_day_document.create({
+      data: {
+        plant_id: fx.wip.ids.plant, send_date: new Date('2026-12-01'), relay_table_name: OTHER_ISSUE.name, document_key: `${PREFIX}|${randomUUID()}`, round_no: 1,
+        document_values: { PLANT_CD: `${PREFIX}-PL`, SL_CD: `${PREFIX}-G`, ERP_MOV_TYPE: 'I01', PRODT_ORDER_NO: ERP_ORDER, ISSUE_DT: '2026-12-01 00:00:00' },
+        erp_day_document_line: { create: [{ source_message_id: consumption.integration_message_id, item_code: `${PREFIX}-A`, qty: 100 }] },
+      },
+    });
+    const message = await prisma.integration_message.create({
+      data: {
+        message_key: dayMessageKey(IF_OTHER_ISSUE, id), interface_code: IF_OTHER_ISSUE, direction_code: 'OUTBOUND', target_type_code: DAY_DOCUMENT_TARGET,
+        target_id: id, payload: {}, status_code: 'PENDING',
+      },
+    });
+
+    const { body } = await content(message).expect(200);
+    expect(body).toMatchObject({
+      stateCode: 'READY', erpOrderNo: ERP_ORDER, movementTypeCode: 'I01', reportDate: '2026-12-01', lineCount: 1,
+      lines: [{ itemCode: `${PREFIX}-A`, qty: 100, storageLocationCode: `${PREFIX}-G` }],
+    });
+    const { work_order_no: workOrderNo } = await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: workOrderId } });
+    const { body: sources } = await sourcesOf(message).expect(200);
+    expect(violations('GET /integration/messages/{integrationMessageId}/day-sources', sources)).toEqual([]);
+    expect(sources.items).toMatchObject([{ sourceMessageId: Number(consumption.integration_message_id), documentNo: workOrderNo, itemCode: `${PREFIX}-A`, qty: 100 }]);
+    await sourcesOf(consumption).expect(400);
+    await sourcesOf(message, fx.plainCookie).expect(403);
+    const { body: rows } = await list({ size: '20' }).expect(200);
+    expect(rows.items.find((row: { integrationMessageId: number }) => row.integrationMessageId === Number(message.integration_message_id)).documentNo).toBe(`DD${id}`);
+    await prisma.erp_day_document_line.deleteMany({ where: { erp_day_document_id: id } });
+    await prisma.erp_day_document.delete({ where: { erp_day_document_id: id } });
+    await prisma.integration_message.delete({ where: { integration_message_id: message.integration_message_id } });
   });
 
   it('보낼 수 없는 건은 사유와 ERP W/O 번호를 준다', async () => {
