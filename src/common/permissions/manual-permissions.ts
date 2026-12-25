@@ -244,6 +244,7 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   // 생산 창고 OQC(사용자 결정 2026-12-16) — POP 단말만 쓴다. 계정 세션은 서비스가 403 으로 막는다.
   'POST /quality/lot-holds/{lotHoldId}:cancel': ['M-01-04'], // PDA 단말만 — 재고를 찾아 LOT 을 스캔하는 화면에서 부른다(사용자 결정 2026-12-25)
   'GET /quality/lot-oqc-inspections:lookup': ['P-04-11'],
+  'GET /quality/lot-oqc-inspections:refill-candidates': ['P-04-11'], // POP 단말만(사용자 결정 2026-12-25)
   'POST /quality/lot-oqc-inspections/{inspectionResultId}:cancel': ['P-04-11'], // POP 단말만(사용자 결정 2026-12-25)
   'POST /quality/lot-oqc-inspections': ['P-04-11', 'W-04-03'], // 관리웹 계정도 판정한다(사용자 결정 2026-12-21)
   // 부서×이벤트 알림 설정 — W-CO-11(알람 수신자 설정)이 재설계로 이 경로로 옮겨 간다. 기존 구독
@@ -575,6 +576,10 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   'POST /logistics/picking-orders/{pickingOrderId}/lines/{pickingLineId}:unpick-lots': ['M-01-08'],
   // PDA 자재 피킹 출고 취소(사용자 결정 2026-12-25) — 잘못 확정한 출고를 피킹 화면 둘(자재창고 · 생산창고)에서 결재 없이 되돌린다.
   'POST /logistics/goods-issues/{goodsIssueId}:cancel': ['M-01-08', 'M-01-16'],
+  // 반품 · 폐기 반출 확정 — PDA 단말만. 자재 출고 피킹 화면의 「반품·폐기 반출」에서 부른다(사용자 결정 2026-12-25).
+  'POST /logistics/goods-issues/{goodsIssueId}:scan-post': ['M-01-08'],
+  // 확정 전 공급사 반품 취소 — 관리웹 반품 화면. 결재를 거치지 않는다(사용자 결정 2026-12-25).
+  'POST /logistics/goods-issues/{goodsIssueId}:cancel-registered': ['W-01-05'],
   // 생산창고 출고(피처 021 · PDA M-01-16 · omf-all-around#374) — 통째 지시서는 그 화면만 집고 완료한다(FR-019).
   'POST /logistics/picking-orders/{pickingOrderId}:pick-lot': ['M-01-16'],
   'POST /logistics/picking-orders/{pickingOrderId}:unpick-lot': ['M-01-16'],
