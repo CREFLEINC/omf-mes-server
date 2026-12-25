@@ -5,6 +5,9 @@ import { ERROR_CODE, field, one } from '../../common/errors';
 import { PrismaService } from '../../prisma/prisma.service';
 import { LotOqcCancelBlockedCode, lotOqcCancelBlocked } from './lot-oqc-cancel-rules';
 import { lotOqcState } from './lot-oqc-facts';
+import { LotOqcJudgment } from './lot-oqc-judgment';
+import { LotOqcLocationView, LotOqcRemovalBlockedCode, locationView, lotOqcRemovalFacts } from './lot-oqc-removal-facts';
+import { LOT_OQC_REMOVAL_SELECT, LotOqcGivenView, LotOqcRemovalView, lotOqcGivenTo, lotOqcRemovalView } from './lot-oqc-removal-view';
 import { LotOqcBlockedCode } from './lot-oqc-rules';
 
 export interface LotOqcStockView {
@@ -27,11 +30,14 @@ export interface LotOqcLookupView {
   /** 제품 입고 전 수량 — 아직 제품 창고에 넣지 않은 양. */
   receivableQty: number;
   inspectionPlanVersionId: number | null;
-  lastJudgment: {
+  lastJudgment: ({
     judgmentCode: string; inspectionResultId: number; resultNo: string; round: number; inspectedAt: string; lotNo: string;
-    cancelBlockedCode: LotOqcCancelBlockedCode | null;
-  } | null;
+    cancelBlockedCode: LotOqcCancelBlockedCode | null; givenTo: LotOqcGivenView[];
+  } & LotOqcRemovalView) | null;
   blockedCode: LotOqcBlockedCode | null;
+  /** 불량을 뺄 수 있는 자리 — `removalBlockedCode` 가 있으면 빈 배열. */
+  removalLocations: LotOqcLocationView[];
+  removalBlockedCode: LotOqcRemovalBlockedCode | null;
 }
 
 /** 생산 창고 OQC 스캔 조회(POP P-04-11 · 사용자 결정 2026-12-16) — 출하작업지시가 없어도 제품 창고의 LOT 을 검사한다. */
@@ -43,7 +49,8 @@ export class LotOqcQueryService {
     if (lotNo.trim() === '') throw one(field('lotNo', ERROR_CODE.REQUIRED, 'LOT 번호가 필요합니다.'));
     const state = await lotOqcState(this.prisma, terminal.plantId, { lot_no: lotNo.trim() }, now);
     if (state === null) throw new NotFoundException('이 공장의 LOT 이 아닙니다.');
-    const { lot, last, planVersionId } = state;
+    const { lot, planVersionId } = state;
+    const [lastJudgment, removal] = await Promise.all([this.lastJudgment(state.last), lotOqcRemovalFacts(this.prisma, terminal, lot, state.withDefect)]);
     return {
       lotId: Number(lot.lot_id), lotNo: lot.lot_no, lotStatusCode: lot.status_code,
       itemId: Number(lot.item_id), itemCode: lot.item.item_code, itemName: lot.item.item_name, uomCode: lot.uom.uom_code,
@@ -52,11 +59,21 @@ export class LotOqcQueryService {
       })),
       receivableQty: state.preReceiptQty.toNumber(),
       inspectionPlanVersionId: planVersionId === null ? null : Number(planVersionId),
-      lastJudgment: last === null ? null : {
-        judgmentCode: last.judgmentCode, inspectionResultId: Number(last.inspectionResultId), resultNo: last.resultNo, round: last.round,
-        inspectedAt: last.inspectedAt.toISOString(), lotNo: last.lotNo, cancelBlockedCode: (await lotOqcCancelBlocked(this.prisma, last.inspectionResultId))?.code ?? null,
-      },
-      blockedCode: state.blocked,
+      lastJudgment, blockedCode: state.blocked, removalLocations: removal.locations.map(locationView), removalBlockedCode: removal.blocked,
+    };
+  }
+
+  private async lastJudgment(last: LotOqcJudgment | null): Promise<LotOqcLookupView['lastJudgment']> {
+    if (last === null) return null;
+    const id = last.inspectionResultId;
+    const [blocked, removal, givenTo] = await Promise.all([
+      lotOqcCancelBlocked(this.prisma, id),
+      this.prisma.lot_oqc_removal.findUnique({ where: { inspection_result_id: id }, select: LOT_OQC_REMOVAL_SELECT }),
+      lotOqcGivenTo(this.prisma, id),
+    ]);
+    return {
+      judgmentCode: last.judgmentCode, inspectionResultId: Number(id), resultNo: last.resultNo, round: last.round,
+      inspectedAt: last.inspectedAt.toISOString(), lotNo: last.lotNo, cancelBlockedCode: blocked?.code ?? null, ...lotOqcRemovalView(removal), givenTo,
     };
   }
 }
