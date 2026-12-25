@@ -57,6 +57,8 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   'GET /inventory/in-transit': ['W-02-12', 'W-01-07'],
   // 자재별 재고 목록(재고 0 포함 · 사용자 승인 2026-12-25) — 자재 재고 관리 화면의 목록이다.
   'GET /inventory/material-stocks': ['W-01-07'],
+  // 자재를 쓰는 품목 목록 — 자재 재고 관리 화면이 자재에서 완제품을 고른다.
+  'GET /planning/boms:where-used': ['W-01-07'],
   // 창고 간 수불 확인(사용자 결정 2026-12-21) — 생산 창고 보충 화면의 탭이다.
   'GET /logistics/warehouse-movements': ['W-02-12'],
   'GET /logistics/warehouse-movements/{itemId}': ['W-02-12'],
