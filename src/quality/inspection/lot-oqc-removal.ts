@@ -3,8 +3,10 @@ import { Prisma } from '@prisma/client';
 
 import { ConflictException, ContractException, ERROR_CODE, field, one } from '../../common/errors';
 import type { InventoryPostingService } from '../../core/inventory-posting';
+import { lockBalancesByLots } from '../../core/inventory-posting/balance-lock';
 import { LotQualityStatusService, OQC_REMOVAL_SPLIT_SOURCE, exchangeLotStockWithin, splitLotWithin } from '../../core/lot';
 import type { InspectionDefectInput } from '../defect/defect-record-write.service';
+import { LotOqcRefill, LotOqcRefillInput, lotOqcRefillsWithin } from './lot-oqc-refill';
 import { openLotOqcNonconformanceWithin } from './lot-oqc-rejection';
 import { LOT_OQC_REMOVAL_BLOCKED_MESSAGE, LotOqcLocation, lotOqcRemovalFacts } from './lot-oqc-removal-facts';
 
@@ -16,6 +18,7 @@ export interface LotOqcRemovalBody {
   defects?: InspectionDefectInput[];
   removedQty?: number;
   removalLocationId?: number;
+  refills?: LotOqcRefillInput[];
   businessDate?: string;
 }
 
@@ -23,6 +26,7 @@ export interface LotOqcRemovalBody {
 export interface LotOqcRemoval {
   qty: Prisma.Decimal;
   locationId: bigint;
+  refills: LotOqcRefill[];
   businessDate: string;
 }
 
@@ -59,10 +63,11 @@ export async function lotOqcRemovalWithin(
   tx: Prisma.TransactionClient,
   body: LotOqcRemovalBody,
   qty: Prisma.Decimal,
-  at: { plantId: bigint; lot: Parameters<typeof lotOqcRemovalFacts>[2]; withDefect: boolean; inspectedQty: Prisma.Decimal },
+  at: { plantId: bigint; lot: Parameters<typeof lotOqcRemovalFacts>[2] & { item_id: bigint }; withDefect: boolean; inspectedQty: Prisma.Decimal },
 ): Promise<LotOqcRemoval> {
   // 잔액을 먼저 잠근다 — 확인한 뒤에 다른 출고가 그 자리의 수량을 집어 가지 못한다.
-  await tx.$queryRaw`SELECT 1 FROM inventory.inventory_balance WHERE lot_id = ${at.lot.lot_id} ORDER BY inventory_balance_id FOR UPDATE`;
+  const refills = body.refills ?? [];
+  await lockBalancesByLots(tx, [at.lot.lot_id, ...refills.map((row) => BigInt(row.sourceLotId))]);
   const { blocked, locations } = await lotOqcRemovalFacts(tx, at.plantId, at.lot, at.withDefect);
   if (blocked !== null) throw new ConflictException('user', LOT_OQC_REMOVAL_BLOCKED_MESSAGE[blocked], { code: blocked });
   if (qty.gte(at.inspectedQty)) {
@@ -72,7 +77,10 @@ export async function lotOqcRemovalWithin(
   if (qty.gt(location.availableQty)) {
     throw one(field('removedQty', ERROR_CODE.RANGE, `고른 자리에서 뺄 수 있는 수량은 ${location.availableQty.toString()} 입니다.`));
   }
-  return { qty, locationId: location.locationId, businessDate: body.businessDate as string };
+  return {
+    qty, locationId: location.locationId, businessDate: body.businessDate as string,
+    refills: await lotOqcRefillsWithin(tx, { plantId: at.plantId, lotId: at.lot.lot_id, itemId: at.lot.item_id, location }, refills),
+  };
 }
 
 /** 자리가 둘 이상이면 고른 자리가 있어야 한다. */
@@ -87,7 +95,7 @@ export function chosenLocation(locations: readonly LotOqcLocation[], chosen: num
 }
 
 /**
- * 뺀 수량을 새 불량 LOT 으로 만들고 처분 대기 부적합을 세운다. 판정과 같은 트랜잭션이고, 불량 기록을 쓴 뒤다(부적합 설명이 읽는다).
+ * 뺀 수량을 새 불량 LOT 으로 만들고 처분 대기 부적합을 세운다. 다른 LOT 에서 가져온 제품은 그 자리에 채운다. 판정과 같은 트랜잭션이고, 불량 기록을 쓴 뒤다(부적합 설명이 읽는다).
  * W/O 의 실적과 LOT 배분은 그대로다 — 만든 수량이 바뀐 것이 아니다.
  */
 export async function removeLotOqcDefectsWithin(
@@ -105,7 +113,7 @@ export async function removeLotOqcDefectsWithin(
     sourceEventTypeCode: RESULT_SOURCE, sourceEventId: at.resultId, occurredAt: at.at, createdBy: null,
   });
   await exchangeLotStockWithin(tx, deps.posting, {
-    lotId: lot.lot_id, locationId: removal.locationId, removedQty: removal.qty, defectLotId: made.lotId, refills: [], uomId: lot.uom_id,
+    lotId: lot.lot_id, locationId: removal.locationId, removedQty: removal.qty, defectLotId: made.lotId, refills: removal.refills, uomId: lot.uom_id,
     businessDate: removal.businessDate, occurredAt: at.at, sourceDocumentTypeCode: RESULT_SOURCE, sourceDocumentId: at.resultId,
     transactionNo: `${at.resultNo}-X`,
   });
@@ -121,6 +129,7 @@ export async function removeLotOqcDefectsWithin(
   await tx.lot_oqc_removal.create({ data: {
     inspection_result_id: at.resultId, lot_id: lot.lot_id, location_id: removal.locationId, defect_lot_id: made.lotId,
     removed_qty: removal.qty, uom_id: lot.uom_id,
+    lot_oqc_refill: { create: removal.refills.map((row) => ({ source_lot_id: row.lotId, source_location_id: row.locationId, refill_qty: row.qty })) },
   } });
   return { lotId: Number(made.lotId), lotNo: made.lotNo, qty: removal.qty.toNumber(), nonconformanceNo: at.nonconformanceNo };
 }

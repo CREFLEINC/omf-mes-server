@@ -13135,7 +13135,8 @@
      "overallJudgmentCode",
      "lotStatusCode",
      "nonconformanceNo",
-     "defectLot"
+     "defectLot",
+     "refills"
     ]
    },
    "LotOqcCancelResult": {
