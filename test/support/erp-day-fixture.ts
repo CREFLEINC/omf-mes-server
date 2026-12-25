@@ -2,17 +2,53 @@ import { randomUUID } from 'node:crypto';
 
 import { InventoryPostingService, PostingEndpoint } from '../../src/core/inventory-posting';
 import { OutboxService } from '../../src/core/outbox';
+import { ErpSendRunner } from '../../src/integration/erp/erp-send.runner';
 import { DayCollector } from '../../src/integration/erp/day/day-collector';
 import { OutboundBuilder } from '../../src/integration/erp/outbound-builder';
+import { RCV_TABLES } from '../../src/integration/erp/rcv-tables';
+import { RelayInsert, RelayReply } from '../../src/integration/erp/relay-client';
 import { otherIssueBuilder } from '../../src/integration/erp/send/other-issue.send';
+import { SyncLease } from '../../src/integration/erp/sync-lease';
 import { PrismaService } from '../../src/prisma/prisma.service';
+
+/** 가짜 중계 DB — 넣은 행을 차례로 모은다. */
+export class DayRelay {
+  readonly sent: RelayInsert[] = [];
+  /** 넣다가 끊긴다. */
+  down?: Error;
+  reply?: RelayReply;
+  updated = 0;
+  private nextId = 1;
+
+  async insertRows(rows: readonly RelayInsert[]): Promise<number[]> {
+    if (this.down !== undefined) throw this.down;
+    this.sent.push(...rows);
+    return rows.map(() => this.nextId++);
+  }
+
+  async updateRows(rows: readonly RelayInsert[]): Promise<number[]> {
+    this.updated += rows.length;
+    return rows.map(() => 1);
+  }
+
+  async replies(table: { keyColumns: readonly string[] }, rows: readonly Record<string, unknown>[]): Promise<Map<string, RelayReply>> {
+    const { reply } = this;
+    return new Map(reply === undefined ? [] : rows.map((row) => [table.keyColumns.map((column) => String(row[column])).join('|'), reply]));
+  }
+
+  lastIfSeq = async (): Promise<number> => 0;
+  documentExists = async (): Promise<boolean> => false;
+  close = async (): Promise<void> => undefined;
+}
 
 /** ERP 하루 묶음 시험의 공장 · 창고 · 품목. 날짜를 옛날로 잡아 같은 DB 의 다른 시험 메시지를 묶지 않는다. */
 export class ErpDayFixture {
   readonly run = `D${randomUUID().slice(0, 5).toUpperCase()}`;
   readonly prisma = new PrismaService();
   readonly outbox = new OutboxService();
+  readonly relay = new DayRelay();
   readonly posting = new InventoryPostingService(this.outbox);
+  readonly lease = new SyncLease(this.prisma, `e2e-${this.run}`);
   readonly plants: bigint[] = [];
   private seq = 0;
   private uomId = 0n;
@@ -111,6 +147,10 @@ export class ErpDayFixture {
     return new DayCollector(this.prisma, this.outbox, builders);
   }
 
+  runner(builders: readonly OutboundBuilder[] = [otherIssueBuilder(this.prisma)]): ErpSendRunner {
+    return new ErpSendRunner(true, this.prisma, this.lease, this.relay as never, builders, RCV_TABLES, async () => 0, undefined, this.collector(builders));
+  }
+
   /** 이 시험 공장의 묶음을 만든 순서로 — 날짜 · 회차 · 전표 값 · 품목마다 합. */
   async documents() {
     const rows = await this.prisma.erp_day_document.findMany({
@@ -140,6 +180,7 @@ export class ErpDayFixture {
     await this.prisma.shift.deleteMany({ where: { plant_id: { in: this.plants } } });
     await this.prisma.erp_plant_setting.deleteMany({ where: { plant_id: { in: this.plants } } });
     await this.prisma.inventory_adjustment.deleteMany({ where: { inventory_adjustment_id: this.adjustmentId } });
+    await this.lease.release();
     // 원장은 지울 수 없어(트리거) 원장이 가리키는 기준정보도 남긴다.
     await this.prisma.$disconnect();
   }

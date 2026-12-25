@@ -31,7 +31,7 @@ const STORE_TRANSACTION = { timeout: 60_000, maxWait: 5_000 };
 /**
  * ERP 하루 묶음(사용자 결정 2026-12-25) — 하루가 닫히면 그 하루의 낱개 송신을 전표마다 한 장(`erp_day_document`)으로 합쳐 송신에 넣는다.
  * 낱개는 바꾸개로 바꿔 보고, 바꾸지 못한 것만 실패로 남긴다 — 나머지는 나가고 재처리하면 그 날짜의 다음 회차로 더 나간다.
- * 회차마다 부른다: 마감 뒤에야 저장된 낱개도 다음 회차에 들어간다. 묶은 낱개는 대기로 둔다.
+ * 회차마다 부른다: 마감 뒤에야 저장된 낱개도 다음 회차에 들어간다. 묶은 낱개는 대기로 두었다가 묶음을 따라 바뀐다(`follow`).
  */
 export class DayCollector {
   private readonly logger = new Logger(DayCollector.name);
@@ -84,6 +84,23 @@ export class DayCollector {
       });
     }
     return count;
+  }
+
+  /** 낱개를 묶음 상태에 맞춘다 — 든 묶음이 모두 나갔으면 처리중, ERP 가 모두 반영했으면 완료. 묶음이 실패하면 낱개는 그대로다. */
+  async follow(): Promise<void> {
+    await this.prisma.$executeRaw`
+      UPDATE integration.integration_message s
+         SET status_code = CASE WHEN d.done THEN ${MESSAGE_STATUS.DONE} ELSE ${MESSAGE_STATUS.PROCESSING} END,
+             sent_at = d.sent_at, completed_at = CASE WHEN d.done THEN clock_timestamp() END, last_error_message = NULL, held_plant_codes = '{}'
+        FROM (
+          SELECT l.source_message_id, bool_and(m.status_code = ${MESSAGE_STATUS.DONE}) AS done, max(m.sent_at) AS sent_at,
+                 bool_and(m.status_code = ${MESSAGE_STATUS.DONE} OR m.sent_at IS NOT NULL) AS sent
+            FROM integration.integration_message p
+            JOIN integration.erp_day_document_line l ON l.source_message_id = p.integration_message_id
+            JOIN integration.integration_message m ON m.target_type_code = ${DAY_DOCUMENT_TARGET} AND m.target_id = l.erp_day_document_id
+           WHERE p.interface_code = ANY(${this.interfaceCodes}::varchar[]) AND p.status_code IN (${MESSAGE_STATUS.PENDING}, ${MESSAGE_STATUS.PROCESSING})
+           GROUP BY l.source_message_id) d
+       WHERE s.integration_message_id = d.source_message_id AND d.sent AND (d.done OR s.status_code = ${MESSAGE_STATUS.PENDING})`;
   }
 
   /** 낱개 하나의 몫. `alone` 은 묶기 전 방식으로 나간 것의 취소라 그 행만 취소하게 적어 둔 것이다 — 실행기가 그대로 보낸다. */

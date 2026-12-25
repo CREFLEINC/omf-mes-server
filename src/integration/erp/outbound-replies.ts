@@ -25,7 +25,8 @@ export class OutboundReplies {
     this.rows = new OutboundRows(prisma);
   }
 
-  async read(): Promise<void> {
+  /** 바뀐 행이 있었는가. */
+  async read(): Promise<boolean> {
     const changed: { row: ReservedRow; reply: RowReply }[] = [];
     const waiting = await this.rows.waiting(
       this.tables.map((table) => table.name),
@@ -59,12 +60,13 @@ export class OutboundReplies {
         }
       }
     }
-    if (changed.length === 0) return;
+    if (changed.length === 0) return false;
     await this.rows.recordReplies(
       changed.map(({ reply }) => reply),
       new Date(),
     );
     for (const messageId of new Set(changed.map(({ row }) => row.messageId))) await this.settle(messageId);
+    return true;
   }
 
   private async settle(messageId: bigint): Promise<void> {
