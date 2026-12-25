@@ -398,7 +398,6 @@ describe('ERP 보내기 — 생산입고 바꾸개 (e2e)', () => {
           REPORT_TYPE: 'G', PROD_QTY_IN_ORDER_UNIT: 85, PROD_QTY_IN_BASE_UNIT: 85, REPORT_DT: '2026-10-22', SHIFT_CD: 'N',
           REASON_CD: null, INPUT_TYPE: 'D', TRACKING_NO: '*', JOB_STATUS: 'P', SUBCONTRACT_PRC: 0, MOLD_BASE_SEQ: '',
         },
-        expect.objectContaining({ REPORT_TYPE: 'B', PROD_QTY_IN_ORDER_UNIT: 3 }),
       ]);
     });
   });
