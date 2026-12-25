@@ -201,6 +201,7 @@ export class IqcRequestConfirmService {
         lotIds: lots.map((lot) => lot.lot_id),
         // LOT 하나뿐인 입하 LOT 도 그 LOT 의 초기 수량이 부적합 수량이다(LOT 전체 불합격).
         qty: Number(lots.reduce((sum, lot) => sum.plus(lot.initial_qty), new Prisma.Decimal(0))),
+        ...(request.stock_transfer_id === null ? {} : { qtyByLot: await arrivedQtyByLot(tx, request.stock_transfer_id) }),
         appUserId,
         at,
       });
@@ -242,6 +243,12 @@ export class IqcRequestConfirmService {
       data: { status_code: to, confirmed_at: null, updated_by: appUserId, version_no: { increment: 1 } },
     });
   }
+}
+
+/** 공장간 이동으로 도착한 수량(LOT 마다) — 쓰다 남은 LOT 이 넘어오면 초기 수량보다 적다. */
+async function arrivedQtyByLot(tx: Tx, stockTransferId: bigint): Promise<Map<bigint, Prisma.Decimal>> {
+  const lines = await tx.stock_transfer_line.groupBy({ by: ['lot_id'], where: { stock_transfer_id: stockTransferId }, _sum: { received_qty: true } });
+  return new Map(lines.map((line) => [line.lot_id, line._sum.received_qty ?? new Prisma.Decimal(0)]));
 }
 
 /**
