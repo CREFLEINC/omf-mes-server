@@ -6,6 +6,7 @@ import { assertUpdated } from '../../common/optimistic-lock';
 import { DocumentStateService } from '../../core/document-state';
 import { LotHoldService, LotQualityStatusService, Tx } from '../../core/lot';
 import { PrismaService } from '../../prisma/prisma.service';
+import { isBundleIqcTarget } from '../inspection/inspection-request-lots';
 import { reopenIqcRequestForReworkWithin } from '../inspection/inspection-request-reopen';
 import { assertQtyPrecision } from '../nonconformance/nonconformance-rules';
 import { dispositionByIdQuery } from './disposition-query';
@@ -276,7 +277,7 @@ async function readTarget(tx: Tx, id: bigint): Promise<Target> {
     //    마이그(`:328`)에 이미 있어 죽은 절이 된다(R-15 · 되돌려도 안 깨진다).
     uomScale: uom.decimal_scale,
     sortedChild: (nc.source_nonconformance_id ?? null) !== null,
-    inboundLotIqc: nc.inspection_request?.target_type_code === 'INBOUND_LOT',
+    inboundLotIqc: isBundleIqcTarget(nc.inspection_request?.target_type_code ?? ''),
     iqc: nc.inspection_request?.inspection_type_code === 'IQC',
   };
 }
@@ -311,9 +312,9 @@ function assertShape(body: DispositionDecisionCreate, target: Target): QtyDecisi
 function assertWithinRemaining(body: QtyDecision, target: Target): void {
   const summary = remainingSummary(target.affectedQtyTotal, target.decidedQtyTotal, target.uomId);
   const qty = new Prisma.Decimal(body.decisionQty);
-  // 입하 LOT IQC 부적합은 판정 하나가 LOT 전부를 옮긴다 — 남은 수량 전부가 아니면 LOT 상태와 부적합 상태가 어긋난다(FR-038).
+  // 묶음 IQC(입하 LOT · 공장간 이동 도착) 부적합은 판정 하나가 LOT 전부를 옮긴다 — 남은 수량 전부가 아니면 LOT 상태와 부적합 상태가 어긋난다(FR-038).
   if (target.inboundLotIqc && qty.lessThan(summary.remainingQty)) {
-    throw one(field('decisionQty', ERROR_CODE.INVALID, `입하 LOT 검사 부적합은 남은 수량 전부(${String(summary.remainingQty)})로 판정합니다.`));
+    throw one(field('decisionQty', ERROR_CODE.INVALID, `이 부적합은 판정 하나가 LOT 전부를 옮깁니다. 남은 수량 전부(${String(summary.remainingQty)})로 판정하세요.`));
   }
   if (qty.lessThanOrEqualTo(summary.remainingQty)) return;
   throw new ConflictException('user', `남은 수량을 넘습니다. (남은 수량 ${summary.remainingQty})`, {

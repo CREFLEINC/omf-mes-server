@@ -54,7 +54,7 @@ export class InspectionHistoryService {
       where: { inspection_request_id: BigInt(inspectionRequestId) },
       select: {
         inspection_request_id: true, inspection_request_no: true, inspection_type_code: true,
-        target_type_code: true, target_id: true, requested_at: true, inbound_lot_id: true,
+        target_type_code: true, target_id: true, requested_at: true, inbound_lot_id: true, stock_transfer: { select: { stock_transfer_no: true } },
         lot: { select: { lot_no: true, inbound_receipt_line: { select: { inbound_receipt: { select: { inbound_receipt_no: true } } }, take: 1 } } },
         // 입하 LOT 요청(`lot_id` 없음)의 입하번호는 입하 LOT 의 줄에서 읽는다(피처 005).
         inbound_lot: { select: { inbound_receipt_line: { select: { inbound_receipt: { select: { inbound_receipt_no: true } } } } } },
@@ -131,7 +131,7 @@ export class InspectionHistoryService {
       events,
       requestEvents: manual
         ? await inspectionRequestEventLines(this.prisma, request, false)
-        : (request.inbound_lot_id ?? null) === null ? [] : await inspectionRequestEventLines(this.prisma, request),
+        : (request.inbound_lot_id ?? null) === null && (request.stock_transfer ?? null) === null ? [] : await inspectionRequestEventLines(this.prisma, request),
     };
   }
 
@@ -143,6 +143,7 @@ export class InspectionHistoryService {
     inbound_lot?: { inbound_receipt_line: { inbound_receipt: { inbound_receipt_no: string } } } | null;
     work_order: { work_order_no: string } | null;
     inspection_request_manual: { work_order: { work_order_no: string } | null; shipment_request: { shipment_request_no: string } | null } | null;
+    stock_transfer?: { stock_transfer_no: string } | null;
   }): Promise<{ documentNo?: string }> {
     const manual = request.inspection_request_manual;
     if (manual !== null) {
@@ -153,6 +154,8 @@ export class InspectionHistoryService {
       request.lot?.inbound_receipt_line[0]?.inbound_receipt.inbound_receipt_no ??
       request.inbound_lot?.inbound_receipt_line.inbound_receipt.inbound_receipt_no;
     if (inbound !== undefined) return { documentNo: inbound };
+    // 도착 검사는 넘어온 문서가 재고 이동 전표다.
+    if (request.stock_transfer != null) return { documentNo: request.stock_transfer.stock_transfer_no };
     if (request.work_order !== null) return { documentNo: request.work_order.work_order_no };
     if (request.target_type_code === 'SHIPMENT_REQUEST') {
       const shipment = await this.prisma.shipment_request.findUnique({
