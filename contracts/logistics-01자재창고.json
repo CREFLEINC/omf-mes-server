@@ -20097,6 +20097,146 @@
     }
    }
   },
+  "/inventory/material-stocks": {
+   "get": {
+    "tags": [
+     "inventory"
+    ],
+    "summary": "자재별 재고 목록 — 재고가 없는 자재도 싣는다",
+    "description": "품목마다 한 줄이다. 재고가 0 이거나 잔액 행이 한 번도 없던 자재도 수량 0 으로 싣는다 — GET /inventory/balances 는 잔액 행이 없는 품목을 내지 않아 무엇을 사야 하는지 볼 수 없다. 대상: 그 공장 기본 BOM 의 구성 자재와, 그 공장(창고를 주면 그 창고)에 잔액 행이 있는 품목 가운데 품목 유형이 RAW_MATERIAL · SUBSIDIARY_MATERIAL · SEMI_FINISHED 인 것. 수량은 GET /inventory/balances 와 같은 기준이다 — 불량·보류는 가용에서 빠지고 이동 중은 보유·가용에 넣지 않는다. 소유 구분은 합친다(자재의 필요량과 견주는 수량이다). counts 는 status 만 빼고 나머지 조건으로 센다. 기본 정렬은 품목코드 순. 근거: W-01-07 · 고객사 구매·자재팀 요청(2026-12-25 · 사용자 승인)",
+    "parameters": [
+     {
+      "name": "plantId",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "공장"
+     },
+     {
+      "name": "warehouseId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "주면 수량·마지막 수불 시각은 그 창고 것만이다. 입고 예정(openPurchaseQty)은 공장 전체다"
+     },
+     {
+      "name": "q",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "maxLength": 100
+      },
+      "description": "품목코드·품목명·규격 부분 일치(대소문자 무시)"
+     },
+     {
+      "name": "status",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "NONE",
+        "SHORT",
+        "ENOUGH"
+       ]
+      },
+      "description": "상태로 거른다. counts 는 이 조건을 빼고 센다"
+     },
+     {
+      "name": "sort",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "itemCode",
+        "itemCode,asc",
+        "itemCode,desc",
+        "onHandQty",
+        "onHandQty,asc",
+        "onHandQty,desc",
+        "availableQty",
+        "availableQty,asc",
+        "availableQty,desc",
+        "openPurchaseQty",
+        "openPurchaseQty,asc",
+        "openPurchaseQty,desc",
+        "lastTransactionAt",
+        "lastTransactionAt,asc",
+        "lastTransactionAt,desc"
+       ]
+      },
+      "description": "정렬. 열만 주면 그 열의 기본 방향이다 — itemCode 는 오름차순, 나머지는 내림차순(큰 것 · 최근 것 먼저). `,asc` · `,desc` 를 붙이면 그 방향이다. 값이 없는 줄은 방향과 상관없이 맨 뒤이고, 같은 값은 품목코드 순이다"
+     },
+     {
+      "name": "page",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "default": 1
+      }
+     },
+     {
+      "name": "size",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "default": 50
+      }
+     }
+    ],
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "목록",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MaterialStockPage"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패. 고쳐야 풀린다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음. 근거: W-01-07",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/logistics/warehouse-movements": {
    "get": {
     "tags": [
@@ -40474,6 +40614,193 @@
      },
      "page": {
       "$ref": "#/components/schemas/PageMeta"
+     }
+    }
+   },
+   "MaterialStock": {
+    "type": "object",
+    "required": [
+     "itemId",
+     "itemCode",
+     "itemName",
+     "itemSpec",
+     "itemTypeCode",
+     "uomId",
+     "uomCode",
+     "onHandQty",
+     "availableQty",
+     "reservedQty",
+     "pickedQty",
+     "blockedQty",
+     "inTransitQty",
+     "openPurchaseQty",
+     "lastTransactionAt",
+     "status",
+     "unitRequiredQty",
+     "requiredQty",
+     "regrindQty",
+     "shortageQty",
+     "producibleQty"
+    ],
+    "properties": {
+     "itemId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "itemCode": {
+      "type": "string"
+     },
+     "itemName": {
+      "type": "string"
+     },
+     "itemSpec": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "규격(ERP SPEC)"
+     },
+     "itemTypeCode": {
+      "type": "string"
+     },
+     "uomId": {
+      "type": "integer",
+      "format": "int64",
+      "description": "재고 단위 — 이 줄의 수량은 모두 이 단위다"
+     },
+     "uomCode": {
+      "type": "string"
+     },
+     "onHandQty": {
+      "type": "number",
+      "description": "보유. 이동 중은 넣지 않는다"
+     },
+     "availableQty": {
+      "type": "number",
+      "description": "가용 — 집을 수 있는 양(불량·보류·예약·피킹 제외)"
+     },
+     "reservedQty": {
+      "type": "number"
+     },
+     "pickedQty": {
+      "type": "number"
+     },
+     "blockedQty": {
+      "type": "number",
+      "description": "보류 — 불량·보류 상태·LOT 보류로 집을 수 없는 양"
+     },
+     "inTransitQty": {
+      "type": "number",
+      "description": "이동 중 — 어느 창고 재고로도 세지 않는다"
+     },
+     "openPurchaseQty": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "description": "입고 예정 — GET /logistics/purchase-order-lines 의 openOnly=true 와 같은 라인의 남은 수량을 재고 단위로 더한 값. 창고를 골라도 공장 전체다. 발주 단위를 재고 단위로 바꿀 수 없는 라인이 있으면 null"
+     },
+     "lastTransactionAt": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "NONE",
+       "SHORT",
+       "ENOUGH"
+      ],
+      "description": "NONE 재고 없음(보유와 이동 중이 모두 0) · SHORT 부족(shortageQty 가 0 보다 큼) · ENOUGH 그 밖. 둘 다면 NONE"
+     },
+     "unitRequiredQty": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "description": "완제품 1대 소요량. 완제품 조건이 없으면 null"
+     },
+     "requiredQty": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "description": "필요량. 완제품 조건이 없으면 null"
+     },
+     "regrindQty": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "description": "부족 계산에 인정한 재생재 수량. 완제품 조건이 없으면 null"
+     },
+     "shortageQty": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "description": "부족. 완제품 조건이 없으면 null"
+     },
+     "producibleQty": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "description": "이 자재로 만들 수 있는 대수. 완제품 조건이 없으면 null"
+     }
+    }
+   },
+   "MaterialStockPage": {
+    "type": "object",
+    "required": [
+     "items",
+     "page",
+     "counts",
+     "producibleQty"
+    ],
+    "properties": {
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/MaterialStock"
+      }
+     },
+     "page": {
+      "$ref": "#/components/schemas/PageMeta"
+     },
+     "counts": {
+      "type": "object",
+      "required": [
+       "all",
+       "none",
+       "short",
+       "enough"
+      ],
+      "description": "상태별 건수 — status 만 빼고 나머지 조건으로 센다",
+      "properties": {
+       "all": {
+        "type": "integer"
+       },
+       "none": {
+        "type": "integer"
+       },
+       "short": {
+        "type": "integer"
+       },
+       "enough": {
+        "type": "integer"
+       }
+      }
+     },
+     "producibleQty": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "description": "지금 재고로 만들 수 있는 대수. 완제품 조건이 없으면 null"
      }
     }
    },
