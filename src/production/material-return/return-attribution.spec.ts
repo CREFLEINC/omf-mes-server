@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client';
 
 import { ATTRIBUTION } from './material-return.constants';
-import { IssueCandidate, attributionOf, fieldReturnPending, holdingCaps, holdingsOf, latestWorkOrderIssues, returnableQty } from './return-attribution';
+import { IssueCandidate, attributionOf, fieldReturnPending, holdingCaps, holdingsOf, issueCandidates, latestWorkOrderIssues, returnableQty } from './return-attribution';
 
 const D = (value: number) => new Prisma.Decimal(value);
 
@@ -126,6 +126,27 @@ describe('반납 귀속 규칙(피처 019 R-2)', () => {
     });
   });
 
+  it('#1855 취소한 반납과 재출고 전 기록은 빼고 남은 기록이 없으면 0 이다', async () => {
+    const query = jest.fn().mockResolvedValueOnce([{
+      goods_issue_line_id: 1n, lot_id: 2n, issue_qty: D(20), issue_created_at: new Date(2),
+    }]).mockResolvedValueOnce([]).mockResolvedValueOnce([]).mockResolvedValueOnce([
+      { lot_id: 2n, work_order_id: 10n, qty: D(9), created_at: new Date(1) },
+    ]);
+    const [issue] = await issueCandidates({ $queryRaw: query }, [2n]);
+    expect(query.mock.calls[3][0].join('?')).toContain("f.kind_code = 'FIELD_RETURN' AND f.cancelled_at IS NULL");
+    expect(fieldReturnPending(issue).toNumber()).toBe(0);
+  });
+
+  it('#1855 부분 입고한 두 W/O 의 잔량을 더하고 자동 반납은 차감하지 않는다', () => {
+    const issue = candidate({
+      goodsIssueLineId: 1n,
+      fieldReturns: [{ workOrderId: 10n, qty: D(8) }, { workOrderId: 11n, qty: D(7) }],
+      returns: [{ workOrderId: 10n, qty: D(4), autoQty: D(1) }, { workOrderId: 11n, qty: D(2) }],
+    });
+    expect(fieldReturnPending(issue).toNumber()).toBe(10);
+    expect(fieldReturnPending(issue, 10n).toNumber()).toBe(5);
+  });
+
   describe('#514 현장 반납이 남은 W/O', () => {
     it('현장 반납 − 그 W/O 귀속 창고 반납이고, 다 붙었거나 넘쳤으면 0 이다', () => {
       const issue = candidate({
@@ -133,6 +154,7 @@ describe('반납 귀속 규칙(피처 019 R-2)', () => {
         fieldReturns: [{ workOrderId: 10n, qty: D(3560) }, { workOrderId: 12n, qty: D(5) }],
         returns: [{ workOrderId: 10n, qty: D(1000) }, { workOrderId: 12n, qty: D(9) }, { workOrderId: null, qty: D(50) }],
       });
+      expect(fieldReturnPending(issue).toNumber()).toBe(2560);
       expect(fieldReturnPending(issue, 10n).toNumber()).toBe(2560);
       expect(fieldReturnPending(issue, 12n).toNumber()).toBe(0);
       expect(fieldReturnPending(issue, 99n).toNumber()).toBe(0);
