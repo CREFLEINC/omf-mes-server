@@ -2,6 +2,7 @@ import { HttpStatus } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE, field } from '../../common/errors';
+import { PickedRow, movePickedTogether, sumPickedByRow } from './picked-together';
 
 /**
  * 잔액의 `reserved_qty`·`picked_qty` 와 예약의 `consumed_qty` 를 옮기고 `inventory_reservation` 행을
@@ -150,9 +151,11 @@ export async function reserveBalances(
  * 값으로 판정하게 된다. 0행이 곧 400 `NEGATIVE_BALANCE` 다.
  */
 export async function pickBalances(tx: Prisma.TransactionClient, moves: PickMove[]): Promise<void> {
-  for (const move of moves) {
-    // Δ=0 에 `version_no` 를 올리면 화면의 If-Match 만 낡는다.
-    if (move.delta.isZero()) continue;
+  // Δ=0 에 `version_no` 를 올리면 화면의 If-Match 만 낡는다.
+  const live = moves.filter((move) => !move.delta.isZero());
+  // 예약을 문 건은 잔액 · 예약을 번갈아 옮겨야 지금과 같은 자리에서 막힌다 — 묶지 않는다.
+  if (live.every((move) => move.inventoryReservationId === null) && (await movedTogether(tx, live))) return;
+  for (const move of live) {
     const delta = move.delta;
     const reserved = move.inventoryReservationId !== null;
     const guard = !delta.greaterThan(0)
@@ -250,8 +253,11 @@ export async function consumeBalances(
   tx: Prisma.TransactionClient,
   moves: ConsumeMove[],
 ): Promise<void> {
-  for (const move of moves) {
-    if (move.qty.isZero()) continue;
+  const live = moves.filter((move) => !move.qty.isZero());
+  // 소진은 예약 없는 「내리기」다 — 음수 양(우리 버그)은 묶지 않고 지금처럼 한 건씩 보낸다.
+  const lowered = live.map((move) => ({ dimension: move.dimension, delta: move.qty.negated() }));
+  if (live.every((move) => move.qty.greaterThan(0)) && (await movedTogether(tx, lowered))) return;
+  for (const move of live) {
     // 피킹이 올린 행과 출고가 내리는 행이 다르면 0행이라 400 이다 — 다른 위치의 피킹분을
     // 여기서 소진할 수는 없다.
     const rows = await tx.$queryRaw<{ inventory_balance_id: bigint }[]>`
@@ -263,4 +269,17 @@ export async function consumeBalances(
       RETURNING inventory_balance_id`;
     if (rows.length === 0) throw negativeBalance(move.field, '소진할 피킹분이 모자랍니다.');
   }
+}
+
+/**
+ * 둘 이상이면 행마다 한 문장으로 옮긴다 — 옮겼으면 `true`. 한 건은 지금 문장 그대로 가고(`false`), 하나라도 하한에
+ * 막혀 아무 행도 안 옮겨졌으면 `false` 라 호출자가 한 건씩 돌려 막힌 그 줄을 400 으로 짚는다.
+ */
+async function movedTogether(tx: Prisma.TransactionClient, moves: Pick<PickedRow, 'dimension' | 'delta'>[]): Promise<boolean> {
+  const rows = moves.length < 2 ? null : sumPickedByRow(moves);
+  if (rows === null) return false;
+  const moved = await movePickedTogether(tx, rows);
+  // 잠근 행이면 전부 아니면 0 이다 — 그 사이가 나오면 잠그지 않은 행을 넘긴 것이라 조용히 지나느니 되돌린다.
+  if (moved !== 0 && moved !== rows.length) throw new Error(`묶어 옮긴 잔액 행 수가 다르다: ${moved} ≠ ${rows.length}`);
+  return moved === rows.length;
 }
