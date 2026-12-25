@@ -42,6 +42,7 @@ describe('생산 창고 PDA 의 자재 요청 (e2e)', () => {
     await fx.setup();
     fx.ids.p1 = await fx.plant('P1');
     for (const key of ['PROD', 'PROD2', 'MAT']) w[key] = await fx.warehouse(fx.ids.p1, key);
+    w.OTHER_PLANT = await fx.warehouse(await fx.plant('P2'), 'OTHER');
     await prisma.warehouse.update({ where: { warehouse_id: w.MAT.warehouseId }, data: { warehouse_type_code: 'MATERIAL' } });
     await fx.department('D', [w.PROD.warehouseId, w.PROD2.warehouseId]);
     await fx.stock(w.MAT, 'X', 100);
@@ -115,6 +116,65 @@ describe('생산 창고 PDA 의 자재 요청 (e2e)', () => {
     await create(pda, w.PROD.warehouseId, [{ item: 'X', qty: 1, source: w.MAT.warehouseId }]).expect(401);
 
     expect(await prisma.material_issue_request.count({ where: { source_warehouse_id: w.MAT.warehouseId } })).toBe(before);
+  });
+
+  describe('요청하기 전에 보는 것', () => {
+    it('자기 창고로 오는 창고 보충 요청을 품목으로 좁혀 보고, 누가 요청했는지 본다', async () => {
+      await fx.create({ productionWarehouseId: w.PROD2.warehouseId, lines: [{ item: 'X', qty: 2 }] }).expect(201);
+
+      const response = await list(pda, { destinationWarehouseId: Number(w.PROD.warehouseId), itemId: Number(fx.items.X) }).expect(200);
+
+      const rows = response.body.items as { destinationWarehouseId: number; requestedWorkerNo: string | null }[];
+      expect(rows.length).toBeGreaterThan(0);
+      expect(rows.every((row) => row.destinationWarehouseId === Number(w.PROD.warehouseId))).toBe(true);
+      expect(rows.some((row) => row.requestedWorkerNo === WORKER_NO)).toBe(true);
+      const validate = contractOf('/logistics/material-issue-requests', 'get', 200);
+      expect(validate(response.body) ? [] : validate.errors).toEqual([]);
+    });
+
+    it('다른 창고로 오는 요청을 묻거나 유형 · 도착 창고를 빼면 401 이다', async () => {
+      const refused = await list(pda, { destinationWarehouseId: Number(w.PROD2.warehouseId) }).expect(401);
+      expect(refused.body.errors).toEqual([expect.objectContaining({ message: '이 기기에 지정된 창고로 오는 자재 요청만 볼 수 있습니다.' })]);
+      await list(pda, {}).expect(401);
+      await list(pda, { destinationWarehouseId: Number(w.PROD.warehouseId), requestTypeCode: undefined }).expect(401);
+      await list(pda, { destinationWarehouseId: Number(w.PROD.warehouseId), requestTypeCode: 'WORK_ORDER' }).expect(401);
+    });
+
+    it('PDA 가 쓰지 않는 조건을 붙이면 401 이다', async () => {
+      await list(pda, { destinationWarehouseId: Number(w.PROD.warehouseId), sourceWarehouseId: Number(w.MAT.warehouseId) }).expect(401);
+    });
+
+    it('자재 창고에서 보낼 수 있는 양을 본다', async () => {
+      const response = await freeStock(pda, [w.MAT.warehouseId]).expect(200);
+
+      const [row] = response.body.items;
+      expect(row).toMatchObject({ warehouseId: Number(w.MAT.warehouseId), itemId: Number(fx.items.X), availableQty: 100 });
+      expect(row.plannedQty).toBeGreaterThan(0);
+      expect(row.freeQty).toBe(100 - row.plannedQty);
+    });
+
+    it('다른 공장의 창고가 섞이면 401 이다', async () => {
+      await freeStock(pda, [w.MAT.warehouseId, w.OTHER_PLANT.warehouseId]).expect(401);
+    });
+
+    it('창고가 지정되지 않은 PDA 는 목록도 보낼 수 있는 양도 401 이다', async () => {
+      await list(pdaWithoutWarehouse, { destinationWarehouseId: Number(w.PROD.warehouseId) }).expect(401);
+      await freeStock(pdaWithoutWarehouse, [w.MAT.warehouseId]).expect(401);
+    });
+
+    function list(token: string, query: Record<string, unknown>): request.Test {
+      return request(app.getHttpServer())
+        .get('/api/logistics/material-issue-requests')
+        .set('Authorization', `Bearer ${token}`)
+        .query({ requestTypeCode: 'REPLENISHMENT', ...query });
+    }
+
+    function freeStock(token: string, warehouseIds: bigint[]): request.Test {
+      return request(app.getHttpServer())
+        .get('/api/logistics/material-issue-requests/free-stock')
+        .set('Authorization', `Bearer ${token}`)
+        .query({ warehouseIds: warehouseIds.join(','), itemIds: String(fx.items.X) });
+    }
   });
 
   function create(token: string, productionWarehouseId: bigint, lines: { item: ItemKey; qty: number; source?: bigint }[]): request.Test {
