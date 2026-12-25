@@ -6,7 +6,7 @@ import { Prisma } from '@prisma/client';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { InventoryPostingService } from '../src/core/inventory-posting';
-import { LotExchangeInput, exchangeLotStockWithin, reverseLotExchangeWithin } from '../src/core/lot';
+import { LotExchangeInput, exchangeLotStockWithin, reverseLotExchangeWithin, voidExchangedLotWithin } from '../src/core/lot';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { ShipmentSimplifiedFixture } from './support/shipment-simplified-fixture';
 
@@ -37,6 +37,8 @@ describe('LOT 사이 재고 교환 (e2e)', () => {
       locationId: f.ids.loc1a, removedQty: qty(2), uomId: f.ids.uom, businessDate: BUSINESS_DATE, occurredAt: new Date(),
       sourceDocumentTypeCode: 'INSPECTION_RESULT', sourceDocumentId: input.lotId, transactionNo: `${f.run}-${input.lotId}-X`, ...input,
     }));
+  const sourceOf = (lotId: bigint) => ({ occurredAt: new Date(), sourceDocumentTypeCode: 'INSPECTION_RESULT', sourceDocumentId: lotId });
+  const reverse = (lotId: bigint) => prisma.$transaction((tx) => reverseLotExchangeWithin(tx, posting, sourceOf(lotId)));
   const stock = async (lotId: bigint) => (await prisma.inventory_balance.findMany({
     where: { lot_id: lotId }, orderBy: { inventory_balance_id: 'asc' },
   })).map((row) => [row.location_id, row.quality_status_code, row.on_hand_qty.toNumber()]);
@@ -53,18 +55,28 @@ describe('LOT 사이 재고 교환 (e2e)', () => {
     const ledger = await prisma.inventory_transaction.findFirstOrThrow({ where: { transaction_no: `${f.run}-${lotId}-X` } });
     expect(await prisma.integration_message.count({ where: { target_id: ledger.inventory_transaction_id, target_type_code: 'INVENTORY_TRANSACTION' } })).toBe(0);
 
-    const undo = () => prisma.$transaction((tx) => reverseLotExchangeWithin(tx, posting, {
-      defectLotId, occurredAt: new Date(), sourceDocumentTypeCode: 'INSPECTION_RESULT', sourceDocumentId: lotId,
-    }));
-    await undo();
+    await reverse(lotId);
     expect([await stock(lotId), await stock(defectLotId), await stock(donor)]).toEqual([
       [[f.ids.loc1a, 'INSPECTION_PENDING', 25]], [[f.ids.loc1a, 'INSPECTION_PENDING', 0]], [[f.ids.loc2, 'NORMAL', 10]],
     ]);
     const reversal = await prisma.inventory_transaction.findFirstOrThrow({ where: { reversal_of_transaction_id: ledger.inventory_transaction_id } });
     expect(reversal.business_date).toEqual(ledger.business_date);
+    await prisma.$transaction((tx) => voidExchangedLotWithin(tx, { defectLotId, ...sourceOf(lotId) }));
     expect(await prisma.lot.findUniqueOrThrow({ where: { lot_id: defectLotId } })).toMatchObject({ lifecycle_status_code: 'VOIDED' });
     expect(await prisma.lot_lifecycle_history.findFirstOrThrow({ where: { lot_id: defectLotId } })).toMatchObject({ transition_code: 'L8', to_lifecycle_status_code: 'VOIDED' });
-    await expect(undo()).rejects.toThrow('이미 되돌린 교환');
+    await expect(reverse(lotId)).rejects.toThrow('이미 되돌린 교환');
+  });
+
+  it('두 LOT 의 불량을 한 불량 LOT 에 담고 하나만 되돌리면 그 수량만 돌아가고 불량 LOT 은 살아 있다', async () => {
+    const [first, second, defectLotId] = [await make([{ warehouse: 'wh1', qty: 25 }]), await make([{ warehouse: 'wh1', qty: 25 }]), await make([])];
+    await exchange({ lotId: first, defectLotId, refills: [] });
+    await exchange({ lotId: second, defectLotId, refills: [] });
+    expect(await stock(defectLotId)).toEqual([[f.ids.loc1a, 'NORMAL', 4]]);
+
+    await reverse(first);
+
+    expect([await stock(first), await stock(second), await stock(defectLotId)].map(([row]) => row[2])).toEqual([25, 23, 2]);
+    expect((await prisma.lot.findUniqueOrThrow({ where: { lot_id: defectLotId } })).lifecycle_status_code).not.toBe('VOIDED');
   });
 
   it('집어 둔 수량과 이동 중 수량은 옮기지 않는다', async () => {

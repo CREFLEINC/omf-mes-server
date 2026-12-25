@@ -70,29 +70,37 @@ export async function exchangeLotStockWithin(tx: Tx, posting: InventoryPostingSe
 }
 
 /**
- * 교환을 되돌린다 — 뺀 불량은 원래 LOT 으로, 채운 제품은 가져온 LOT 의 원래 자리로 돌아가고, 빈 불량 LOT 은 폐번한다.
- * 계보(SPLIT 행)는 지우지 않는다: 실제로 나뉘었다가 돌아갔다.
+ * 교환을 되돌린다 — 뺀 불량은 원래 LOT 으로, 채운 제품은 가져온 LOT 의 원래 자리로 돌아간다.
+ * 불량 LOT 은 그대로 둔다: 다른 판정이 뺀 불량이 남아 있을 수 있다. 비었으면 호출자가 `voidExchangedLotWithin` 으로 폐번한다.
  * ⛔ LOT 행은 호출자가 id 순으로 먼저 잠그고, 그 뒤 재고가 움직이지 않았는지도 호출자가 먼저 거른다.
  */
 export async function reverseLotExchangeWithin(
   tx: Tx, posting: InventoryPostingService,
-  input: Pick<LotExchangeInput, 'defectLotId' | 'occurredAt' | 'sourceDocumentTypeCode' | 'sourceDocumentId'>,
+  input: Pick<LotExchangeInput, 'occurredAt' | 'sourceDocumentTypeCode' | 'sourceDocumentId'>,
 ): Promise<void> {
-  const source = { source_document_type_code: input.sourceDocumentTypeCode, source_document_id: input.sourceDocumentId };
   const exchanged = await tx.inventory_transaction.findFirstOrThrow({
-    where: { ...source, transaction_type_code: LOT_EXCHANGE_TRANSACTION, reversal_of_transaction_id: null },
+    where: {
+      source_document_type_code: input.sourceDocumentTypeCode, source_document_id: input.sourceDocumentId,
+      transaction_type_code: LOT_EXCHANGE_TRANSACTION, reversal_of_transaction_id: null,
+    },
     select: { inventory_transaction_id: true, business_date: true },
   });
   const { alreadyReversed } = await posting.reverse(tx, {
     inventoryTransactionId: exchanged.inventory_transaction_id, businessDate: exchanged.business_date.toISOString().slice(0, 10), occurredAt: input.occurredAt,
   });
   if (alreadyReversed) throw new Error(`이미 되돌린 교환이다: ${input.sourceDocumentTypeCode} ${input.sourceDocumentId}`);
+}
+
+/** 되돌려서 빈 불량 LOT 을 폐번한다. 계보(SPLIT 행)는 지우지 않는다: 실제로 나뉘었다가 돌아갔다. ⛔ LOT 행은 호출자가 먼저 잠근다. */
+export async function voidExchangedLotWithin(
+  tx: Tx, input: Pick<LotExchangeInput, 'defectLotId' | 'occurredAt' | 'sourceDocumentTypeCode' | 'sourceDocumentId'>,
+): Promise<void> {
   const { lifecycle_status_code: from } = await tx.lot.findUniqueOrThrow({ where: { lot_id: input.defectLotId }, select: { lifecycle_status_code: true } });
   // 생애가 NULL 인 LOT 을 나눴으면 불량 LOT 도 NULL 이다 — 전이표 `from` 에 못 적어 여기서 받는다.
   if (from !== null && !VOIDED.from.includes(from)) throw new Error(`폐번할 수 없는 생애다(${from}): LOT ${input.defectLotId}`);
   await tx.lot.update({ where: { lot_id: input.defectLotId }, data: { lifecycle_status_code: VOIDED.to, version_no: { increment: 1 }, updated_at: input.occurredAt } });
   await tx.lot_lifecycle_history.create({ data: {
-    ...source, lot_id: input.defectLotId, from_lifecycle_status_code: from, to_lifecycle_status_code: VOIDED.to,
+    source_document_type_code: input.sourceDocumentTypeCode, source_document_id: input.sourceDocumentId, lot_id: input.defectLotId, from_lifecycle_status_code: from, to_lifecycle_status_code: VOIDED.to,
     transition_code: VOIDED.transitionCode as string, changed_at: input.occurredAt,
   } });
 }

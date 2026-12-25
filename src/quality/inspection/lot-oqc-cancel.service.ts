@@ -6,7 +6,7 @@ import { ConflictException } from '../../common/errors';
 import { IdempotencyContext, IdempotencyService } from '../../common/idempotency';
 import { DocumentStateService } from '../../core/document-state';
 import { InventoryPostingService } from '../../core/inventory-posting';
-import { LotQualityStatusService, reverseLotExchangeWithin } from '../../core/lot';
+import { LotQualityStatusService, reverseLotExchangeWithin, voidExchangedLotWithin } from '../../core/lot';
 import { removeResultDefectsWithin } from './inspection-rejection-defects';
 import { recordInspectionRequestEvent } from './inspection-request-event';
 import { CONFIRMED } from './inspection-rules';
@@ -84,9 +84,9 @@ export class LotOqcCancelService {
     });
     await this.restoreRequest(tx, result, at);
     if (removal !== null) {
-      await reverseLotExchangeWithin(tx, this.posting, {
-        defectLotId: removal.defect_lot_id, occurredAt: at, sourceDocumentTypeCode: RESULT_SOURCE, sourceDocumentId: resultId,
-      });
+      const exchange = { defectLotId: removal.defect_lot_id, occurredAt: at, sourceDocumentTypeCode: RESULT_SOURCE, sourceDocumentId: resultId };
+      await reverseLotExchangeWithin(tx, this.posting, exchange);
+      await voidExchangedLotWithin(tx, exchange);
     }
     const lotStatusCode = await this.restoreLot(tx, lotId, resultId, actor.workerId, at);
     const cancelledNonconformanceNo = await this.cancelNonconformance(tx, removal?.defect_lot_id ?? lotId, resultId, at);
