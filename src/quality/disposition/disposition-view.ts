@@ -25,6 +25,7 @@ export interface DispositionDecisionRow {
   /** 반품 처분만 — `SUPPLIER_RETURN` · `INTERPLANT_RETURN`. */
   return_method_code?: string | null;
   return_plan_code?: string | null;
+  replaced_qty?: unknown;
   /** 선별(R-14b) 정보 수량 — 선별 판정만, 입력이 없으면 NULL. */
   sort_good_qty?: unknown;
   sort_defect_qty?: unknown;
@@ -67,6 +68,8 @@ export interface DispositionDecisionView {
   disposalRequested: boolean;
   returnMethodCode: string | null;
   returnPlanCode: string | null;
+  /** 이 반품 처분의 교환품으로 다시 들어온 수량 — 반품이 아니면 0. */
+  replacedQty: number;
 }
 
 export interface DispositionDecisionRendered {
@@ -119,6 +122,7 @@ export function dispositionDecisionView(row: DispositionDecisionRow): Dispositio
     disposalRequested: row.disposal_requested === true,
     returnMethodCode: row.return_method_code ?? null,
     returnPlanCode: row.return_plan_code ?? null,
+    replacedQty: Number(row.replaced_qty ?? 0),
   });
   return { view, followUp };
 }

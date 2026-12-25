@@ -424,4 +424,46 @@ describe('공급사 교환 · 공급처 재작업 (e2e)', () => {
       expect(locked.body.errors).toEqual([expect.objectContaining({ code: 'INBOUND_LOT_FINALIZED' })]);
     });
   });
+
+  describe('조회', () => {
+    const get = async (path: string) => (await fx.http.get(`/api${path}`).set('Cookie', fx.cookie).expect(200)).body as Record<string, unknown>;
+
+    it('⭐ 교환이 다 돌아오면 반품 처분 · 반품 출고 · 교환품 입하에 돌아온 수량이 보인다', async () => {
+      // 다른 반품 처분의 교환품이 이미 들어와 있다 — 이 처분의 수량에 섞이지 않는다.
+      const other = await inDefectWarehouse(1);
+      await fx.supplierReturn(other, [[other.lots[0], 10]], { decisionId: await returnDecision(other, 'EXCHANGE') });
+      await fx.closedInbound(1, { supplierId: other.supplierId });
+
+      const rejected = await inDefectWarehouse(2, [40]);
+      const decisionId = await returnDecision(rejected, 'EXCHANGE');
+      const issued = issueIdOf(await fx.supplierReturn(rejected, [[rejected.lots[0], 10], [rejected.lots[1], 10]], { decisionId }));
+      expect(await get(`/quality/disposition-decisions/${String(decisionId)}`)).toMatchObject({ returnPlanCode: 'EXCHANGE', replacedQty: 0 });
+
+      const part = await fx.closedInbound(1, { supplierId: rejected.supplierId, lotQty: 12 });
+      expect(await get(`/quality/disposition-decisions/${String(decisionId)}`)).toMatchObject({ replacedQty: 12 });
+      const rest = await fx.closedInbound(1, { supplierId: rejected.supplierId, lotQty: 8 });
+
+      expect(await get(`/quality/disposition-decisions/${String(decisionId)}`)).toMatchObject({ decisionQty: 20, replacedQty: 20 });
+      expect((await get(`/logistics/goods-issues/${String(issued)}`)).goodsIssue).toMatchObject({ returnPlanCode: 'EXCHANGE', replacementExpected: true, replacedQty: 20 });
+      const listed = (await get(`/logistics/goods-issues?issueTypeCode=SUPPLIER_RETURN&size=200`)).items as { goodsIssueId: number; replacedQty: number }[];
+      expect(listed.find((row) => row.goodsIssueId === issued)).toMatchObject({ returnPlanCode: 'EXCHANGE', replacedQty: 20 });
+      const nonconformance = await prisma.nonconformance.findUniqueOrThrow({ where: { nonconformance_id: rejected.nonconformanceId } });
+      const goodsIssueNo = (await prisma.goods_issue.findUniqueOrThrow({ where: { goods_issue_id: BigInt(issued) } })).goods_issue_no;
+      const link = { goodsIssueId: issued, goodsIssueNo, returnPlanCode: 'EXCHANGE', nonconformanceId: Number(rejected.nonconformanceId), nonconformanceNo: nonconformance.nonconformance_no, auto: true, withoutPo: false };
+      expect((await fx.inboundLotDetail(part.inboundLotId)).replacements).toEqual([{ ...link, qty: 12 }]);
+      expect((await fx.inboundLotDetail(rest.inboundLotId)).replacements).toEqual([{ ...link, qty: 8 }]);
+      // 교환품이 아닌 입하 · 반품이 아닌 출고에는 빈 값이 실린다.
+      expect((await fx.inboundLotDetail(rejected.inboundLotId)).replacements).toEqual([]);
+    });
+
+    it('처분 없이 낸 반품의 교환품은 구분 · 부적합이 비고 P/O 없이 받는 표시로 나온다', async () => {
+      const { inbound, issued } = await returnedAfterFinalize();
+      const again = await fx.closedInbound(1, { supplierId: inbound.supplierId, lotQty: 6 });
+
+      expect((await fx.inboundLotDetail(again.inboundLotId)).replacements).toEqual([
+        expect.objectContaining({ goodsIssueId: issued, returnPlanCode: null, nonconformanceId: null, nonconformanceNo: null, qty: 4, auto: true, withoutPo: true }),
+      ]);
+      expect((await get(`/logistics/goods-issues/${String(issued)}`)).goodsIssue).toMatchObject({ returnPlanCode: null, replacedQty: 4 });
+    });
+  });
 });
