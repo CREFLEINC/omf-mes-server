@@ -260,11 +260,15 @@ export class WorkOrderController {
   @Get(':workOrderId/input-check')
   @Contract('GET /production/work-orders/{workOrderId}/input-check')
   inputCheck(
+    @Req() request: Request,
     @Param('workOrderId', ParseIntPipe) workOrderId: number,
     @Query('lotId', ParseIntPipe) lotId: number,
     @Headers('accept-language') acceptLanguage?: string,
   ): Promise<InputCheckResult> {
-    return checkInput(this.prisma, BigInt(workOrderId), BigInt(lotId), messageLocale(acceptLanguage));
+    // PDA 가 부르면 등록과 같은 PDA 조건(작업 중인 W/O · 지정 창고의 봉지)까지 본다(사용자 결정 2026-12-26).
+    const terminal = currentTerminal(request);
+    const mobile = terminal?.terminalTypeCode === 'MOBILE' ? { warehouseIds: terminal.assignedWarehouseIds ?? [] } : undefined;
+    return checkInput(this.prisma, BigInt(workOrderId), BigInt(lotId), messageLocale(acceptLanguage), mobile);
   }
 
   /** 실적 저장 전 확인(사용자 결정 2026-12-21 · 반제품 2026-12-22) — POP 이 실적·정정 저장 직전에 부른다. 저장하지 않는다. */

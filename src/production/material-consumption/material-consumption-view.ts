@@ -8,8 +8,8 @@ import { type FourMChangeRow, fourMChangeView } from '../../quality/inspection/f
  * 쓴다 — 상세 전용 스키마가 계약에 없다(I-10 §5-2).
  *
  * ⛔ 값이 없는 칸은 **키를 생략**한다(`plan.md` §5 규칙 7 · `production-result-view.ts` 관행).
- * ⚠ `terminalId` 는 계약 required 인데 오늘 언제나 빠진다 — 단말 토큰 검증 축이 0건이라 물리
- *    칸이 NULL 이다. 설계 미정 — 문의 054.
+ * ⚠ `terminalId` 는 단말(POP·PDA)이 보낸 투입·취소 기록에만 있다(사용자 결정 2026-12-26) — 그 전 기록, 관리웹 투입,
+ *    서버가 만든 투입(이관 자동 투입·자동 차감·백플러시)은 빠진다.
  * ⛔ 물리에만 있는 `idempotency_key`·감사칸·`version_no` 는 계약에 칸이 없어 내지 않는다.
  */
 export type MaterialConsumptionRow = Prisma.material_consumptionGetPayload<object> & {

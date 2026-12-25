@@ -4,6 +4,7 @@ import type { Request } from 'express';
 import { ContractException, ERROR_CODE } from '../common/errors';
 import { PrismaService } from '../prisma/prisma.service';
 import type { TerminalContext } from './terminal-context';
+import { assertMobileInputTerminal } from './terminal-mobile-input-scope';
 
 /** POP production actions supported by an installed terminal, never administrator actions. */
 export const TERMINAL_PRODUCTION_OPERATIONS: Readonly<Record<string, readonly ('POP' | 'MOBILE')[]>> = {
@@ -21,8 +22,9 @@ export const TERMINAL_PRODUCTION_OPERATIONS: Readonly<Record<string, readonly ('
   'POST /production/production-results/{productionResultId}:correct': ['POP'],
   'POST /production/production-results/{productionResultId}:cancel': ['POP'],
   'POST /trace/serial-numbers': ['POP'],
-  'POST /production/material-consumptions': ['POP'],
-  'POST /production/material-consumptions/{materialConsumptionId}:cancel': ['POP'],
+  // MOBILE — PDA 자재 투입(사용자 결정 2026-12-26). 생산 창고 PDA 가 공정 배정 없이 단말 공장의 진행 중 W/O 에 투입·취소한다.
+  'POST /production/material-consumptions': ['POP', 'MOBILE'],
+  'POST /production/material-consumptions/{materialConsumptionId}:cancel': ['POP', 'MOBILE'],
   'POST /production/purges': ['POP'],
   'POST /production/purges/{purgeId}:cancel': ['POP'],
   'POST /trace/lots/{lotId}:complete': ['POP'],
@@ -33,7 +35,9 @@ export const TERMINAL_PRODUCTION_OPERATIONS: Readonly<Record<string, readonly ('
 export async function assertTerminalProductionScope(
   prisma: PrismaService, request: Request, key: string, terminal: TerminalContext,
 ): Promise<void> {
-  if (terminal.terminalTypeCode !== 'POP' || !TERMINAL_PRODUCTION_OPERATIONS[key]) throw denied();
+  if (!(TERMINAL_PRODUCTION_OPERATIONS[key] as readonly string[] | undefined)?.includes(terminal.terminalTypeCode)) throw denied();
+  const mobile = terminal.terminalTypeCode === 'MOBILE';
+  if (mobile) await assertMobileInputTerminal(prisma, terminal);
   const body = object(request.body);
   /**
    * 단말 범위 안의 W/O 면 그 계획 설비를 돌려준다. 그 W/O 공정의 이 단말 매핑에서 그 일의 기능 플래그를 본다 —
@@ -57,6 +61,8 @@ export async function assertTerminalProductionScope(
       },
     });
     if (!row) throw await outOfScope(id);
+    // PDA 는 공정 배정이 없다 — 단말 공장의 진행 중 W/O 면 범위다.
+    if (mobile) return row.planned_equipment_id ?? null;
     const mapping = row.routing_operation.process.terminal_process[0] as Partial<Record<WorkOrderFlag, boolean>> | undefined;
     if (mapping === undefined) throw denied();
     if (mapping[flag] !== true) throw flagDenied(FLAG_NAME[flag]);
@@ -305,6 +311,7 @@ export async function assertTerminalProductionScope(
 /**
  * 범위 밖인 까닭이 W/O 상태(배포 전·완료·마감·취소)뿐이면 그 까닭과 할 일을 알린다 — 단말 공장의 W/O 이고 이 단말이
  * 그 공정에 매핑돼 있을 때만이다(남의 공장·매핑 없는 W/O 의 상태를 알려 주지 않는다). 그 밖은 「범위 밖」 그대로다.
+ * PDA 는 공정 배정이 없어 단말 공장의 W/O 면 알린다(자재 투입 · 사용자 결정 2026-12-26).
  * 저장 범위와 POP 의 W/O 단위 읽기(`terminal-read-policy.ts`)가 같이 쓴다 — 마감된 W/O 로 투입 화면을 열면 W/O 조회가
  * 먼저 거절되므로, 그 자리에서도 「마감됐습니다」가 나와야 한다(피처 017 P-02-03).
  */
@@ -313,7 +320,8 @@ export async function workOrderOutOfScope(
 ): Promise<ContractException> {
   const row = id === null ? null : await prisma.work_order.findFirst({
     where: { work_order_id: id, production_line: { plant_id: terminal.plantId },
-      routing_operation: { process: { terminal_process: { some: { terminal_id: terminal.terminalId } } } } },
+      ...(terminal.terminalTypeCode === 'MOBILE' ? {}
+        : { routing_operation: { process: { terminal_process: { some: { terminal_id: terminal.terminalId } } } } }) },
     select: { status_code: true, released_at: true, completed_at: true, closed_at: true },
   });
   const reason = row === null ? undefined

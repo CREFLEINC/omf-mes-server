@@ -90,5 +90,6 @@ function contextOf(request: Request, operationKey: string): MaterialConsumptionC
         operationKey,
       },
     }),
+    ...(terminal?.terminalTypeCode === 'MOBILE' ? { mobile: { warehouseIds: terminal.assignedWarehouseIds ?? [] } } : {}),
   };
 }
