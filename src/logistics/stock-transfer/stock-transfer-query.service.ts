@@ -124,7 +124,8 @@ function boolean(value: unknown): boolean {
 
 /**
  * 재고 이동 목록의 조건 — 단말 작업 수가 같은 함수로 센다(배지 = 목록 · omf-all-around#190).
- * 단말은 출발·도착 창고가 모두 단말 공장인 이동만 본다(확정 항목 6). 단말에 창고가 있으면 «도착» 창고가 그 창고인 것만.
+ * 단말은 «도착» 창고가 단말 공장인 이동을 본다 — 다른 공장에서 보낸 것도 받을 일이라 보인다(공장간 이동 · 사용자 결정 2026-12-24).
+ * 다른 공장으로 보낸 것은 이 단말이 도착 처리할 수 없어 목록 · 배지에 넣지 않는다. 단말에 창고가 있으면 «도착» 창고가 그 창고인 것만.
  */
 export function stockTransferWhere(query: StockTransferQuery, terminal?: TerminalListScope): Prisma.stock_transferWhereInput {
   const fromWarehouseId = numeric('fromWarehouseId', query.fromWarehouseId);
@@ -136,7 +137,6 @@ export function stockTransferWhere(query: StockTransferQuery, terminal?: Termina
       terminal?.warehouseId == null ? {} : { to_warehouse_id: terminal.warehouseId },
     ],
     ...(terminal === undefined ? {} : {
-      warehouse_stock_transfer_from_warehouse_idTowarehouse: { plant_id: terminal.plantId },
       warehouse_stock_transfer_to_warehouse_idTowarehouse: { plant_id: terminal.plantId },
     }),
     ...(query.transferTypeCode === undefined ? {} : { transfer_type_code: query.transferTypeCode }),
