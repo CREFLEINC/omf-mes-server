@@ -7,6 +7,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { CLOSED_ORDER_STATUSES } from '../purchase-order/purchase-order-receipt';
 import { recordInboundLotEvent } from './inbound-lot-event';
 import { assertVersion, inboundLotFinalized } from './inbound-lot-finalizable';
+import { returnedQtyOfInboundLot } from './inbound-lot-return';
 import { InboundLotDetailView, InboundLotQueryService } from './inbound-lot-query.service';
 
 /** 계약 `InboundLotPoAllocationReplace`. */
@@ -116,7 +117,8 @@ export class InboundLotAllocationService {
       // 후보를 읽기 «전»에 부모 P/O 를 잠근다(`received_qty` 를 쓰는 모든 경로의 불변식 — 마감 `lockCandidates` 와 같다).
       await lockParents(tx, locked);
       const candidates = await candidatesOf(tx, locked);
-      const next = validate(body.allocations, candidates, line.received_qty);
+      // 반품해 나간 수량은 ERP 구매입고로 가지 않는다 — 다시 P/O 에 올리면 교환품이 들어올 자리가 없다.
+      const next = validate(body.allocations, candidates, line.received_qty, await returnedQtyOfInboundLot(tx, id));
       const by = BigInt(appUserId);
       const before = candidates.filter((row) => row.thisLotQty.greaterThan(0));
       const grown: bigint[] = [];
@@ -163,7 +165,7 @@ function assertEditable(locked: LockedInboundLot): void {
 
 /** 새 배정(라인 → 수량). 후보·`0 < qty ≤ maxQty`·같은 라인 한 번·합 ≤ 입하 수량 — 어긋나면 400. */
 function validate(
-  allocations: InboundLotPoAllocationReplace['allocations'], candidates: Candidate[], receivedQty: Prisma.Decimal,
+  allocations: InboundLotPoAllocationReplace['allocations'], candidates: Candidate[], receivedQty: Prisma.Decimal, returnedQty: Prisma.Decimal,
 ): Map<bigint, Prisma.Decimal> {
   const byLine = new Map(candidates.map((row) => [row.purchaseOrderLineId, row]));
   const next = new Map<bigint, Prisma.Decimal>();
@@ -187,8 +189,10 @@ function validate(
     next.set(lineId, qty);
     total = total.plus(qty);
   }
-  if (errors.length === 0 && total.greaterThan(receivedQty)) {
-    errors.push(field('allocations', ERROR_CODE.RANGE, `배정 합(${total.toString()})이 입하 수량(${receivedQty.toString()})을 넘습니다.`));
+  if (errors.length === 0 && total.greaterThan(receivedQty.minus(returnedQty))) {
+    errors.push(field('allocations', ERROR_CODE.RANGE, returnedQty.isZero()
+      ? `배정 합(${total.toString()})이 입하 수량(${receivedQty.toString()})을 넘습니다.`
+      : `배정 합(${total.toString()})이 입하 수량(${receivedQty.toString()})에서 반품한 수량(${returnedQty.toString()})을 뺀 값을 넘습니다.`));
     details = { receivedQty: Number(receivedQty), allocatedQty: Number(total) };
   }
   if (errors.length > 0) throw new ContractException(HttpStatus.BAD_REQUEST, errors, details === undefined ? undefined : { details });
