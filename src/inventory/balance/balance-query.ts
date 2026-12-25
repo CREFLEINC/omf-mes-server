@@ -25,6 +25,7 @@ export const SORT_FIELDS = [
   'availableQty',
   'earliestExpiryDate',
   'manufacturedAt',
+  'lotCreatedAt',
   'lastTransactionAt',
 ] as const;
 export type BalanceSortField = (typeof SORT_FIELDS)[number];
@@ -296,7 +297,9 @@ export function balanceRowsQuery(groupBy: GroupBy, filters: BalanceFilters): Bui
            ${foldedOuter(groupBy)},
            i.item_code,
            i.item_name,
-           g.lot_no,${byLot ? INBOUND_LOT_OUTER : ''}
+           i.erp_spec,
+           g.lot_no,
+           g.lot_created_at,${byLot ? INBOUND_LOT_OUTER : ''}
            w.warehouse_name,
            loc.location_code,
            loc.location_name,
@@ -306,7 +309,8 @@ export function balanceRowsQuery(groupBy: GroupBy, filters: BalanceFilters): Bui
            g.last_transaction_at, g.earliest_expiry_date, g.manufactured_at, g.held_lot_count
       FROM (
         SELECT ${[...keys, ...foldedInner(groupBy)].join(',\n               ')},
-               CASE WHEN min(b.lot_id) = max(b.lot_id) THEN min(l.lot_no) END AS lot_no,${byLot ? INBOUND_LOT_INNER : ''}
+               CASE WHEN min(b.lot_id) = max(b.lot_id) THEN min(l.lot_no) END AS lot_no,
+               CASE WHEN min(b.lot_id) = max(b.lot_id) THEN min(l.created_at) END AS lot_created_at,${byLot ? INBOUND_LOT_INNER : ''}
                CASE WHEN count(*) = 1 THEN min(b.inventory_balance_id) END AS inventory_balance_id,
                min(b.uom_id) AS uom_id,
                ${ON_HAND_SUM} AS on_hand_qty,

@@ -14,6 +14,7 @@ const prisma = new PrismaClient();
 interface CodeValueSeed {
   code: string;
   codeName: string;
+  nameVi?: string;
   order: number;
 }
 
@@ -892,6 +893,7 @@ const SEED: CodeGroupSeed[] = [
       { code: 'RESULT_CORRECTION', codeName: '수량 정정', order: 70 },
       // 창고 POP 「수량 변경 라벨」이 조정·실사 뒤 라벨을 다시 낼 때 서버가 붙이는 사유 — 사람이 고르는 목록에서 뺀다(omf-all-around#408 · 마이그 20261204120000).
       { code: 'STOCK_ADJUSTMENT', codeName: '재고 조정·실사', order: 80 },
+      { code: 'RETURN', codeName: '반납', nameVi: 'Trả lại', order: 90 },
     ],
   },
   {
@@ -1975,14 +1977,16 @@ async function main(): Promise<void> {
     });
 
     for (const value of group.values) {
+      const names = value.nameVi === undefined ? {} : { name_ko: value.codeName, name_vi: value.nameVi };
       await prisma.code_value.upsert({
         where: {
           code_group_id_code: { code_group_id: saved.code_group_id, code: value.code },
         },
-        update: { code_name: value.codeName, display_order: value.order, is_active: true },
+        update: { ...names, code_name: value.codeName, display_order: value.order, is_active: true },
         create: {
           code_group_id: saved.code_group_id,
           code: value.code,
+          ...names,
           code_name: value.codeName,
           display_order: value.order,
         },

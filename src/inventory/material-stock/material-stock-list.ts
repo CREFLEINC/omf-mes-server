@@ -19,6 +19,8 @@ export interface MaterialStockView {
   blockedQty: number;
   inTransitQty: number;
   openPurchaseQty: number | null;
+  /** 출고 요청에서 아직 집지 않은 양 — 재고가 없어 피킹 줄이 안 만들어진 양도 들어간다. */
+  unpickedRequestQty: number;
   lastTransactionAt: string | null;
   status: MaterialStockStatus;
   unitRequiredQty: number | null;
@@ -31,7 +33,7 @@ export interface MaterialStockView {
 export interface MaterialStockResponse {
   items: MaterialStockView[];
   page: PageMeta;
-  counts: { all: number; none: number; short: number; enough: number; notRequired: number };
+  counts: { all: number; none: number; short: number; enough: number; notRequired: number; requestShort: number; incoming: number };
   producibleQty: number | null;
 }
 
@@ -107,7 +109,7 @@ function matchesText(row: MaterialStockView, q: string | undefined): boolean {
 }
 
 /**
- * 검색 → 건수 → 상태 → 정렬 → 쪽. 건수는 검색만 따르고 상태 조건은 따르지 않는다(상태 탭의 숫자다).
+ * 검색 → 건수 → 상태 → 정렬 → 쪽. 건수는 검색만 따르고 상태 조건은 따르지 않는다(상태 탭 · 홈 배지의 숫자다).
  * 전체 생산 가능 대수는 검색 · 상태 · 쪽과 상관없이 그 완제품의 자재 «전부» 에서 가장 적은 값이다.
  */
 export function listed(rows: MaterialStockView[], query: MaterialStockListing, finished: boolean): MaterialStockResponse {
@@ -119,7 +121,12 @@ export function listed(rows: MaterialStockView[], query: MaterialStockListing, f
   return {
     items: shown.slice(page.skip, page.skip + page.take),
     page: { page: page.page, size: page.size, total: shown.length },
-    counts: { all: searched.length, none: count('NONE'), short: count('SHORT'), enough: count('ENOUGH'), notRequired: count('NOT_REQUIRED') },
+    counts: {
+      all: searched.length, none: count('NONE'), short: count('SHORT'), enough: count('ENOUGH'), notRequired: count('NOT_REQUIRED'),
+      // 창고 POP 홈의 두 건수 — 상태와 별개라 한 품목이 둘 다에 들 수 있다. 셀 수 없는 입고 예정(null)도 「오는 것이 있다」로 센다.
+      requestShort: searched.filter((row) => row.unpickedRequestQty > row.availableQty).length,
+      incoming: searched.filter((row) => row.openPurchaseQty !== 0).length,
+    },
     producibleQty: producible.length === 0 ? null : Math.min(...producible),
   };
 }

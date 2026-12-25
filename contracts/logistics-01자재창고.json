@@ -951,12 +951,15 @@
         "manufacturedAt",
         "manufacturedAt,asc",
         "manufacturedAt,desc",
+        "lotCreatedAt",
+        "lotCreatedAt,asc",
+        "lotCreatedAt,desc",
         "lastTransactionAt",
         "lastTransactionAt,asc",
         "lastTransactionAt,desc"
        ]
       },
-      "description": "정렬. 지정된 열만 받는다. 열만 주면 그 열의 기본 방향이다 — onHandQty · availableQty · lastTransactionAt 은 내림차순(큰 것 · 최근 것 먼저), 나머지는 오름차순. `,asc` · `,desc` 를 붙이면 그 방향이다(omf-all-around#379). ⚠ 값이 없는 줄은 방향과 상관없이 맨 뒤다. ⭐ earliestExpiryDate 오름차순이 FEFO 권장 순서다(M-04-01 §5-1). ⚠ earliestExpiryDate·manufacturedAt 은 groupBy=LOT 일 때만 뜻이 있다 — 접힌 줄에는 유효기한이 여럿이다. ⚠ 유효기한이 없는 LOT 은 항상 맨 뒤에 따로 모은다 — 섞지 않는다(공유계약 L-10 · M-04-01 §5-2)"
+      "description": "정렬. 지정된 열만 받는다. 열만 주면 그 열의 기본 방향이다 — onHandQty · availableQty · lastTransactionAt 은 내림차순(큰 것 · 최근 것 먼저), 나머지는 오름차순. `,asc` · `,desc` 를 붙이면 그 방향이다(omf-all-around#379). ⚠ 값이 없는 줄은 방향과 상관없이 맨 뒤다. ⭐ earliestExpiryDate 오름차순이 FEFO 권장 순서다(M-04-01 §5-1). ⚠ earliestExpiryDate·manufacturedAt 은 groupBy=LOT 일 때만 뜻이 있다 — 접힌 줄에는 유효기한이 여럿이다. ⚠ 유효기한이 없는 LOT 은 항상 맨 뒤에 따로 모은다 — 섞지 않는다(공유계약 L-10 · M-04-01 §5-2). ⭐ lotCreatedAt 은 LOT 등록 시각이다 — 오름차순이 먼저 들어온 LOT 부터다(선입선출 순서). LOT 이 하나로 정해지지 않는 줄은 값이 없어 맨 뒤다(omf-mes-client#2758 · 사용자 결정 2026-12-25)"
      },
      {
       "name": "page",
@@ -6564,7 +6567,7 @@
      "logistics"
     ],
     "summary": "피킹 지시 목록",
-    "description": "근거: M-01-08 §3 · M-01-16(피처 021) — 목록은 M-01-08·M-01-16 이 함께 쓴다.",
+    "description": "근거: M-01-08 §3 · M-01-16(피처 021) — 목록은 M-01-08·M-01-16 이 함께 쓴다. ⭐ 단말은 PDA(MOBILE)와 «창고가 지정된» POP 단말이 읽는다 — POP 은 창고 POP 홈의 출고 요청 목록이다(omf-mes-client#2758 · 사용자 결정 2026-12-25). 단말에 창고가 있으면 그 창고의 지시서만 나온다 — warehouseId 로 같은 공장의 다른 창고를 보내면 빈 목록이다. 창고 없는 POP 은 401 이다. assignedWorkerId 는 단말도 보내지 않아도 된다",
     "parameters": [
      {
       "name": "assignedWorkerId",
@@ -20133,7 +20136,7 @@
      "inventory"
     ],
     "summary": "자재별 재고 목록 — 재고가 없는 자재도 싣는다",
-    "description": "품목마다 한 줄이다. 재고가 0 이거나 잔액 행이 한 번도 없던 자재도 수량 0 으로 싣는다 — GET /inventory/balances 는 잔액 행이 없는 품목을 내지 않아 무엇을 사야 하는지 볼 수 없다. 대상(완제품 조건 없음): 그 공장 기본 BOM 의 구성 자재와, 그 공장(창고를 주면 그 창고)에 잔액 행이 있는 품목 가운데 품목 유형이 RAW_MATERIAL · SUBSIDIARY_MATERIAL · SEMI_FINISHED 인 것. 대상(finishedItemId 있음): 그 품목의 기본 BOM 을 맨 끝 자재까지 펼친 것 — 구성품에 같은 공장의 기본 BOM 이 있고 단위가 같으면 그 BOM 으로 다시 푼다(두 공장 모두 · 사용자 결정 2026-12-25). 품목 유형으로 거르지 않는다. 소요량이 0 으로 적힌 줄의 구성품은 아래로 펼치지 않고 필요량 0 인 줄로 싣는다(「필요 없음」 · 사용자 결정 2026-12-25). 재생재는 줄로 서지 않고 신재 줄의 regrindQty 로 들어간다. 수량은 GET /inventory/balances 와 같은 기준이다 — 불량·보류는 가용에서 빠지고 이동 중은 보유·가용에 넣지 않는다. 소유 구분은 합친다(자재의 필요량과 견주는 수량이다). counts 는 status 만 빼고 나머지 조건으로 센다. 기본 정렬: 완제품 조건이 없으면 품목코드 순, 있으면 NONE → SHORT → ENOUGH → NOT_REQUIRED 순이고 같은 상태 안에서는 producibleQty 가 작은 것부터(null 은 뒤), 그다음 품목코드 순. 근거: W-01-07 · 고객사 구매·자재팀 요청(2026-12-25 · 사용자 승인)",
+    "description": "품목마다 한 줄이다. 재고가 0 이거나 잔액 행이 한 번도 없던 자재도 수량 0 으로 싣는다 — GET /inventory/balances 는 잔액 행이 없는 품목을 내지 않아 무엇을 사야 하는지 볼 수 없다. 대상(완제품 조건 없음): 그 공장 기본 BOM 의 구성 자재와, 그 공장(창고를 주면 그 창고)에 잔액 행이 있는 품목 가운데 품목 유형이 RAW_MATERIAL · SUBSIDIARY_MATERIAL · SEMI_FINISHED 인 것. 대상(finishedItemId 있음): 그 품목의 기본 BOM 을 맨 끝 자재까지 펼친 것 — 구성품에 같은 공장의 기본 BOM 이 있고 단위가 같으면 그 BOM 으로 다시 푼다(두 공장 모두 · 사용자 결정 2026-12-25). 품목 유형으로 거르지 않는다. 소요량이 0 으로 적힌 줄의 구성품은 아래로 펼치지 않고 필요량 0 인 줄로 싣는다(「필요 없음」 · 사용자 결정 2026-12-25). 재생재는 줄로 서지 않고 신재 줄의 regrindQty 로 들어간다. 수량은 GET /inventory/balances 와 같은 기준이다 — 불량·보류는 가용에서 빠지고 이동 중은 보유·가용에 넣지 않는다. 소유 구분은 합친다(자재의 필요량과 견주는 수량이다). counts 는 status 만 빼고 나머지 조건으로 센다. 기본 정렬: 완제품 조건이 없으면 품목코드 순, 있으면 NONE → SHORT → ENOUGH → NOT_REQUIRED 순이고 같은 상태 안에서는 producibleQty 가 작은 것부터(null 은 뒤), 그다음 품목코드 순. 근거: W-01-07 · 고객사 구매·자재팀 요청(2026-12-25 · 사용자 승인) ⭐ 단말은 «창고가 지정된» POP 단말만 읽는다 — 창고 POP 의 재고 조회 화면(P-06-02 · omf-mes-client#2758 · 사용자 결정 2026-12-25)이다. 단말은 보낸 plantId 와 상관없이 단말 공장의 것만 보고(GET /inventory/balances 와 같다), 같은 공장이면 단말에 지정된 창고가 아닌 다른 창고도 본다. 다른 공장의 창고 · 창고 없는 POP · PDA 는 401 이다",
     "parameters": [
      {
       "name": "plantId",
@@ -20298,7 +20301,7 @@
      "logistics"
     ],
     "summary": "창고 간 수불 — 품목 목록",
-    "description": "대상은 자재 창고 → 생산 창고 보충 출고(구분 ISSUE)와 생산 창고 → 자재 창고 재고 이동(반납 · 구분 RETURN)이다. W/O 반납(라인 → 생산 창고)은 넣지 않는다. 기간은 보낸(출고 확정 · 반출) 업무일로 거른다 — 받은 양 · 이동 중 · 차이는 그 기간에 보낸 전표의 지금 값이다. 이동 중 재고를 쓰기 전 확정한 출고(적용 전 출고)는 보낸 양을 받은 양으로 보고 이동 중 · 수량 차이는 0 이다 — 확정 때 이미 생산 창고 재고에 섰고 수령은 기록만 남겼다(사용자 결정 2026-12-21). 지연은 보낸 업무일 다음 근무일이 지나도 받지 않은 것이다(공장 근무일 기준). resultCounts 는 resultCode 조건을 뺀 나머지 조건으로 센다. 권한 W-02-12. 근거: 창고 간 수불 확인(사용자 결정 2026-12-20 · 2026-12-21)",
+    "description": "대상은 자재 창고 → 생산 창고 보충 출고(구분 ISSUE)와 생산 창고 → 자재 창고 재고 이동(반납 · 구분 RETURN)이다. W/O 반납(라인 → 생산 창고)은 넣지 않는다. 기간은 보낸(출고 확정 · 반출) 업무일로 거른다 — 받은 양 · 이동 중 · 차이는 그 기간에 보낸 전표의 지금 값이다. 이동 중 재고를 쓰기 전 확정한 출고(적용 전 출고)는 보낸 양을 받은 양으로 보고 이동 중 · 수량 차이는 0 이다 — 확정 때 이미 생산 창고 재고에 섰고 수령은 기록만 남겼다(사용자 결정 2026-12-21). 지연은 보낸 업무일 다음 근무일이 지나도 받지 않은 것이다(공장 근무일 기준). resultCounts 는 resultCode 조건을 뺀 나머지 조건으로 센다. 권한 W-02-12. 근거: 창고 간 수불 확인(사용자 결정 2026-12-20 · 2026-12-21). ⭐ 단말은 «창고가 지정된» POP 단말만 읽는다 — 창고 POP 의 재고 조회 화면(P-06-02)에서 창고 간 수불을 본다(사용자 결정 2026-12-25). plantId 는 단말 공장이어야 하고 materialWarehouseId · productionWarehouseId 는 같은 공장의 창고면 단말에 지정된 창고가 아니어도 된다. 다른 공장 · 다른 공장의 창고 · 창고 없는 POP · PDA 는 401 이다. 쓰기(POST /logistics/warehouse-movements/differences:resolve)는 단말에 열지 않는다.",
     "parameters": [
      {
       "name": "plantId",
@@ -20454,7 +20457,7 @@
      "logistics"
     ],
     "summary": "창고 간 수불 — 품목 상세",
-    "description": "품목 한 줄과 생산 창고 쪽 재고 흐름, 전표 줄. 대상은 자재 창고 → 생산 창고 보충 출고(구분 ISSUE)와 생산 창고 → 자재 창고 재고 이동(반납 · 구분 RETURN)이다. W/O 반납(라인 → 생산 창고)은 넣지 않는다. 기간은 보낸(출고 확정 · 반출) 업무일로 거른다 — 받은 양 · 이동 중 · 차이는 그 기간에 보낸 전표의 지금 값이다. 이동 중 재고를 쓰기 전 확정한 출고(적용 전 출고)는 보낸 양을 받은 양으로 보고 이동 중 · 수량 차이는 0 이다 — 확정 때 이미 생산 창고 재고에 섰고 수령은 기록만 남겼다(사용자 결정 2026-12-21). 지연은 보낸 업무일 다음 근무일이 지나도 받지 않은 것이다(공장 근무일 기준). 권한 W-02-12. 근거: 창고 간 수불 확인(사용자 결정 2026-12-20 · 2026-12-21)",
+    "description": "품목 한 줄과 생산 창고 쪽 재고 흐름, 전표 줄. 대상은 자재 창고 → 생산 창고 보충 출고(구분 ISSUE)와 생산 창고 → 자재 창고 재고 이동(반납 · 구분 RETURN)이다. W/O 반납(라인 → 생산 창고)은 넣지 않는다. 기간은 보낸(출고 확정 · 반출) 업무일로 거른다 — 받은 양 · 이동 중 · 차이는 그 기간에 보낸 전표의 지금 값이다. 이동 중 재고를 쓰기 전 확정한 출고(적용 전 출고)는 보낸 양을 받은 양으로 보고 이동 중 · 수량 차이는 0 이다 — 확정 때 이미 생산 창고 재고에 섰고 수령은 기록만 남겼다(사용자 결정 2026-12-21). 지연은 보낸 업무일 다음 근무일이 지나도 받지 않은 것이다(공장 근무일 기준). 권한 W-02-12. 근거: 창고 간 수불 확인(사용자 결정 2026-12-20 · 2026-12-21). ⭐ 단말은 «창고가 지정된» POP 단말만 읽는다 — 창고 POP 의 재고 조회 화면(P-06-02)에서 창고 간 수불을 본다(사용자 결정 2026-12-25). plantId 는 단말 공장이어야 하고 materialWarehouseId · productionWarehouseId 는 같은 공장의 창고면 단말에 지정된 창고가 아니어도 된다. 다른 공장 · 다른 공장의 창고 · 창고 없는 POP · PDA 는 401 이다. 쓰기(POST /logistics/warehouse-movements/differences:resolve)는 단말에 열지 않는다.",
     "parameters": [
      {
       "name": "plantId",
@@ -20570,7 +20573,7 @@
      "logistics"
     ],
     "summary": "창고 간 수불 — 전표별 목록",
-    "description": "한 줄은 전표 하나의 품목 하나다. 같은 전표에 같은 품목이 LOT 마다 여러 줄이면 수량을 합치고, 보낸 창고나 받을 창고가 다르면 줄을 나눈다. 대상 · 기간 · 받은 양 · 이동 중 · 차이 · 지연은 품목 목록(GET /logistics/warehouse-movements)과 같다 — 같은 조건이면 전표별 differenceQty 합계가 품목별 differenceQty 합계와 같다. 상태는 합친 줄 가운데 가장 나쁜 것(차이 → 지연 → 이동 중 → 받음)이다. 줄을 누르면 품목 상세(GET /logistics/warehouse-movements/{itemId})를 본다. statusCounts 는 statusCode 조건을 뺀 나머지 조건으로 센다. 권한 W-02-12. 근거: 창고 간 수불 전표별 보기(사용자 결정 2026-12-23)",
+    "description": "한 줄은 전표 하나의 품목 하나다. 같은 전표에 같은 품목이 LOT 마다 여러 줄이면 수량을 합치고, 보낸 창고나 받을 창고가 다르면 줄을 나눈다. 대상 · 기간 · 받은 양 · 이동 중 · 차이 · 지연은 품목 목록(GET /logistics/warehouse-movements)과 같다 — 같은 조건이면 전표별 differenceQty 합계가 품목별 differenceQty 합계와 같다. 상태는 합친 줄 가운데 가장 나쁜 것(차이 → 지연 → 이동 중 → 받음)이다. 줄을 누르면 품목 상세(GET /logistics/warehouse-movements/{itemId})를 본다. statusCounts 는 statusCode 조건을 뺀 나머지 조건으로 센다. 권한 W-02-12. 근거: 창고 간 수불 전표별 보기(사용자 결정 2026-12-23). ⭐ 단말은 «창고가 지정된» POP 단말만 읽는다 — 창고 POP 의 재고 조회 화면(P-06-02)에서 창고 간 수불을 본다(사용자 결정 2026-12-25). plantId 는 단말 공장이어야 하고 materialWarehouseId · productionWarehouseId 는 같은 공장의 창고면 단말에 지정된 창고가 아니어도 된다. 다른 공장 · 다른 공장의 창고 · 창고 없는 POP · PDA 는 401 이다. 쓰기(POST /logistics/warehouse-movements/differences:resolve)는 단말에 열지 않는다.",
     "parameters": [
      {
       "name": "plantId",
@@ -26270,7 +26273,10 @@
      "blockedQty",
      "availableQty",
      "uomId",
-     "inTransitQty"
+     "inTransitQty",
+     "itemSpec",
+     "lotCreatedAt",
+     "unpickedRequestQty"
     ],
     "description": "재고 잔액 한 줄. 읽기 전용이다 — 잔액을 직접 쓰는 경로를 두지 않고 원장이 움직이면 서버가 파생한다. groupBy 로 접은 축은 비워서 내린다. 다만 소유 구분은 어떤 축에서도 합치지 않는다 — 자사 재고와 고객 지급품을 더하면 오독이다. 근거: W-01-07 §5-1 · M-01-04 · 공유계약 L-7",
     "properties": {
@@ -26485,6 +26491,14 @@
       "example": "외장 커버",
       "description": "화면이 보이는 값. 근거: W-01-07 §3"
      },
+     "itemSpec": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "readOnly": true,
+      "description": "품목 규격(ERP SPEC) — 없으면 null. 재고 없는 줄(unstocked)에도 싣는다. 근거: omf-mes-client#2758 · 사용자 결정 2026-12-25"
+     },
      "lotNo": {
       "type": [
        "string",
@@ -26494,6 +26508,16 @@
       "readOnly": true,
       "example": "0001234500000012002607310001230007",
       "description": "화면이 보이는 값. 축이 접힌 줄에서는 비어 온다. 근거: W-01-07 §3"
+     },
+     "lotCreatedAt": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time",
+      "readOnly": true,
+      "example": "2026-12-20T02:15:30.000Z",
+      "description": "LOT 등록 시각 — 선입선출 피킹이 따르는 순서다. lotNo 와 같은 조건으로 싣는다: 줄의 LOT 이 하나일 때만 있고 축이 접혀 LOT 이 여럿이거나 LOT 없는 재고 · 재고 없는 줄이면 null. sort=lotCreatedAt 으로 정렬한다. 근거: omf-mes-client#2758 · 사용자 결정 2026-12-25"
      },
      "locationCode": {
       "type": [
@@ -26554,6 +26578,14 @@
       "type": "number",
       "readOnly": true,
       "description": "이동 중 수량 — IN_TRANSIT 잔액의 보유 합. 보유·가용·묶인 수량에는 넣지 않는다. 행 하나(groupBy 없음)가 IN_TRANSIT 이면 onHandQty 는 0 이고 이 값만 있다. 근거: 이동 중 재고(사용자 결정 2026-12-20 · 2026-12-21)"
+     },
+     "unpickedRequestQty": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "readOnly": true,
+      "description": "출고 요청에서 아직 집지 않은 양 — MaterialStock.unpickedRequestQty 와 같은 값이다. groupBy=ITEM 줄에만 세고(재고 없는 줄 포함) LOT · LOCATION 줄은 null 이다. ⚠ 품목 기준 값이다 — warehouseId 를 주면 그 창고에서 나가는 요청, 안 주면 plantId 의 공장 전체(둘 다 없으면 그 품목의 요청 전체)이고, 위치 · LOT · 품질 같은 다른 조건은 이 값을 좁히지 않는다. 소유 구분으로 갈린 줄에는 같은 값이 실린다. 근거: omf-mes-client#2758 · 사용자 결정 2026-12-25"
      },
      "unstocked": {
       "type": "boolean",
@@ -30078,6 +30110,7 @@
      "issueWorkDate",
      "itemCount",
      "pickedLotCount",
+     "pickedItemCount",
      "stockAvailable",
      "toWarehouse",
      "toLocation",
@@ -30199,6 +30232,12 @@
       "minimum": 0,
       "description": "집은 LOT 수 — 집은 양이 있는 줄의 LOT 수(0 이면 「피킹 0건」). 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374",
       "example": 0
+     },
+     "pickedItemCount": {
+      "type": "integer",
+      "minimum": 0,
+      "example": 1,
+      "description": "피킹을 마친 품목 수 — 이 지시서가 맡은 양을 다 집은 품목 수다. itemCount 와 함께 「1/3」으로 보인다. 맡은 양은 요청 수량에서 같은 요청의 다른 지시서(취소 아님)가 집은 양과 넘겨받아 채워진 양을 뺀 것이라, 다른 지시서가 다 집은 품목은 이 지시서에서도 마친 것으로 센다. 재생재로 집은 양은 신재 품목으로 센다. ⚠ 재고가 없어 더 못 집는 품목은 세지 않는다 — 상세 items[].fullyPicked(출고 완료 판정)와 다르다. 출고 요청이 원천이 아닌 지시서(출하 피킹)는 0. 근거: omf-mes-client#2758 · 사용자 결정 2026-12-25"
      },
      "stockAvailable": {
       "type": "boolean",
@@ -40771,7 +40810,8 @@
      "requiredQty",
      "regrindQty",
      "shortageQty",
-     "producibleQty"
+     "producibleQty",
+     "unpickedRequestQty"
     ],
     "properties": {
      "itemId": {
@@ -40830,6 +40870,10 @@
        "null"
       ],
       "description": "입고 예정 — GET /logistics/purchase-order-lines 의 openOnly=true 와 같은 라인의 남은 수량을 재고 단위로 더한 값. 창고를 골라도 공장 전체다. 발주 단위를 재고 단위로 바꿀 수 없는 라인이 있으면 null"
+     },
+     "unpickedRequestQty": {
+      "type": "number",
+      "description": "출고 요청에서 아직 집지 않은 양 — 대기(WAITING) · 배포(REGISTERED) 상태이고 닫히지 않은 자재 출고 요청 줄의 「요청 수량 − 집은 양」 합이다. 재고가 없어 피킹 지시가 만들어지지 않은 양도 들어간다. 다른 W/O 에서 넘겨받았거나 넘겨받을 예정이라 창고에서 더 나갈 것이 없는 양은 뺀다(출고 예정 재고와 같은 식이다). warehouseId 를 주면 그 창고에서 나가는 요청만, 안 주면 공장 전체다. 없으면 0. 근거: omf-mes-client#2758 · 사용자 결정 2026-12-25"
      },
      "lastTransactionAt": {
       "type": [
@@ -40910,9 +40954,11 @@
        "none",
        "short",
        "enough",
-       "notRequired"
+       "notRequired",
+       "requestShort",
+       "incoming"
       ],
-      "description": "상태별 건수 — status 만 빼고 나머지 조건으로 센다. all 은 네 상태의 합이다. 완제품 조건이 없으면 notRequired 는 0",
+      "description": "상태별 건수 — status 만 빼고 나머지 조건으로 센다. all 은 네 상태의 합이다. 완제품 조건이 없으면 notRequired 는 0. requestShort · incoming 은 상태와 별개의 건수다 — 같은 조건(status 만 빼고)으로 세고 한 품목이 둘 다에 들 수 있다",
       "properties": {
        "all": {
         "type": "integer"
@@ -40928,6 +40974,14 @@
        },
        "notRequired": {
         "type": "integer"
+       },
+       "requestShort": {
+        "type": "integer",
+        "description": "unpickedRequestQty 가 availableQty 보다 큰 품목 수 — 지금 가용으로는 요청을 다 집지 못하는 자재다. 근거: omf-mes-client#2758 · 사용자 결정 2026-12-25"
+       },
+       "incoming": {
+        "type": "integer",
+        "description": "입고 예정이 있는 품목 수 — openPurchaseQty 가 0 이 아닌 줄(셀 수 없어 null 인 줄도 센다). 근거: omf-mes-client#2758 · 사용자 결정 2026-12-25"
        }
       }
      },
