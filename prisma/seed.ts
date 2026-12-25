@@ -467,6 +467,8 @@ const SEED: CodeGroupSeed[] = [
       // 반품·폐기 처분이 수입검사 대기 보류를 닫는다 — 마이그 20261225020000 에도 같은 줄이 있다.
       { code: 'DISPOSITION_RETURN', codeName: '처분 반품', order: 100 },
       { code: 'DISPOSITION_SCRAP', codeName: '처분 폐기', order: 110 },
+      // 창고 PDA 보류 등록 취소(사용자 결정 2026-12-25) — 마이그 20261225100000 에도 같은 줄이 있다.
+      { code: 'REGISTRATION_CANCELLED', codeName: '등록 취소', nameVi: 'Hủy đăng ký tạm giữ', order: 120 },
     ],
   },
   {
@@ -839,12 +841,15 @@ const SEED: CodeGroupSeed[] = [
     groupCode: 'LOT_HOLD_REASON',
     groupName: 'LOT 보류 사유',
     values: [
-      { code: 'INCOMING_INSPECTION_WAIT', codeName: '수입검사 대기', order: 10 },
-      { code: 'FOREIGN_MATTER_SUSPECTED', codeName: '이물 혼입 의심', order: 20 },
-      { code: 'DIMENSION_ABNORMAL', codeName: '치수 이상', order: 30 },
-      { code: 'APPEARANCE_ABNORMAL', codeName: '외관 이상', order: 40 },
-      { code: 'CLAIM_RECALL', codeName: '클레임·리콜', order: 50 },
-      { code: 'OTHER', codeName: '기타', order: 60 },
+      // 창고 PDA 가 사유를 고른다(사용자 결정 2026-12-25) — 베트남어 이름과 「파손」·「오품」은 마이그 20261225100000 에도 같은 줄이 있다.
+      { code: 'INCOMING_INSPECTION_WAIT', codeName: '수입검사 대기', nameVi: 'Chờ kiểm tra đầu vào', order: 10 },
+      { code: 'FOREIGN_MATTER_SUSPECTED', codeName: '이물 혼입 의심', nameVi: 'Nghi lẫn dị vật', order: 20 },
+      { code: 'DIMENSION_ABNORMAL', codeName: '치수 이상', nameVi: 'Kích thước bất thường', order: 30 },
+      { code: 'APPEARANCE_ABNORMAL', codeName: '외관 이상', nameVi: 'Ngoại quan bất thường', order: 40 },
+      { code: 'CLAIM_RECALL', codeName: '클레임·리콜', nameVi: 'Khiếu nại · Thu hồi', order: 50 },
+      { code: 'DAMAGED', codeName: '파손', nameVi: 'Hư hỏng', order: 52 },
+      { code: 'WRONG_ITEM', codeName: '오품', nameVi: 'Sai hàng', order: 54 },
+      { code: 'OTHER', codeName: '기타', nameVi: 'Khác', order: 60 },
     ],
   },
   {
