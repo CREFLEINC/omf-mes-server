@@ -140,6 +140,22 @@ describe('창고 PDA 보류', () => {
     expect(prisma.inventory_balance.findMany).not.toHaveBeenCalled();
   });
 
+  it('등록 취소는 창고가 지정된 PDA 가 단말 공장 LOT 의 보류에만 한다 — 본인 여부는 서비스가 본다', async () => {
+    const CANCEL = 'POST /quality/lot-holds/{lotHoldId}:cancel';
+    const cancelDb = (found: boolean) => ({
+      worker: { findFirst: jest.fn().mockResolvedValue({ worker_id: 23n }) },
+      lot_hold: { findFirst: jest.fn().mockResolvedValue(found ? { lot_hold_id: 41n } : null) },
+    }) as unknown as PrismaService;
+    const cancelReq = () => ({ headers: { 'x-worker-no': 'W-23', 'idempotency-key': 'quality-4' }, params: { lotHoldId: '41' } }) as unknown as Request;
+
+    const prisma = cancelDb(true);
+    await assertTerminalQualityWriteScope(prisma, cancelReq(), CANCEL, pda);
+    expect(prisma.lot_hold.findFirst).toHaveBeenCalledWith({ where: { lot_hold_id: 41n, lot: { plant_id: 3n } }, select: { lot_hold_id: true } });
+    await expect(assertTerminalQualityWriteScope(cancelDb(false), cancelReq(), CANCEL, pda)).rejects.toHaveProperty('status', 401);
+    await expect(assertTerminalQualityWriteScope(cancelDb(true), cancelReq(), CANCEL, { ...pda, warehouseId: null })).rejects.toHaveProperty('status', 401);
+    await expect(assertTerminalQualityWriteScope(cancelDb(true), cancelReq(), CANCEL, terminal)).rejects.toHaveProperty('status', 401);
+  });
+
   it('POP 보류는 창고 조건을 타지 않는다', async () => {
     const prisma = db([]);
     (prisma.lot.count as jest.Mock).mockResolvedValue(2);

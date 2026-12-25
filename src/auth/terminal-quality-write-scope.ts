@@ -8,6 +8,8 @@ import { terminalInspectionRequestWhere } from './terminal-quality-read-scope';
 
 /** 생산 창고 OQC 판정 취소(P-04-11 · 사용자 결정 2026-12-25). */
 const LOT_OQC_CANCEL = 'POST /quality/lot-oqc-inspections/{inspectionResultId}:cancel';
+/** 창고 PDA 보류 등록 취소(사용자 결정 2026-12-25). */
+const LOT_HOLD_CANCEL = 'POST /quality/lot-holds/{lotHoldId}:cancel';
 
 export const TERMINAL_QUALITY_WRITE_OPERATIONS: Readonly<Record<string, readonly ('POP' | 'MOBILE')[]>> = {
   'POST /quality/inspection-results': ['POP'],
@@ -18,6 +20,7 @@ export const TERMINAL_QUALITY_WRITE_OPERATIONS: Readonly<Record<string, readonly
   // 생산 창고 OQC(P-04-11 · 사용자 결정 2026-12-16).
   'POST /quality/lot-oqc-inspections': ['POP'],
   [LOT_OQC_CANCEL]: ['POP'],
+  [LOT_HOLD_CANCEL]: ['MOBILE'],
 };
 
 /** POP 이 남길 수 있는 불량 기록 원천 — 자재 불량 하나다. 검사 불량은 검사 화면의 몫이다. */
@@ -37,6 +40,7 @@ export function currentTerminalQualityWorkerId(request: Request): bigint | undef
  * - 불량 기록(P-02-14): 자재 불량 원천 · 단말 공장의 LOT
  * - LOT 보류(P-02-14): 보류할 LOT 이 전부 단말 공장의 것
  * - LOT 보류(창고 PDA): 창고가 지정된 PDA 가 그 창고에 있는 LOT 전체를 검사 대기로만 막는다
+ * - 보류 등록 취소(창고 PDA): 창고가 지정된 PDA 가 단말 공장 LOT 의 보류를 취소한다. 건 작업자 본인인지는 서비스가 LOT 을 잠근 뒤 본다
  * - 생산 창고 OQC(P-04-11): 판정할 LOT 이 단말 공장의 것 · 취소할 판정이 단말 공장 LOT 의 생산 창고 OQC 판정
  */
 export async function assertTerminalQualityWriteScope(
@@ -66,6 +70,14 @@ async function assertOwnTarget(
     if (resultId === null || !await prisma.inspection_result.findFirst({
       where: { inspection_result_id: resultId, inspection_request: { inspection_type_code: 'OQC', target_type_code: 'LOT', lot: { plant_id: terminal.plantId } } },
       select: { inspection_result_id: true },
+    })) throw denied();
+    return;
+  }
+  if (key === LOT_HOLD_CANCEL) {
+    const holdId = positiveId(request.params.lotHoldId);
+    if ((terminal.warehouseId ?? null) === null) throw denied('창고가 지정된 기기에서만 보류할 수 있습니다.');
+    if (holdId === null || !await prisma.lot_hold.findFirst({
+      where: { lot_hold_id: holdId, lot: { plant_id: terminal.plantId } }, select: { lot_hold_id: true },
     })) throw denied();
     return;
   }
