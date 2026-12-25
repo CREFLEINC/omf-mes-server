@@ -6,7 +6,7 @@ import { Prisma } from '@prisma/client';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { InventoryPostingService } from '../src/core/inventory-posting';
-import { LotExchangeInput, exchangeLotStockWithin } from '../src/core/lot';
+import { LotExchangeInput, exchangeLotStockWithin, reverseLotExchangeWithin } from '../src/core/lot';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { ShipmentSimplifiedFixture } from './support/shipment-simplified-fixture';
 
@@ -53,10 +53,18 @@ describe('LOT 사이 재고 교환 (e2e)', () => {
     const ledger = await prisma.inventory_transaction.findFirstOrThrow({ where: { transaction_no: `${f.run}-${lotId}-X` } });
     expect(await prisma.integration_message.count({ where: { target_id: ledger.inventory_transaction_id, target_type_code: 'INVENTORY_TRANSACTION' } })).toBe(0);
 
-    await prisma.$transaction((tx) => posting.reverse(tx, {
-      inventoryTransactionId: ledger.inventory_transaction_id, businessDate: BUSINESS_DATE, occurredAt: new Date(),
+    const undo = () => prisma.$transaction((tx) => reverseLotExchangeWithin(tx, posting, {
+      defectLotId, occurredAt: new Date(), sourceDocumentTypeCode: 'INSPECTION_RESULT', sourceDocumentId: lotId,
     }));
-    expect((await stock(lotId)).concat(await stock(defectLotId), await stock(donor)).map((row) => row[2])).toEqual([25, 0, 10]);
+    await undo();
+    expect([await stock(lotId), await stock(defectLotId), await stock(donor)]).toEqual([
+      [[f.ids.loc1a, 'INSPECTION_PENDING', 25]], [[f.ids.loc1a, 'INSPECTION_PENDING', 0]], [[f.ids.loc2, 'NORMAL', 10]],
+    ]);
+    const reversal = await prisma.inventory_transaction.findFirstOrThrow({ where: { reversal_of_transaction_id: ledger.inventory_transaction_id } });
+    expect(reversal.business_date).toEqual(ledger.business_date);
+    expect(await prisma.lot.findUniqueOrThrow({ where: { lot_id: defectLotId } })).toMatchObject({ lifecycle_status_code: 'VOIDED' });
+    expect(await prisma.lot_lifecycle_history.findFirstOrThrow({ where: { lot_id: defectLotId } })).toMatchObject({ transition_code: 'L8', to_lifecycle_status_code: 'VOIDED' });
+    await expect(undo()).rejects.toThrow('이미 되돌린 교환');
   });
 
   it('집어 둔 수량과 이동 중 수량은 옮기지 않는다', async () => {

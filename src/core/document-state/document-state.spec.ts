@@ -662,7 +662,8 @@ describe('DocumentStateService', () => {
       // +8 — 생산 창고 OQC 판정 취소: 성적서 1 · 의뢰 2 · LOT C33~C35 3 · 부적합 2(사용자 결정 2026-12-25).
       // +1 — 공장간 이동 도착 검사가 정상 LOT 을 검사 대기로 둔다(C36 · 사용자 결정 2026-12-25).
       // +1 — 창고 PDA 보류 등록 취소가 검사 대기 LOT 을 정상으로 되돌린다(C37 · 사용자 결정 2026-12-25).
-      expect(service.registered()).toHaveLength(98);
+      // +1 — 생산 창고 OQC 판정 취소가 뺀 불량 LOT 을 폐번한다(L8 · 사용자 결정 2026-12-25).
+      expect(service.registered()).toHaveLength(99);
     });
 
     it('생산 창고 OQC 판정 취소는 확정된 판정에서만 열리고, 폐기된 LOT 은 되돌리지 않는다', () => {

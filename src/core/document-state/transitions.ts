@@ -226,6 +226,8 @@ export const TRANSITIONS: TransitionRegistry = {
       transitionCode: 'L7',
       sourceOperation: 'POST /logistics/picking-orders/{pickingOrderId}/lines/{pickingLineId}:unpick-lots',
     },
+    /** 생산 창고 OQC 가 뺀 불량을 되돌린다(사용자 결정 2026-12-25) — 불량 LOT 을 폐번한다. NULL 생애는 `reverseLotExchangeWithin` 이 받는다. */
+    'lot-oqc-cancelled': { from: ['ACTIVE'], to: 'VOIDED', transitionCode: 'L8', sourceOperation: CANCEL_LOT_OQC },
   },
 
   /**
