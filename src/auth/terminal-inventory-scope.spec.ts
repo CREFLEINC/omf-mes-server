@@ -16,6 +16,7 @@ describe('TERMINAL_INVENTORY_OPERATIONS', () => {
       'GET /inventory/balances',
       'GET /inventory/material-stocks',
       'GET /inventory/counts',
+      'GET /inventory/counts/{inventoryCountId}',
       'GET /inventory/counts/{inventoryCountId}/lines',
       'PUT /inventory/counts/{inventoryCountId}/lines',
       'POST /inventory/adjustments',
@@ -149,5 +150,15 @@ describe('assertTerminalInventoryScope', () => {
   it('rejects a count outside the terminal plant', async () => {
     const prisma = { inventory_count: { findFirst: jest.fn().mockResolvedValue(null) } } as unknown as PrismaService;
     await expect(assertTerminalInventoryScope(prisma, request({ inventoryCountId: '9' }), 'GET /inventory/counts/{inventoryCountId}/lines', terminal)).rejects.toBeInstanceOf(ContractException);
+  });
+
+  it('실사 상세는 단말 공장의 실사만 읽는다(omf-mes-client#2815)', async () => {
+    const DETAIL = 'GET /inventory/counts/{inventoryCountId}';
+    /** 실사 7 만 단말 공장(1)의 것이다. */
+    const findFirst = jest.fn(async ({ where }: { where: { inventory_count_id: bigint; warehouse: { plant_id: bigint } } }) =>
+      (where.inventory_count_id === 7n && where.warehouse.plant_id === 1n ? { inventory_count_id: 7n } : null));
+    const prisma = { inventory_count: { findFirst } } as unknown as PrismaService;
+    await expect(assertTerminalInventoryScope(prisma, request({ inventoryCountId: '7' }), DETAIL, terminal)).resolves.toBeUndefined();
+    await expect(assertTerminalInventoryScope(prisma, request({ inventoryCountId: '9' }), DETAIL, terminal)).rejects.toBeInstanceOf(ContractException);
   });
 });
