@@ -1380,7 +1380,7 @@
      "planning"
     ],
     "summary": "P/O 변경 확인 처리",
-    "description": "관리자가 ERP 변경을 반영할지 강행할지 판정한다. 근거: W-02-06 §5-5 · :동사 규약\n\n⭐ 저장 충돌 보호 — If-Match 는 필수다. 토큰은 GET /planning/production-orders/{productionOrderId} 의 ETag 를 그대로 싣는다. 409 가 나면 화면 문구는 「남이 고쳤다」가 아니라 「ERP 가 다시 보냈다」다.\n\n⭐ 토큰이 둘이다 — P/O 는 If-Match 헤더(원천 = GET /planning/production-orders/{productionOrderId} 의 ETag), 함께 고치는 W/O 는 본문 workOrderAdjustments[].versionNo(원천 = GET /production/work-orders?productionOrderId= 응답의 versionNo)다. 하나라도 어긋나면 전체를 거부한다.\n\n⛔ 400 규칙 — ⓐ decisionCode=PROCEED 인데 workOrderAdjustments 가 비어 있지 않으면 400 ⓑ workOrderAdjustments[].workOrderId 가 이 P/O 의 영향 W/O 가 아니면 400 ⓒ 같은 workOrderId 가 두 번 오면 400 ⓓ orderQty·plannedStartAt·plannedEndAt 을 하나도 안 담은 조정 항목이 있으면 400(아무것도 안 고치는 항목이다) ⓔ 조정한 뒤의 계획 종료가 계획 시작보다 앞서면 400.\n\n⛔ 중단·취소 반영의 W/O 취소는 이 본문에 싣지 않는다 — POST /production/work-orders/{workOrderId}:cancel 을 건별로 부른다. 그쪽은 선발행 생산LOT 슬롯을 «전건 즉시 폐번»하는 되돌릴 수 없는 부수 효과를 갖고(DR-007), 취소 사유(reasonCode)가 W/O 마다 다를 수 있어 건별 확인이 업무 요구다.\n\n⭐ 사용자 데이터 범위 — 범위 밖 공장의 ERP W/O 는 404 다. 멱등 처리 전에 막는다(규칙은 목록 설명).",
+    "description": "관리자가 ERP 변경을 반영할지 강행할지 판정한다. 근거: W-02-06 §5-5 · :동사 규약\n\n⭐ 저장 충돌 보호 — If-Match 는 필수다. 토큰은 GET /planning/production-orders/{productionOrderId} 의 ETag 를 그대로 싣는다. 409 가 나면 화면 문구는 「남이 고쳤다」가 아니라 「ERP 가 다시 보냈다」다.\n\n⭐ 토큰이 둘이다 — P/O 는 If-Match 헤더(원천 = GET /planning/production-orders/{productionOrderId} 의 ETag), 함께 고치는 W/O 는 본문 workOrderAdjustments[].versionNo(원천 = GET /production/work-orders?productionOrderId= 응답의 versionNo)다. 하나라도 어긋나면 전체를 거부한다.\n\n⛔ 400 규칙 — ⓐ decisionCode=PROCEED 인데 workOrderAdjustments 가 비어 있지 않으면 400 ⓑ workOrderAdjustments[].workOrderId 가 이 P/O 의 영향 W/O 가 아니면 400 ⓒ 같은 workOrderId 가 두 번 오면 400 ⓓ orderQty·plannedStartAt·plannedEndAt 을 하나도 안 담은 조정 항목이 있으면 400(아무것도 안 고치는 항목이다) ⓔ 조정한 뒤의 계획 종료가 계획 시작보다 앞서면 400 ⓕ 배포한 W/O 의 orderQty 를 지금과 다른 값으로 보내면 400 { field: workOrderAdjustments[i].orderQty, code: STATE_LOCKED } 「배포한 작업지시는 수량을 바꿀 수 없습니다. 편성을 수정한 뒤 다시 배포하세요.」 — 배포 때 만든 생산 LOT 과 자재 출고 요청이 옛 수량으로 서 있다. 계획 시각은 배포 뒤에도 옮긴다(사용자 결정 2026-12-25).\n\n⭐ 취소된 ERP W/O 는 decisionCode=PROCEED(기존 작업지시 유지)로 정해야 계획 확정과 W/O 배포가 된다. ERP 가 그 뒤에 다시 보내면 다시 정한다(사용자 결정 2026-12-25).\n\n⛔ 중단·취소 반영의 W/O 취소는 이 본문에 싣지 않는다 — POST /production/work-orders/{workOrderId}:cancel 을 건별로 부른다. 그쪽은 선발행 생산LOT 슬롯을 «전건 즉시 폐번»하는 되돌릴 수 없는 부수 효과를 갖고(DR-007), 취소 사유(reasonCode)가 W/O 마다 다를 수 있어 건별 확인이 업무 요구다.\n\n⭐ 사용자 데이터 범위 — 범위 밖 공장의 ERP W/O 는 404 다. 멱등 처리 전에 막는다(규칙은 목록 설명).",
     "parameters": [
      {
       "name": "productionOrderId",
@@ -3084,7 +3084,7 @@
       }
      },
      "400": {
-      "description": "검증 실패. 고쳐야 풀린다. 생산 계획 수량이 확정 계획량 + 작성 수량 합계로 ERP W/O 수량을 넘으면 PLAN_QTY_EXCEEDS_ORDER 다(등록·수량 수정은 plannedQty 필드 오류, 확정은 화면 오류). 작성중 계획의 BOM 이 지금 ERP 기본 BOM 이 아니면 BOM_NOT_DEFAULT(bomId 필드 오류).",
+      "description": "검증 실패. 고쳐야 풀린다. 생산 계획 수량이 확정 계획량 + 작성 수량 합계로 ERP W/O 수량을 넘으면 PLAN_QTY_EXCEEDS_ORDER 다(등록·수량 수정은 plannedQty 필드 오류, 확정은 화면 오류). 작성중 계획의 BOM 이 지금 ERP 기본 BOM 이 아니면 BOM_NOT_DEFAULT(bomId 필드 오류). 취소된 ERP W/O 면 { scope: screen, code: STATE_LOCKED } 「취소된 ERP W/O 입니다. …」 — 관리자가 변경 확인(:acknowledge)에서 기존 유지(PROCEED)로 정했으면 받는다(사용자 결정 2026-12-25).",
       "content": {
        "application/json": {
         "schema": {
@@ -8392,7 +8392,7 @@
       }
      },
      "400": {
-      "description": "검증 실패. 고쳐야 풀린다. 생산 창고를 쓰는 공장(피처 003)은 빠진 기준정보를 errors 에 모아 낸다 — PRODUCTION_WAREHOUSE_MISSING(plantId · 이 공장에 활성 생산창고 없음) · PRODUCTION_FLOOR_LOCATION_MISSING(productionLineId · 라인에 생산 현장 위치 없음). 재고 부족은 배포를 막지 않는다. 근거: omf-all-around#66 · BOM 단위 ≠ 재고 단위 자재: MATERIAL_UOM_CONFIRMATION_REQUIRED(materialUomConfirmations[bomComponentId=…].confirmed — 확인 안 함 · .conversionRate — 환산이 없는데 비율 없음) · INVALID(.conversionRate — 이미 있는 품목 환산과 다른 비율 · 질량 공통 환산과 다른 비율 · 같은 품목·단위에 서로 다른 비율 · 배포하는 사이 다른 환산이 등록됨) · RANGE(.conversionRate — 소수 8자리로 반올림하면 0). 근거: omf-all-around#297",
+      "description": "검증 실패. 고쳐야 풀린다. 생산 창고를 쓰는 공장(피처 003)은 빠진 기준정보를 errors 에 모아 낸다 — PRODUCTION_WAREHOUSE_MISSING(plantId · 이 공장에 활성 생산창고 없음) · PRODUCTION_FLOOR_LOCATION_MISSING(productionLineId · 라인에 생산 현장 위치 없음). 재고 부족은 배포를 막지 않는다. 취소된 ERP W/O 면 { scope: screen, code: STATE_LOCKED } 「취소된 ERP W/O 입니다. …」 — 관리자가 변경 확인(:acknowledge)에서 기존 유지(PROCEED)로 정했으면 받고, 재작업 W/O 는 막지 않는다(사용자 결정 2026-12-25). 근거: omf-all-around#66 · BOM 단위 ≠ 재고 단위 자재: MATERIAL_UOM_CONFIRMATION_REQUIRED(materialUomConfirmations[bomComponentId=…].confirmed — 확인 안 함 · .conversionRate — 환산이 없는데 비율 없음) · INVALID(.conversionRate — 이미 있는 품목 환산과 다른 비율 · 질량 공통 환산과 다른 비율 · 같은 품목·단위에 서로 다른 비율 · 배포하는 사이 다른 환산이 등록됨) · RANGE(.conversionRate — 소수 8자리로 반올림하면 0). 근거: omf-all-around#297",
       "content": {
        "application/json": {
         "schema": {
@@ -17859,7 +17859,7 @@
       "type": "number",
       "format": "double",
       "exclusiveMinimum": 0,
-      "description": "조정할 지시 수량. 0 보다 커야 한다(아니면 400) — W/O 를 없애려면 작업지시 취소를 쓴다. 보내지 않으면 이 W/O 의 수량은 그대로 둔다. ⚠ 이미 생산된 수량보다 작게 보낼 수 있다 — 계획이 실적보다 작아지는 상태를 업무가 허용하고 화면이 저장 전에 경고한다(W-02-06 §6 · 공유계약 A-9 ⓑ). ⛔ 서버가 스스로 나누지 않는다 — P/O 5,000→4,000 인데 영향 W/O 가 셋이면 「어느 것을 얼마나」는 업무 판단이고, 실적이 이미 붙은 W/O 가 섞인다",
+      "description": "조정할 지시 수량. 0 보다 커야 한다(아니면 400) — W/O 를 없애려면 작업지시 취소를 쓴다. 배포한 W/O(releasedAt 있음)는 바꾸지 못한다(400 STATE_LOCKED). 보내지 않으면 이 W/O 의 수량은 그대로 둔다. ⚠ 이미 생산된 수량보다 작게 보낼 수 있다 — 계획이 실적보다 작아지는 상태를 업무가 허용하고 화면이 저장 전에 경고한다(W-02-06 §6 · 공유계약 A-9 ⓑ). ⛔ 서버가 스스로 나누지 않는다 — P/O 5,000→4,000 인데 영향 W/O 가 셋이면 「어느 것을 얼마나」는 업무 판단이고, 실적이 이미 붙은 W/O 가 섞인다",
       "example": 4000.0
      },
      "plannedStartAt": {

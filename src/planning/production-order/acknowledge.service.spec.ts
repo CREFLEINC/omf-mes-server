@@ -1,9 +1,12 @@
+import { Prisma } from '@prisma/client';
+
 import { ProductionOrderAcknowledge, acknowledgeBodyErrors } from './acknowledge.service';
 
+const NOT_RELEASED = { released_at: null, order_qty: new Prisma.Decimal(10) };
 /** 영향 W/O 둘 — 하나는 열려 있고 하나는 마감이다. */
 const IMPACTED = [
-  { work_order_id: 11n, closed_at: null, planned_start_at: new Date('2026-08-20T01:00:00.000Z'), planned_end_at: new Date('2026-08-20T13:00:00.000Z') },
-  { work_order_id: 12n, closed_at: new Date('2026-09-01T00:00:00.000Z'), planned_start_at: null, planned_end_at: null },
+  { ...NOT_RELEASED, work_order_id: 11n, closed_at: null, planned_start_at: new Date('2026-08-20T01:00:00.000Z'), planned_end_at: new Date('2026-08-20T13:00:00.000Z') },
+  { ...NOT_RELEASED, work_order_id: 12n, closed_at: new Date('2026-09-01T00:00:00.000Z'), planned_start_at: null, planned_end_at: null },
 ];
 
 const body = (patch: Partial<ProductionOrderAcknowledge>): ProductionOrderAcknowledge => ({ decisionCode: 'APPLY', ...patch });

@@ -10,6 +10,7 @@ import { DocumentStateService } from '../../core/document-state';
 import { NumberingService } from '../../core/numbering';
 import { MES_MANAGED_OPERATION } from '../../core/work-order';
 import { PrismaService } from '../../prisma/prisma.service';
+import { assertOrderNotCancelled } from '../production-order/cancelled-order-guard';
 import { assertPlannableRouting, siteToday } from '../routing/routing.service';
 import { PlanLine, PlanToExpand, WorkOrderSupplement, dependencyRows, workOrderRows } from './expand';
 import { assertOrderBom } from './master-choice';
@@ -139,6 +140,7 @@ export class PlanConfirmService {
     assertPlanVersion(locked, version);
     // ⛔ 400 이다 — 409 는 If-Match 저장 충돌이 쓴다(계약 `statusCode` 설명).
     const transition = this.documentState.assertTransition(STATUS_COLUMN, 'plan-confirm', locked.status_code, HttpStatus.BAD_REQUEST);
+    await assertOrderNotCancelled(tx, locked.production_order_id);
     // 저장한 뒤 ERP 가 BOM 판을 바꿨을 수 있다 — 확정 직전에 다시 본다. 확정된 계획은 위 전이가 이미 막았다.
     const currentPlan = await tx.production_plan.findUniqueOrThrow({
       where: { production_plan_id: productionPlanId },

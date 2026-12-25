@@ -10,12 +10,13 @@ import { PRODUCT_WAREHOUSE, plantInProcessLocationId, plantInProcessWarehouses }
 import { resolveCandidates, usesProductionWarehouses } from '../../core/material-issue/source-warehouse';
 import { NumberingService } from '../../core/numbering';
 import { isLastOperation } from '../../core/work-order';
+import { assertOrderNotCancelled } from '../../planning/production-order/cancelled-order-guard';
 import { readItemDefaultLines } from '../../planning/production-plan/item-default-line';
 import { localDate } from '../../planning/production-plan/plan-window';
 import { pairKey } from '../../planning/production-plan/resource-assign';
 import { PrismaService } from '../../prisma/prisma.service';
 import { operationComponentWhere } from '../../core/bom';
-import { BOM_COMPONENT_SELECT, BomComponentRow, MaterialIssueLine, skipsMaterialIssue } from './material-issue';
+import { BOM_COMPONENT_SELECT, BomComponentRow, MaterialIssueLine, REWORK_TYPE, skipsMaterialIssue } from './material-issue';
 import { MaterialUomConfirmation, ReleaseMaterials, releaseMaterials } from './release-materials';
 import { keepsReworkSourceLot } from './rework-source-lot';
 
@@ -46,7 +47,7 @@ const RELEASE_SELECT = {
     select: {
       bom_id: true,
       bom: { select: { bom_version: true, base_qty: true } },
-      production_order: { select: { plant_id: true, item_id: true, plant: { select: { timezone_code: true } } } },
+      production_order: { select: { production_order_id: true, plant_id: true, item_id: true, plant: { select: { timezone_code: true } } } },
       created_automatically: true,
     },
   },
@@ -130,6 +131,9 @@ export async function releasePlan(
       field('productionPlanId', ERROR_CODE.REQUIRED, '공장을 풀 계획이 없습니다(문의 040).'),
     );
   }
+
+  // 재작업은 새로 만드는 것이 아니라 이미 만든 물건을 고치는 일이라 ERP W/O 가 취소돼도 받는다.
+  if (found.work_order_type_code !== REWORK_TYPE) await assertOrderNotCancelled(prisma, plan.production_order.production_order_id);
 
   // 계획 확정 뒤에 품목 기본 라인을 연결했으면 W/O 라인이 비어 있다 — 배포가 채워 검사한다(사용자 결정 2026-12-21).
   const row = found.production_line_id === null ? await withItemDefaultLine(prisma, found, plan) : found;
