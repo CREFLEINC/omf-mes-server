@@ -122,6 +122,7 @@ export const LOGISTICS_VI: Readonly<Record<string, string>> = {
 
   // 수입검사 불합격 뒤 처리(사용자 결정 2026-12-25) — 공급사 반품 · 재작업 재등록
   '반품 처분이 아닌 판정으로는 공급사 반품 출고를 할 수 없습니다.': 'Quyết định xử lý này không phải trả hàng nên không xuất trả nhà cung cấp được.',
+  '공장간 이동으로 받은 자재는 보낸 공장으로 반송합니다.': 'Vật tư nhận qua chuyển kho giữa các nhà máy thì trả về nhà máy đã gửi.',
   '반품 처분은 공급사 반품 출고로만 내보냅니다.': 'Quyết định trả hàng chỉ được xuất bằng phiếu xuất trả nhà cung cấp.',
   '이 반품 처분의 LOT 이 아닙니다.': 'LOT này không thuộc quyết định trả hàng này.',
   '반품 처분 수량을 넘습니다(처분 {0} · 이미 낸 양 {1}).': 'Vượt số lượng của quyết định trả hàng (quyết định {0}, đã xuất {1}).',

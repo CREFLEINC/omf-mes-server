@@ -274,12 +274,43 @@ describe('공장간 이동 도착 검사 (e2e)', () => {
 
       const sorted = await fx.session(request(app.getHttpServer()).post(`/api/quality/nonconformances/${String(nc.nonconformance_id)}/disposition-decisions`))
         .set('If-Match', `W/"${String(nc.version_no)}"`).send({ dispositionTypeCode: 'SORT', lotIds: [arrival.lots[0].lotId], goodQty: 8, defectQty: 2, reason: '선별' }).expect(400);
-      const partial = await fx.decide(nc.nonconformance_id, 'SCRAP', 10, 400);
+      const partial = await fx.decide(nc.nonconformance_id, 'RETURN', 10, 400);
 
       expect(sorted.body.errors).toEqual([expect.objectContaining({ field: 'dispositionTypeCode', message: '공장간 이동 도착 검사의 부적합은 선별할 수 없습니다.' })]);
       expect(partial.body.errors).toEqual([expect.objectContaining({ field: 'decisionQty', code: 'INVALID' })]);
       expect(await prisma.disposition_decision.count({ where: { nonconformance_id: nc.nonconformance_id } })).toBe(0);
       for (const lot of await lotRows(arrival.lots.map((each) => each.lotId))) expect(lot.status_code).toBe('DEFECTIVE');
+    });
+
+    it('도착 검사 부적합에 재작업 · 폐기 처분은 400 이다', async () => {
+      const { arrival } = await fx.arrivedAtOtherPlant(2);
+      await fx.judge(arrival, 'REJECTED');
+      const nc = await prisma.nonconformance.findFirstOrThrow({ where: { inspection_request_id: BigInt(arrival.requestId) } });
+
+      const refused = [await fx.decide(nc.nonconformance_id, 'REWORK', 20, 400), await fx.decide(nc.nonconformance_id, 'SCRAP', 20, 400)];
+
+      for (const res of refused) {
+        expect(res.body.errors).toEqual([expect.objectContaining({ field: 'dispositionTypeCode', message: '다른 공장에서 받은 자재의 부적합은 반품, 정상, 특채로만 처분합니다.' })]);
+      }
+      // 재작업이 저장되면 검사 의뢰가 다시 열리지 않아 LOT 이 검사 대기에 갇힌다 — 아무것도 바뀌지 않아야 한다.
+      expect(await prisma.disposition_decision.count({ where: { nonconformance_id: nc.nonconformance_id } })).toBe(0);
+      for (const lot of await lotRows(arrival.lots.map((each) => each.lotId))) expect(lot.status_code).toBe('DEFECTIVE');
+    });
+
+    it('도착 검사 반품 처분을 원천으로 한 공급사 반품 출고는 400 이다', async () => {
+      const { inbound, arrival } = await fx.arrivedAtOtherPlant(2);
+      await fx.judge(arrival, 'REJECTED');
+      const nc = await prisma.nonconformance.findFirstOrThrow({ where: { inspection_request_id: BigInt(arrival.requestId) } });
+      const decision = await fx.decide(nc.nonconformance_id, 'RETURN', 20);
+      const there = await fx.otherPlant();
+
+      const res = await fx.issue({
+        issueTypeCode: 'SUPPLIER_RETURN', destinationTypeCode: 'PARTNER', destinationId: Number(inbound.supplierId), reasonCode: 'IQC_FAIL',
+        sourceDocumentTypeCode: 'DISPOSITION_DECISION', sourceDocumentId: decision.body.dispositionDecisionId,
+      }, arrival.lots.map((lot) => [lot, 10] as const), 400, there);
+
+      expect(res.body.errors).toEqual([expect.objectContaining({ field: 'sourceDocumentId', message: '공장간 이동으로 받은 자재는 보낸 공장으로 반송합니다.' })]);
+      expect(await prisma.goods_issue.count({ where: { source_document_type_code: 'DISPOSITION_DECISION', source_document_id: BigInt(decision.body.dispositionDecisionId) } })).toBe(0);
     });
   });
 });

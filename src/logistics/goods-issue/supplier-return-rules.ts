@@ -38,7 +38,10 @@ export async function assertSupplierReturn(tx: Prisma.TransactionClient, input: 
   await tx.$queryRaw`SELECT 1 FROM quality.disposition_decision WHERE disposition_decision_id = ${input.sourceDocumentId} FOR UPDATE`;
   const decision = await tx.disposition_decision.findUniqueOrThrow({
     where: { disposition_decision_id: input.sourceDocumentId },
-    select: { disposition_type_code: true, decision_qty: true, nonconformance: { select: { nonconformance_lot: { select: { lot_id: true } } } } },
+    select: {
+      disposition_type_code: true, decision_qty: true,
+      nonconformance: { select: { nonconformance_lot: { select: { lot_id: true } }, inspection_request: { select: { target_type_code: true } } } },
+    },
   });
   const returnDecision = decision.disposition_type_code === RETURN;
   const returnIssue = input.issueTypeCode === SUPPLIER_RETURN;
@@ -47,6 +50,11 @@ export async function assertSupplierReturn(tx: Prisma.TransactionClient, input: 
     throw refuse([field('sourceDocumentId', ERROR_CODE.INVALID, returnIssue
       ? '반품 처분이 아닌 판정으로는 공급사 반품 출고를 할 수 없습니다.'
       : '반품 처분은 공급사 반품 출고로만 내보냅니다.')]);
+  }
+
+  // 다른 공장에서 넘어온 자재는 공급사가 아니라 보낸 공장으로 돌아간다 — 여기서 내보내면 받는 공장 재고가 엉뚱한 거래처로 빠진다.
+  if (decision.nonconformance.inspection_request?.target_type_code === 'TRANSFER_ARRIVAL') {
+    throw refuse([field('sourceDocumentId', ERROR_CODE.INVALID, '공장간 이동으로 받은 자재는 보낸 공장으로 반송합니다.')]);
   }
 
   const own = new Set(decision.nonconformance.nonconformance_lot.map((row) => row.lot_id));
