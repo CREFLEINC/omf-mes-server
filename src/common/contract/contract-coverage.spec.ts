@@ -208,7 +208,8 @@ describe('계약 커버리지', () => {
     // 교환품 후보 GET /logistics/inbound-lots/{inboundLotId}/replacement-candidates(사용자 결정 2026-12-25): 749 → 750.
     // 교환품 표시 수정 PUT /logistics/inbound-lots/{inboundLotId}/replacements(사용자 결정 2026-12-25): 750 → 751.
     // 공장간 교환품 후보 · 표시 수정 /logistics/stock-transfers/{stockTransferId}/replacement-candidates · /replacements(사용자 결정 2026-12-25): 751 → 753.
-    expect(registry.size).toBe(753);
+    // 불합격 처리 이력 GET /quality/incoming-rejections(사용자 결정 2026-12-25): 753 → 754.
+    expect(registry.size).toBe(754);
     expect(implemented).toBeLessThanOrEqual(registry.size);
   });
 });
