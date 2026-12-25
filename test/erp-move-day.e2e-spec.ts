@@ -56,6 +56,8 @@ describe('ERP 이동 하루 합산 (e2e)', () => {
     w.PROD = await fx.warehouse(fx.ids.p1, 'PROD');
     w.MAT = await fx.warehouse(fx.ids.p1, 'MAT', 'MATERIAL');
     w.GEN = await fx.warehouse(fx.ids.p1, 'GEN');
+    fx.ids.p2 = await fx.plant('P2');
+    w.FAR = await fx.warehouse(fx.ids.p2, 'FAR', 'MATERIAL');
     await fx.department('D', [w.PROD.warehouseId]);
     await prisma.worker.create({ data: { worker_no: `${PREFIX}-WK`, worker_name: '현장', business_unit_id: fx.ids.unit, plant_id: fx.ids.p1, status_code: 'EMPLOYED' } });
     const base = await prisma.role.findUniqueOrThrow({ where: { role_code: `${PREFIX}-R` } });
@@ -69,7 +71,7 @@ describe('ERP 이동 하루 합산 (e2e)', () => {
   });
 
   afterAll(async () => {
-    const days = await prisma.erp_move_day.findMany({ where: { plant_id: fx.ids.p1 }, select: { erp_move_day_id: true } });
+    const days = await prisma.erp_move_day.findMany({ where: { plant_id: { in: [fx.ids.p1, fx.ids.p2] } }, select: { erp_move_day_id: true } });
     const ids = days.map((day) => day.erp_move_day_id);
     const moveDayMessages = { target_type_code: 'MOVE_DAY', target_id: { in: ids } };
     await prisma.erp_outbound_row.deleteMany({ where: { integration_message: moveDayMessages, cancels_row_id: { not: null } } });
@@ -93,7 +95,7 @@ describe('ERP 이동 하루 합산 (e2e)', () => {
     await prisma.approval_route.deleteMany({ where: { approval_route_id: cancelRouteId } });
     await prisma.worker.deleteMany({ where: { worker_no: `${PREFIX}-WK` } });
     await prisma.operation_policy.deleteMany({ where: { plant_id: fx.ids.p1 } });
-    const transfer = { stock_transfer: { stock_transfer_no: { not: '' }, from_warehouse_id: { in: [w.PROD.warehouseId, w.GEN.warehouseId] } } };
+    const transfer = { stock_transfer: { stock_transfer_no: { not: '' }, from_warehouse_id: { in: [w.PROD.warehouseId, w.GEN.warehouseId, w.FAR.warehouseId] } } };
     await prisma.stock_transfer_line.deleteMany({ where: transfer });
     await prisma.stock_transfer.deleteMany({ where: transfer.stock_transfer });
     await fx.cleanup();
@@ -512,6 +514,26 @@ describe('ERP 이동 하루 합산 (e2e)', () => {
       const after = await claimedOtherIssues();
       expect(after).toEqual(expect.arrayContaining([fromProduction, fromMaterial, workOrder, shortage]));
     });
+
+    it('⭐ 소모 뒤에 받은 자재는 기다리지 않는다 — 새벽마다 받는 공장이면 소모가 끝없이 밀린다', async () => {
+      const today = localDate(new Date(), 'Asia/Ho_Chi_Minh');
+      const tomorrow = localDate(new Date(Date.now() + DAY_MS), 'Asia/Ho_Chi_Minh');
+      await receive(await ship('Y', 1), 1, today);
+      const lineId = await fx.line('P1', 'L2', await fx.department('D3', [w.PROD.warehouseId]));
+      const waiting = [await takeOne(w.PROD, 'Y'), await consumedWorkOrder(lineId, 'Y'), await shortageOf(w.PROD, 'Y')];
+      // 야간조가 다음 날 새벽에 또 받는다 — 오늘 몫을 묶을 때 아직 닫히지 않은 날이다.
+      await receive(await ship('Y', 1), 1, tomorrow);
+      const before = await claimedOtherIssues();
+      for (const id of waiting) expect(before).not.toContain(id);
+
+      await closer().close(new Date(Date.now() + DAY_MS));
+      const ids = (await days()).map((day) => day.id);
+      await prisma.integration_message.updateMany({ where: { target_type_code: 'MOVE_DAY', target_id: { in: ids } }, data: { status_code: 'PROCESSING', sent_at: new Date() } });
+      expect(await claimedOtherIssues()).toEqual(expect.arrayContaining(waiting));
+      // 그 뒤에 쓴 것은 새벽에 받은 몫이 나갈 때까지 기다린다.
+      const later = await takeOne(w.PROD, 'Y');
+      expect(await claimedOtherIssues()).not.toContain(later);
+    });
   });
 
   describe('송신 화면(A9)', () => {
@@ -601,6 +623,50 @@ describe('ERP 이동 하루 합산 (e2e)', () => {
       await request(app.getHttpServer()).post(`${MESSAGES}/${message.integration_message_id}:retry`)
         .set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).expect(200);
       expect((await prisma.integration_message.findUniqueOrThrow({ where: { integration_message_id: message.integration_message_id } })).status_code).toBe('PENDING');
+    });
+  });
+
+  describe('공장이 다른 재고 이동(T21)', () => {
+    const plantCode = async (plantId: bigint) => (await prisma.plant.findUniqueOrThrow({ where: { plant_id: plantId } })).plant_code;
+    const code = async (place: Place) => (await prisma.warehouse.findUniqueOrThrow({ where: { warehouse_id: place.warehouseId } })).warehouse_code;
+    /** 받은 공장의 하루 합산 한 장을 재고이동 행으로. */
+    async function rowsOf(from: Place, to: Place) {
+      const day = await prisma.erp_move_day.findFirstOrThrow({ where: { from_warehouse_id: from.warehouseId, to_warehouse_id: to.warehouseId } });
+      const message = await prisma.integration_message.findUniqueOrThrow({ where: { message_key: `${IF_MAT_MOVE}:MOVE_DAY:${day.erp_move_day_id}` } });
+      const drafts = await matMoveBuilder(prisma).build({
+        id: message.integration_message_id, interfaceCode: message.interface_code, targetTypeCode: message.target_type_code, targetId: message.target_id,
+        payload: message.payload as OutboundMessage['payload'],
+      });
+      return { plantId: day.plant_id, rows: drafts.map((draft) => draft.values) };
+    }
+    const tomorrow = () => new Date(Date.now() + DAY_MS + 1000);
+
+    it('⭐ 반출 때는 보내지 않고, 도착한 양만 받은 공장의 하루 합산 T21 한 행으로 나간다 — 덜 온 양은 빠진다', async () => {
+      const out = await transfer(w.GEN, w.FAR, 'Z', 5);
+      expect(await queued((await transferLine(out.lineId)).issue_transaction_line_id)).toBe(0);
+      expect((await prisma.stock_transfer.findUniqueOrThrow({ where: { stock_transfer_id: out.id } })).erp_move_daily).toBe(true);
+
+      await arrive(out.id, out.lineId, 3);
+      await closer().close(tomorrow());
+      const made = await rowsOf(w.GEN, w.FAR);
+      expect(made.plantId).toBe(fx.ids.p2);
+      expect(made.rows).toEqual([expect.objectContaining({
+        PLANT_CD: await plantCode(fx.ids.p1), FROM_SL_CD: await code(w.GEN), TO_PLANT_CD: await plantCode(fx.ids.p2), TO_SL_CD: await code(w.FAR),
+        ERP_MOV_TYPE: 'T21', MOVE_QTY: '3', MOVE_DT: `${DAY} 00:00:00`,
+      })]);
+    });
+
+    it('돌아오는 방향도 T21 — 보낸 공장과 받은 공장이 뒤바뀐다', async () => {
+      const back = await transfer(w.FAR, w.GEN, 'Z', 2);
+      expect(await queued((await transferLine(back.lineId)).issue_transaction_line_id)).toBe(0);
+      await arrive(back.id, back.lineId, 2);
+      await closer().close(tomorrow());
+      const made = await rowsOf(w.FAR, w.GEN);
+      expect(made.plantId).toBe(fx.ids.p1);
+      expect(made.rows).toEqual([expect.objectContaining({
+        PLANT_CD: await plantCode(fx.ids.p2), FROM_SL_CD: await code(w.FAR), TO_PLANT_CD: await plantCode(fx.ids.p1), TO_SL_CD: await code(w.GEN),
+        ERP_MOV_TYPE: 'T21', MOVE_QTY: '2',
+      })]);
     });
   });
 });

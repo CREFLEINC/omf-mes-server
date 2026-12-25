@@ -86,6 +86,7 @@ function lotNos(lines: { lot: { lot_no: string } }[]): string {
 /**
  * 받은 재고가 수령 자리를 떠났는가 — 수령 뒤 그 LOT 이 수령 위치에서 빠진 원장(투입·출고·이관·이동·조정·실사)이 있거나,
  * 그 자리의 가용(피킹·예약·보류 뒤)이 받은 양보다 적으면 그 LOT 이다.
+ * 이동 중 재고도 같은 자리에 선다 — 나머지를 받거나 되돌린 원장(이동 중에서 빠짐)과 다른 수령을 취소한 원장은 받은 재고를 옮긴 것이 아니다.
  */
 async function movedLots(tx: Prisma.TransactionClient, ledgerLineIds: bigint[]): Promise<string[]> {
   const rows = await tx.$queryRaw<{ lot_no: string }[]>`
@@ -101,6 +102,10 @@ async function movedLots(tx: Prisma.TransactionClient, ledgerLineIds: bigint[]):
         JOIN inventory.inventory_transaction_line x
           ON x.lot_id = r.lot_id AND x.from_location_id = r.to_location_id
          AND x.inventory_transaction_line_id > r.inventory_transaction_line_id
+         AND x.from_inventory_status_code IS DISTINCT FROM 'IN_TRANSIT'
+        JOIN inventory.inventory_transaction t
+          ON t.inventory_transaction_id = x.inventory_transaction_id AND t.business_date = x.business_date
+         AND t.transaction_type_code <> 'SHOPFLOOR_RECEIPT'
       UNION
       SELECT n.lot_id FROM need n
         LEFT JOIN inventory.inventory_balance b

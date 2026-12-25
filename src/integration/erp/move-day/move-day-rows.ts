@@ -6,7 +6,7 @@ import { PrismaService } from '../../../prisma/prisma.service';
 import { OutboundRows, RowDraft } from '../outbound-rows';
 import { MAT_MOVE } from '../rcv-tables';
 import { relayDateTime } from '../send/relay-time';
-import { stockDrafts } from '../send/stock-ledger';
+import { moveTypeOf, stockDrafts } from '../send/stock-ledger';
 import { MOVE_DAY_TARGET } from './move-day-close';
 
 const ZERO = new Prisma.Decimal(0);
@@ -19,7 +19,7 @@ export const moveDayMessageKey = (moveDayId: bigint): string => outboxMessageKey
  * (공장 · 수령 업무일 · 보낸 창고 · 받은 창고)와 품목마다 살아 있는 행이 하나다 — 이 회차에 줄이 든 품목만 다시 낸다:
  * 앞 회차가 낸 그 품목 행을 취소 행(C)으로 지우고, 이 회차까지의 하루 합계가 0 보다 크면 그 양으로 새 행을 낸다.
  * 받은 줄은 더하고 수령 취소(되돌림 줄)는 뺀다. 앞 회차가 아직 안 나갔으면 실행기가 이 회차를 잡지 않는다(`erp-send.runner`).
- * 수불유형: 자재 창고 → 생산 창고 T02, 생산 창고 → 자재 창고 T01. 이동일은 수령 업무일(공장 현지 0시).
+ * 수불유형: 자재 창고 → 생산 창고 T02, 생산 창고 → 자재 창고 T01, 공장이 다른 창고 사이 T21. 이동일은 수령 업무일(받은 공장 현지 0시).
  */
 export async function moveDayRows(prisma: PrismaService, moveDayId: bigint): Promise<RowDraft[]> {
   const day = await prisma.erp_move_day.findUniqueOrThrow({
@@ -89,7 +89,10 @@ export async function moveDayRows(prisma: PrismaService, moveDayId: bigint): Pro
     FROM_SL_CD: from.warehouse_code,
     TO_PLANT_CD: to.plant.plant_code,
     TO_SL_CD: to.warehouse_code,
-    ERP_MOV_TYPE: from.warehouse_type_code === 'MATERIAL' && to.warehouse_type_code === 'PRODUCTION' ? 'T02' : 'T01',
+    ERP_MOV_TYPE: moveTypeOf(
+      { typeCode: from.warehouse_type_code, plantCode: from.plant.plant_code },
+      { typeCode: to.warehouse_type_code, plantCode: to.plant.plant_code },
+    ),
   };
   return [
     ...cancels,
@@ -99,7 +102,8 @@ export async function moveDayRows(prisma: PrismaService, moveDayId: bigint): Pro
       'MD',
       moveDayId,
       {
-        PLANT_CD: day.plant.plant_code,
+        // 한 장의 공장은 받은 창고의 공장이다 — 공장이 다른 이동은 보낸 공장이 전표의 공장이다.
+        PLANT_CD: from.plant.plant_code,
         MOVE_TYPE: '1',
         MOVE_DT: relayDateTime(zonedToUtc(businessDate, '00:00:00', day.plant.timezone_code), day.plant.timezone_code),
         LOT_NO: '',

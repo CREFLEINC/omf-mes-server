@@ -112,8 +112,9 @@ describe('창고 간 수불 — 품목 목록 (e2e)', () => {
     await fx.pick(id, qty);
     return (await fx.issue(id, qty, 201, businessDate)).body.goodsIssue.goodsIssueId as number;
   }
-  async function receive(goodsIssueId: number, got: number): Promise<number> {
+  async function receive(goodsIssueId: number, got: number, remaining?: number): Promise<number> {
     const [issued] = await prisma.goods_issue_line.findMany({ where: { goods_issue_id: goodsIssueId } });
+    const expected = remaining ?? issued.issue_qty.toNumber();
     const res = await request(app.getHttpServer())
       .post(`/api/logistics/replenishment-requests/arrivals/${goodsIssueId}:receive`)
       .set('Cookie', fx.replenishmentCookie).set('Idempotency-Key', randomUUID())
@@ -121,7 +122,7 @@ describe('창고 간 수불 — 품목 목록 (e2e)', () => {
         businessDate: DAY, receivedAt: new Date().toISOString(), occurredAt: new Date().toISOString(),
         lines: [{
           goodsIssueLineId: Number(issued.goods_issue_line_id), itemId: Number(issued.item_id), lotId: Number(issued.lot_id), uomId: Number(issued.uom_id),
-          issuedQty: issued.issue_qty.toNumber(), receivedQty: got, ...(got === issued.issue_qty.toNumber() ? {} : { varianceReasonCode: 'DAMAGED_IN_TRANSIT' }),
+          issuedQty: expected, receivedQty: got, ...(got === expected ? {} : { varianceReasonCode: 'DAMAGED_IN_TRANSIT' }),
         }],
       })
       .expect(201);
@@ -234,7 +235,7 @@ describe('창고 간 수불 — 품목 목록 (e2e)', () => {
   });
 
   it('⭐ 수령을 취소하면 받은 양에서 빠지고 다시 이동 중이다', async () => {
-    const receipt = await receive(lostLine.goodsIssueId, 5);
+    const receipt = await receive(lostLine.goodsIssueId, 5, 5);
     expect((await list({ itemId: Number(fx.items.W) })).items[0]).toMatchObject({ receivedQty: 5, issueInTransitQty: 0, differenceQty: 1 });
     const { version_no } = await prisma.shopfloor_receipt.findUniqueOrThrow({ where: { shopfloor_receipt_id: receipt } });
     await request(app.getHttpServer()).post(`/api/logistics/shopfloor-receipts/${receipt}:cancel`)

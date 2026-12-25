@@ -5,6 +5,7 @@ import { ContractException, ERROR_CODE, field } from '../../common/errors';
 import { PagedResponse, pageRequest, pagedResponse } from '../../common/pagination';
 import { localDate, zonedToUtc } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
+import { issueRemaining, issuesRemaining, partiallyReceivedIssueIds } from '../shopfloor-receipt/issue-remaining';
 import { ShopfloorReceiptDetail } from '../shopfloor-receipt/shopfloor-receipt-view';
 import { AlreadyReceivedError, ShopfloorReceiptCreateLine, ShopfloorReceiptService } from '../shopfloor-receipt/shopfloor-receipt.service';
 
@@ -13,6 +14,8 @@ export interface ArrivalQuery {
   productionWarehouseId?: unknown;
   goodsIssuedFrom?: string;
   goodsIssuedTo?: string;
+  /** 없으면 `WAITING`(첫 수령 전). `PARTIAL` 은 덜 받아서 나머지를 더 받을 수 있는 출고. */
+  receiptState?: 'WAITING' | 'PARTIAL';
   /** 출고일시 정렬(omf-all-around#472) — `issuedAt,desc` 면 최신순, 그 밖은 지금처럼 오래된순. */
   sort?: string;
   page?: unknown;
@@ -85,7 +88,7 @@ export class ReplenishmentArrivalService {
     const plantId = BigInt(Number(query.plantId));
     const plant = await this.prisma.plant.findUnique({ where: { plant_id: plantId }, select: { timezone_code: true } });
     if (plant === null) throw new NotFoundException('없는 공장입니다.');
-    const where = this.where(plantId, query, plant.timezone_code);
+    const where = this.where(plantId, query, plant.timezone_code, query.receiptState === 'PARTIAL' ? await partiallyReceivedIssueIds(this.prisma) : undefined);
     const [rows, [{ total }]] = await Promise.all([
       this.prisma.$queryRaw<ArrivalRow[]>`
         SELECT gi.goods_issue_id, gi.goods_issue_no, gi.issued_at, r.material_issue_request_id, r.issue_request_no,
@@ -105,6 +108,8 @@ export class ReplenishmentArrivalService {
       include: { item: { select: { item_code: true, item_name: true } }, lot: { select: { lot_no: true } }, uom: { select: { uom_code: true } } },
       orderBy: [{ goods_issue_id: 'asc' }, { line_no: 'asc' }],
     });
+    const remaining = await issuesRemaining(this.prisma, rows.map((row) => row.goods_issue_id));
+    const remainingOf = new Map([...remaining.values()].flatMap((issue) => issue.lines).map((line) => [line.goodsIssueLineId, line]));
     const today = localDate(new Date(), plant.timezone_code);
     return pagedResponse(
       rows.map((row) => ({
@@ -129,6 +134,8 @@ export class ReplenishmentArrivalService {
             lotId: Number(line.lot_id),
             lotNo: line.lot.lot_no,
             issueQty: line.issue_qty.toNumber(),
+            receivedQty: Number(remainingOf.get(line.goods_issue_line_id)?.receivedQty ?? 0),
+            remainingQty: Number(remainingOf.get(line.goods_issue_line_id)?.remainingQty ?? 0),
             uomId: Number(line.uom_id),
             uomCode: line.uom.uom_code,
           })),
@@ -161,13 +168,16 @@ export class ReplenishmentArrivalService {
       );
     } catch (error) {
       if (error instanceof AlreadyReceivedError) {
-        throw new ContractException(HttpStatus.CONFLICT, [{ scope: 'screen', code: 'ALREADY_RECEIVED', message: '이미 수령한 출고입니다.' }]);
+        throw new ContractException(HttpStatus.CONFLICT, [{ scope: 'screen', code: 'ALREADY_RECEIVED', message: error.message }]);
       }
       throw error;
     }
   }
 
-  /** 일괄 수령 — 건마다 따로 확정(한 건 실패가 나머지를 막지 않는다). 줄마다 받은 수량 = 출고 수량, 차이 없음. */
+  /**
+   * 일괄 수령 — 건마다 따로 확정(한 건 실패가 나머지를 막지 않는다). 줄마다 남은 양을 다 받는다.
+   * 덜 받은 출고의 나머지는 받지 않는다 — 안 온 물건을 한꺼번에 받은 것으로 만들 수 있다(사용자 결정 2026-12-25).
+   */
   async bulk(body: ArrivalBulkReceive, appUserId: number): Promise<{ results: BulkResult[] }> {
     if (body.goodsIssueIds.length > BULK_LIMIT) {
       throw new ContractException(HttpStatus.BAD_REQUEST, [field('goodsIssueIds', ERROR_CODE.RANGE, `한 번에 ${BULK_LIMIT}건까지 받습니다.`)]);
@@ -181,7 +191,10 @@ export class ReplenishmentArrivalService {
 
   private async bulkOne(goodsIssueId: number, body: ArrivalBulkReceive, appUserId: number): Promise<BulkResult> {
     try {
-      const lines = await this.prisma.goods_issue_line.findMany({ where: { goods_issue_id: goodsIssueId }, orderBy: { line_no: 'asc' } });
+      const issue = await issueRemaining(this.prisma, goodsIssueId);
+      if (issue.received) return { goodsIssueId, outcome: 'ALREADY_RECEIVED', message: '이미 수령한 출고입니다.' };
+      const lines = issue.lines.filter((line) => line.remainingQty.greaterThan(0));
+      if (issue.lines.length > 0 && lines.length === 0) return { goodsIssueId, outcome: 'FAILED', message: '받을 수량이 남지 않은 출고입니다.' };
       const created = await this.receive(
         goodsIssueId,
         {
@@ -189,12 +202,12 @@ export class ReplenishmentArrivalService {
           receivedAt: body.receivedAt,
           occurredAt: body.receivedAt,
           lines: lines.map((line) => ({
-            goodsIssueLineId: Number(line.goods_issue_line_id),
-            itemId: Number(line.item_id),
-            lotId: Number(line.lot_id),
-            issuedQty: line.issue_qty.toNumber(),
-            receivedQty: line.issue_qty.toNumber(),
-            uomId: Number(line.uom_id),
+            goodsIssueLineId: Number(line.goodsIssueLineId),
+            itemId: Number(line.itemId),
+            lotId: Number(line.lotId),
+            issuedQty: Number(line.remainingQty),
+            receivedQty: Number(line.remainingQty),
+            uomId: Number(line.uomId),
           })),
         },
         appUserId,
@@ -217,12 +230,14 @@ export class ReplenishmentArrivalService {
     return row?.destination ?? null;
   }
 
-  private where(plantId: bigint, query: ArrivalQuery, timezone: string): Prisma.Sql {
+  private where(plantId: bigint, query: ArrivalQuery, timezone: string, partial: bigint[] | undefined): Prisma.Sql {
     const parts = [
       Prisma.sql`r.request_type_code = 'REPLENISHMENT'`,
       Prisma.sql`gi.status_code = 'POSTED'`,
       Prisma.sql`w.plant_id = ${plantId}`,
-      Prisma.sql`NOT EXISTS (SELECT 1 FROM logistics.shopfloor_receipt s WHERE s.goods_issue_id = gi.goods_issue_id AND s.status_code <> 'CANCELLED')`,
+      partial === undefined
+        ? Prisma.sql`NOT EXISTS (SELECT 1 FROM logistics.shopfloor_receipt s WHERE s.goods_issue_id = gi.goods_issue_id AND s.status_code <> 'CANCELLED')`
+        : Prisma.sql`gi.goods_issue_id = ANY(${partial}::bigint[])`,
     ];
     const warehouseId = num(query.productionWarehouseId);
     if (warehouseId !== undefined) parts.push(Prisma.sql`w.warehouse_id = ${BigInt(warehouseId)}`);

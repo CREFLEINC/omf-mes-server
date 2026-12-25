@@ -4,7 +4,10 @@ import { Prisma } from '@prisma/client';
 import { ERROR_CODE, field, one } from '../../common/errors';
 import { filter } from '../../common/master';
 import { PagedResponse, pageRequest, pagedResponse } from '../../common/pagination';
+import { PRODUCTION_WAREHOUSE } from '../../core/material-issue/production-warehouse';
 import { PrismaService } from '../../prisma/prisma.service';
+import { issueRemaining, partiallyReceivedIssueIds } from '../shopfloor-receipt/issue-remaining';
+import { TerminalListScope } from '../terminal-list-scope';
 import {
   GoodsIssueDetail,
   GoodsIssueLineView,
@@ -28,6 +31,8 @@ export interface GoodsIssueQuery {
   goodsIssueLineId?: unknown;
   lotId?: unknown;
   awaitingShopfloorReceiptOnly?: unknown;
+  /** 덜 받아서 나머지를 더 받을 수 있는 출고만(client#2727) — 첫 수령을 기다리는 출고와 겹치지 않는다. */
+  partiallyReceivedOnly?: unknown;
   /** 도착 위치(LOCATION)의 창고(점검 29). 단말 창고로 대신 걸지 않는다 — 같은 목록을 자재창고 PDA 는 출발 창고로 쓴다. */
   destinationWarehouseId?: unknown;
   q?: string;
@@ -50,6 +55,30 @@ const AWAITING_SHOPFLOOR_RECEIPT: Prisma.goods_issueWhereInput = {
   status_code: 'POSTED',
   shopfloor_receipt: { none: { status_code: { not: 'CANCELLED' } } },
 };
+
+const partiallyReceivedWhere = async (db: Prisma.TransactionClient): Promise<Prisma.goods_issueWhereInput> =>
+  ({ goods_issue_id: { in: await partiallyReceivedIssueIds(db) } });
+
+/**
+ * PDA 생산창고 입고(M-01-09)가 단말 창고로 부르는 목록(`awaitingShopfloorReceiptOnly` 또는 `partiallyReceivedOnly` · `destinationWarehouseId`)과 같은 조건.
+ * 창고 없는 단말은 공장의 생산 창고 전체다. 도착 위치 없는 W/O 출고는 받을 창고가 없어 세지 않는다.
+ */
+export async function shopfloorReceiptWhere(
+  db: Prisma.TransactionClient, scope: TerminalListScope, state: 'WAITING' | 'PARTIAL',
+): Promise<Prisma.goods_issueWhereInput> {
+  const locations = await db.location.findMany({
+    where: scope.warehouseId === null
+      ? { warehouse: { plant_id: scope.plantId, warehouse_type_code: PRODUCTION_WAREHOUSE } }
+      : { warehouse_id: scope.warehouseId },
+    select: { location_id: true },
+  });
+  return {
+    ...(state === 'WAITING' ? AWAITING_SHOPFLOOR_RECEIPT : await partiallyReceivedWhere(db)),
+    warehouse: { plant_id: scope.plantId },
+    destination_type_code: 'LOCATION',
+    destination_id: { in: locations.map((location) => location.location_id) },
+  };
+}
 
 /** 자재 / 제품 재고 관리의 폐기 처리 이력(omf-all-around#375) — 그 품목 유형의 라인이 하나라도 있는 전표. `lotId` 축과 겹치지 않게 AND 로 묶는다. */
 const itemTypeWhere = (codes: string[] | undefined): Prisma.goods_issueWhereInput =>
@@ -97,6 +126,7 @@ export class GoodsIssueQueryService {
       // 자재 LOT 라벨 스캔(M-01-09 · 피처 008 R-7) — 분할 LOT 이면 그 분할을 일으킨 출고, 전량 출고면 원래 LOT 의 출고.
       ...(lotId === undefined ? {} : { goods_issue_line: { some: { lot_id: lotId } } }),
       ...(isTrue(query.awaitingShopfloorReceiptOnly) ? AWAITING_SHOPFLOOR_RECEIPT : {}),
+      ...(isTrue(query.partiallyReceivedOnly) ? await partiallyReceivedWhere(this.prisma) : {}),
       // destination_id 는 다형 참조라 관계가 없다 — 창고의 위치 id 로 건다.
       ...(destinationLocationIds === undefined
         ? {}
@@ -150,7 +180,12 @@ export class GoodsIssueQueryService {
       orderBy: { line_no: 'asc' },
       include: GOODS_ISSUE_LINE_INCLUDE,
     });
-    return rows.map(goodsIssueLineView);
+    const { lines } = await issueRemaining(this.prisma, goodsIssueId);
+    const remainingOf = new Map(lines.map((line) => [line.goodsIssueLineId, line]));
+    return rows.map((row) => {
+      const line = remainingOf.get(row.goods_issue_line_id);
+      return { ...goodsIssueLineView(row), receivedQty: Number(line?.receivedQty ?? 0), remainingQty: Number(line?.remainingQty ?? 0) };
+    });
   }
 }
 

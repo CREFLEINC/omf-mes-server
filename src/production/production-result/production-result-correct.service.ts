@@ -17,7 +17,8 @@ import { assertQtyScale, resultQuantities } from './production-result-rules';
 import { NUMBERING_DOCUMENT, ProductionResultService, RESULT_STATUS } from './production-result.service';
 import { RecordedResultView, SplitResultView, loadLotAllocations, productionResultView } from './production-result-view';
 import { ResultDefectInput, assertDefectCodes, copyDefects, loadDefects, resolveDefectQty, writeDefects } from './result-defect';
-import { assertNoLotHistory, assertNotOqcRejected, lockLots, planAllocations, rejudgeCompletedLots } from './result-correct-lots';
+import { assertOqcAcceptsCorrection } from './oqc-lot-guard';
+import { assertNoLotHistory, lockLots, planAllocations, rejudgeCompletedLots } from './result-correct-lots';
 import { assertReworkCorrectable } from './rework-defect-split';
 import { allocateLikeOriginal, loadAllocations } from './worker-allocation';
 
@@ -163,7 +164,7 @@ export class ProductionResultCorrectService {
     // 자물쇠 순서 W/O → 실적 → LOT — LOT 완료도 원천 W/O → LOT 순이다.
     await lockLots(tx, plan.changed);
     await assertNoLotHistory(tx, plan.changed);
-    await assertNotOqcRejected(tx, plan.changed);
+    await assertOqcAcceptsCorrection(tx, plan.deltas);
 
     const max = await tx.production_result.aggregate({
       where: { work_order_id: original.work_order_id },

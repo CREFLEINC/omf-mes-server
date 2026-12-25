@@ -144,6 +144,8 @@ function stub(options: {
     // 가용 재고가 없다 — 피킹 지시는 0건이고 채번도 안 부른다(피킹 규칙은 `core/picking` spec).
     inventory_balance: { findMany: () => Promise.resolve([]) },
     item: { findMany: () => Promise.resolve([]) },
+    // 취소되지 않은 ERP W/O 다 — 취소는 e2e 가 본다.
+    production_order: { findUniqueOrThrow: () => Promise.resolve({ status_code: 'RECEIVED', last_change_received_at: null }) },
     // 품목 기본 라인이 없다 — 빈 라인을 채우는 것은 e2e 가 본다.
     item_production_line: { findMany: () => Promise.resolve([]) },
     // 환산 기준정보가 비면 단위를 그대로 둔다 — 단위 환산은 `release-materials.spec.ts` 가 본다.

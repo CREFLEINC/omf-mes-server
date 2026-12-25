@@ -64,6 +64,15 @@ interface DocumentRow {
   late: boolean;
 }
 
+/** 그 줄을 받은 수령 하나 — 나머지를 나눠 받으면 여러 건이다. 취소한 수령은 싣지 않는다. */
+export interface MovementReceipt {
+  shopfloorReceiptId: number;
+  shopfloorReceiptNo: string;
+  versionNo: number;
+  receivedQty: number;
+  receivedAt: string;
+}
+
 /** 계약 `WarehouseMovementDocument`. 운반 단위는 품목 운반 단위(C 묶음)가 생기면 싣는다. */
 export interface MovementDocument {
   documentTypeCode: DocumentRow['document_type_code'];
@@ -77,6 +86,7 @@ export interface MovementDocument {
   receivedQty: number | null;
   shopfloorReceiptId: number | null;
   shopfloorReceiptVersionNo: number | null;
+  shopfloorReceipts: MovementReceipt[];
   openDifferenceQty: number;
   differenceReasonName: string | null;
   statusCode: 'RECEIVED' | 'IN_TRANSIT' | 'LATE' | 'DIFFERENCE';
@@ -128,6 +138,7 @@ export class WarehouseMovementQueryService {
          WHERE l.item_id = ${BigInt(itemId)}
          ORDER BY l.business_date, l.document_no, l.line_no, l.document_line_id`,
     ]);
+    const receipts = await this.receiptsOf(documents);
     const empty: MovementItem = {
       itemId, itemCode: item.item_code, itemName: item.item_name, uomCode: item.uom.uom_code, issuedQty: 0, receivedQty: 0,
       issueInTransitQty: 0, differenceQty: 0, returnedQty: 0, returnReceivedQty: 0, resultCode: 'MATCHED',
@@ -135,8 +146,32 @@ export class WarehouseMovementQueryService {
     return {
       item: row === undefined ? empty : itemOf(row),
       stock,
-      documents: documents.map((line) => documentOf(line, (sent) => lateWorkingDays(sent, calendar.today, calendar.days))),
+      documents: documents.map((line) => documentOf(
+        line, line.document_type_code === 'GOODS_ISSUE' ? receipts.get(line.document_line_id) ?? [] : [],
+        (sent) => lateWorkingDays(sent, calendar.today, calendar.days),
+      )),
     };
+  }
+
+  /** 출고 줄 id → 취소 안 된 수령(받은 순). */
+  private async receiptsOf(documents: readonly DocumentRow[]): Promise<Map<bigint, MovementReceipt[]>> {
+    const issueLineIds = documents.filter((row) => row.document_type_code === 'GOODS_ISSUE').map((row) => row.document_line_id);
+    const rows = await this.prisma.shopfloor_receipt_line.findMany({
+      where: { goods_issue_line_id: { in: issueLineIds }, shopfloor_receipt: { status_code: { not: 'CANCELLED' } } },
+      select: {
+        goods_issue_line_id: true, received_qty: true,
+        shopfloor_receipt: { select: { shopfloor_receipt_id: true, shopfloor_receipt_no: true, version_no: true, received_at: true } },
+      },
+      orderBy: { shopfloor_receipt_id: 'asc' },
+    });
+    const result = new Map<bigint, MovementReceipt[]>();
+    for (const { goods_issue_line_id: lineId, received_qty: qty, shopfloor_receipt: receipt } of rows) {
+      result.set(lineId, [...(result.get(lineId) ?? []), {
+        shopfloorReceiptId: Number(receipt.shopfloor_receipt_id), shopfloorReceiptNo: receipt.shopfloor_receipt_no,
+        versionNo: receipt.version_no, receivedQty: Number(qty), receivedAt: receipt.received_at.toISOString(),
+      }]);
+    }
+    return result;
   }
 
   /** 품목마다 한 줄 — 결과는 줄들의 차이 · 지연 · 이동 중으로 정한다. */
@@ -186,7 +221,7 @@ function itemOf(row: ItemRow): MovementItem {
 }
 
 /** 상태는 `movementLines` 의 줄 상태다. */
-function documentOf(row: DocumentRow, lateDays: (sent: string) => number): MovementDocument {
+function documentOf(row: DocumentRow, shopfloorReceipts: MovementReceipt[], lateDays: (sent: string) => number): MovementDocument {
   const sent = row.business_date.toISOString().slice(0, 10);
   return {
     documentTypeCode: row.document_type_code,
@@ -200,6 +235,7 @@ function documentOf(row: DocumentRow, lateDays: (sent: string) => number): Movem
     receivedQty: row.received_qty === null ? null : Number(row.received_qty),
     shopfloorReceiptId: row.receipt_id === null ? null : Number(row.receipt_id),
     shopfloorReceiptVersionNo: row.receipt_version_no,
+    shopfloorReceipts,
     openDifferenceQty: Number(row.open_difference_qty),
     differenceReasonName: row.reason_name,
     statusCode: row.status_code,

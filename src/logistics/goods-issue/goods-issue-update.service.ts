@@ -11,6 +11,7 @@ import { GoodsIssueLineCreate, REGISTERED, lineTargetErrors } from './goods-issu
 import { GOODS_ISSUE_LINE_INCLUDE, GoodsIssueLineView, goodsIssueLineView } from './goods-issue-view';
 import { APPROVAL_TYPE, TARGET_TYPE } from './goods-issue.service';
 import { siteToday } from '../../planning/routing/routing.service';
+import { assertSupplierReturn } from './supplier-return-rules';
 
 /**
  * 치환에서 살아 남는 라인의 `line_no` 를 잠시 밀어 두는 폭. 1↔2 맞바꾸기가
@@ -66,7 +67,7 @@ export class GoodsIssueUpdateService {
     //   (등록과 같은 순서 — 없는 id 를 그냥 넘기면 FK 위반이 500 으로 샌다).
     const header = await this.prisma.goods_issue.findUnique({
       where: { goods_issue_id: goodsIssueId },
-      select: { source_warehouse_id: true },
+      select: { source_warehouse_id: true, issue_type_code: true, source_document_type_code: true, source_document_id: true },
     });
     if (header === null) throw new NotFoundException('없는 출고 전표입니다.');
     const errors = await lineTargetErrors(
@@ -92,6 +93,12 @@ export class GoodsIssueUpdateService {
       );
       // ⛔ 승인이 «끝난» 뒤에도 막는다 — `assertApproved` 는 시각 순서를 안 봐 승인 뒤 바꾼 라인이 원장에 나간다.
       await assertNotApproved(tx, goodsIssueId);
+
+      // 등록 때와 같은 반품 규칙 — 줄을 고쳐 처분 수량을 넘기거나 다른 LOT 을 끼우지 못한다.
+      await assertSupplierReturn(tx, {
+        issueTypeCode: header.issue_type_code, sourceDocumentTypeCode: header.source_document_type_code,
+        sourceDocumentId: header.source_document_id, lines: items, array: 'items', exceptIssueId: BigInt(goodsIssueId),
+      });
 
       const existing = await tx.goods_issue_line.findMany({
         where: { goods_issue_id: goodsIssueId },
