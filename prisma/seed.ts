@@ -1540,6 +1540,8 @@ const SEED: CodeGroupSeed[] = [
       { code: 'NORMAL', codeName: '일반', order: 10 },
       { code: 'DEFECT_RETURN', codeName: '불량 반출', order: 20 },
       { code: 'LOCATION_MOVE', codeName: '위치 이동', order: 30 },
+      // 도착 검사에서 불합격한 자재를 보낸 공장으로 돌려보낸다 — 마이그 20261225070000 에도 같은 줄이 있다.
+      { code: 'INTERPLANT_RETURN', codeName: '공장간 반송', order: 40 },
     ],
   },
   {

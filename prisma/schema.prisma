@@ -1864,15 +1864,19 @@ model stock_transfer {
   remarks                                                           String?
   disposition_decision_id                                           BigInt?
   disposition_decision                                              disposition_decision? @relation(fields: [disposition_decision_id], references: [disposition_decision_id], onDelete: NoAction, onUpdate: NoAction)
+  return_decision_id                                                BigInt?
+  return_decision                                                   disposition_decision? @relation("stock_transfer_return_decision", fields: [return_decision_id], references: [disposition_decision_id], onDelete: NoAction, onUpdate: NoAction)
   business_unit_stock_transfer_from_business_unit_idTobusiness_unit business_unit         @relation("stock_transfer_from_business_unit_idTobusiness_unit", fields: [from_business_unit_id], references: [business_unit_id], onDelete: NoAction, onUpdate: NoAction)
   warehouse_stock_transfer_from_warehouse_idTowarehouse             warehouse             @relation("stock_transfer_from_warehouse_idTowarehouse", fields: [from_warehouse_id], references: [warehouse_id], onDelete: NoAction, onUpdate: NoAction)
   business_unit_stock_transfer_to_business_unit_idTobusiness_unit   business_unit         @relation("stock_transfer_to_business_unit_idTobusiness_unit", fields: [to_business_unit_id], references: [business_unit_id], onDelete: NoAction, onUpdate: NoAction)
   warehouse_stock_transfer_to_warehouse_idTowarehouse               warehouse             @relation("stock_transfer_to_warehouse_idTowarehouse", fields: [to_warehouse_id], references: [warehouse_id], onDelete: NoAction, onUpdate: NoAction)
   stock_transfer_line                                               stock_transfer_line[]
   inspection_request                                                inspection_request[]
+  returned_nonconformance                                           nonconformance[]
 
   @@index([from_warehouse_id], map: "ix_stock_transfer_from_warehouse")
   @@index([to_warehouse_id], map: "ix_stock_transfer_to_warehouse")
+  @@index([return_decision_id], map: "ix_stock_transfer_return_decision")
   @@schema("logistics")
 }
 
@@ -3988,6 +3992,7 @@ model disposition_decision {
   approval_request        approval_request? @relation(fields: [approval_request_id], references: [approval_request_id], onDelete: NoAction, onUpdate: NoAction, map: "fk_disposition_approval")
   sorting_result          sorting_result[]
   stock_transfer          stock_transfer[]
+  return_stock_transfer   stock_transfer[] @relation("stock_transfer_return_decision")
 
   sort_good_qty   Decimal? @db.Decimal(20, 6)
   sort_defect_qty Decimal? @db.Decimal(20, 6)
@@ -4693,9 +4698,12 @@ model nonconformance {
   source_nonconformance_id BigInt?
   inspection_request       inspection_request? @relation(fields: [inspection_request_id], references: [inspection_request_id], onDelete: NoAction, onUpdate: NoAction)
   source_nonconformance    nonconformance?     @relation("nonconformance_source", fields: [source_nonconformance_id], references: [nonconformance_id], onDelete: NoAction, onUpdate: NoAction)
+  return_stock_transfer_id BigInt?
+  return_stock_transfer    stock_transfer?     @relation(fields: [return_stock_transfer_id], references: [stock_transfer_id], onDelete: NoAction, onUpdate: NoAction)
   derived_nonconformances  nonconformance[]    @relation("nonconformance_source")
   @@index([responsible_department_id], map: "ix_nonconformance_responsible_department")
   @@index([inspection_request_id], map: "ix_nonconformance_inspection_request")
+  @@index([return_stock_transfer_id], map: "ix_nonconformance_return_stock_transfer")
   @@schema("quality")
   shipment_request_lot_replaced shipment_request_lot[]
 }
