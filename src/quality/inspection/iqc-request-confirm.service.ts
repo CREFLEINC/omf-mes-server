@@ -14,7 +14,8 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { recordIqcInspectionLevelWithin } from '../inspection-level/inspection-level-switch';
 import { InspectionConfirmService } from './inspection-confirm.service';
 import { recordInspectionRequestEvent } from './inspection-request-event';
-import { INBOUND_LOT_TARGET, judgedResultsOf } from './iqc-inbound-lot-result';
+import { INBOUND_LOT_TARGET, bundleLotWhere, isBundleIqcTarget } from './inspection-request-lots';
+import { judgedResultsOf } from './iqc-inbound-lot-result';
 import { confirmCancelBlockers, confirmMadeNonconformanceIds, finalizedBlocker, loadConfirmCancelFacts } from './iqc-confirm-cancel';
 import { createIqcNonconformanceWithin } from './iqc-nonconformance';
 import { iqcOverallJudgment, nonconformanceSourceResult } from './iqc-overall-judgment';
@@ -49,7 +50,9 @@ interface LockedRequest {
   item_id: bigint;
   uom_id: bigint;
   work_order_id: bigint | null;
-  inbound_lot_id: bigint;
+  target_type_code: string;
+  /** 입하 LOT 검사만 — 도착 검사는 없다. */
+  inbound_lot_id: bigint | null;
   overall_judgment_code: string | null;
   confirmed_at: Date | null;
   confirmed_by: bigint | null;
@@ -59,7 +62,7 @@ interface LockedRequest {
 class NonconformanceNoNeeded extends Error {}
 
 /**
- * 입하 LOT 검사의 판정 확정·확정 취소(피처 005 R-12·R-13 · 권한 W-01-15). 새 흐름(`target_type_code='INBOUND_LOT'`)만 —
+ * 묶음 IQC(입하 LOT 검사 · 공장간 이동 도착 검사)의 판정 확정·확정 취소(피처 005 R-12·R-13 · 권한 W-01-15). 새 흐름만 —
  * 이전된 옛 요청·PQC·OQC 는 결과 단위 `:confirm` 이다(FR-051). 잠금 순서는 마감 취소와 같다 — LOT(오름차순) 다음 요청.
  */
 @Injectable()
@@ -101,6 +104,10 @@ export class IqcRequestConfirmService {
       throw new ConflictException('user', '판정 확정된 검사만 확정을 취소할 수 있습니다.', { code: INVALID_STATE });
     }
     const nonconformanceIds = await confirmMadeNonconformanceIds(tx, request.inspection_request_id, request.confirmed_at);
+    // 도착 검사의 확정 취소는 다음 PR 이 연다 — 입하 기준 막힘(입고된 LOT)이 도착 LOT 에는 늘 걸려 뜻이 다른 문구가 나간다.
+    if (request.target_type_code !== INBOUND_LOT_TARGET || request.inbound_lot_id === null) {
+      throw new ConflictException('user', '공장간 이동 도착 검사는 확정을 취소할 수 없습니다.', { code: INVALID_STATE });
+    }
     const finalized = await finalizedBlocker(tx, request.inbound_lot_id, lots.map((lot) => lot.lot_no));
     const blockers = [...(finalized === null ? [] : [finalized]), ...confirmCancelBlockers(await loadConfirmCancelFacts(tx, {
       inspectionRequestId: request.inspection_request_id, lots, confirmedAt: request.confirmed_at, nonconformanceIds,
@@ -182,7 +189,8 @@ export class IqcRequestConfirmService {
     const context: LotQualityMoveContext = { changedBy: by, changedAt: at, sourceDocumentTypeCode: SOURCE_DOCUMENT_TYPE, sourceDocumentId: id };
     await this.confirms.moveTargetLots(tx, lots.map((lot) => lot.lot_id), judgment, ACTION_BY_JUDGMENT[judgment], context);
     // 합격·불합격 확정으로 LOT 이 PDA 적치를 기다린다 — 「적치 대기」 입하 LOT 당 1건(보류면 옮긴 LOT 이 없어 보내지 않는다 · 피처 009).
-    await this.putawayNotices.inboundLot(tx, request.inbound_lot_id, { appUserId });
+    // 도착 검사의 LOT 은 이미 도착 창고에 들어와 있어 적치할 것이 없다.
+    if (request.inbound_lot_id !== null) await this.putawayNotices.inboundLot(tx, request.inbound_lot_id, { appUserId });
     let nonconformanceId: bigint | null = null;
     if (judgment === REJECTED) {
       nonconformanceId = await createIqcNonconformanceWithin(tx, {
@@ -212,7 +220,7 @@ export class IqcRequestConfirmService {
   /** 지금 결과로 불합격이면 부적합 번호를 미리 받는다. 확정 순간 판정이 달라지면 `confirmWithin` 이 다시 받게 한다. */
   private async nonconformanceNoIfRejected(id: bigint): Promise<string | undefined> {
     const head = await this.prisma.inspection_request.findUnique({ where: { inspection_request_id: id }, select: { target_type_code: true } });
-    if (head?.target_type_code !== INBOUND_LOT_TARGET) return undefined;
+    if (head === null || !isBundleIqcTarget(head.target_type_code)) return undefined;
     const rejected = iqcOverallJudgment(await judgedResultsOf(this.prisma, [id])).judgmentCode === REJECTED;
     return rejected ? this.numbering.next('NONCONFORMANCE', null, siteToday()) : undefined;
   }
@@ -242,18 +250,18 @@ export class IqcRequestConfirmService {
  */
 async function lockRequest(tx: Tx, id: bigint, holds: LotHoldService) {
   const head = await tx.inspection_request.findUnique({
-    where: { inspection_request_id: id }, select: { target_type_code: true, inspection_type_code: true, inbound_lot_id: true },
+    where: { inspection_request_id: id },
+    select: { inspection_request_id: true, target_type_code: true, inspection_type_code: true, inbound_lot_id: true },
   });
   if (head === null) throw new NotFoundException('없는 검사 의뢰입니다.');
-  if (head.target_type_code !== INBOUND_LOT_TARGET || head.inspection_type_code !== 'IQC' || head.inbound_lot_id === null) {
+  const lotWhere = head.inspection_type_code === 'IQC' ? bundleLotWhere(head) : null;
+  if (lotWhere === null) {
     throw new ConflictException('user', '이전 데이터 검사는 결과 단위로 확정합니다.', { code: INVALID_STATE });
   }
-  const lots = await tx.lot.findMany({
-    where: { inbound_lot_id: head.inbound_lot_id }, orderBy: { lot_id: 'asc' }, select: { lot_id: true, lot_no: true, initial_qty: true },
-  });
+  const lots = await tx.lot.findMany({ where: lotWhere, orderBy: { lot_id: 'asc' }, select: { lot_id: true, lot_no: true, initial_qty: true } });
   const locked = await holds.lockLotsWithin(tx, lots.map((lot) => lot.lot_id));
   const [request] = await tx.$queryRaw<LockedRequest[]>`
-    SELECT inspection_request_id, status_code, version_no, item_id, uom_id, work_order_id, inbound_lot_id,
+    SELECT inspection_request_id, status_code, version_no, item_id, uom_id, work_order_id, target_type_code, inbound_lot_id,
            overall_judgment_code, confirmed_at, confirmed_by
       FROM quality.inspection_request WHERE inspection_request_id = ${id} FOR UPDATE`;
   return { request, lots, locked };

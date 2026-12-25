@@ -150,6 +150,19 @@ export class IqcFailFixture {
     return { inbound, stockTransferId: (sent.body as { stockTransfer: { stockTransferId: number } }).stockTransfer.stockTransferId };
   }
 
+  /** 다른 공장에 도착해 도착 검사 의뢰가 선 상태 — `send` 를 주면 입하 LOT 의 LOT 가운데 앞에서 그만큼만 보낸다. */
+  async arrivedAtOtherPlant(lotCount: number, send = lotCount): Promise<{ inbound: Omit<RejectedInbound, 'nonconformanceId'>; arrival: { requestId: number; lots: IssuedMaterialLot[] } }> {
+    const inbound = await this.closedInbound(lotCount);
+    await this.judge(inbound, 'ACCEPTED');
+    for (const lot of inbound.lots) await this.putaway(lot.lotId, this.ids.normalLocation);
+    await this.finalize(inbound.inboundLotId);
+    const lots = inbound.lots.slice(0, send);
+    const sent = await this.sendToOtherPlant(lots);
+    const arrived = await this.arrive((sent.body as { stockTransfer: { stockTransferId: number } }).stockTransfer.stockTransferId);
+    const [request] = (arrived.body as { inspectionRequests: { inspectionRequestId: number }[] }).inspectionRequests;
+    return { inbound, arrival: { requestId: request.inspectionRequestId, lots } };
+  }
+
   /** 공장간 이동을 받는 공장에서 도착 확정한다 — `received` 를 비우면 줄 전부를 통째로 받는다. */
   async arrive(stockTransferId: number, received?: readonly number[], status = 200): Promise<request.Response> {
     const lines = await this.prisma.stock_transfer_line.findMany({ where: { stock_transfer_id: BigInt(stockTransferId) }, orderBy: { line_no: 'asc' } });
@@ -188,12 +201,12 @@ export class IqcFailFixture {
   }
 
   /** IQC 결과 하나를 넣고 확정한다 — LOT 전부에 매칭한다. `again` 이면 앞 결과를 덮는 재검사다(재작업 뒤). */
-  async judge(inbound: { requestId: number; lots: IssuedMaterialLot[] }, verdict: 'ACCEPTED' | 'REJECTED', again = false): Promise<void> {
+  async judge(inbound: { requestId: number; lots: IssuedMaterialLot[] }, verdict: 'ACCEPTED' | 'REJECTED' | 'HELD', again = false): Promise<void> {
     const qty = inbound.lots.length * 10;
-    const accepted = verdict === 'ACCEPTED';
+    const of = (code: string) => (verdict === code ? qty : 0);
     await this.session(this.http.post('/api/quality/inspection-results')).send({
-      inspectionRequestId: inbound.requestId, heldQty: 0, uomId: Number(this.ids.ea), inspectedAt: new Date().toISOString(), statusCode: 'DRAFT',
-      inspectedQty: qty, acceptedQty: accepted ? qty : 0, rejectedQty: accepted ? 0 : qty, overallJudgmentCode: verdict, matchedLotIds: inbound.lots.map((lot) => lot.lotId),
+      inspectionRequestId: inbound.requestId, heldQty: of('HELD'), uomId: Number(this.ids.ea), inspectedAt: new Date().toISOString(), statusCode: 'DRAFT',
+      inspectedQty: qty, acceptedQty: of('ACCEPTED'), rejectedQty: of('REJECTED'), overallJudgmentCode: verdict, matchedLotIds: inbound.lots.map((lot) => lot.lotId),
       ...(again ? { reinspectionReasonCode: 'REWORKED' } : {}),
     }).expect(201);
     const { version_no: versionNo } = await this.prisma.inspection_request.findUniqueOrThrow({ where: { inspection_request_id: BigInt(inbound.requestId) } });

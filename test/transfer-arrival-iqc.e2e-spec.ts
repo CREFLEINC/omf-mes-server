@@ -155,4 +155,73 @@ describe('공장간 이동 도착 검사 (e2e)', () => {
       expect((await lotRows([inbound.lots[0].lotId]))[0]).toMatchObject({ status_code: 'NORMAL', lot_hold: [] });
     });
   });
+
+  describe('판정 확정', () => {
+    it('⭐ 합격 확정하면 보류가 풀리고 LOT 을 쓸 수 있다', async () => {
+      const { arrival } = await fx.arrivedAtOtherPlant(2);
+
+      await fx.judge(arrival, 'ACCEPTED');
+
+      const request = await prisma.inspection_request.findUniqueOrThrow({ where: { inspection_request_id: BigInt(arrival.requestId) } });
+      expect(request).toMatchObject({ status_code: 'COMPLETED', overall_judgment_code: 'ACCEPTED' });
+      expect(request.confirmed_at).not.toBeNull();
+      for (const lot of await lotRows(arrival.lots.map((each) => each.lotId))) expect(lot).toMatchObject({ status_code: 'NORMAL', lot_hold: [] });
+      await sendBack(arrival.lots[0], 201);
+    });
+
+    it('⭐ 불합격 확정하면 도착한 LOT 만 불량이 되고 부적합이 LOT 마다 선다 — 보낸 공장에 남은 같은 입하 LOT 의 LOT 은 그대로다', async () => {
+      const { inbound, arrival } = await fx.arrivedAtOtherPlant(3, 2);
+
+      await fx.judge(arrival, 'REJECTED');
+
+      const [first, second, stayed] = await lotRows(inbound.lots.map((lot) => lot.lotId));
+      expect(first.status_code).toBe('DEFECTIVE');
+      expect(second.status_code).toBe('DEFECTIVE');
+      expect(stayed).toMatchObject({ status_code: 'NORMAL', plant_id: fx.ids.plant, lot_hold: [] });
+      const nc = await prisma.nonconformance.findFirstOrThrow({
+        where: { inspection_request_id: BigInt(arrival.requestId) }, include: { nonconformance_lot: { orderBy: { lot_id: 'asc' } } },
+      });
+      expect(nc.status_code).toBe('PENDING_DECISION');
+      expect(nc.nonconformance_lot.map((row) => [Number(row.lot_id), row.affected_qty.toNumber()])).toEqual(arrival.lots.map((lot) => [lot.lotId, 10]));
+      await sendBack(arrival.lots[0], 400);
+    });
+
+    it('보류 확정하면 LOT 은 검사 대기 그대로다', async () => {
+      const { arrival } = await fx.arrivedAtOtherPlant(1);
+
+      await fx.judge(arrival, 'HELD');
+
+      expect(await prisma.inspection_request.findUniqueOrThrow({ where: { inspection_request_id: BigInt(arrival.requestId) } }))
+        .toMatchObject({ status_code: 'COMPLETED', overall_judgment_code: 'HELD' });
+      const [lot] = await lotRows([arrival.lots[0].lotId]);
+      expect(lot).toMatchObject({ status_code: 'INSPECTION_PENDING', lot_hold: [{ reason_code: 'INCOMING_INSPECTION_WAIT' }] });
+    });
+
+    it('보낸 공장에 남은 LOT 은 도착 검사 결과에 매칭할 수 없다', async () => {
+      const { inbound, arrival } = await fx.arrivedAtOtherPlant(2, 1);
+
+      const refused = await fx.session(request(app.getHttpServer()).post('/api/quality/inspection-results')).send({
+        inspectionRequestId: arrival.requestId, heldQty: 0, uomId: Number(fx.ids.ea), inspectedAt: new Date().toISOString(), statusCode: 'DRAFT',
+        inspectedQty: 10, acceptedQty: 0, rejectedQty: 10, overallJudgmentCode: 'REJECTED', matchedLotIds: [inbound.lots[1].lotId],
+      }).expect(400);
+
+      expect(refused.body.errors).toEqual([expect.objectContaining({ field: 'matchedLotIds', code: 'INVALID' })]);
+    });
+
+    it('도착 검사를 결과 단위로 확정하려 하면 409 이고 아무것도 바뀌지 않는다', async () => {
+      const { arrival } = await fx.arrivedAtOtherPlant(1);
+      await fx.session(request(app.getHttpServer()).post('/api/quality/inspection-results')).send({
+        inspectionRequestId: arrival.requestId, heldQty: 0, uomId: Number(fx.ids.ea), inspectedAt: new Date().toISOString(), statusCode: 'DRAFT',
+        inspectedQty: 10, acceptedQty: 10, rejectedQty: 0, overallJudgmentCode: 'ACCEPTED', matchedLotIds: [arrival.lots[0].lotId],
+      }).expect(201);
+      const { inspection_result_id: resultId, version_no: version } = await prisma.inspection_result.findFirstOrThrow({ where: { inspection_request_id: BigInt(arrival.requestId) } });
+
+      await fx.session(request(app.getHttpServer()).post(`/api/quality/inspection-results/${String(resultId)}:confirm`)).set('If-Match', `W/"${String(version)}"`)
+        .send({ overallJudgmentCode: 'ACCEPTED' }).expect(409);
+
+      expect(await prisma.inspection_request.findUniqueOrThrow({ where: { inspection_request_id: BigInt(arrival.requestId) } }))
+        .toMatchObject({ overall_judgment_code: null, confirmed_at: null });
+      expect((await lotRows([arrival.lots[0].lotId]))[0].status_code).toBe('INSPECTION_PENDING');
+    });
+  });
 });
