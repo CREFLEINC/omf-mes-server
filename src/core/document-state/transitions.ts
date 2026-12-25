@@ -529,6 +529,24 @@ export const TRANSITIONS: TransitionRegistry = {
       to: 'CANCELLED',
       sourceOperation: 'POST /logistics/goods-issues/{goodsIssueId}:cancel',
     },
+    /**
+     * 등록해 둔 공급사 반품 · 기타출고를 창고 PDA 가 LOT 을 모두 스캔해 확정한다(사용자 결정 2026-12-25).
+     * `document-post` 와 같은 자리에서 같은 자리로 가지만 부르는 쪽이 다르다 — 어느 출고가 이 길을 타는지는 호출자가 가른다.
+     */
+    'goods-issue-scan-post': {
+      from: ['REGISTERED'],
+      to: 'POSTED',
+      sourceOperation: 'POST /logistics/goods-issues/{goodsIssueId}:scan-post',
+    },
+    /**
+     * 확정 전 공급사 반품을 결재 없이 취소한다(사용자 결정 2026-12-25). 재고가 빠진 적이 없어 되돌릴 원장이 없다 —
+     * 확정한 출고(`POSTED`)는 이 길이 아니라 취소 결재나 PDA 직접 취소로 간다.
+     */
+    'goods-issue-cancel-registered': {
+      from: ['REGISTERED'],
+      to: 'CANCELLED',
+      sourceOperation: 'POST /logistics/goods-issues/{goodsIssueId}:cancel-registered',
+    },
   },
 
   /**

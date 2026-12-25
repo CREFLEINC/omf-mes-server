@@ -13,7 +13,7 @@ import type { PostIssueInput } from './issue-posting';
 type FinalizeContext =
   | { kind: 'WHOLE_LOT'; appUserId: number | undefined }
   | { kind: 'NEW'; appUserId: number | undefined }
-  | { kind: 'REGISTERED'; version: number; appUserId: number };
+  | { kind: 'REGISTERED'; version: number; appUserId: number | undefined; workerId?: bigint };
 
 /**
  * 일반·통째 출고 확정 순서의 정본. 호출자가 승인·상태·버전 검사와 tx를 소유한다.
@@ -44,9 +44,13 @@ export async function finalizeIssue(
       data: { status_code: 'POSTED', in_transit: inTransit },
     });
   } else {
+    const by = context.appUserId === undefined ? null : BigInt(context.appUserId);
     const moved = await tx.goods_issue.updateMany({
       where: { goods_issue_id: header.goodsIssueId, version_no: context.version },
-      data: { status_code: 'POSTED', in_transit: inTransit, version_no: { increment: 1 }, updated_by: BigInt(context.appUserId) },
+      data: {
+        status_code: 'POSTED', in_transit: inTransit, version_no: { increment: 1 }, updated_by: by,
+        posted_at: new Date(), posted_by: by, posted_worker_id: context.workerId ?? null,
+      },
     });
     assertUpdated(moved.count);
   }

@@ -13,6 +13,16 @@ import { OTHER_PLANT_PROCESS, otherPlantProcessIds } from '../process/process-pl
 import { oaPlantIds } from '../../core/inspection-sheet';
 import { accessibleScreenCodes } from './terminal-accessible-screens';
 import {
+  TerminalWarehouseInput,
+  TerminalWarehouseView,
+  WITH_WAREHOUSES,
+  assertAssignableWarehouses,
+  assignedToWarehouse,
+  assignedWarehouses,
+  saveExtraWarehouses,
+  warehouseAssignment,
+} from './terminal-warehouses';
+import {
   ReferenceQuery,
   assertCodeValues,
   optional,
@@ -31,9 +41,11 @@ interface TerminalView {
   /** ⛔ 비면 «칸을 뺀다». 계약이 「비어 있을 수 있다」로 적고도 타입을 nullable 로 두지
    * 않았다(`type: integer`) — null 을 실으면 응답이 계약을 어긴다. 되돌림 문서에 적었다. */
   locationId?: number;
-  /** 단말의 창고(omf-all-around#190 · 장부 P-136). 비면 공장 전체 작업을 본다. */
+  /** 단말의 기본 창고(omf-all-around#190 · 장부 P-136). 비면 공장 전체 작업을 본다. */
   warehouseId: number | null;
   warehouseName: string | null;
+  /** 지정 창고 전부(사용자 결정 2026-12-25) — 기본 창고가 맨 앞. */
+  warehouses: TerminalWarehouseView[];
   equipmentId: number | null;
   equipmentCode: string | null;
   equipmentName: string | null;
@@ -79,21 +91,19 @@ export interface TerminalProcessInput {
   canCloseWorkOrder?: boolean;
 }
 
-export interface TerminalCreate {
+export interface TerminalCreate extends TerminalWarehouseInput {
   terminalCode: string;
   plantId: number;
   locationId?: number | null;
-  warehouseId?: number | null;
   equipmentId?: number | null;
   terminalTypeCode: string;
   statusCode: string;
   isAnyProcess?: boolean;
 }
 
-export interface TerminalUpdate {
+export interface TerminalUpdate extends TerminalWarehouseInput {
   plantId: number;
   locationId?: number | null;
-  warehouseId?: number | null;
   equipmentId?: number | null;
   terminalTypeCode: string;
   statusCode: string;
@@ -108,7 +118,7 @@ export interface TerminalQuery extends ReferenceQuery {
   isActive?: boolean;
   /** 설치 설비(omf-all-around#333) — 주면 그 설비에 붙은 단말만. */
   equipmentId?: number;
-  /** 창고(omf-all-around#333) — 주면 그 창고로 지정된 단말만. */
+  /** 창고(omf-all-around#333) — 주면 그 창고가 지정된 단말만(기본 창고가 아니어도). */
   warehouseId?: number;
   /** 등록 여부(omf-all-around#333) — `view()` 의 등록 판정과 같은 기준. */
   registrationStatusCode?: RegistrationStatusCode;
@@ -134,15 +144,12 @@ export interface RegistrationConfirmation {
 }
 
 type TerminalRow = Prisma.terminalGetPayload<{
-  include: {
-    equipment: { select: { equipment_code: true; equipment_name: true; name_vi: true } };
-    warehouse: { select: { warehouse_name: true } };
-  };
+  include: typeof WITH_EQUIPMENT;
 }>;
 
 const WITH_EQUIPMENT = {
   equipment: { select: { equipment_code: true, equipment_name: true, name_vi: true } },
-  warehouse: { select: { warehouse_name: true } },
+  ...WITH_WAREHOUSES,
 } as const;
 
 /** 「만료 1년」(계약 `TerminalRegistrationToken.expiresAt`). */
@@ -162,30 +169,31 @@ export class TerminalService {
       ...optional('plant_id', query.plantId),
       ...optional('terminal_type_code', query.terminalTypeCode),
       ...optional('equipment_id', query.equipmentId),
-      ...optional('warehouse_id', query.warehouseId),
     });
+    const conditions: Prisma.terminalWhereInput[] = query.warehouseId === undefined ? [] : [assignedToWarehouse(query.warehouseId)];
     // 사용 여부 라벨(omf-all-around#333) — 주면 그 값만. `includeInactive` 의 기본(쓰는 것만)보다 앞선다.
     if (query.isActive !== undefined) where.is_active = query.isActive;
     // 등록 여부(omf-all-around#333) — 지금 세대 토큰으로 확인된 것만 등록이다(`view()` 와 같은 판정).
     const sameGeneration = () => ({ equals: this.prisma.terminal.fields.token_version });
     const confirmable = { terminal_type_code: { not: NO_REGISTRATION_TYPE } };
     if (query.registrationStatusCode === 'REGISTERED') {
-      where.AND = [
+      conditions.push(
         confirmable,
         { registration_confirmed_at: { not: null } },
         { registered_token_version: sameGeneration() },
-      ];
+      );
     } else if (query.registrationStatusCode === 'UNREGISTERED') {
-      where.AND = [confirmable, {
+      conditions.push(confirmable, {
         OR: [
           { registration_confirmed_at: null },
           { registered_token_version: null },
           { registered_token_version: { not: sameGeneration() } },
         ],
-      }];
+      });
     } else if (query.registrationStatusCode === 'NOT_APPLICABLE') {
-      where.AND = [{ terminal_type_code: NO_REGISTRATION_TYPE }];
+      conditions.push({ terminal_type_code: NO_REGISTRATION_TYPE });
     }
+    if (conditions.length > 0) where.AND = conditions;
     const [rows, total] = await Promise.all([
       this.prisma.terminal.findMany({
         where,
@@ -210,7 +218,8 @@ export class TerminalService {
 
   async create(input: TerminalCreate): Promise<TerminalView> {
     await this.assertCodes(input);
-    await this.assertWarehouse(input);
+    const assignment = warehouseAssignment(input, []);
+    await assertAssignableWarehouses(this.prisma, input.plantId, input);
     assertAnyProcess(input.terminalTypeCode, input.isAnyProcess);
     const created = await this.prisma.$transaction(async (tx) => {
       const row = await tx.terminal.create({
@@ -221,7 +230,8 @@ export class TerminalService {
           status_code: input.statusCode,
           is_any_process: input.isAnyProcess === true,
           ...optional('location_id', input.locationId),
-          ...optional('warehouse_id', input.warehouseId),
+          ...optional('warehouse_id', assignment?.defaultId),
+          terminal_extra_warehouse: { create: assignment?.extraIds.map((id) => ({ warehouse_id: id })) },
           ...optional('equipment_id', input.equipmentId),
         },
         include: WITH_EQUIPMENT,
@@ -239,10 +249,9 @@ export class TerminalService {
     input: TerminalUpdate,
   ): Promise<{ terminal: TerminalView; versionNo: number }> {
     await this.assertCodes(input);
-    await this.assertWarehouse(input);
-    const current = await this.prisma.terminal.findUnique({
-      where: { terminal_id: terminalId }, select: { terminal_type_code: true, is_any_process: true },
-    });
+    const current = await this.prisma.terminal.findUnique({ where: { terminal_id: terminalId }, include: WITH_WAREHOUSES });
+    const assignment = warehouseAssignment(input, current === null ? [] : assignedWarehouses(current).map((warehouse) => warehouse.warehouseId));
+    await assertAssignableWarehouses(this.prisma, input.plantId, input);
     // 생략하면 지금 값을 둔다. 유형을 POP 밖으로 바꾸면 함께 끈다 — 공정 구성은 POP 만 뜻이 있다.
     const anyProcess = input.isAnyProcess ?? ((current?.is_any_process ?? false) && input.terminalTypeCode === POP_TYPE);
     assertAnyProcess(input.terminalTypeCode, anyProcess);
@@ -261,12 +270,13 @@ export class TerminalService {
           status_code: input.statusCode,
           is_any_process: anyProcess,
           ...optional('location_id', input.locationId),
-          ...optional('warehouse_id', input.warehouseId),
+          ...optional('warehouse_id', assignment?.defaultId),
           ...optional('equipment_id', input.equipmentId),
           ...(typeChanged ? { token_version: { increment: 1 } } : {}),
           version_no: { increment: 1 },
         },
       });
+      if (result.count > 0 && assignment !== undefined) await saveExtraWarehouses(tx, terminalId, assignment.extraIds);
       // 켤 때마다 다시 채운다 — 이미 켜져 있었어도 빠진 줄이 없게(멱등).
       if (result.count > 0 && anyProcess) await assignAllProcesses(tx, BigInt(terminalId));
       return result;
@@ -514,21 +524,6 @@ export class TerminalService {
     ]);
   }
 
-  /** 단말 창고는 같은 공장의 사용 중인 창고만 — 다른 공장이면 그 단말 목록이 남의 공장 일을 거른다. */
-  private async assertWarehouse(input: { plantId: number; warehouseId?: number | null }): Promise<void> {
-    if (input.warehouseId === undefined || input.warehouseId === null) return;
-    const warehouse = await this.prisma.warehouse.findUnique({
-      where: { warehouse_id: input.warehouseId },
-      select: { plant_id: true, is_active: true },
-    });
-    if (!warehouse || !warehouse.is_active) {
-      throw one(field('warehouseId', ERROR_CODE.INVALID, '없거나 사용 중지된 창고입니다.'));
-    }
-    if (Number(warehouse.plant_id) !== input.plantId) {
-      throw one(field('warehouseId', ERROR_CODE.PLANT_MISMATCH, '단말 공장의 창고가 아닙니다.'));
-    }
-  }
-
   /** 0행이 「없다」인지 「낡았다」인지 가른다 — 화면이 받는 상태 코드가 갈린다. */
   private async assertExists(terminalId: number, count: number): Promise<void> {
     if (count > 0) return;
@@ -643,6 +638,7 @@ function view(row: TerminalRow): TerminalView {
     ...(row.location_id === null ? {} : { locationId: Number(row.location_id) }),
     warehouseId: row.warehouse_id === null ? null : Number(row.warehouse_id),
     warehouseName: row.warehouse?.warehouse_name ?? null,
+    warehouses: assignedWarehouses(row),
     equipmentId: row.equipment_id === null ? null : Number(row.equipment_id),
     equipmentCode: row.equipment?.equipment_code ?? null,
     equipmentName: row.equipment?.equipment_name ?? null,

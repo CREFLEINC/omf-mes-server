@@ -58,6 +58,7 @@ export const WAREHOUSE_REFERRERS: readonly Referrer[] = [
   // 생산창고를 채워 주는 자재 창고(사용자 결정 2026-12-09).
   ['mdm.warehouse', 'replenish_source_warehouse_id'],
   ['mdm.terminal', 'warehouse_id'],
+  ['mdm.terminal_extra_warehouse', 'warehouse_id'],
   ['mdm.warehouse_layout', 'warehouse_id'],
   ['production.material_return', 'destination_warehouse_id'],
   // 생산 LOT 분리 기록(피처 013).
