@@ -1,7 +1,7 @@
 \pset format unaligned
 \echo == WO
 SELECT wo.work_order_id, wo.work_order_no, wo.status_code, wo.order_qty, ro.material_input_managed, wo.consumption_reconcile
-  FROM production.work_order wo JOIN production.routing_operation ro ON ro.routing_operation_id = wo.routing_operation_id
+  FROM production.work_order wo JOIN planning.routing_operation ro ON ro.routing_operation_id = wo.routing_operation_id
  WHERE lower(wo.work_order_no) = lower('ad9001-00041');
 \echo == RESULT
 SELECT pr.status_code, SUM(pr.good_qty) good, SUM(pr.defect_qty) defect, COUNT(*) n
