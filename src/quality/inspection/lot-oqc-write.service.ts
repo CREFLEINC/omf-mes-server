@@ -18,7 +18,7 @@ import { CONFIRMED, RESULT_CANCELLED, assertMeasurementValues, remarksWithJudgme
 import { assertXrfJudgmentChange, restampXrfWithin, withXrfJudgments } from './inspection-xrf';
 import { replaceMatchedLotsWithin, resultSummaryWithin } from './iqc-inbound-lot-result';
 import { lotOqcState } from './lot-oqc-facts';
-import { LotOqcRejection, prepareLotOqcRejection, rejectLotOqcWithin } from './lot-oqc-rejection';
+import { LotOqcFindings, openLotOqcNonconformanceWithin, prepareLotOqcFindings, writeLotOqcDefectsWithin } from './lot-oqc-rejection';
 import { closeForRetestWithin } from './lot-oqc-retest';
 import { LOT_OQC_BLOCKED_MESSAGE } from './lot-oqc-rules';
 import { OQC } from './oqc-lot-result';
@@ -86,20 +86,22 @@ export class LotOqcWriteService {
     const period = inspectedAt.toISOString().slice(0, 10);
     const requestNo = await this.numbering.next('INSPECTION_REQUEST', null, period);
     const resultNo = await this.numbering.next('INSPECTION_RESULT', null, period);
-    const rejection = await prepareLotOqcRejection({ prisma: this.prisma, numbering: this.numbering, defects: this.defects }, body, actor.plantId, period);
+    const findings = await prepareLotOqcFindings({ prisma: this.prisma, numbering: this.numbering, defects: this.defects }, body, {
+      plantId: actor.plantId, period, needsNonconformance: body.overallJudgmentCode === 'REJECTED',
+    });
     // XRF 불합격 부위의 합격 판정은 사유가 있어야 한다 — 결과 `:confirm` 과 같은 규칙(사용자 결정 2026-12-17).
     const changeReason = await assertXrfJudgmentChange(
       this.prisma, body.overallJudgmentCode, await withXrfJudgments(this.prisma, body.measurements), body.judgmentChangeReason,
     );
     const remarks = changeReason === undefined ? body.remarks : remarksWithJudgmentChange(changeReason, body.remarks);
     return (await this.idempotency.run(context, (tx) =>
-      this.createWithin(tx, { ...body, remarks }, { inspectedAt, requestNo, resultNo, key: context.key, rejection }, actor))).body;
+      this.createWithin(tx, { ...body, remarks }, { inspectedAt, requestNo, resultNo, key: context.key, findings }, actor))).body;
   }
 
   private async createWithin(
     tx: Prisma.TransactionClient,
     body: LotOqcInspectionCreate,
-    made: { inspectedAt: Date; requestNo: string; resultNo: string; key: string; rejection: LotOqcRejection | null },
+    made: { inspectedAt: Date; requestNo: string; resultNo: string; key: string; findings: LotOqcFindings },
     actor: LotOqcActor,
   ): Promise<LotOqcInspectionView> {
     const lotId = BigInt(body.lotId);
@@ -138,8 +140,10 @@ export class LotOqcWriteService {
       rejectedQty: result.rejected_qty.toNumber(),
       appUserId: actor.appUserId, terminalAudit: actor.terminal, changedAt: now,
     });
-    const nonconformanceNo = made.rejection === null ? null : await rejectLotOqcWithin(tx, this.defects, made.rejection, {
-      requestId, resultId, lot, qty, inspectedAt: made.inspectedAt, workerId: actor.workerId, at: now,
+    await writeLotOqcDefectsWithin(tx, this.defects, made.findings.defects, { resultId, lotId, inspectedAt: made.inspectedAt, workerId: actor.workerId });
+    const reserved = made.findings.nonconformanceNo as string;
+    const opened = body.overallJudgmentCode !== 'REJECTED' ? null : await openLotOqcNonconformanceWithin(tx, {
+      nonconformanceNo: reserved, title: '출하검사 불합격 — 생산 창고 OQC', requestId, resultId, lot, qty, at: now,
     });
     await recordInspectionRequestEvent(tx, {
       inspectionRequestId: requestId, eventTypeCode: 'RESULT_ADDED', inspectionResultId: resultId, actor: { workerId: actor.workerId },
@@ -151,7 +155,7 @@ export class LotOqcWriteService {
     const moved = await tx.lot.findUniqueOrThrow({ where: { lot_id: lotId }, select: { status_code: true } });
     return {
       inspectionRequestId: Number(requestId), inspectionResultId: Number(resultId), resultNo: made.resultNo, round,
-      overallJudgmentCode: body.overallJudgmentCode, lotStatusCode: moved.status_code, nonconformanceNo,
+      overallJudgmentCode: body.overallJudgmentCode, lotStatusCode: moved.status_code, nonconformanceNo: opened === null ? null : reserved,
     };
   }
 
