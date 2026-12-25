@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 
 import { PagedResponse, pageRequest, pagedResponse } from '../../common/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
-import { LotHoldRow, LotHoldView, lotHoldView } from './lot-hold-view';
+import { LOT_HOLD_INCLUDE, LotHoldRow, LotHoldView, lotHoldView } from './lot-hold-view';
 
 /** `GET /quality/lot-holds` 질의 10칸(§1-2) — 쌍 검사(`heldFrom`/`heldTo`)는 컨트롤러가 먼저 한다. */
 export interface LotHoldFilters {
@@ -22,8 +22,6 @@ export interface LotHoldListQuery extends LotHoldFilters {
   size?: number;
 }
 
-const INCLUDE_LOT = { lot: true } as const;
-
 /**
  * `lot_hold` 조회 — `GET /quality/lot-holds` · `GET /quality/lot-holds/{lotHoldId}`.
  * ⛔ 원시 SQL 이 아니다 — `lot-status-query.ts` 와 달리 창고·잔액 접기가 없어 Prisma 필터로
@@ -39,7 +37,7 @@ export class LotHoldQueryService {
     const [rows, total] = await Promise.all([
       this.prisma.lot_hold.findMany({
         where,
-        include: INCLUDE_LOT,
+        include: LOT_HOLD_INCLUDE,
         // ⭐ R-10 계열 — 계약에 `sort` 질의가 없다 ⇒ 기본 고정 + 2차 정렬 키로 동률을 깬다
         //   (`lot_hold_id` 는 물리로 유일함이 보장된다 · I-24 선례 「반환 순서 보장」).
         orderBy: [{ held_at: 'desc' }, { lot_hold_id: 'desc' }],
@@ -58,7 +56,7 @@ export class LotHoldQueryService {
   async get(lotHoldId: number): Promise<{ view: LotHoldView; lotVersionNo: number }> {
     const row: LotHoldRow | null = await this.prisma.lot_hold.findUnique({
       where: { lot_hold_id: BigInt(lotHoldId) },
-      include: INCLUDE_LOT,
+      include: LOT_HOLD_INCLUDE,
     });
     if (!row) throw new NotFoundException('없는 보류입니다.');
     return { view: lotHoldView(row), lotVersionNo: row.lot.version_no };

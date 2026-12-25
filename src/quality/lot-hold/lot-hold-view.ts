@@ -2,8 +2,10 @@ import { Prisma } from '@prisma/client';
 
 import { omitEmpty } from '../../common/http/omit-empty';
 
-/** `lot_hold` + `lot` 조인 — 목록·상세 둘 다 `include: { lot: true }` 로 얻는다. */
-export type LotHoldRow = Prisma.lot_holdGetPayload<{ include: { lot: true } }>;
+const WORKER = { select: { worker_no: true, worker_name: true } } as const;
+/** `lot_hold` + `lot` + 건 · 닫은 작업자 — 목록·상세·쓰기 응답이 같은 include 로 얻는다. */
+export const LOT_HOLD_INCLUDE = { lot: true, held_worker: WORKER, released_worker: WORKER } as const;
+export type LotHoldRow = Prisma.lot_holdGetPayload<{ include: typeof LOT_HOLD_INCLUDE }>;
 
 /** 계약 `LotHold` 와 동형(required 5: lotHoldId·lotId·reasonCode·statusCode·heldAt · 프로퍼티 16). */
 export interface LotHoldView {
@@ -17,8 +19,12 @@ export interface LotHoldView {
   releaseCondition?: string;
   statusCode: string;
   heldBy?: number;
+  /** 단말(POP · PDA)에서 건 보류의 작업자 — 계정이 건 보류에는 없다. PDA 가 사번을 견줘 등록 취소를 보인다. */
+  heldWorkerNo?: string;
+  heldWorkerName?: string;
   heldAt: string;
   releasedBy?: number;
+  releasedWorkerName?: string;
   releasedAt?: string;
   releaseReasonCode?: string;
   remarks?: string;
@@ -50,8 +56,11 @@ export function lotHoldView(row: LotHoldRow): LotHoldView {
     releaseCondition: row.release_condition ?? undefined,
     statusCode: row.status_code,
     heldBy: id(row.held_by),
+    heldWorkerNo: row.held_worker?.worker_no,
+    heldWorkerName: row.held_worker?.worker_name,
     heldAt: row.held_at.toISOString(),
     releasedBy: id(row.released_by),
+    releasedWorkerName: row.released_worker?.worker_name,
     releasedAt: row.released_at?.toISOString() ?? undefined,
     releaseReasonCode: row.release_reason_code ?? undefined,
     remarks: row.remarks ?? undefined,

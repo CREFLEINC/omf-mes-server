@@ -53,6 +53,8 @@ interface BranchAxis {
   eventType: LotHoldEventType;
   occurredColumn: 'held_at' | 'released_at';
   actorColumn: 'held_by' | 'released_by';
+  /** 계정 없이 작업자가 건(닫은) 보류의 주체 — POP 자재 불량 · 창고 PDA. */
+  workerColumn: 'held_worker_id' | 'released_worker_id';
   /** RELEASED 만 실제 칸 · HELD 는 SQL 리터럴 NULL(§1-4 — 등록 사건엔 해제 사유가 없다). */
   releaseReasonExpr: string;
   targetStatusExpr: string;
@@ -62,6 +64,7 @@ const HELD_AXIS: BranchAxis = {
   eventType: 'HELD',
   occurredColumn: 'held_at',
   actorColumn: 'held_by',
+  workerColumn: 'held_worker_id',
   releaseReasonExpr: 'NULL::varchar(50)',
   targetStatusExpr: 'h.target_lot_status_code',
 };
@@ -69,6 +72,7 @@ const RELEASED_AXIS: BranchAxis = {
   eventType: 'RELEASED',
   occurredColumn: 'released_at',
   actorColumn: 'released_by',
+  workerColumn: 'released_worker_id',
   releaseReasonExpr: 'h.release_reason_code',
   targetStatusExpr: 'h.release_target_lot_status_code',
 };
@@ -85,12 +89,13 @@ function branch(p: Params, filters: LotHoldEventFilters, axis: BranchAxis): stri
   if (filters.actorId !== undefined) parts.push(`h.${axis.actorColumn} = ${p.add(filters.actorId)}::bigint`);
   return `
     SELECT h.lot_hold_id, '${axis.eventType}'::varchar(10) AS event_type_code, h.${axis.occurredColumn} AS occurred_at,
-           h.lot_id, l.lot_no, l.item_id, h.${axis.actorColumn} AS actor_id, au.user_name AS actor_name,
+           h.lot_id, l.lot_no, l.item_id, h.${axis.actorColumn} AS actor_id, COALESCE(au.user_name, w.worker_name) AS actor_name,
            h.reason_code, h.hold_qty, h.uom_id, h.release_condition,
            ${axis.releaseReasonExpr} AS release_reason_code, ${axis.targetStatusExpr} AS target_lot_status_code
       FROM trace.lot_hold h
       JOIN trace.lot l ON l.lot_id = h.lot_id
       LEFT JOIN app.app_user au ON au.app_user_id = h.${axis.actorColumn}
+      LEFT JOIN mdm.worker w ON w.worker_id = h.${axis.workerColumn}
      WHERE ${parts.join('\n       AND ')}`;
 }
 

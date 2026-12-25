@@ -83,8 +83,12 @@ export interface HoldView {
   releaseCondition: string | null;
   statusCode: string;
   heldBy: number | null;
+  /** 단말(POP · PDA)에서 건 보류의 작업자 — PDA 가 사번을 견줘 등록 취소를 보인다. */
+  heldWorkerNo: string | null;
+  heldWorkerName: string | null;
   heldAt: string;
   releasedBy: number | null;
+  releasedWorkerName: string | null;
   releasedAt: string | null;
   releaseReasonCode: string | null;
   remarks: string | null;
@@ -178,7 +182,13 @@ export function identifierView(
  * 테스트를 새로 더했다(같은 파일 「R-9」 표시 · 키 생략과 등록 시점 값 고정을 함께 잠근다).
  * // 결정 — 통보 079(근거·대안 비교는 I-20 PR ②a 본문)
  */
-export function holdView(row: Prisma.lot_holdGetPayload<object>, lot: LotRow): HoldView {
+const HOLD_WORKER = { select: { worker_no: true, worker_name: true } } as const;
+/** LOT 에 딸린 보류를 읽을 때의 include — 건 · 닫은 작업자를 함께 읽는다. */
+export const HOLD_INCLUDE = { held_worker: HOLD_WORKER, released_worker: HOLD_WORKER } as const;
+
+export type HoldRow = Prisma.lot_holdGetPayload<{ include: typeof HOLD_INCLUDE }>;
+
+export function holdView(row: HoldRow, lot: LotRow): HoldView {
   const target = row.target_lot_status_code;
   return {
     lotHoldId: Number(row.lot_hold_id),
@@ -191,8 +201,11 @@ export function holdView(row: Prisma.lot_holdGetPayload<object>, lot: LotRow): H
     releaseCondition: row.release_condition,
     statusCode: row.status_code,
     heldBy: id(row.held_by),
+    heldWorkerNo: row.held_worker?.worker_no ?? null,
+    heldWorkerName: row.held_worker?.worker_name ?? null,
     heldAt: row.held_at.toISOString(),
     releasedBy: id(row.released_by),
+    releasedWorkerName: row.released_worker?.worker_name ?? null,
     releasedAt: row.released_at?.toISOString() ?? null,
     releaseReasonCode: row.release_reason_code,
     remarks: row.remarks,

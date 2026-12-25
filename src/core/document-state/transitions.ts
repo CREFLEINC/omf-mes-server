@@ -38,6 +38,8 @@ const DOCUMENT_CANCEL_ACTIONS: Record<ActionName, Transition> = {
 const CONFIRM = 'POST /quality/inspection-results/{inspectionResultId}:confirm';
 const HOLD = 'POST /quality/lot-holds';
 const RELEASE = 'POST /quality/lot-holds/{lotHoldId}:release';
+/** 창고 PDA 보류 등록 취소(사용자 결정 2026-12-25) — 보류를 건 작업자가 잘못 건 보류를 닫고 LOT 을 보류 전 상태로 되돌린다. */
+const CANCEL_HOLD = 'POST /quality/lot-holds/{lotHoldId}:cancel';
 /** 처분 판정 저장 — LOT 축 전이 3 과 부적합 축 전이 1 을 «한 트랜잭션»에서 연다(I-21 · B-8). */
 const DECIDE = 'POST /quality/nonconformances/{nonconformanceId}/disposition-decisions';
 /** 입하 마감 취소 — IQC 요청 취소를 연다(피처 005). */
@@ -297,6 +299,10 @@ export const TRANSITIONS: TransitionRegistry = {
       transitionCode: 'C9', sourceOperation: HOLD },
     'lot-hold-suspect': { from: ['NORMAL', 'INSPECTION_PENDING'], to: 'INSPECTION_PENDING',
       transitionCode: 'C10', sourceOperation: HOLD },
+    // 등록 취소는 「해제」가 아니다 — 정상이던 LOT 만 정상으로 되돌린다. 보류 전부터 검사 대기이던 LOT 은
+    // 이 전이를 타지 않고 검사 대기에 남는다(검사 없이 정상으로 풀리면 안 된다 · 사용자 결정 2026-12-25).
+    'lot-hold-cancelled': { from: ['INSPECTION_PENDING'], to: 'NORMAL',
+      transitionCode: 'C37', sourceOperation: CANCEL_HOLD },
 
     // ── I-23(재고 재등록)이 쓴다 ───────────────────────────────────
     // ⭐ `transitionCode` 를 여기서 못 박는다(결정 — 통보 218 · 근거는 통보 089 `:69-70`).

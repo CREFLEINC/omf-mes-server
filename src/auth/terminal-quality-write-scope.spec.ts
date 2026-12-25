@@ -97,3 +97,69 @@ describe('POP material defect and hold', () => {
       'POST /quality/lot-holds', terminal)).rejects.toHaveProperty('status', 401);
   });
 });
+
+/** 창고 PDA 의 보류(사용자 결정 2026-12-25) — 자기 창고에 있는 LOT 전체를 검사 대기로만 막는다. */
+describe('창고 PDA 보류', () => {
+  const pda: TerminalContext = { terminalId: 8n, terminalCode: 'PDA-8', terminalTypeCode: 'MOBILE', plantId: 3n, equipmentId: null, warehouseId: 9n };
+  const db = (stockedLotIds: bigint[]) => ({
+    worker: { findFirst: jest.fn().mockResolvedValue({ worker_id: 23n }) },
+    lot: { count: jest.fn() },
+    inventory_balance: { findMany: jest.fn().mockResolvedValue(stockedLotIds.map((lot_id) => ({ lot_id }))) },
+  }) as unknown as PrismaService;
+  const req = (body: Record<string, unknown>) => ({
+    headers: { 'x-worker-no': 'W-23', 'idempotency-key': 'quality-3' }, body,
+  }) as unknown as Request;
+  const hold = (extra: Record<string, unknown> = {}) => req({ lots: [{ lotId: 31 }, { lotId: 32 }], targetLotStatusCode: 'INSPECTION_PENDING', ...extra });
+  const assert = (prisma: PrismaService, request: Request, terminal = pda) =>
+    assertTerminalQualityWriteScope(prisma, request, 'POST /quality/lot-holds', terminal);
+
+  it('지정된 창고에 재고가 있는 LOT 을 보류하고 작업자를 남긴다 — 이동 중이라 아직 받지 않은 재고는 세지 않는다', async () => {
+    const prisma = db([31n, 32n]);
+    const request = hold();
+    await assert(prisma, request);
+    expect(currentTerminalQualityWorkerId(request)).toBe(23n);
+    expect(prisma.inventory_balance.findMany).toHaveBeenCalledWith({
+      where: { lot_id: { in: [31n, 32n] }, warehouse_id: 9n, on_hand_qty: { gt: 0 }, inventory_status_code: { not: 'IN_TRANSIT' } },
+      distinct: ['lot_id'], select: { lot_id: true },
+    });
+  });
+
+  it('창고에 없는 LOT 이 하나라도 섞이거나 창고가 지정되지 않은 PDA 면 401 이다', async () => {
+    await expect(assert(db([31n]), hold())).rejects.toHaveProperty('status', 401);
+    const prisma = db([31n, 32n]);
+    await expect(assert(prisma, hold(), { ...pda, warehouseId: null })).rejects.toHaveProperty('status', 401);
+    expect(prisma.inventory_balance.findMany).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['불량 확정', { targetLotStatusCode: 'DEFECTIVE' }],
+    ['일부 수량', { holdQty: 5, uomId: 1 }],
+  ])('%s 보류는 품질 담당자의 일이라 받지 않는다', async (_name, extra) => {
+    const prisma = db([31n, 32n]);
+    await expect(assert(prisma, hold(extra))).rejects.toHaveProperty('status', 401);
+    expect(prisma.inventory_balance.findMany).not.toHaveBeenCalled();
+  });
+
+  it('등록 취소는 창고가 지정된 PDA 가 단말 공장 LOT 의 보류에만 한다 — 본인 여부는 서비스가 본다', async () => {
+    const CANCEL = 'POST /quality/lot-holds/{lotHoldId}:cancel';
+    const cancelDb = (found: boolean) => ({
+      worker: { findFirst: jest.fn().mockResolvedValue({ worker_id: 23n }) },
+      lot_hold: { findFirst: jest.fn().mockResolvedValue(found ? { lot_hold_id: 41n } : null) },
+    }) as unknown as PrismaService;
+    const cancelReq = () => ({ headers: { 'x-worker-no': 'W-23', 'idempotency-key': 'quality-4' }, params: { lotHoldId: '41' } }) as unknown as Request;
+
+    const prisma = cancelDb(true);
+    await assertTerminalQualityWriteScope(prisma, cancelReq(), CANCEL, pda);
+    expect(prisma.lot_hold.findFirst).toHaveBeenCalledWith({ where: { lot_hold_id: 41n, lot: { plant_id: 3n } }, select: { lot_hold_id: true } });
+    await expect(assertTerminalQualityWriteScope(cancelDb(false), cancelReq(), CANCEL, pda)).rejects.toHaveProperty('status', 401);
+    await expect(assertTerminalQualityWriteScope(cancelDb(true), cancelReq(), CANCEL, { ...pda, warehouseId: null })).rejects.toHaveProperty('status', 401);
+    await expect(assertTerminalQualityWriteScope(cancelDb(true), cancelReq(), CANCEL, terminal)).rejects.toHaveProperty('status', 401);
+  });
+
+  it('POP 보류는 창고 조건을 타지 않는다', async () => {
+    const prisma = db([]);
+    (prisma.lot.count as jest.Mock).mockResolvedValue(2);
+    await assert(prisma, hold({ targetLotStatusCode: 'DEFECTIVE' }), terminal);
+    expect(prisma.inventory_balance.findMany).not.toHaveBeenCalled();
+  });
+});
