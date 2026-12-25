@@ -48,7 +48,8 @@ model app_user {
   user_role                                              user_role[]
   worker_lease                                           worker_lease[]
   inventory_count_line                                   inventory_count_line[]
-  goods_issue                                            goods_issue[]
+  goods_issue                                            goods_issue[] @relation("goods_issue_cancelled_byToapp_user")
+  posted_goods_issues goods_issue[] @relation("goods_issue_posted_byToapp_user")
   goods_issue_spare_line                                 goods_issue_spare_line[]
   inbound_receipt                                        inbound_receipt[]
   material_issue_request                                 material_issue_request[]
@@ -958,7 +959,12 @@ model goods_issue {
   cancelled_by              BigInt?
   cancellation_reason_code  String?                  @db.VarChar(50)
   approval_request          approval_request?        @relation(fields: [approval_request_id], references: [approval_request_id], onDelete: NoAction, onUpdate: NoAction)
-  app_user                  app_user?                @relation(fields: [cancelled_by], references: [app_user_id], onDelete: NoAction, onUpdate: NoAction)
+  app_user                  app_user?                @relation("goods_issue_cancelled_byToapp_user", fields: [cancelled_by], references: [app_user_id], onDelete: NoAction, onUpdate: NoAction)
+  posted_at                 DateTime?                @db.Timestamptz(6)
+  posted_by                 BigInt?
+  posted_worker_id          BigInt?
+  posted_by_user            app_user?                @relation("goods_issue_posted_byToapp_user", fields: [posted_by], references: [app_user_id], onDelete: NoAction, onUpdate: NoAction)
+  posted_worker             worker?                  @relation("goods_issue_posted_worker", fields: [posted_worker_id], references: [worker_id], onDelete: NoAction, onUpdate: NoAction)
   warehouse                 warehouse                @relation(fields: [source_warehouse_id], references: [warehouse_id], onDelete: NoAction, onUpdate: NoAction)
   goods_issue_line          goods_issue_line[]
   goods_issue_spare_line    goods_issue_spare_line[]
@@ -3109,6 +3115,7 @@ model worker {
   requested_issue_requests       material_issue_request[]         @relation("material_issue_request_requested_worker")
   cancelled_issue_requests       material_issue_request[]         @relation("material_issue_request_cancelled_worker")
   cancelled_shopfloor_receipts   shopfloor_receipt[]              @relation("shopfloor_receipt_cancelled_worker")
+  posted_goods_issues            goods_issue[]                    @relation("goods_issue_posted_worker")
   repair_result                  repair_result[]
   sorting_result                 sorting_result[]
   item_inspection_level_history  item_inspection_level_history[]
