@@ -38,6 +38,8 @@ interface World {
   transmission?: Row;
   order?: Row | null;
   sent?: ReservedRow[];
+  /** 처분을 원천으로 한 폐기의 그 부적합 검사 유형. */
+  inspectionType?: string;
   /** 출고 때 소모를 이미 보낸 W/O 인가(`sentPerIssue`) — 기본은 보냈다. */
   perIssue?: boolean;
 }
@@ -74,6 +76,7 @@ function fake(world: World = {}): { prisma: PrismaService; sentKeys: string[] } 
     production_result: { findUniqueOrThrow: async () => ({ work_order_id: 101n, ...world.result }) },
     work_order_close_adjustment: { findUniqueOrThrow: async () => ({ work_order_id: 102n, ...world.closeAdjustment }) },
     inventory_adjustment: { findUniqueOrThrow: async () => ({ reason_code: 'COUNT_VARIANCE', ...world.adjustment }) },
+    disposition_decision: { findUnique: async () => ({ nonconformance: { inspection_request: { inspection_type_code: world.inspectionType } } }) },
     tracking_transmission: {
       findUniqueOrThrow: async () => ({
         work_order: { work_order_id: 103n, work_order_no: 'WO-20261222-0001' },
@@ -200,6 +203,14 @@ describe('otherIssueBuilder', () => {
       expect(shape(rows)[0].slice(4)).toEqual(['I96', null]);
     }
     expect(await build({ goodsIssue: { issue_type_code: 'OTHER', destination_type_code: 'PARTNER' } })).toEqual([]);
+  });
+
+  it('처분을 원천으로 한 폐기 — 수입검사 불합격분은 구매입고가 나간 적이 없어 보내지 않고, 그 밖의 부적합은 I96', async () => {
+    const scrap = (inspectionType: string) => build({
+      goodsIssue: { issue_type_code: 'OTHER', destination_type_code: null, source_document_type_code: 'DISPOSITION_DECISION', source_document_id: 5n }, inspectionType,
+    });
+    expect(await scrap('IQC')).toEqual([]);
+    expect(shape(await scrap('OQC'))[0].slice(4)).toEqual(['I96', null]);
   });
 
   it('재고조정 감소 — 정기 실사 차이는 I91, 그 밖의 사유는 I90', async () => {
