@@ -14,8 +14,8 @@ import { MANUAL_TARGET } from './manual-request-detail';
 import { AQL_VERSION_SELECT, acceptanceNumberOf, aqlPlanOf } from './inspection-aql-plan';
 import { JudgmentQuantities, assertJudgmentChangeReason } from './inspection-rules';
 import { assertXrfJudgmentChange } from './inspection-xrf';
+import { bundleLotWhere, isBundleIqcTarget } from './inspection-request-lots';
 import {
-  INBOUND_LOT_TARGET,
   assertInboundLotResultCreate,
   inboundLotReinspectStatus,
   nextResultSequence,
@@ -132,10 +132,10 @@ export async function assertReferences(
   if ((await prisma.uom.count({ where: { uom_id: body.uomId } })) === 0) {
     throw one(field('uomId', ERROR_CODE.INVALID, '없는 단위입니다.'));
   }
-  if (request.target_type_code === INBOUND_LOT_TARGET) {
+  if (isBundleIqcTarget(request.target_type_code)) {
     // 재검사(회차) 시도면 처분 전 불량 LOT 가드가 먼저다 — 새 흐름의 재검사는 확정 취소·재작업 재열기 뒤 결과를 더하는 것이다(R-10·R-15).
     if (body.previousResultId !== undefined) {
-      assertIqcReinspectable(request.inspection_type_code, await inboundLotReinspectStatus(prisma, request.inbound_lot_id));
+      assertIqcReinspectable(request.inspection_type_code, await inboundLotReinspectStatus(prisma, bundleLotWhere(request)));
     }
     assertInboundLotResultCreate(request, body);
     return nextResultSequence(prisma, request.inspection_request_id);
