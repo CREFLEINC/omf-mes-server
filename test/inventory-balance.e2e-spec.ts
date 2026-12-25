@@ -50,6 +50,7 @@ interface BalanceRow {
   heldLotCount: number;
   earliestExpiryDate: string | null;
   qualityStatusCode: string | null;
+  inventoryStatusCode: string | null;
 }
 interface BalanceBody {
   items: BalanceRow[];
@@ -338,13 +339,14 @@ describe('재고 잔액 (e2e)', () => {
 
     const byLot = await list(`itemId=${itemId}&groupBy=LOT`);
     const row = (lotId: number) => byLot.items.find((r) => r.lotId === lotId);
-    expect(row(lotD)).toMatchObject({ onHandQty: 5, availableQty: 0, blockedQty: 5 });
-    expect(row(lotA)).toMatchObject({ onHandQty: 10, availableQty: 0, blockedQty: 10 });
-    expect(row(noExpiryLot)).toMatchObject({ onHandQty: 4, availableQty: 4, blockedQty: 0 });
+    expect(row(lotD)).toMatchObject({ onHandQty: 5, availableQty: 0, blockedQty: 5, inventoryStatusCode: 'ON_HOLD' });
+    // 원장에는 「가용」이지만 LOT 보류가 걸렸다 — 재고 상태도 수량과 같이 보류다.
+    expect(row(lotA)).toMatchObject({ onHandQty: 10, availableQty: 0, blockedQty: 10, inventoryStatusCode: 'ON_HOLD' });
+    expect(row(noExpiryLot)).toMatchObject({ onHandQty: 4, availableQty: 4, blockedQty: 0, inventoryStatusCode: 'AVAILABLE' });
 
     const byItem = await list(`itemId=${itemId}`);
     // 품질이 정상 · 불량으로 갈려 품목 줄에서는 비운다.
-    expect(byItem.items[0]).toMatchObject({ onHandQty: 19, availableQty: 4, blockedQty: 15, qualityStatusCode: null });
+    expect(byItem.items[0]).toMatchObject({ onHandQty: 19, availableQty: 4, blockedQty: 15, qualityStatusCode: null, inventoryStatusCode: null });
     expect(byItem.summary).toMatchObject({ onHandQty: 19, availableQty: 4, blockedQty: 15 });
   });
 
@@ -368,6 +370,8 @@ describe('재고 잔액 (e2e)', () => {
 
     const normalOnly = async () =>
       (await list(`itemId=${itemId}&groupBy=LOT&qualityStatusCode=NORMAL`)).items.map((r) => r.lotId);
+    const stateOnly = async (code: string) =>
+      (await list(`itemId=${itemId}&groupBy=LOT&inventoryStatusCode=${code}`)).items.map((r) => r.lotId);
 
     expect(await rowOf(pending)).toMatchObject({ onHandQty: 3, availableQty: 0, blockedQty: 3, qualityStatusCode: 'INSPECTION_PENDING' });
     expect(await normalOnly()).not.toContain(pending);
@@ -379,8 +383,13 @@ describe('재고 잔액 (e2e)', () => {
     expect(await rowOf(normal)).toMatchObject({ onHandQty: 2, availableQty: 2, blockedQty: 0, qualityStatusCode: 'NORMAL' });
     for (const status of ['INSPECTION_PENDING', 'DEFECTIVE']) {
       await prisma.lot.update({ where: { lot_id: normal }, data: { status_code: status } });
-      expect(await rowOf(normal)).toMatchObject({ onHandQty: 2, availableQty: 0, blockedQty: 2, qualityStatusCode: status });
+      expect(await rowOf(normal)).toMatchObject({ onHandQty: 2, availableQty: 0, blockedQty: 2, qualityStatusCode: status, inventoryStatusCode: 'ON_HOLD' });
+      // 거르기도 보이는 값과 같다 — 불량이 「가용」으로 걸러 나오지 않는다(사용자 요청 2026-12-26).
+      expect(await stateOnly('AVAILABLE')).not.toContain(normal);
+      expect(await stateOnly('ON_HOLD')).toContain(normal);
     }
+    expect(await stateOnly('AVAILABLE')).toContain(pending);
+    expect(await stateOnly('ON_HOLD')).not.toContain(pending);
   });
 
   it('⭐ 원장 합계와 잔액이 같다 — balance = 트랜잭션의 합', async () => {
@@ -415,6 +424,10 @@ describe('재고 잔액 (e2e)', () => {
     });
     const byLot = await list(`itemId=${itemId}&warehouseId=${hereB.warehouseId}&groupBy=LOT`);
     expect(byLot.items.find((r) => r.lotId === moving)).toMatchObject({ onHandQty: 0, availableQty: 0, blockedQty: 0, inTransitQty: 7 });
+    // 이동 중인 불량은 보류가 아니라 운송중이다.
+    await prisma.lot.update({ where: { lot_id: moving }, data: { status_code: 'DEFECTIVE' } });
+    const transit = await list(`itemId=${itemId}&warehouseId=${hereB.warehouseId}&groupBy=LOT&inventoryStatusCode=IN_TRANSIT`);
+    expect(transit.items).toEqual([expect.objectContaining({ lotId: moving, qualityStatusCode: 'DEFECTIVE', inventoryStatusCode: 'IN_TRANSIT' })]);
   });
 
   describe('창고 POP 단말 — 재고 조회(P-06-02 · 사용자 결정 2026-12-02)', () => {
