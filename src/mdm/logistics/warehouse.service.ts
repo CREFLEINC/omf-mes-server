@@ -23,6 +23,7 @@ import {
 } from '../../common/master';
 import { assertErpWarehouse } from './erp-warehouse-rules';
 import { assertLocationPrefixFormat, assertLocationPrefixKept, locationPrefixTaken } from './location-prefix';
+import { handledItemTypesToSave } from './warehouse-handled-item-types';
 import { replenishSourceToSave } from './warehouse-replenish-source';
 
 /**
@@ -81,6 +82,7 @@ interface WarehouseView {
   /** 창고 위치 코드 — 위치 코드 앞 조각(omf-all-around#292). */
   locationPrefix: string;
   replenishSourceWarehouseId: number | null;
+  handledItemTypeCodes: string[];
 }
 
 interface WarehouseCreate {
@@ -94,6 +96,7 @@ interface WarehouseCreate {
   /** 빼면 DB 가 쓰지 않은 무작위 4자를 채운다(`mdm.new_location_prefix()` · #292). */
   locationPrefix?: string;
   replenishSourceWarehouseId?: number | null;
+  handledItemTypeCodes?: string[];
   /** 계약 밖이라 검증 가드가 보지 않는다 — `aliasOf` 가 본다. */
   aliasName?: unknown;
 }
@@ -109,6 +112,8 @@ interface WarehouseUpdate {
   locationPrefix?: string;
   /** 빼면 지금 값을 둔다. */
   replenishSourceWarehouseId?: number | null;
+  /** 빼면 지금 값을 둔다. */
+  handledItemTypeCodes?: string[];
   aliasName?: unknown;
 }
 
@@ -198,6 +203,9 @@ export class WarehouseService {
     const replenishSource = await replenishSourceToSave(this.prisma, {
       typeCode: input.warehouseTypeCode, plantId: BigInt(input.plantId), selfId: null, sent: input.replenishSourceWarehouseId, current: null,
     });
+    const handledItemTypes = await handledItemTypesToSave(this.prisma, {
+      typeCode: input.warehouseTypeCode, plantId: BigInt(input.plantId), selfId: null, sent: input.handledItemTypeCodes, current: [],
+    });
     return view(
       await this.prisma.warehouse.create({
         data: {
@@ -212,6 +220,7 @@ export class WarehouseService {
           ...optional('alias_name', aliasName),
           ...optional('location_prefix', input.locationPrefix),
           replenish_source_warehouse_id: replenishSource,
+          handled_item_type_codes: handledItemTypes,
         },
       }),
     );
@@ -226,7 +235,7 @@ export class WarehouseService {
     await this.assertCodes(input);
     const current = await this.prisma.warehouse.findUnique({
       where: { warehouse_id: warehouseId },
-      select: { warehouse_code: true, location_prefix: true, plant_id: true, is_active: true, replenish_source_warehouse_id: true },
+      select: { warehouse_code: true, location_prefix: true, plant_id: true, is_active: true, replenish_source_warehouse_id: true, handled_item_type_codes: true },
     });
     if (!current) throw new NotFoundException('없는 창고입니다.');
     assertLocationPrefixKept(current.location_prefix, input.locationPrefix);
@@ -235,6 +244,10 @@ export class WarehouseService {
     const replenishSource = await replenishSourceToSave(this.prisma, {
       typeCode: input.warehouseTypeCode, plantId: current.plant_id, selfId: BigInt(warehouseId),
       sent: input.replenishSourceWarehouseId, current: current.replenish_source_warehouse_id,
+    });
+    const handledItemTypes = await handledItemTypesToSave(this.prisma, {
+      typeCode: input.warehouseTypeCode, plantId: current.plant_id, selfId: BigInt(warehouseId),
+      sent: input.handledItemTypeCodes, current: current.handled_item_type_codes,
     });
     const updated = await this.prisma.warehouse.updateMany({
       // ⛔ version_no 를 조건에 건다. 0행이면 그 사이 누가 먼저 저장했다.
@@ -248,6 +261,7 @@ export class WarehouseService {
         is_defect: input.isDefect,
         ...optional('alias_name', aliasName),
         replenish_source_warehouse_id: replenishSource,
+        handled_item_type_codes: handledItemTypes,
         version_no: { increment: 1 },
       },
     });
@@ -345,5 +359,6 @@ function view(row: WarehouseRow): WarehouseView {
     aliasName: row.alias_name,
     locationPrefix: row.location_prefix,
     replenishSourceWarehouseId: row.replenish_source_warehouse_id === null ? null : Number(row.replenish_source_warehouse_id),
+    handledItemTypeCodes: row.handled_item_type_codes,
   };
 }
