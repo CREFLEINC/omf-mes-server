@@ -42,20 +42,32 @@ export async function recordInboundLotEvent(
   });
 }
 
+type LastRegistration = RegisteredLotSummary & { at: Date };
+
 /** 이 입하 LOT 의 받기 이벤트들에서 LOT 마다 «마지막» 등록 줄과 그 시각. */
 export async function lastRegistrations(
   db: Pick<Prisma.TransactionClient, 'inbound_lot_event'>,
   inboundLotId: bigint,
-): Promise<Map<string, RegisteredLotSummary & { at: Date }>> {
+): Promise<Map<string, LastRegistration>> {
+  return (await lastRegistrationsOf(db, [inboundLotId])).get(inboundLotId) ?? new Map();
+}
+
+/** 입하 LOT 마다 따로 모은다 — 분리로 옮겨 온 LOT 은 옛 입하 LOT 의 등록 줄을 자기 것으로 읽지 않는다. */
+export async function lastRegistrationsOf(
+  db: Pick<Prisma.TransactionClient, 'inbound_lot_event'>,
+  inboundLotIds: readonly bigint[],
+): Promise<Map<bigint, Map<string, LastRegistration>>> {
   const events = await db.inbound_lot_event.findMany({
-    where: { inbound_lot_id: inboundLotId, event_type_code: 'LOTS_REGISTERED' },
-    select: { summary: true, occurred_at: true },
+    where: { inbound_lot_id: { in: [...inboundLotIds] }, event_type_code: 'LOTS_REGISTERED' },
+    select: { inbound_lot_id: true, summary: true, occurred_at: true },
     orderBy: [{ occurred_at: 'asc' }, { inbound_lot_event_id: 'asc' }],
   });
-  const byLot = new Map<string, RegisteredLotSummary & { at: Date }>();
+  const byInboundLot = new Map<bigint, Map<string, LastRegistration>>();
   for (const event of events) {
+    const byLot = byInboundLot.get(event.inbound_lot_id) ?? new Map<string, LastRegistration>();
+    byInboundLot.set(event.inbound_lot_id, byLot);
     const lots = (event.summary as { lots?: RegisteredLotSummary[] } | null)?.lots ?? [];
     for (const lot of lots) byLot.set(lot.lotId, { ...lot, at: event.occurred_at });
   }
-  return byLot;
+  return byInboundLot;
 }

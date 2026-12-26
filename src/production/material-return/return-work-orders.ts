@@ -118,7 +118,11 @@ export async function returnWorkOrderLots(
 ): Promise<{ lots: OpenReturnLot[]; unprinted: Set<bigint> }> {
   const lots = await db.$queryRaw<OpenReturnLot[]>`${openLotsSql(plantId, Prisma.sql`o.work_order_id = ${workOrderId} AND ${fromWarehouse(issueWarehouseId)}`)}`;
   const unprinted = await unprintedSplitLotIds(db, lots.map((lot) => lot.lot_id));
+  return { lots: unprintedFirst(lots, unprinted), unprinted };
+}
+
+/** 미발행 먼저, 그 안에서 출고(넘김) 시각·LOT id 순 — 목록이 싣는 LOT(`withLots`)도 이 순서다. */
+export function unprintedFirst(lots: readonly OpenReturnLot[], unprinted: ReadonlySet<bigint>): OpenReturnLot[] {
   const rank = (lot: OpenReturnLot) => (unprinted.has(lot.lot_id) ? 0 : 1);
-  lots.sort((a, b) => rank(a) - rank(b) || a.issued_at.getTime() - b.issued_at.getTime() || (a.lot_id < b.lot_id ? -1 : 1));
-  return { lots, unprinted };
+  return [...lots].sort((a, b) => rank(a) - rank(b) || a.issued_at.getTime() - b.issued_at.getTime() || (a.lot_id < b.lot_id ? -1 : 1));
 }

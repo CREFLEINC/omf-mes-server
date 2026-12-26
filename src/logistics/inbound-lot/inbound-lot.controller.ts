@@ -54,7 +54,7 @@ export class InboundLotController {
   list(@Req() request: Request, @Query() query: InboundLotQuery): Promise<PagedResponse<InboundLotView>> {
     // 단말은 자기 공장만 — 범위 검사가 다른 공장 `plantId` 를 이미 막았다.
     const terminal = currentTerminal(request);
-    return this.queries.list({ ...query, plantId: terminal === undefined ? Number(query.plantId) : Number(terminal.plantId) });
+    return this.queries.list({ ...query, ...(terminal === undefined ? {} : { plantId: Number(terminal.plantId) }) });
   }
 
   @Get('inbound-lots/:inboundLotId')

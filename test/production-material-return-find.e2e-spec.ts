@@ -208,6 +208,17 @@ describe('반납 입고 — W/O 로 찾기 (e2e)', () => {
     expect(items.map((row) => row.lotId)).toEqual([unprinted, failed, plain, printed].map((lot) => Number(lot.lotId)));
     expect(items.map((row) => row.labelUnprinted)).toEqual([true, true, false, false]);
     expect(items[0]).toMatchObject({ issueQty: 30, returnableQty: 30 });
+    // 목록의 withLots 가 W/O 마다 따로 부른 LOT 과 값·순서까지 같다(사용자 결정 2026-12-26).
+    for (const scope of [{}, { scope: 'fieldReturn' }]) {
+      const listed = await fx.as(fx.http().get(`${RETURNS}/work-orders`).query({ q: `${fx.run}-WO`, size: 200, withLots: true, ...scope }), fx.pop).expect(200);
+      expect(contractValidator(CONTRACT, 'GET /production/material-returns/work-orders')(listed.body)).toBe(true);
+      for (const id of [wo.workOrderId, other.workOrderId]) {
+        const single = await fx.as(fx.http().get(`${RETURNS}/work-orders/${id}/lots`).query(scope), fx.pop).expect(200);
+        const row = (listed.body.items as (WorkOrderItem & { lots: LotItem[] })[]).find((item) => item.workOrderId === Number(id));
+        expect(row?.lots ?? []).toEqual(single.body.items);
+      }
+    }
+    expect((await workOrders(wo.workOrderNo).expect(200)).body.items[0]).not.toHaveProperty('lots');
     // LOT 조회가 같은 W/O·양을 낸다 — 목록 SQL 과 LOT 하나 판정이 같은 규칙이다.
     expect((await fx.lookup(unprinted.lotNo).expect(200)).body).toMatchObject({ returnableQty: 30, labelUnprinted: true, workOrder: { workOrderId: Number(wo.workOrderId) } });
     await lotsOf(999999999n).expect(404);

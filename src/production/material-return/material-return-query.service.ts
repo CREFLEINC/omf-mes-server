@@ -20,13 +20,15 @@ import { WorkOrderIssue, fieldReturnPending, issueCandidates, latestWorkOrderIss
 import { loadReturnLots } from './return-lots';
 import { lotReturnRoom } from './return-room';
 import { loadItemRooms } from './return-room-load';
-import { OpenReturnLot, WorkOrderRow, returnWorkOrderLots, returnWorkOrders } from './return-work-orders';
+import { OpenReturnLot, WorkOrderRow, returnWorkOrderLots, returnWorkOrders, unprintedFirst } from './return-work-orders';
 
 export interface MaterialReturnWorkOrderQuery {
   q?: string; plantId?: number; page?: number; size?: number; scope?: 'fieldReturn';
   lastIssuedDateFrom?: string; lastIssuedDateTo?: string;
   /** 그 창고에서 나간 LOT 만 — PDA 가 자기 창고를 보낸다. */
   issueWarehouseId?: number;
+  /** W/O 마다 자재 LOT 도 싣는다 — PDA 반납 입고가 W/O 마다 따로 묻지 않게(사용자 결정 2026-12-26). */
+  withLots?: boolean;
 }
 
 const warehouseOf = (issueWarehouseId: number | undefined): bigint | undefined => (issueWarehouseId === undefined ? undefined : BigInt(issueWarehouseId));
@@ -50,6 +52,7 @@ export interface MaterialReturnWorkOrder {
   lastIssuedAt: string; finalized: boolean; returnableLotCount: number; unprintedLotCount: number;
   /** 나간 자재 요약 — 가장 최근 출고 LOT 의 자재 품목 + 나머지 자재 품목 수. */
   returnableMaterial: { item: ItemRef; otherItemCount: number };
+  lots?: MaterialReturnWorkOrderLot[];
 }
 
 /** 계약 `MaterialReturnWorkOrderLot`(§3). */
@@ -116,9 +119,9 @@ export class MaterialReturnQueryService {
     // 후보 W/O·그 LOT·미발행·LOT 정보는 한 번에 읽고, 품목 여지(실적으로 쓴 양)만 W/O 마다 센다(#489).
     const { rows, lots, unprinted } = await returnWorkOrders(this.prisma, plantId, query.q?.trim(), warehouseOf(query.issueWarehouseId));
     const facts = await this.lotFacts(lots.map((lot) => lot.lot_id));
-    const issues = query.scope === 'fieldReturn' ? await this.issuesByLine(lots) : undefined;
+    const issues = query.scope === 'fieldReturn' || query.withLots === true ? await this.issuesByLine(lots) : undefined;
     const byWorkOrder = new Map<bigint, OpenReturnLot[]>();
-    for (const lot of lots) byWorkOrder.set(lot.work_order_id, [...(byWorkOrder.get(lot.work_order_id) ?? []), lot]);
+    for (const lot of unprintedFirst(lots, unprinted)) byWorkOrder.set(lot.work_order_id, [...(byWorkOrder.get(lot.work_order_id) ?? []), lot]);
     // 실적으로 다 쓴 LOT 을 뺀 «남은» LOT 의 최근 출고 시각 — 줄 세우기 · 기간이 화면에 보이는 이 값을 쓴다.
     const lastIssuedAt = (lots: MaterialReturnWorkOrderLot[]) => lots.reduce((max, lot) => (lot.issuedAt > max ? lot.issuedAt : max), '');
     const open: { row: WorkOrderRow; lots: MaterialReturnWorkOrderLot[] }[] = [];
@@ -143,6 +146,7 @@ export class MaterialReturnQueryService {
         finalized: finalized.has(row.work_order_id), returnableLotCount: lots.length,
         unprintedLotCount: lots.filter((lot) => lot.labelUnprinted).length,
         returnableMaterial: { item: { itemId: top.item.itemId, itemCode: top.item.itemCode, itemName: top.item.itemName }, otherItemCount: new Set(lots.map((lot) => lot.item.itemId)).size - 1 },
+        ...(query.withLots === true ? { lots } : {}),
       };
     });
     return pagedResponse(items, open.length, page);

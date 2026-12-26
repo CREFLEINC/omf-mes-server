@@ -6,7 +6,7 @@ import { issueCandidates } from './return-attribution';
 import { loadItemRooms } from './return-room-load';
 import { returnWorkOrderLots, returnWorkOrders } from './return-work-orders';
 
-jest.mock('./return-work-orders');
+jest.mock('./return-work-orders', () => ({ ...jest.requireActual('./return-work-orders'), returnWorkOrders: jest.fn(), returnWorkOrderLots: jest.fn() }));
 jest.mock('./return-room-load');
 jest.mock('./return-attribution', () => ({ ...jest.requireActual('./return-attribution'), issueCandidates: jest.fn() }));
 

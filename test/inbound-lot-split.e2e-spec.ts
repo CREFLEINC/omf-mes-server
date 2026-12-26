@@ -143,6 +143,18 @@ describe('피처 005 S11 자재 관리 LOT 분리·선별 (e2e)', () => {
     expect(await eventCodes(newRequestId)).toContain('SPLIT_IN');
     expect(await prisma.inbound_lot_event.count({ where: { inbound_lot_id: { in: [source.inbound_lot_id, newId] }, event_type_code: 'SPLIT' } })).toBe(2);
 
+    // 번호로 집은 목록의 withDetail 이 단건 둘과 같다 — 옮긴 LOT·이력이 제 입하 LOT 으로만 갈린다(사용자 결정 2026-12-26).
+    const get = (path: string, query: object) => request(app.getHttpServer()).get(`${INBOUND_LOTS}${path}`).query(query).set('Cookie', cookie);
+    const pairIds = [iqc.inboundLotId, Number(newId)];
+    const singles = await Promise.all(pairIds.map((id) => get(`/${String(id)}`, {}).expect(200).then((response) => response.body as { inboundLotId: number })));
+    const listed = await get('', { inboundLotIds: pairIds.join(','), withDetail: true }).expect(200);
+    expectShape(schemaOf('logistics', '/logistics/inbound-lots', 'get', 200), listed.body);
+    const byId = (rows: { inboundLotId: number }[]) => [...rows].sort((a, b) => a.inboundLotId - b.inboundLotId);
+    expect(byId(listed.body.items as { inboundLotId: number }[])).toEqual(byId(singles));
+    expect((listed.body.items as { lots: unknown[] }[]).map((row) => row.lots.length).sort()).toEqual([1, 2]);
+    expect((await get('', { inboundLotIds: String(newId) }).expect(200)).body.items[0]).not.toHaveProperty('lots');
+    expect((await get('', { withDetail: true }).expect(400)).body.errors).toMatchObject([{ field: 'plantId', code: 'REQUIRED' }]);
+
     await confirm(iqc.requestId);
     await confirm(newRequestId);
     expect(await lotStatus(lot1.lotId)).toBe('NORMAL');

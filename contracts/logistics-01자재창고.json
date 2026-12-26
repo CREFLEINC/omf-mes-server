@@ -16051,12 +16051,12 @@
      {
       "name": "plantId",
       "in": "query",
-      "required": true,
+      "required": false,
       "schema": {
        "type": "integer",
        "format": "int64"
       },
-      "description": "공장"
+      "description": "공장 inboundLotIds 를 보내지 않으면 필수"
      },
      {
       "name": "supplierId",
@@ -16187,6 +16187,37 @@
        "default": 50
       },
       "description": "쪽 크기"
+     },
+     {
+      "name": "inboundLotIds",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "array",
+       "minItems": 1,
+       "maxItems": 100,
+       "items": {
+        "type": "integer",
+        "format": "int64",
+        "minimum": 1
+       }
+      },
+      "style": "form",
+      "explode": false,
+      "example": [
+       1001,
+       1002
+      ],
+      "description": "번호로 집은 입하 LOT 들 — 쉼표로 이어 보낸다. size 를 보낸 개수만큼 주면 한 쪽에 다 온다. 단말은 자기 공장 것만(사용자 결정 2026-12-26)"
+     },
+     {
+      "name": "withDetail",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean"
+      },
+      "description": "줄마다 자재 관리 LOT(lots)과 이력(events)을 함께 받는다 — GET /logistics/inbound-lots/{inboundLotId} 와 같은 값. 켜지 않으면 채우지 않는다"
      }
     ],
     "security": [
@@ -37910,6 +37941,20 @@
      "versionNo": {
       "type": "integer",
       "description": "해제·마감의 versionNo 로 보낸다. 받기마다 오른다"
+     },
+     "lots": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/InboundLotMaterialLot"
+      },
+      "description": "자재 관리 LOT(번호 순) — 상세와 withDetail=true 인 목록에만 싣는다"
+     },
+     "events": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/InboundLotEvent"
+      },
+      "description": "이력(일어난 순) — 상세와 withDetail=true 인 목록에만 싣는다"
      }
     }
    },
