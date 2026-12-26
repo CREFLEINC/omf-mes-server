@@ -5,8 +5,8 @@ import { ARRIVAL_WORK_DAYS } from '../../core/material-issue/arrival-deadline';
 import { BackflushDemand, backflushDemands } from '../../core/material-issue/backflush-demand';
 import { PlannedLine, pairKey, plannedLines } from '../../core/material-issue/planned-stock';
 import { PRODUCTION_WAREHOUSE } from '../../core/material-issue/production-warehouse';
-import { materialFree } from '../../core/material-issue/readiness';
 import { regrindCover, takeRegrind } from '../../core/material-issue/regrind-cover';
+import { MaterialStock, materialStocks } from '../../core/material-issue/replenishment-source';
 import { replenishmentStock } from '../../core/material-issue/replenishment-stock';
 import { localDate } from '../../planning/production-plan/plan-window';
 
@@ -30,7 +30,8 @@ export interface ReadinessLine {
   inTransitQty: Prisma.Decimal;
   pendingIssueQty: Prisma.Decimal;
   shortageQty: Prisma.Decimal;
-  materialWarehouseQty: Prisma.Decimal;
+  /** 그 생산 창고가 보충을 요청할 수 있는 자재 창고의 여유. */
+  materialStocks: MaterialStock[];
   statusCode: ReadinessStatus;
 }
 
@@ -62,11 +63,11 @@ export async function readinessLines(
   if (demands.length === 0) return [];
   demands.sort((a, b) => a.productionDate.localeCompare(b.productionDate) || a.workOrderNo.localeCompare(b.workOrderNo) || (a.requestLineId < b.requestLineId ? -1 : 1));
 
-  const pairs = [...new Map(demands.map((d) => [pairKey(d.warehouseId, d.itemId), { warehouseId: d.warehouseId, itemId: d.itemId }])).values()];
+  const pairs = [...new Map(demands.map((d) => [pairKey(d.warehouseId, d.itemId), { plantId: plant.plantId, warehouseId: d.warehouseId, itemId: d.itemId }])).values()];
   const [stock, regrind, material] = await Promise.all([
     replenishmentStock(db, pairs),
     regrindCover(db, requested),
-    materialFree(db, [plant.plantId], [...new Set(demands.map((d) => d.itemId))]),
+    materialStocks(db, pairs),
   ]);
   const left = new Map(pairs.map(({ warehouseId, itemId }) => {
     const s = stock.get(pairKey(warehouseId, itemId));
@@ -100,7 +101,7 @@ export async function readinessLines(
       inTransitQty,
       pendingIssueQty,
       shortageQty,
-      materialWarehouseQty: material.get(pairKey(plant.plantId, d.itemId)) ?? ZERO,
+      materialStocks: material.get(pairKey(d.warehouseId, d.itemId)) ?? [],
       statusCode: shortageQty.gt(0) ? 'SHORT' : inTransitQty.plus(pendingIssueQty).gt(0) ? 'INCOMING' : 'READY',
     };
   });

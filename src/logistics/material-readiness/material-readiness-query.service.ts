@@ -209,7 +209,7 @@ function lineView(line: ReadinessLine, names: Names): ReadinessLineView {
     inTransitQty: n(line.inTransitQty),
     pendingIssueQty: n(line.pendingIssueQty),
     shortageQty: n(line.shortageQty),
-    materialWarehouseQty: n(line.materialWarehouseQty),
+    materialWarehouseQty: n(line.materialStocks.reduce((total, stock) => total.plus(stock.qty), ZERO)),
     carryUnit: null,
     statusCode: line.statusCode,
   };
