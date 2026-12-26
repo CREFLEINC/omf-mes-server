@@ -164,6 +164,9 @@ export const LOGISTICS_VI: Readonly<Record<string, string>> = {
   '계획 수량 이하여야 합니다.': 'Không được vượt số lượng kế hoạch.',
   '이미 출고된 라인은 다시 피킹할 수 없습니다.': 'Dòng đã xuất kho thì không lấy hàng lại được.',
 
+  // 품목 단위 피킹(M-01-08 · 사용자 결정 2026-12-26)
+  '품목 단위 피킹 지시는 자재 LOT 을 스캔해서 집으세요.': 'Với lệnh lấy hàng theo mặt hàng, hãy quét LOT vật tư để lấy.',
+
   // 생산 창고 W/O 출고 지시서(M-01-16) — 단추 이름은 화면의 것이다
   '생산 창고 W/O 출고 지시서는 LOT 스캔으로 집으세요.': 'Với phiếu xuất kho W/O của kho sản xuất, hãy lấy hàng bằng cách quét LOT.',
   '생산 창고 W/O 출고 지시서는 출고 완료로 출고하세요.': 'Với phiếu xuất kho W/O của kho sản xuất, hãy xuất bằng [Hoàn tất xuất kho].',

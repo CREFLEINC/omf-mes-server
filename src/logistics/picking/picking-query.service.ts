@@ -93,11 +93,13 @@ export class PickingQueryService {
    * 없으면 404 다(계약 선언). 라인은 **`line_no asc`** — 순위 정렬은 널 라인이 섞여 흔들린다(R-21).
    * `db` — 통째 집기·완료가 같은 트랜잭션에서 되읽는다. `pickableOf` — 이 창고에서 지금 집을 수 있는 LOT(통째 지시서의
    * 「다 집음」 · 「집을 LOT 없음」 · 집기 전 출고 예정 · 줄의 `pickable` · omf-all-around#469). 없으면 그 판정을 하지 않는다.
+   * `keepLineIds` — 집은 양이 0 이어도 싣는 줄(방금 다 뺀 줄을 응답으로 되돌릴 때).
    */
   async get(
     pickingOrderId: number,
     db: Prisma.TransactionClient = this.prisma,
     pickableOf?: (order: PickingOrderRow, lines: PickingLineRow[]) => Promise<readonly PickableLot[]>,
+    keepLineIds: readonly number[] = [],
   ): Promise<PickingOrderDetail> {
     const order = await db.picking_order.findUnique({
       where: { picking_order_id: pickingOrderId },
@@ -105,7 +107,8 @@ export class PickingQueryService {
     if (!order) throw new NotFoundException('없는 피킹 지시입니다.');
 
     const lines = await db.picking_line.findMany({
-      where: { picking_order_id: pickingOrderId },
+      // 품목 단위 지시서의 줄은 집은 LOT 이다 — 도로 뺀 줄(0)은 싣지 않는다.
+      where: { picking_order_id: pickingOrderId, ...(order.item_level ? { OR: [{ picked_qty: { gt: 0 } }, { picking_line_id: { in: keepLineIds.map(BigInt) } }] } : {}) },
       orderBy: { line_no: 'asc' },
       include: PICKING_LINE_INCLUDE,
     });
@@ -194,6 +197,7 @@ async function orderMeta(
     const request = row.source_document_type_code === 'MATERIAL_ISSUE_REQUEST' ? requestOf.get(row.source_document_id) : undefined;
     return {
       wholeLot: row.whole_lot,
+      itemLevel: row.item_level,
       warehouseName: nameOf.get(row.warehouse_id) ?? '',
       workOrderNo: request?.work_order?.work_order_no ?? null,
       issueWorkDate: request?.issue_work_date?.toISOString().slice(0, 10) ?? null,
