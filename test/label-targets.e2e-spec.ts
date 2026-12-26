@@ -195,17 +195,24 @@ describe('라벨 발행 대상 목록 (e2e)', () => {
       expect(codes(await list({ lastIssuedDateFrom: '2026-12-01', lastIssuedDateTo: '2026-12-01' }))).toEqual([]);
     });
 
-    it('범위 · 검색 · 쪽이 함께 걸린다', async () => {
+    it('범위 · 검색 · 쪽이 함께 걸리고, 구역 건수는 그 범위의 목록과 같다', async () => {
       expect(codes(await list({ unzoned: true }))).toEqual(['01', 'Z2']);
       expect(codes(await list({ q: 'l10', scopeLocationId: Number(at.Z1) }))).toEqual(['Z1-R1-L10']);
       const second = await list({ page: 2, size: 3 });
       expect([codes(second), second.page.total]).toEqual([['Z1-R1-L10'], 4]);
       await get('location-label-targets', { warehouseId: Number(warehouse), scopeLocationId: Number(at.Z1), unzoned: true }).expect(400);
+      for (const usage of ['ACTIVE', 'INACTIVE', 'ALL']) {
+        const { body } = await get('location-label-zones', { warehouseId: Number(warehouse), usage }).expect(200);
+        matchesContract('location-label-zones', body);
+        expect(body.locationCount).toBe((await list({ usage })).page.total);
+        expect(body.items.length).toBeGreaterThan(0);
+        for (const { zone, locationCount } of body.items) expect((await list({ usage, scopeLocationId: zone.locationId })).page.total).toBe(locationCount);
+      }
     });
 
     it('다른 공장의 창고와 위치는 401 이다', async () => {
       const foreign = await prisma.location.findFirstOrThrow({ where: { warehouse_id: foreignWarehouse } });
-      await get('location-label-targets', { warehouseId: Number(foreignWarehouse) }).expect(401);
+      for (const path of ['location-label-targets', 'location-label-zones']) await get(path, { warehouseId: Number(foreignWarehouse) }).expect(401);
       await get('location-label-targets', { warehouseId: Number(warehouse), scopeLocationId: Number(foreign.location_id) }).expect(401);
     });
   });
@@ -214,7 +221,7 @@ describe('라벨 발행 대상 목록 (e2e)', () => {
     const { warehouse_id: warehouseId } = await prisma.warehouse.findFirstOrThrow({ where: { plant_id: plant } });
     const role = await prisma.role.findUniqueOrThrow({ where: { role_code: `${PREFIX}-R` } });
     await prisma.role_permission.createMany({ data: ['P-05-03', 'P-06-01'].map((code) => ({ role_id: role.role_id, permission_code: code })) });
-    for (const [path, query] of [['tool-label-targets', { targetTypeCode: 'MOLD' }], ['location-label-targets', { warehouseId: Number(warehouseId) }]] as const) {
+    for (const [path, query] of [['tool-label-targets', { targetTypeCode: 'MOLD' }], ['location-label-targets', { warehouseId: Number(warehouseId) }], ['location-label-zones', { warehouseId: Number(warehouseId) }]] as const) {
       await get(path, query, 'PDA').expect(401);
       await request(app.getHttpServer()).get(`/api/app/${path}`).query(query).set('Cookie', fx.cookie).expect(403);
     }
