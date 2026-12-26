@@ -12,7 +12,7 @@ import { LogisticsWriteActor } from '../logistics-write-actor';
 import { LogisticsHandoverNotifier } from '../logistics-handover';
 import { assertInterPlantReturnIssue } from './interplant-return';
 import { assertInterPlantIssue } from './interplant-transfer';
-import { assertLotOqcPassedWithin } from './lot-oqc-transfer-gate';
+import { assertLotOqcPassedWithin, assertNoDefectiveLotWithin } from './lot-oqc-transfer-gate';
 import { StockTransferQueryService } from './stock-transfer-query.service';
 import { StockTransferDetail } from './stock-transfer-view';
 import { TransferLineWriteInput, postTransferIssue } from './transfer-posting';
@@ -101,7 +101,8 @@ export class StockTransferService {
     transferNo: string,
     actor: LogisticsWriteActor,
   ): Promise<bigint> {
-    await assertLotOqcPassedWithin(tx, BigInt(input.toWarehouseId), input.lines.map((line) => BigInt(line.lotId)));
+    const lotIds = input.lines.map((line) => BigInt(line.lotId));
+    await assertLotOqcPassedWithin(tx, BigInt(input.toWarehouseId), lotIds);
     const ends = {
       fromWarehouseId: BigInt(input.fromWarehouseId), toWarehouseId: BigInt(input.toWarehouseId),
       lines: input.lines.map((line) => ({ lotId: BigInt(line.lotId), qty: new Prisma.Decimal(line.requestedQty), fromLocationId: BigInt(line.fromLocationId) })),
@@ -109,6 +110,7 @@ export class StockTransferService {
     // 반송은 보통의 공장간 이동이 막는 것(불량 · 보류 LOT, 불량창고 도착)이 대상이라 규칙이 따로다.
     const returnDecisionId = await assertInterPlantReturnIssue(tx, { ...ends, transferTypeCode: input.transferTypeCode, returnDecisionId: input.returnDecisionId });
     if (returnDecisionId === null) await assertInterPlantIssue(tx, ends);
+    await assertNoDefectiveLotWithin(tx, ends.toWarehouseId, lotIds);
     const occurredAt = new Date(input.occurredAt);
     const header = await tx.stock_transfer.create({
       data: {
