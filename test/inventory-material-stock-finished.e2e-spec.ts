@@ -167,6 +167,14 @@ describe('자재별 재고 목록 — 완제품 기준 (e2e)', () => {
     expect(narrowed.producibleQty).toBe(4);
   });
 
+  it('완제품 조건과 품목 유형이 함께 오면 둘 다 걸리고, 전체 생산 가능 대수는 유형으로 줄지 않는다', async () => {
+    const narrowed = await list('productionQty=10&sort=itemCode&itemTypeCode=SEMI_FINISHED,MERCHANDISE');
+    expect(codes(narrowed)).toEqual(['BX', 'SF0', 'SFO'].map(code));
+    expect(narrowed.counts.all).toBe(3);
+    // 걸러진 줄만 보면 SFO 의 30 이지만, 전체 대수는 걸러진 X 의 4 다.
+    expect(narrowed.producibleQty).toBe(4);
+  });
+
   it('기본 정렬은 급한 것부터다 — 재고 없음 · 부족 · 충분(만들 수 있는 대수가 적은 것 먼저) · 필요 없음', async () => {
     expect(codes(await list('productionQty=10'))).toEqual(['BX', 'X', 'SFO', 'RES', 'Y', 'FLM', 'SF0', 'Z0'].map(code));
     // 부족 수량으로 정렬하면 셀 수 없는 BX 가 맨 뒤다.
