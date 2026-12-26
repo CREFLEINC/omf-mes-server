@@ -323,6 +323,8 @@ describe('출하 공정 단순화 (e2e)', () => {
       expect(day.map((row) => [row.inspectionRequestId, row.lastInspectedAt])).toEqual([[a.oqc, '2026-11-21T09:00:00.000Z'], [b.oqc, '2026-11-21T05:00:00.000Z']]);
       // 판정을 마쳐도 출하 완료 전에는 진행 중이다 — 그래도 이력에 나온다.
       expect(day[0]).toMatchObject({ statusCode: 'IN_PROGRESS', shipmentRequestNo: a.made.requestNo, lotJudgmentSummary: { notInspected: 1, accepted: 1, rejected: 1, held: 0 } });
+      // LOT 마다 판정하는 의뢰라 마지막 판정 하나를 싣지 않는다.
+      expect(day[0]).not.toHaveProperty('lastJudgmentCode');
       // 기간은 «마지막» 검사 시각으로 본다 — A 의 첫 검사(03시)만 든 구간에는 A 가 없다.
       expect(await ids({ inspectedFrom: DAY.inspectedFrom, inspectedTo: '2026-11-21T06:00:00.000Z' })).toEqual([b.oqc]);
 

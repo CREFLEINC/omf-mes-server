@@ -522,6 +522,28 @@ describe('생산 LOT 수량 분리 (e2e)', () => {
       expect(page.body.items).toHaveLength(1);
     });
 
+    it('분리 기간 — 공장 현지 날짜(양 끝 포함)로 거르고 건수도 같다, 확인 대기 수와 LOT 번호 찾기는 기간을 보지 않는다', async () => {
+      const lots = [await f.lot({ balances: [{ at: 'A', qty: 100 }] }), await f.lot({ balances: [{ at: 'A', qty: 100 }] })];
+      const ids: number[] = [];
+      // 하노이 3월 1일 23:59 와 3월 2일 0시 — UTC 로는 같은 날이다.
+      for (const [index, at] of ['2026-03-01T16:59:00.000Z', '2026-03-01T17:00:00.000Z'].entries()) {
+        const { productLotSplitId } = (await f.split({ lotId: lots[index].lotId, locationId: f.locationOf('A'), qty: 10 }).expect(200)).body as { productLotSplitId: number };
+        await prisma.product_lot_split.update({ where: { product_lot_split_id: BigInt(productLotSplitId) }, data: { split_at: new Date(at) } });
+        ids.push(productLotSplitId);
+      }
+      const found = async (query: Record<string, string | number>) => {
+        const { body } = await f.list(query).expect(200);
+        return [(body.items as { productLotSplitId: number }[]).map((row) => row.productLotSplitId), body.page.total];
+      };
+
+      expect(await found({ splitDateFrom: '2026-03-01', splitDateTo: '2026-03-01' })).toEqual([[ids[0]], 1]);
+      expect(await found({ splitDateFrom: '2026-03-02', splitDateTo: '2026-03-02' })).toEqual([[ids[1]], 1]);
+      expect(await found({ splitDateTo: '2026-03-02', size: 1 })).toEqual([[ids[0]], 2]);
+      const whole = await f.list({}).expect(200);
+      expect((await f.list({ splitDateTo: '2026-03-01' }).expect(200)).body.unconfirmedCount).toBe(whole.body.unconfirmedCount);
+      expect(await found({ lotNo: lots[0].lotNo, splitDateFrom: '2026-03-05' })).toEqual([[ids[0]], 1]);
+    });
+
     it('R-3 lotNo 로 찾으면 확인 대기 우선, 없으면 가장 최근 확인된 분리 하나, 둘 다 없으면 빈 목록', async () => {
       const lot = await f.lot({ balances: [{ at: 'A', qty: 100 }] });
       const bare = await f.lot({ balances: [{ at: 'A', qty: 100 }] });

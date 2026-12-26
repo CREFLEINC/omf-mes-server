@@ -52,6 +52,16 @@ export async function inspectionHistorySearchWhere(prisma: PrismaService, q: str
   ] };
 }
 
+/** 의뢰마다 마지막(회차가 가장 큰 · 취소하지 않은) 결과의 종합 판정 — 화면이 줄마다 결과를 다시 읽지 않게 한다. */
+export async function lastJudgments(prisma: PrismaService, requestIds: bigint[]): Promise<Map<bigint, string | null>> {
+  const results = await prisma.inspection_result.findMany({
+    where: { inspection_request_id: { in: requestIds }, status_code: { not: RESULT_CANCELLED } },
+    orderBy: { inspection_round: 'asc' },
+    select: { inspection_request_id: true, overall_judgment_code: true },
+  });
+  return new Map(results.map((row) => [row.inspection_request_id, row.overall_judgment_code]));
+}
+
 /**
  * 취소하지 않은 검사 결과가 하나라도 있고 취소되지 않은 의뢰를 마지막 검사 시각 최신순으로 한 쪽 고른다.
  * 출하 OQC 는 출하 완료 때 확정이라 작성중(DRAFT) 결과도 센다 — 판정을 마친 의뢰가 진행(IN_PROGRESS)으로 남아 있다.

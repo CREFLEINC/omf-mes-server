@@ -6,6 +6,7 @@ import type { TerminalContext } from '../../auth/terminal-context';
 import { ERROR_CODE, field, one } from '../../common/errors';
 import { PagedResponse, pageRequest, pagedResponse } from '../../common/pagination';
 import { productionRootOf } from '../../core/lot';
+import { addDays, zonedToUtc } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
 import { loadSplitLocations, loadSplitLotFacts, locationBlocked, lotBlocked } from './product-lot-split-rules';
 import { PrintState, ProductLotSplitLookup, ProductLotSplitView } from './product-lot-split-view';
@@ -15,6 +16,9 @@ type Db = Prisma.TransactionClient | PrismaService;
 export interface ProductLotSplitListQuery {
   status?: string;
   lotNo?: string;
+  /** 분리 시각의 공장 현지 날짜(양 끝 포함) — `lotNo` 로 찾을 때는 보지 않는다. */
+  splitDateFrom?: string;
+  splitDateTo?: string;
   page?: number;
   size?: number;
 }
@@ -85,8 +89,10 @@ export class ProductLotSplitQueryService {
     }
     const status = query.status ?? 'UNCONFIRMED';
     if (!['UNCONFIRMED', 'CONFIRMED', 'ALL'].includes(status)) throw one(field('status', ERROR_CODE.INVALID, '상태 값이 올바르지 않습니다.'));
-    const where: Prisma.product_lot_splitWhereInput = status === 'UNCONFIRMED' ? { ...plant, confirmed_at: null }
-      : status === 'CONFIRMED' ? { ...plant, confirmed_at: { not: null } } : plant;
+    const where: Prisma.product_lot_splitWhereInput = {
+      ...plant, ...await this.splitPeriod(terminal.plantId, query),
+      ...(status === 'UNCONFIRMED' ? { confirmed_at: null } : status === 'CONFIRMED' ? { confirmed_at: { not: null } } : {}),
+    };
     const order: Prisma.SortOrder = status === 'UNCONFIRMED' ? 'asc' : 'desc';
     const [total, rows] = await Promise.all([
       this.prisma.product_lot_split.count({ where }),
@@ -95,6 +101,15 @@ export class ProductLotSplitQueryService {
       }),
     ]);
     return { ...pagedResponse(await splitViews(this.prisma, rows), total, request), unconfirmedCount };
+  }
+
+  private async splitPeriod(plantId: bigint, { splitDateFrom: from, splitDateTo: to }: ProductLotSplitListQuery): Promise<Prisma.product_lot_splitWhereInput> {
+    if (from === undefined && to === undefined) return {};
+    const { timezone_code: timezone } = await this.prisma.plant.findUniqueOrThrow({ where: { plant_id: plantId }, select: { timezone_code: true } });
+    return { split_at: {
+      ...(from === undefined ? {} : { gte: zonedToUtc(from, '00:00:00', timezone) }),
+      ...(to === undefined ? {} : { lt: zonedToUtc(addDays(to, 1), '00:00:00', timezone) }),
+    } };
   }
 
   /** 분리 하나의 보기 — 확인 응답이 쓴다. */
