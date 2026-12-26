@@ -6,6 +6,7 @@ import { chooseSources } from './source-warehouse';
 /**
  * W/O 출고 요청의 출발 생산 창고(사용자 결정 2026-12-09). 생산 창고 재고와 상관없이 모든 자재에 창고를 정한다.
  *
+ * ⓪ 그 공장에서 품목에 정한 생산 창고(`item_production_warehouse` · 사용자 결정 2026-12-26) — 재고 · 보관 위치 · 자재 유형보다 먼저다.
  * ① 생산 창고 D 가운데 재고가 있으면 지금 규칙(`chooseSources`).
  * ② 없으면 그 자재가 가장 많은 자재 창고의 짝 생산 창고(`warehouse.replenish_source_warehouse_id`).
  * ③ 자재 창고에도 없으면 그 자재를 보관하도록 지정된 위치(`location_item`)의 자재 창고의 짝 — 이때는 「자재 창고에도 없음」이다.
@@ -23,11 +24,25 @@ export interface ReleaseSources {
   unavailable: bigint[];
 }
 
+interface ReleaseSourceInput {
+  plantId: bigint;
+  warehouseIds: bigint[];
+  itemIds: bigint[];
+}
+
 /** 반드시 트랜잭션 안에서 — ①이 (D, 자재) 쌍을 잠근다. `warehouseIds` 는 비어 있지 않다. */
-export async function chooseReleaseSources(
-  tx: Prisma.TransactionClient,
-  input: { plantId: bigint; warehouseIds: bigint[]; itemIds: bigint[] },
-): Promise<ReleaseSources> {
+export async function chooseReleaseSources(tx: Prisma.TransactionClient, input: ReleaseSourceInput): Promise<ReleaseSources> {
+  const sources = await sourcesByStock(tx, input);
+  // 정한 창고가 사용 중지됐거나 생산창고가 아니면(D 밖) 아래 규칙이 고른 창고 그대로다.
+  const assigned = await tx.item_production_warehouse.findMany({
+    where: { plant_id: input.plantId, item_id: { in: input.itemIds }, warehouse_id: { in: input.warehouseIds } },
+    select: { item_id: true, warehouse_id: true },
+  });
+  for (const row of assigned) sources.chosen.set(row.item_id, row.warehouse_id);
+  return sources;
+}
+
+async function sourcesByStock(tx: Prisma.TransactionClient, input: ReleaseSourceInput): Promise<ReleaseSources> {
   const own = await chooseSources(tx, { warehouseIds: input.warehouseIds, itemIds: input.itemIds });
   const chosen = new Map([...own.chosen].map(([itemId, source]) => [itemId, source.warehouseId]));
   const unavailable: bigint[] = [];
