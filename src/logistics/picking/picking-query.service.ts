@@ -23,6 +23,7 @@ import {
   workOrderPlan,
 } from './picking-view';
 import { pickedItemCounts } from './picked-item-count';
+import { needsRequestOrder, orderedPickingIds, progressWhere } from './picking-list-order';
 import { pickedLotsByLine } from './picking-picked-lots';
 import { completionOf } from './whole-lot/completion-record';
 import { LocationGuide, locationGuide } from './whole-lot/location-guide';
@@ -41,6 +42,13 @@ export interface PickingOrderQuery {
   sourceDocumentId?: unknown;
   /** 피처 021 — true 는 통째 지시서만(M-01-16), false 는 그 밖만(M-01-08). */
   wholeLot?: unknown;
+  sourceDocumentTypeCode?: string;
+  /** 창고 POP 「출고 요청」(P-06-05)의 조건 — 뜻은 계약에 있다(사용자 승인 2026-12-26). */
+  progress?: 'ALL' | 'OPEN' | 'NO_STOCK' | 'WAITING' | 'PICKING' | 'DONE';
+  dueFrom?: string;
+  dueTo?: string;
+  q?: string;
+  sort?: 'due';
   page?: unknown;
   size?: unknown;
 }
@@ -62,12 +70,19 @@ export class PickingQueryService {
     const page = pageRequest({ page: number(query.page), size: number(query.size) });
     const where = pickingOrderWhere(query, terminal);
 
-    const [rows, total] = await Promise.all([
-      this.urgentFirst(where, page),
-      this.prisma.picking_order.count({ where }),
-    ]);
+    const [rows, total] = needsRequestOrder(query)
+      ? await this.byRequest(where, query, page)
+      : await Promise.all([this.urgentFirst(where, page), this.prisma.picking_order.count({ where })]);
     const meta = await orderMeta(this.prisma, rows, await demandWorkOrders(this.prisma, requestIdsOf(rows)));
     return pagedResponse(rows.map((row) => pickingOrderView(row, meta(row))), total, page);
+  }
+
+  private async byRequest(where: Prisma.picking_orderWhereInput, query: PickingOrderQuery, page: { skip: number; take: number }): Promise<[PickingOrderRow[], number]> {
+    const ids = await orderedPickingIds(this.prisma, where, query);
+    const shown = ids.slice(page.skip, page.skip + page.take);
+    const rows = await this.prisma.picking_order.findMany({ where: { picking_order_id: { in: shown } } });
+    const byId = new Map(rows.map((row) => [row.picking_order_id, row]));
+    return [shown.flatMap((id) => byId.get(id) ?? []), ids.length];
   }
 
   /**
@@ -359,10 +374,11 @@ export function pickingOrderWhere(query: PickingOrderQuery, terminal?: TerminalL
       terminal === undefined ? {} : { warehouse: { plant_id: terminal.plantId } },
       // 단말에 창고가 있으면 그 창고의 피킹만(research R-5).
       terminal?.warehouseId == null ? {} : { warehouse_id: terminal.warehouseId },
+      progressWhere(query.progress),
     ],
     // 문자 그대로 건다 — 4값 대조를 걸면 값이 늘 때 목록이 400 을 낸다(출고 목록 선례).
     ...(query.statusCode === undefined ? {} : { status_code: query.statusCode }),
-    // ⚠ `sourceDocumentTypeCode` 질의가 계약에 없어 자재 피킹과 제품 피킹이 섞인다 — 계약대로 둔다.
+    ...(query.sourceDocumentTypeCode === undefined ? {} : { source_document_type_code: query.sourceDocumentTypeCode }),
     ...filter('source_document_id', numeric('sourceDocumentId', query.sourceDocumentId)),
     ...wholeLotFilter(query.wholeLot),
   };
