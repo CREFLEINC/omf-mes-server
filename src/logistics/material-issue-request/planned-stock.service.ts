@@ -2,7 +2,8 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE, field } from '../../common/errors';
-import { availableQty, distributeShortage, pairKey, plannedLines } from '../../core/material-issue/planned-stock';
+import { availableQty, distributeWithShares, pairKey, plannedLines } from '../../core/material-issue/planned-stock';
+import { itemLevelShares } from '../../core/material-issue/stock-cover';
 import { PICKABLE_BALANCE } from '../../core/picking/picking-generation';
 import { PrismaService } from '../../prisma/prisma.service';
 
@@ -61,7 +62,8 @@ export class PlannedStockService {
     const pairWarehouses = [...new Set([...pairIds.values()].map((p) => p.warehouseId))];
     const pairItems = [...new Set([...pairIds.values()].map((p) => p.itemId))];
     const lineIds = lines.map((line) => line.requestLineId);
-    const [available, stored, requests, warehouses, items] = await Promise.all([
+    const [shares, available, stored, requests, warehouses, items] = await Promise.all([
+      itemLevelShares(this.prisma, pairWarehouses),
       availableQty(this.prisma, pairWarehouses, pairItems),
       this.prisma.material_issue_request_line.findMany({
         where: { material_issue_request_line_id: { in: lineIds } },
@@ -90,7 +92,7 @@ export class PlannedStockService {
       const planned = pairLines.reduce((sum, l) => sum.plus(l.plannedQty), ZERO);
       const avail = available.get(key) ?? ZERO;
       const excess = Prisma.Decimal.max(planned.minus(avail), ZERO);
-      const dynamic = new Map(distributeShortage(excess, pairLines).map((s) => [s.requestLineId, s.shortageQty]));
+      const dynamic = new Map(distributeWithShares(excess, pairLines, shares).map((s) => [s.requestLineId, s.shortageQty]));
       const byRequest = new Map<bigint, { planned: Prisma.Decimal; shortage: Prisma.Decimal; issueWorkDate: Date | null }>();
       for (const line of pairLines) {
         const cur = byRequest.get(line.requestId) ?? { planned: ZERO, shortage: ZERO, issueWorkDate: line.issueWorkDate };

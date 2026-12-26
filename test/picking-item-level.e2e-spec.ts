@@ -14,6 +14,7 @@ import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { contractValidator } from './support/wip-lot-fixture';
 import { ItemKey } from './support/material-issue-fixture';
 import { Place, ReplenishmentFixture } from './support/replenishment-fixture';
 
@@ -243,11 +244,14 @@ describe('품목 단위 피킹 (e2e)', () => {
 
   it('줄 피킹 지시서는 LOT 을 이미 잡아 긴급보다 먼저 센다', async () => {
     await fx.stock(mat, 'X', 50);
-    await byLineOrder(35);
+    const byLine = await byLineOrder(35);
 
     const urgent = await itemLevelOrder([{ item: 'X', qty: 50 }], { is_urgent: true });
 
     expect((await detailOf(urgent)).items[0]).toMatchObject({ remainingQty: 50, noStockQty: 35 });
+    // 출고 요청 화면 — 재고 없음은 품목 단위 요청에만 보이고, LOT 을 잡은 요청은 모자라 보이지 않는다.
+    expect(await requestLine(urgent)).toMatchObject({ noStockQty: 35, dynamicShortageQty: 35 });
+    expect(await requestLine(byLine)).toMatchObject({ noStockQty: 0, dynamicShortageQty: 0 });
   });
 
   it('도로 뺀 LOT 은 잡아 두지 않는다 — 다음 줄 피킹 지시서가 오래된 그 LOT 부터 받는다', async () => {
@@ -323,6 +327,14 @@ describe('품목 단위 피킹 (e2e)', () => {
 
   async function requestOf(order: bigint): Promise<bigint> {
     return (await prisma.picking_order.findUniqueOrThrow({ where: { picking_order_id: order } })).source_document_id;
+  }
+
+  /** 관리웹 출고 요청 상세의 첫 줄. */
+  async function requestLine(order: bigint) {
+    const res = await request(app.getHttpServer()).get(`/api/logistics/material-issue-requests/${await requestOf(order)}`).set('Cookie', fx.cookie).expect(200);
+    const validate = contractValidator('logistics-01자재창고.json', 'GET /logistics/material-issue-requests/{materialIssueRequestId}');
+    expect(validate(res.body) ? [] : validate.errors).toEqual([]);
+    return res.body.lines[0];
   }
 
   /** [지시서 상태, 요청 상태]. */
