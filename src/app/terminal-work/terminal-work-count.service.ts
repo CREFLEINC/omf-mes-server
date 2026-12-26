@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 
 import type { TerminalContext } from '../../auth/terminal-context';
 import { shopfloorReceiptWhere } from '../../logistics/goods-issue/goods-issue-query.service';
@@ -72,12 +73,11 @@ export class TerminalWorkCountService {
       this.prisma.putaway_task.count({ where: putawayTaskWhere({ statusCode: 'PENDING' }, scope) }),
       // M-01-05 적치 대기 LOT(피처 009): GET /logistics/putaway-pending-lots — 창고가 있으면 그 창고에 둘 LOT 만(2026-12-11)
       pendingLotCountOfPlant(this.prisma, scope.plantId, scope.warehouseId),
-      // M-01-08 자재 출고·피킹: statusCode=REGISTERED·wholeLot=false, 화면이 출처를 자재 출고 요청으로 거른다
-      this.prisma.picking_order.count({
-        where: { AND: [pickingOrderWhere({ statusCode: 'REGISTERED', wholeLot: 'false' }, scope), { source_document_type_code: 'MATERIAL_ISSUE_REQUEST' }] },
-      }),
+      // M-01-08 자재 출고·피킹: statusCode=REGISTERED·wholeLot=false, 화면이 출처를 자재 출고 요청으로 거른다.
+      // 재고 없이 낸 품목 단위 지시서는 집을 재고가 있을 때만 센다(사용자 결정 2026-12-26).
+      this.stockedOrderCount({ AND: [pickingOrderWhere({ statusCode: 'REGISTERED', wholeLot: 'false' }, scope), { source_document_type_code: 'MATERIAL_ISSUE_REQUEST' }] }),
       // M-01-16 생산창고 출고(피처 021): statusCode=REGISTERED·wholeLot=true 가운데 집을 재고가 있는 것만(stockAvailable · 사용자 결정 2026-12-14)
-      this.productionIssueCount(scope),
+      this.stockedOrderCount(pickingOrderWhere({ statusCode: 'REGISTERED', wholeLot: 'true' }, scope)),
       // M-01-10 재고 이동: inTransitOnly=true(도착 창고 기준)
       stockTransferWhere(this.prisma, { inTransitOnly: true }, scope).then((where) => this.prisma.stock_transfer.count({ where })),
       // M-01-09 생산창고 입고: awaitingShopfloorReceiptOnly=true · destinationWarehouseId=단말 창고
@@ -90,10 +90,10 @@ export class TerminalWorkCountService {
     return { putaway: putawayTasks + pendingLots, materialPicking, productionIssue, stockTransferArrival, shopfloorReceipt, shopfloorReceiptPartial, shipmentPicking };
   }
 
-  private async productionIssueCount(scope: TerminalListScope): Promise<number> {
+  private async stockedOrderCount(where: Prisma.picking_orderWhereInput): Promise<number> {
     const rows = await this.prisma.picking_order.findMany({
-      where: pickingOrderWhere({ statusCode: 'REGISTERED', wholeLot: 'true' }, scope),
-      select: { picking_order_id: true, source_document_id: true, warehouse_id: true, status_code: true, whole_lot: true },
+      where,
+      select: { picking_order_id: true, source_document_id: true, warehouse_id: true, status_code: true, whole_lot: true, item_level: true },
     });
     const empty = await ordersWithoutStock(this.prisma, rows);
     return rows.length - empty.size;

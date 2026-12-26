@@ -187,6 +187,8 @@ async function closeRequestIfFullyIssued(
  * 부분 출고에서 닫으면 8/10 만 내보낸 작업자가 나머지 2 를 집으러 돌아올 길이 사라진다.
  * ⚠ 결품으로 영영 못 채우는 지시는 닫히지 않는다 — 사람이 닫는 오퍼레이션이 계약에 0건이고
  * `document-type-registry.ts` 도 `cancelable: false` 라 취소 경로도 없다(별건).
+ * 품목 단위 지시서(사용자 결정 2026-12-26)는 줄이 집은 LOT 뿐이라 줄로는 끝을 알 수 없다 — 요청이 열려 있으면 두고(나중에 들어온 자재를 더 집는다),
+ * 요청이 다 나갔거나 닫혔으면 집은 것이 모두 나갔을 때 닫는다.
  */
 async function closePickingOrder(
   tx: Prisma.TransactionClient,
@@ -195,13 +197,14 @@ async function closePickingOrder(
 ): Promise<void> {
   const order = await tx.picking_order.findUnique({
     where: { picking_order_id: input.sourceDocumentId },
-    select: { status_code: true },
+    select: { status_code: true, item_level: true, source_document_id: true },
   });
   if (order === null || order.status_code !== REGISTERED) return;
+  if (order.item_level && (await isRequestOpen(tx, order.source_document_id))) return;
 
   const lines = await tx.picking_line.findMany({
     where: { picking_order_id: input.sourceDocumentId },
-    select: { picking_line_id: true, planned_qty: true },
+    select: { picking_line_id: true, planned_qty: true, picked_qty: true },
   });
   if (lines.length === 0) return;
 
@@ -217,6 +220,8 @@ async function closePickingOrder(
   const issuedOf = new Map(issued.map((row) => [row.picking_line_id, row._sum.issue_qty]));
   const done = lines.every((line) => {
     const sum = issuedOf.get(line.picking_line_id) ?? null;
+    // 도로 뺀 줄은 계획이 남아 있어 집은 양으로 본다.
+    if (order.item_level) return (sum ?? new Prisma.Decimal(0)).greaterThanOrEqualTo(line.picked_qty);
     return sum !== null && sum.greaterThanOrEqualTo(line.planned_qty);
   });
   if (!done) return;
@@ -235,4 +240,8 @@ async function closePickingOrder(
       updated_by: input.appUserId == null ? null : BigInt(input.appUserId),
     },
   });
+}
+
+async function isRequestOpen(tx: Prisma.TransactionClient, requestId: bigint): Promise<boolean> {
+  return (await tx.material_issue_request.count({ where: { material_issue_request_id: requestId, status_code: REGISTERED, closed_at: null } })) > 0;
 }

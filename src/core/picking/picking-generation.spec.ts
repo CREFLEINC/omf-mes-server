@@ -31,7 +31,7 @@ describe('allocateStock — 열린 지시가 잡아 둔 LOT 양 (사용자 결�
     const { db, pickingLines } = stockDb([row(1n, 950, '2026-12-01'), row(2n, 1000, '2026-12-02')], [openLine(1n, 75, 0)]);
     expect(planned(await allocateStock(db, need(950)))).toEqual([[1n, 1n, 875], [2n, 1n, 75]]);
     expect(pickingLines).toHaveBeenCalledWith(expect.objectContaining({
-      where: { lot_id: { in: [1n, 2n] }, picking_order: { status_code: 'REGISTERED' } },
+      where: { lot_id: { in: [1n, 2n] }, picking_order: { status_code: 'REGISTERED', item_level: false } },
     }));
   });
 
@@ -57,7 +57,7 @@ describe('allocateStock — 열린 지시가 잡아 둔 LOT 양 (사용자 결�
     const { db, pickingLines } = stockDb([row(1n, 100, '2026-12-01')], []);
     expect(planned(await allocateStock(db, { ...need(100), ownPickingOrderId: 7n }))).toEqual([[1n, 1n, 100]]);
     expect(pickingLines).toHaveBeenCalledWith(expect.objectContaining({
-      where: { lot_id: { in: [1n] }, picking_order: { status_code: 'REGISTERED' }, picking_order_id: { not: 7n } },
+      where: { lot_id: { in: [1n] }, picking_order: { status_code: 'REGISTERED', item_level: false }, picking_order_id: { not: 7n } },
     }));
   });
 
