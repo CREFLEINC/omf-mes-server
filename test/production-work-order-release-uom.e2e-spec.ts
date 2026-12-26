@@ -205,6 +205,16 @@ describe('W/O 배포 — 자재 출고요청 단위 환산·확인 (e2e)', () =>
     expect(created.body.lines.map((line: { uomId: number; requestedQty: number }) => [line.uomId, line.requestedQty])).toEqual([[Number(ids.kg), 0.367]]);
   });
 
+  it('⭐ 여러 W/O 의 소요를 한 번에 — W/O 마다 부른 것과 같고 보낸 순서를 지키며, 없는 W/O 는 뺀다', async () => {
+    const [resin, noRule] = [await workOrder(ids.operationResin), await workOrder(ids.operationNoRule)];
+    const get = (path: string) => request(app.getHttpServer()).get(`/api/production/${path}`).set('Cookie', cookie);
+    const listed = await get(`work-order-material-requirements?workOrderIds=${noRule},999999999,${resin}`).expect(200);
+    const singles = [await requirements(noRule), await requirements(resin)];
+    expect(singles.map((rows) => rows.length)).toEqual([1, 2]);
+    expect(listed.body).toEqual({ items: [{ workOrderId: Number(noRule), items: singles[0] }, { workOrderId: Number(resin), items: singles[1] }] });
+    await get('work-order-material-requirements').expect(400);
+  });
+
   function requirements(workOrderId: bigint): Promise<Requirement[]> {
     return request(app.getHttpServer())
       .get(`/api/production/work-orders/${workOrderId}/material-requirements`)

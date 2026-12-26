@@ -224,7 +224,8 @@ describe('계약 커버리지', () => {
     // 라벨 발행 대상 목록 GET /app/tool-label-targets · location-label-targets · location-label-zones(사용자 승인 2026-12-26): 767 → 770.
     // 출고 LOT 라벨 통합 목록 GET /logistics/print-labels(사용자 승인 2026-12-26): 770 → 771.
     // 품목명·규격 묶음 조회 GET /mdm/item-texts(사용자 결정 2026-12-26): 771 → 772.
-    expect(registry.size).toBe(772);
+    // 여러 W/O 의 배포 전 자재 소요 1(사용자 결정 2026-12-26): 772 → 773.
+    expect(registry.size).toBe(773);
     expect(implemented).toBeLessThanOrEqual(registry.size);
   });
 });

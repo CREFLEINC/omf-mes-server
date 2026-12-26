@@ -10176,6 +10176,86 @@
     },
     "x-internal-note": "서버 선행 · 장부 P-107."
    }
+  },
+  "/production/work-order-material-requirements": {
+   "get": {
+    "tags": [
+     "production"
+    ],
+    "summary": "여러 W/O 의 배포 전 자재 소요",
+    "description": "W/O 확정·배포(W-02-04)가 고른 W/O 들의 자재 소요를 한 번에 낸다 — W/O 마다 GET /production/work-orders/{workOrderId}/material-requirements 와 같은 행이다. 없는 W/O 와 공장을 풀 계획이 없는 W/O 는 결과에서 뺀다. 저장하지 않는다(사용자 결정 2026-12-26).",
+    "parameters": [
+     {
+      "name": "workOrderIds",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "array",
+       "minItems": 1,
+       "maxItems": 100,
+       "items": {
+        "type": "integer",
+        "format": "int64",
+        "minimum": 1
+       }
+      },
+      "style": "form",
+      "explode": false,
+      "example": [
+       1001,
+       1002
+      ],
+      "description": "W/O 번호들 — 쉼표로 이어 보낸다"
+     }
+    ],
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "W/O 마다의 자재 소요",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/WorkOrderMaterialRequirementGroupList"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패 — workOrderIds 가 없거나 100개를 넘는다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "단말·권한 게이팅에 막혔다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
   }
  },
  "components": {
@@ -21656,6 +21736,38 @@
      "slotCount",
      "withResultCount",
      "withoutResultCount"
+    ]
+   },
+   "WorkOrderMaterialRequirementGroupList": {
+    "type": "object",
+    "description": "여러 W/O 의 자재 소요 — 보낸 순서를 지킨다",
+    "properties": {
+     "items": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "workOrderId": {
+         "type": "integer",
+         "format": "int64",
+         "example": 1001
+        },
+        "items": {
+         "type": "array",
+         "items": {
+          "$ref": "#/components/schemas/WorkOrderMaterialRequirement"
+         }
+        }
+       },
+       "required": [
+        "workOrderId",
+        "items"
+       ]
+      }
+     }
+    },
+    "required": [
+     "items"
     ]
    }
   },
