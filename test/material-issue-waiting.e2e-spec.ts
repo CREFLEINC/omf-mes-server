@@ -285,6 +285,32 @@ describe('배포 → 대기 출고 요청 (e2e)', () => {
     }
   });
 
+  it('품목에 정한 생산 창고가 재고 · 짝 · 자재 유형보다 먼저다 — 다른 공장에 정한 것과 사용 중지한 창고는 보지 않는다', async () => {
+    const { lineId, warehouses } = await scenario('P4', { A: [['X', 100], ['V', 100]], B: [], C: [] });
+    const paired = await fx.warehouse(fx.ids.p4, `M${scenarioSeq}-A`, 'MATERIAL');
+    await fx.stock(paired, 'W', 50);
+    await prisma.warehouse.update({ where: { warehouse_id: warehouses.A }, data: { replenish_source_warehouse_id: paired.warehouseId } });
+    await prisma.warehouse.update({ where: { warehouse_id: warehouses.C }, data: { is_active: false } });
+    const elsewhere = await fx.warehouse(fx.ids.p2, `E${scenarioSeq}`);
+    const assign = (plantId: bigint, item: ItemKey, warehouseId: bigint) =>
+      prisma.item_production_warehouse.create({ data: { plant_id: plantId, item_id: fx.items[item], warehouse_id: warehouseId } });
+    await assign(fx.ids.p4, 'X', warehouses.B);
+    await assign(fx.ids.p4, 'W', warehouses.B);
+    await assign(fx.ids.p4, 'V', warehouses.C);
+    await assign(fx.ids.p2, 'V', elsewhere.warehouseId);
+    try {
+      const workOrderId = await fx.workOrder({ plantKey: 'P4', lineId, operation: 'WVX', productionDate: fx.nextWeekday('P4', 2) });
+      await fx.release(workOrderId).expect(200);
+      // X 재고는 A 에만, W 는 A 의 짝 자재 창고에만 있어도 정한 B 에서 나간다. V 가 정한 C 는 사용 중지라 재고가 있는 A.
+      expect((await fx.requests(workOrderId)).map((r) => [r.source_warehouse_id, qtys(r.material_issue_request_line)])).toEqual([
+        [warehouses.A, [['V', 10, 0]]],
+        [warehouses.B, [['W', 20, 0], ['X', 30, 0]]],
+      ]);
+    } finally {
+      await prisma.item_production_warehouse.deleteMany({ where: { item_id: { in: Object.values(fx.items) } } });
+    }
+  });
+
   it('반제품·제품 자재는 생산 창고 요청에 담지 않고, 제품창고에 있는 만큼만 그 창고 출발 요청으로 담는다', async () => {
     await prisma.item.update({ where: { item_id: fx.items.Y }, data: { item_type_code: 'SEMI_FINISHED' } });
     try {
