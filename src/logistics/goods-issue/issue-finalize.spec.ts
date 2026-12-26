@@ -64,6 +64,7 @@ it.each(['NEW', 'WHOLE_LOT'] as const)('%s: 분할 정책을 적용하되 기출
   expect(postIssue).toHaveBeenCalledWith(tx, posting, expect.objectContaining({ splitPartial: kind === 'NEW', inTransit: false }), undefined);
   if (kind === 'WHOLE_LOT') expect(jest.mocked(postIssue).mock.calls[0][2].splitPickedRows).toBe(true);
   else expect(jest.mocked(postIssue).mock.calls[0][2].splitPickedRows).toBeUndefined();
+  expect(jest.mocked(postIssue).mock.calls[0][2].splitWholeRows).toBeUndefined();
   expect(update).toHaveBeenCalledWith({ where: { goods_issue_id: 1n }, data: { status_code: 'POSTED', in_transit: false } });
   expect(updateMany).not.toHaveBeenCalled();
   expect(followUpIssue).toHaveBeenCalledTimes(1);

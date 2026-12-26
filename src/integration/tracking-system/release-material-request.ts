@@ -105,12 +105,12 @@ export class ReleaseMaterialRequest {
   }
 }
 
-/** (생산 창고, 자재)마다 min(공장 전체 부족 합, 이 W/O 필요량). 0 이면 뺀다. */
+/** (생산 창고, 자재)마다 min(공장 전체 부족 합 − 이미 요청했지만 재고가 없는 양, 이 W/O 필요량). 0 이면 뺀다. */
 function shortages(readiness: ReadinessLine[], own: ReadinessLine[]): { warehouseId: bigint; itemId: bigint; qty: Prisma.Decimal }[] {
   const shortOf = new Map<string, Prisma.Decimal>();
   for (const line of readiness) {
     const key = pairKey(line.warehouseId, line.itemId);
-    shortOf.set(key, (shortOf.get(key) ?? ZERO).plus(line.shortageQty));
+    shortOf.set(key, (shortOf.get(key) ?? ZERO).plus(line.shortageQty).minus(line.requestedNoStockQty));
   }
   const need = new Map<string, { warehouseId: bigint; itemId: bigint; qty: Prisma.Decimal }>();
   for (const line of own) {

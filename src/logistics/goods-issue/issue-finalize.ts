@@ -25,7 +25,7 @@ export async function finalizeIssue(
   tx: Prisma.TransactionClient,
   posting: InventoryPostingService,
   documentState: DocumentStateService,
-  input: Omit<PostIssueInput, 'splitPartial' | 'splitPickedRows' | 'inTransit'>,
+  input: Omit<PostIssueInput, 'splitPartial' | 'splitPickedRows' | 'splitWholeRows' | 'inTransit'>,
   context: FinalizeContext,
 ): Promise<void> {
   const { header, lines } = input;
@@ -36,6 +36,7 @@ export async function finalizeIssue(
     inTransit,
     splitPartial: context.kind !== 'WHOLE_LOT' && header.sourceDocumentTypeCode === 'PICKING_ORDER',
     ...(context.kind === 'WHOLE_LOT' ? { splitPickedRows: true } : {}),
+    ...(header.sourceDocumentTypeCode === 'PICKING_ORDER' ? {} : { splitWholeRows: true }),
   }, context.appUserId);
 
   if (context.kind !== 'REGISTERED') {

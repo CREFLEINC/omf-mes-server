@@ -166,7 +166,8 @@ async function openPlannedQty(db: Prisma.TransactionClient, lotIds: readonly big
   if (lotIds.length === 0) return held;
   const lines = await db.picking_line.findMany({
     where: {
-      lot_id: { in: [...lotIds] }, picking_order: { status_code: PICKING_REGISTERED },
+      // 품목 단위 지시서(사용자 결정 2026-12-26)의 줄은 집은 양이다 — 도로 빼면 계획이 남지만 그 LOT 을 잡아 둔 것이 아니다.
+      lot_id: { in: [...lotIds] }, picking_order: { status_code: PICKING_REGISTERED, item_level: false },
       ...(ownPickingOrderId === undefined ? {} : { picking_order_id: { not: ownPickingOrderId } }),
     },
     select: { lot_id: true, location_id: true, uom_id: true, planned_qty: true, picked_qty: true },

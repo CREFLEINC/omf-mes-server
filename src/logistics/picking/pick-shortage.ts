@@ -24,7 +24,7 @@ export interface ShortageInput {
  * 원인은 다른 피킹 지시가 먼저 집음 → 보류 → 같은 LOT 이 다른 위치에 있음 → 그 밖(전산 재고가 원래 적음) 순서로 하나만 고른다.
  * 문장마다 베트남어 표(`messages-vi/logistics.ts`)에 있다 — 원인 문장은 바깥 문장의 값 자리에 들어가 함께 번역된다.
  */
-export async function pickShortage(tx: Tx, input: ShortageInput): Promise<ContractException> {
+export async function pickShortage(tx: Tx, input: ShortageInput, path = 'pickedQty'): Promise<ContractException> {
   const [location, lot, uom, stock] = await Promise.all([
     tx.location.findUniqueOrThrow({ where: { location_id: input.locationId }, select: { location_code: true, alias_name: true } }),
     tx.lot.findUniqueOrThrow({ where: { lot_id: input.lotId }, select: { lot_no: true } }),
@@ -43,7 +43,7 @@ export async function pickShortage(tx: Tx, input: ShortageInput): Promise<Contra
   const message = onHand.greaterThan(0)
     ? `선반 재고가 모자랍니다. ${place} 위치의 LOT ${lot.lot_no}에서 ${qty(input.delta)}만큼 집으려 했지만 남은 양은 ${qty(stock._sum.available_qty ?? ZERO)}입니다. ${cause}`
     : `${place} 위치에 LOT ${lot.lot_no} 재고가 없습니다. ${cause}`;
-  return one(field('pickedQty', ERROR_CODE.NEGATIVE_BALANCE, message));
+  return one(field(path, ERROR_CODE.NEGATIVE_BALANCE, message));
 }
 
 /** 원인 문장 하나 — 앞의 것이 있으면 뒤는 보지 않는다. */

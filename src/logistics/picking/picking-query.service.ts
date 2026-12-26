@@ -31,6 +31,8 @@ import { itemNeeds, needItemOf } from './whole-lot/need';
 import { wholeLotOrderWhere } from './whole-lot/whole-lot-order';
 import { forThisOrder, pickedOnOtherOrders } from './whole-lot/other-orders';
 import { ordersWithoutStock } from './whole-lot/stock-availability';
+import { availableQty, pairKey } from '../../core/material-issue/planned-stock';
+import { itemLevelShares } from '../../core/material-issue/stock-cover';
 
 export interface PickingOrderQuery {
   assignedWorkerId?: unknown;
@@ -93,11 +95,13 @@ export class PickingQueryService {
    * 없으면 404 다(계약 선언). 라인은 **`line_no asc`** — 순위 정렬은 널 라인이 섞여 흔들린다(R-21).
    * `db` — 통째 집기·완료가 같은 트랜잭션에서 되읽는다. `pickableOf` — 이 창고에서 지금 집을 수 있는 LOT(통째 지시서의
    * 「다 집음」 · 「집을 LOT 없음」 · 집기 전 출고 예정 · 줄의 `pickable` · omf-all-around#469). 없으면 그 판정을 하지 않는다.
+   * `keepLineIds` — 집은 양이 0 이어도 싣는 줄(방금 다 뺀 줄을 응답으로 되돌릴 때).
    */
   async get(
     pickingOrderId: number,
     db: Prisma.TransactionClient = this.prisma,
     pickableOf?: (order: PickingOrderRow, lines: PickingLineRow[]) => Promise<readonly PickableLot[]>,
+    keepLineIds: readonly number[] = [],
   ): Promise<PickingOrderDetail> {
     const order = await db.picking_order.findUnique({
       where: { picking_order_id: pickingOrderId },
@@ -105,7 +109,8 @@ export class PickingQueryService {
     if (!order) throw new NotFoundException('없는 피킹 지시입니다.');
 
     const lines = await db.picking_line.findMany({
-      where: { picking_order_id: pickingOrderId },
+      // 품목 단위 지시서의 줄은 집은 LOT 이다 — 도로 뺀 줄(0)은 싣지 않는다.
+      where: { picking_order_id: pickingOrderId, ...(order.item_level ? { OR: [{ picked_qty: { gt: 0 } }, { picking_line_id: { in: keepLineIds.map(BigInt) } }] } : {}) },
       orderBy: { line_no: 'asc' },
       include: PICKING_LINE_INCLUDE,
     });
@@ -194,6 +199,7 @@ async function orderMeta(
     const request = row.source_document_type_code === 'MATERIAL_ISSUE_REQUEST' ? requestOf.get(row.source_document_id) : undefined;
     return {
       wholeLot: row.whole_lot,
+      itemLevel: row.item_level,
       warehouseName: nameOf.get(row.warehouse_id) ?? '',
       workOrderNo: request?.work_order?.work_order_no ?? null,
       issueWorkDate: request?.issue_work_date?.toISOString().slice(0, 10) ?? null,
@@ -265,9 +271,12 @@ async function itemViews(
   const pickableLotIds = pickable === null ? null : new Set(pickable.map((lot) => lot.lotId));
   const open = order.status_code === 'REGISTERED';
   // 줄 피킹 지시서는 위치 안내가 없다(위치는 줄에 있다). 「집을 LOT 없음」은 열린 지시서만 그 창고의 집을 수 있는 LOT 으로 본다.
-  const guide: LocationGuide | null = open && order.whole_lot ? await locationGuide(db, order, requestLines, lines) : null;
+  const shares = open && order.item_level ? await itemLevelShares(db, [order.warehouse_id]) : undefined;
+  const guide: LocationGuide | null = open && (order.whole_lot || order.item_level) ? await locationGuide(db, order, requestLines, lines, shares) : null;
   const exhausted = pickable !== null
     ? exhaustedOf(itemIds, pickable)
+    : shares !== undefined
+      ? await withoutStock(db, order.warehouse_id, itemIds)
     : open && !order.whole_lot
       ? exhaustedOf(itemIds, await pickableLots(db, { warehouseId: order.warehouse_id, itemIds, pickingOrderId: order.picking_order_id }))
       : new Set<bigint>();
@@ -295,9 +304,19 @@ async function itemViews(
       excessQty: need.excessQty.toNumber(),
       fullyPicked: need.fullyPicked,
       noLotLeft: need.noLotLeft,
+      ...(order.item_level
+        ? { noStockQty: requestLines.filter((row) => row.item_id === need.itemId)
+            .reduce((sum, row) => sum.plus(shares?.get(row.material_issue_request_line_id)?.noStockQty ?? 0), new Prisma.Decimal(0)).toNumber() }
+        : {}),
       locations: guide?.locations.get(need.itemId) ?? [],
     };
   });
+}
+
+/** 그 창고에 집을 재고가 전혀 없는 품목. LOT 을 나눠 집으므로 다른 지시서가 일부 집은 LOT 도 남은 양이 있으면 재고다. */
+async function withoutStock(db: Prisma.TransactionClient, warehouseId: bigint, itemIds: bigint[]): Promise<Set<bigint>> {
+  const available = await availableQty(db, [warehouseId], itemIds);
+  return new Set(itemIds.filter((itemId) => !available.get(pairKey(warehouseId, itemId))?.gt(0)));
 }
 
 /** LOT id 집합으로 **한 번** 판다 — 라인마다 돌면 지시 하나에 질의가 N 개 난다(I-4.md R-7 모양). */

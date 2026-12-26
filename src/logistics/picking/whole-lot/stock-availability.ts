@@ -2,11 +2,12 @@ import { Prisma } from '@prisma/client';
 
 import { PICKING_LINE_ISSUED_SQL } from '../../../core/material-issue/issued-out';
 import { transferCoverage } from '../../../core/material-issue/planned-stock';
+import { itemLevelShares } from '../../../core/material-issue/stock-cover';
 import { INVENTORY_AVAILABLE, LOT_JUDGED_QUALITIES, LOT_NORMAL } from '../../../core/picking';
 
 const ZERO = new Prisma.Decimal(0);
 
-type OrderRow = { picking_order_id: bigint; source_document_id: bigint; warehouse_id: bigint; status_code: string; whole_lot: boolean };
+type OrderRow = { picking_order_id: bigint; source_document_id: bigint; warehouse_id: bigint; status_code: string; whole_lot: boolean; item_level: boolean };
 
 /**
  * 집을 재고가 없는 열린 통째 지시서(품목 단위 피킹 1단계 ② · 사용자 결정 2026-12-14). 집은 줄이 없고, 이 지시서가 맡은 남은 양이 있는
@@ -15,6 +16,31 @@ type OrderRow = { picking_order_id: bigint; source_document_id: bigint; warehous
  * (`forThisOrder` 에서 이 지시서가 집은 양을 뺀 것과 같다 — 집은 줄이 없는 지시서만 보므로).
  */
 export async function ordersWithoutStock(db: Prisma.TransactionClient, rows: readonly OrderRow[]): Promise<Set<bigint>> {
+  const [wholeLot, itemLevel] = await Promise.all([wholeLotOrdersWithoutStock(db, rows), itemLevelOrdersWithoutStock(db, rows)]);
+  return new Set([...wholeLot, ...itemLevel]);
+}
+
+/** 품목 단위 지시서 — 집은 것이 없고, 순서대로 나눈 재고(`itemLevelShares`)가 한 줄에도 오지 않았다(사용자 결정 2026-12-26). */
+async function itemLevelOrdersWithoutStock(db: Prisma.TransactionClient, rows: readonly OrderRow[]): Promise<Set<bigint>> {
+  const open = rows.filter((row) => row.item_level && row.status_code === 'REGISTERED');
+  if (open.length === 0) return new Set();
+  const [shares, lines] = await Promise.all([
+    itemLevelShares(db, [...new Set(open.map((row) => row.warehouse_id))]),
+    db.material_issue_request_line.findMany({
+      where: { material_issue_request_id: { in: open.map((row) => row.source_document_id) } },
+      select: {
+        material_issue_request_id: true, material_issue_request_line_id: true,
+        picking_line: { where: { picked_qty: { gt: 0 }, picking_order: { status_code: { not: 'CANCELLED' } } }, select: { picking_line_id: true } },
+      },
+    }),
+  ]);
+  const usable = new Set(lines
+    .filter((line) => line.picking_line.length > 0 || shares.get(line.material_issue_request_line_id)?.coveredQty.gt(0))
+    .map((line) => line.material_issue_request_id));
+  return new Set(open.filter((row) => !usable.has(row.source_document_id)).map((row) => row.picking_order_id));
+}
+
+async function wholeLotOrdersWithoutStock(db: Prisma.TransactionClient, rows: readonly OrderRow[]): Promise<Set<bigint>> {
   const open = rows.filter((row) => row.whole_lot && row.status_code === 'REGISTERED');
   if (open.length === 0) return new Set();
   const picked = await db.picking_line.findMany({
