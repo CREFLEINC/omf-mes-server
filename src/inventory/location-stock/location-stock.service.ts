@@ -5,6 +5,7 @@ import { PagedResponse, pagedResponse, pageRequest } from '../../common/paginati
 import { PrismaService } from '../../prisma/prisma.service';
 import { BalanceView, InventoryBalanceService } from '../balance/inventory-balance.service';
 import { LocationPlace, locationPlaces, searchPlaces } from './location-places';
+import { LocationStockZoneList, stockZones } from './location-stock-zones';
 
 export interface LocationStockQuery {
   warehouseId: number;
@@ -41,6 +42,11 @@ export class LocationStockService {
         lotCount: new Set(rows.flatMap((row) => row.stock?.lotId ?? [])).size,
       },
     };
+  }
+
+  /** 범위를 고르는 구역 · 랙과 위치 수 — 목록과 같은 위치 · 같은 검색이라 고른 수와 목록이 어긋나지 않는다. */
+  async zones(query: Pick<LocationStockQuery, 'warehouseId' | 'q'>): Promise<LocationStockZoneList> {
+    return stockZones(searchPlaces(await locationPlaces(this.prisma, query.warehouseId), query.q));
   }
 
   private async inScope(places: LocationPlace[], query: LocationStockQuery): Promise<LocationPlace[]> {

@@ -146,6 +146,24 @@ describe('위치별 재고 목록 (e2e)', () => {
     expect(shown(await list({ q: 'r1-l01' }))).toEqual(['Z1-R1-L01 X', 'Z1-R1-L01 Y', 'Z2-R1-L01 Z']);
   });
 
+  it('구역 · 랙 목록의 위치 수는 그 범위로 부른 목록의 위치 수와 같다', async () => {
+    const zones = async (query: Record<string, unknown> = {}): Promise<request.Response> => request(app.getHttpServer())
+      .get('/api/inventory/location-stock-zones').query({ warehouseId: Number(warehouse), ...query }).set('Authorization', `Bearer ${tokens.POP}`).expect(200);
+    const { body } = await zones();
+    const matches = contractValidator('logistics-01자재창고.json', 'GET /inventory/location-stock-zones');
+    expect(matches(body) || matches.errors).toBe(true);
+    expect([body.locationCount, body.unzonedCount]).toEqual([7, 2]);
+    const counted = (items: { zone: Place; locationCount: number; racks: { rack: Place; locationCount: number }[] }[]): [Place, number][] =>
+      items.flatMap(({ zone, locationCount, racks }) => [[zone, locationCount], ...racks.map((each): [Place, number] => [each.rack, each.locationCount])] as [Place, number][]);
+    expect(counted(body.items).map(([place, count]) => [short(place), count])).toEqual([['Z1', 4], ['Z1-R1', 3], ['Z2', 1], ['Z2-R1', 1]]);
+    for (const [place, count] of counted(body.items)) {
+      expect((await list({ scopeLocationId: place.locationId })).summary.locationCount).toBe(count);
+    }
+    expect(counted((await zones({ q: 'ke do' })).body.items).map(([place, count]) => [short(place), count])).toEqual([['Z1', 1], ['Z1-R1', 1]]);
+    await request(app.getHttpServer()).get(`/api/inventory/location-stock-zones?warehouseId=${foreignWarehouse}`)
+      .set('Authorization', `Bearer ${tokens.POP}`).expect(401);
+  });
+
   it('다른 창고의 위치나 구역 없음과 함께 보낸 범위는 400 이다', async () => {
     const other = await prisma.location.findFirstOrThrow({ where: { warehouse_id: otherWarehouse } });
     for (const query of [{ scopeLocationId: Number(other.location_id) }, { scopeLocationId: Number(at.Z1), unzoned: true }]) {
