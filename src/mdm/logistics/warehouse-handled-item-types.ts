@@ -6,7 +6,7 @@ import { PRODUCTION_WAREHOUSE } from '../../core/material-issue/production-wareh
 
 const FIELD = 'handledItemTypeCodes';
 /** 재공에서 투입 스캔으로 받는 유형 — 생산 창고 출고 요청에 담지 않아 창고를 정할 일이 없다. */
-const IN_PROCESS_ITEM_TYPES = ['SEMI_FINISHED', 'FINISHED'];
+export const IN_PROCESS_ITEM_TYPES = ['SEMI_FINISHED', 'FINISHED'];
 
 /**
  * 생산창고의 「담는 자재 유형」(사용자 결정 2026-12-26) — 저장할 값을 정하고 규칙을 본다.

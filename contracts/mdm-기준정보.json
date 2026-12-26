@@ -19745,6 +19745,77 @@
     }
    }
   },
+  "/mdm/item-production-warehouses:assign": {
+   "post": {
+    "tags": [
+     "mdm"
+    ],
+    "summary": "품목의 생산 창고 한 번에 정하기",
+    "description": "공장 · 품목마다 생산 창고를 하나 정한다. W/O 를 배포하면 재고 · 보관 위치 · 자재 유형과 상관없이 정한 창고에서 내보내는 것으로 요청하고, 모자란 양은 그 창고의 자재 창고(replenishSourceWarehouseId)에 요청한다. 정하지 않은 품목은 전처럼 재고로 고른다. warehouseId 가 null 이면 지정을 푼다. 이미 배포한 W/O 의 요청은 옮기지 않는다. 한 품목이라도 잘못되면 아무것도 저장하지 않는다(400 itemIds[n] INVALID — 없는 품목 · 반제품 · 제품). 창고는 그 공장의 사용 중인 생산창고여야 한다(400 warehouseId INVALID). 창고 유형을 생산창고가 아닌 것으로 바꾸면 그 창고로 정한 품목은 미지정으로 돌아간다. 근거: 사용자 결정 2026-12-26 · W-06-05",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/IdempotencyKey"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ItemProductionWarehouseAssign"
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "저장함",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ItemProductionWarehouseAssigned"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음. 근거: W-06-05",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/mdm/item-production-lines": {
    "get": {
     "tags": ["mdm"],
@@ -32979,6 +33050,63 @@
        "null"
       ],
       "description": "비고"
+     }
+    }
+   },
+   "ItemProductionWarehouseAssign": {
+    "type": "object",
+    "required": [
+     "plantId",
+     "warehouseId",
+     "itemIds"
+    ],
+    "properties": {
+     "plantId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "warehouseId": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64",
+      "description": "그 공장의 사용 중인 생산창고. null 이면 지정을 푼다"
+     },
+     "itemIds": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 200,
+      "uniqueItems": true,
+      "items": {
+       "type": "integer",
+       "format": "int64"
+      }
+     }
+    }
+   },
+   "ItemProductionWarehouseAssigned": {
+    "type": "object",
+    "required": [
+     "plantId",
+     "warehouseId",
+     "changedCount"
+    ],
+    "properties": {
+     "plantId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "warehouseId": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64"
+     },
+     "changedCount": {
+      "type": "integer",
+      "description": "값이 실제로 바뀐 품목 수 — 이미 그 창고였던 품목은 세지 않는다"
      }
     }
    },

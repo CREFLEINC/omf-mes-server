@@ -217,7 +217,8 @@ describe('계약 커버리지', () => {
     // 받기 전 재고 이동 반출 취소 POST /logistics/stock-transfers/{stockTransferId}:cancel(사용자 결정 2026-12-25): 760 → 761.
     // 금형 확인 POST /production/work-sessions/{workSessionId}:confirm-mold(사용자 결정 2026-12-26): 761 → 762.
     // 품목 단위 피킹 POST /logistics/picking-orders/{pickingOrderId}:pick-item(사용자 결정 2026-12-26): 762 → 763.
-    expect(registry.size).toBe(763);
+    // 품목의 생산 창고 POST /mdm/item-production-warehouses:assign(사용자 결정 2026-12-26): 763 → 764.
+    expect(registry.size).toBe(764);
     expect(implemented).toBeLessThanOrEqual(registry.size);
   });
 });

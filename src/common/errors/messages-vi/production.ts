@@ -175,6 +175,8 @@ export const PRODUCTION_VI: Readonly<Record<string, string>> = {
   '판정으로 거르려면 계획 시작 기간(92일 이하)을 정하거나, 마감·취소를 뺀 상태만 고르세요.':
     'Muốn lọc theo đánh giá, hãy nhập khoảng ngày bắt đầu kế hoạch (tối đa 92 ngày) hoặc bỏ trạng thái đã đóng và đã hủy.',
   // 품목-생산라인 연결(생산라인 관리 「생산 품목」 탭)
+  '{0} 은(는) 반제품 · 제품이라 생산 창고를 정하지 않습니다.': '{0} là bán thành phẩm · thành phẩm nên không chỉ định kho sản xuất.',
+  '이 공장에서 사용 중인 생산창고가 아닙니다.': 'Không phải kho sản xuất đang sử dụng của nhà máy này.',
   '이 공장의 생산라인이 아닙니다.': 'Không phải dây chuyền sản xuất của nhà máy này.',
   '이 품목은 이미 이 생산라인에 연결되어 있습니다.': 'Mặt hàng này đã được gắn với dây chuyền sản xuất này.',
   '없는 품목-라인 연결입니다.': 'Không có liên kết giữa mặt hàng và dây chuyền này.',
