@@ -347,7 +347,8 @@ describe('X-Worker-No 판정 — 한 벌로 모은 자리', () => {
     // 반품 · 폐기 PDA 반출 확정 `:scan-post`(사용자 결정 2026-12-25) — 판정은 `:pick` 과 같은 `logisticsWriteActorOf`: 47 → 48.
     // PDA 재고 이동 반출 취소 `:cancel`(사용자 결정 2026-12-25) — 판정은 `:pick` 과 같은 `logisticsWriteActorOf`: 48 → 49.
     // 금형 확인 `:confirm-mold`(사용자 결정 2026-12-26) — 판정은 세션 사건과 같은 `resolveWorkerId`: 49 → 50.
-    expect(required).toBe(50);
+    // 품목 단위 피킹 `:pick-item`(사용자 결정 2026-12-26) — 판정은 `:pick` 과 같은 `logisticsWriteActorOf`: 50 → 51.
+    expect(required).toBe(51);
   });
 });
 

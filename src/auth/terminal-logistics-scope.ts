@@ -90,6 +90,7 @@ export const TERMINAL_LOGISTICS_OPERATIONS: Readonly<Record<string, readonly Ter
   'POST /logistics/inbound-receipts:per-line': ['MOBILE'],
   'POST /logistics/picking-orders/{pickingOrderId}/lines/{pickingLineId}:pick': ['MOBILE'],
   'POST /logistics/picking-orders/{pickingOrderId}/lines/{pickingLineId}:unpick-lots': ['MOBILE'],
+  'POST /logistics/picking-orders/{pickingOrderId}:pick-item': ['MOBILE'],
   // 생산창고 출고(피처 021 · M-01-16) — 통째 지시서 LOT 집기·집기 취소. 지시서는 단말 공장의 것만.
   'POST /logistics/picking-orders/{pickingOrderId}:pick-lot': ['MOBILE'],
   'POST /logistics/picking-orders/{pickingOrderId}:unpick-lot': ['MOBILE'],
@@ -295,6 +296,7 @@ export async function assertTerminalLogisticsScope(
         break;
       }
       await pickOrder(p.pickingOrderId); break;
+    case 'POST /logistics/picking-orders/{pickingOrderId}:pick-item':
     case 'POST /logistics/picking-orders/{pickingOrderId}:pick-lot':
     case 'POST /logistics/picking-orders/{pickingOrderId}:unpick-lot':
     case 'GET /logistics/picking-orders/{pickingOrderId}/completion-preview':

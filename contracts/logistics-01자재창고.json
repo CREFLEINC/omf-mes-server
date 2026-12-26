@@ -7051,7 +7051,7 @@
       }
      },
      "409": {
-      "description": "저장 충돌(다시 읽어 오면 풀린다) 또는 code=STATE_LOCKED — 통째 지시서(wholeLot)는 이 오퍼레이션을 쓰지 않는다(「LOT 스캔으로 집으세요」 · :pick-lot). 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374",
+      "description": "저장 충돌(다시 읽어 오면 풀린다) 또는 code=STATE_LOCKED — 통째 지시서(wholeLot)와 품목 단위 지시서(itemLevel)는 이 오퍼레이션을 쓰지 않는다(「LOT 스캔으로 집으세요」 · :pick-lot · :pick-item). 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374",
       "content": {
        "application/json": {
         "schema": {
@@ -18810,6 +18810,111 @@
      },
      "409": {
       "description": "업무 거절 — code(PickingConflictResponse)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PickingConflictResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/logistics/picking-orders/{pickingOrderId}:pick-item": {
+   "parameters": [
+    {
+     "name": "pickingOrderId",
+     "in": "path",
+     "required": true,
+     "schema": {
+      "type": "integer",
+      "format": "int64"
+     }
+    }
+   ],
+   "post": {
+    "tags": [
+     "logistics"
+    ],
+    "summary": "품목 단위 LOT 집기",
+    "description": "품목 단위 지시서(itemLevel)에서 LOT 을 스캔해 수량만큼 집는다. 지시서에는 품목과 남은 수량만 있고 LOT 은 정해져 있지 않다 — 이 창고의 같은 품목 LOT 이면 어느 것이든 집는다. 나중에 입고된 LOT 도 같은 지시서에서 집는다. 피킹 줄은 (LOT, 위치)마다 하나이고, 같은 LOT 을 다시 찍으면 그 줄의 집은 양이 늘어난다. 소포장이 있는 자재 LOT 은 :pick 과 같이 소포장 LOT 으로 나누어 집는다(lines[].pickedLots). 재고가 모자라 뒤 순서로 안내된 지시서라도 LOT 을 찍으면 막지 않는다. 출고는 POST /logistics/goods-issues, 빼기는 :unpick-lots 를 쓴다. 근거: 품목 단위 피킹 2단계 · 재고 없는 요청(사용자 결정 2026-12-26)",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/IdempotencyKey"
+     },
+     {
+      "$ref": "#/components/parameters/WorkerNo"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PickingItemPick"
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "집음. 지시서 상세를 되돌린다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PickingOrderDetailResponse"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패 — lotNo INVALID 없는 LOT · qty RANGE 남은 수량보다 많음 · qty NEGATIVE_BALANCE 그 위치의 LOT 재고보다 많음 · locationId INVALID 그 위치에 이 LOT 이 없음",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — 단말 토큰·사번 또는 세션",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음 — M-01-08",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "대상 없음",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "업무 거절 — STATE_LOCKED · ITEM_NOT_REQUIRED · NO_REMAINING_NEED · NOT_IN_WAREHOUSE · LOT_NOT_PICKABLE · LOT_LOCATION_REQUIRED",
       "content": {
        "application/json": {
         "schema": {
@@ -31096,6 +31201,11 @@
       "description": "통째 지시서 — 생산 창고 W/O 출고(지시서를 낼 때 원천 출고 요청 whole_lot 을 머리에 둔 값 · 줄이 없는 지시서도 있다). 참이면 PDA M-01-16 생산창고 출고가 LOT 스캔(:pick-lot)·출고 완료(:complete)로만 다룬다. 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374",
       "example": true
      },
+     "itemLevel": {
+      "type": "boolean",
+      "description": "품목 단위 지시서 — 품목과 남은 수량(items)만 있고 lines 는 집은 LOT 뿐이다. 집은 것이 없으면 lines 는 빈 배열이다. :pick 대신 :pick-item 으로 집는다. 거짓이거나 키가 없으면 지금처럼 lines 의 LOT 을 :pick 으로 집는다. 근거: 품목 단위 피킹 2단계 · 재고 없는 요청(사용자 결정 2026-12-26)",
+      "example": true
+     },
      "warehouseName": {
       "type": "string",
       "description": "출발 창고 이름 — M-01-16 목록이 창고별로 묶는다(FR-020a). 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374",
@@ -31138,7 +31248,7 @@
      },
      "stockAvailable": {
       "type": "boolean",
-      "description": "집을 재고 있음 — 열린 통째 지시서만 거짓일 수 있다: 집은 줄이 없고, 이 지시서가 맡은 남은 양이 있는 품목 가운데 이 생산 창고에 집을 수 있는 LOT(다른 열린 지시서가 집은 LOT 제외)이 하나도 없다. 그 밖 지시서는 참. PDA 홈 배지(M-01-16 productionIssue)는 참만 센다 — 목록은 거짓도 싣고 화면이 「재고 없음」으로 아래에 둔다(서버 정렬은 그대로). 근거: 품목 단위 피킹 1단계(사용자 결정 2026-12-14)"
+      "description": "집을 재고 있음 — 열린 통째 · 품목 단위 지시서만 거짓일 수 있다. 통째: 집은 줄이 없고, 이 지시서가 맡은 남은 양이 있는 품목 가운데 이 생산 창고에 집을 수 있는 LOT(다른 열린 지시서가 집은 LOT 제외)이 하나도 없다. 줄 피킹 지시서는 참. PDA 홈 배지(M-01-16 productionIssue)는 참만 센다 — 목록은 거짓도 싣고 화면이 「재고 없음」으로 아래에 둔다(서버 정렬은 그대로). 근거: 품목 단위 피킹 1단계(사용자 결정 2026-12-14) 품목 단위(itemLevel): 집은 것이 없고 배정된 재고가 하나도 없으면 false 다 — 화면은 목록 맨 아래에 두고 홈 배지는 세지 않는다. 근거: 품목 단위 피킹 2단계 · 재고 없는 요청(사용자 결정 2026-12-26)"
      },
      "toWarehouse": {
       "type": [
@@ -40718,6 +40828,12 @@
       "description": "집을 LOT 없음 — 집을 양 > 0 인데 그 생산 창고에 그 품목의 더 집을 수 있는 LOT 이 없다. 참이면 fullyPicked 도 참이지만 화면은 「다 집음」 대신 「집을 LOT 없음」으로 보인다. ⭐ 줄 피킹 지시서(통째 아님 · 사용자 결정 2026-12-25)는 지시서 출발 창고를 같은 규칙으로 보고, 열린(REGISTERED) 지시서만 판정한다 — 닫힌 지시서는 거짓이다. 근거: omf-all-around#469",
       "example": false
      },
+     "noStockQty": {
+      "type": "number",
+      "minimum": 0,
+      "description": "품목 단위 지시서(pickingOrder.itemLevel)만 — 남은 수량 가운데 자재 창고 재고로 채울 수 없는 양. 재고가 모자라면 긴급 → 도착 기한이 빠른 요청 순으로 재고를 배정해 보여 준다. 안내일 뿐이라 뒤 순서도 LOT 을 찍으면 집는다. 근거: 품목 단위 피킹 2단계 · 재고 없는 요청(사용자 결정 2026-12-26)",
+      "example": 20
+     },
      "locations": {
       "type": "array",
       "description": "위치 안내 — 열린 지시서에서 이 품목의 남은 양만큼 지금 나갈 LOT 의 위치(완료 미리보기와 같은 배정 · 오래된 순 · 다른 열린 지시서가 배정하고 아직 집지 않은 양 제외 · 같은 위치는 합침). LOT 번호는 싣지 않는다 — 안내일 뿐 막지 않는다(:pick-lot 은 아무 LOT 이나 받는다). 남은 양이 없거나 닫힌 지시서면 빈 배열. ⭐ 줄 피킹 지시서(통째 아님 · 사용자 결정 2026-12-25)는 늘 빈 배열이다 — 위치는 피킹 줄(lines)에 있다. 근거: 품목 단위 피킹 1단계(사용자 결정 2026-12-14)",
@@ -40780,6 +40896,7 @@
        "NOT_IN_WAREHOUSE",
        "LOT_NOT_PICKABLE",
        "LOT_PICKED_ELSEWHERE",
+       "LOT_LOCATION_REQUIRED",
        "LOT_NOT_PICKED",
        "ALREADY_COMPLETED",
        "COMPLETION_CHANGED",
@@ -40787,7 +40904,7 @@
        "LOT_HELD",
        "DISPOSAL_ALREADY_REQUESTED"
       ],
-      "description": "STATE_LOCKED — 통째 지시서에 지금 오퍼레이션(:pick · POST /logistics/goods-issues)을 썼거나, 통째 지시서가 아니거나(새 오퍼레이션), 완료·취소·닫힌 지시서다. 재로드로 풀리지 않는다. :pick-lot — ITEM_NOT_REQUIRED 이 지시서에 필요한 자재가 아니다 · NO_REMAINING_NEED 그 자재의 집을 양(요청 − 집은 합 · 재생재로 집은 양 포함)이 없다 · REGRIND_OVER_LIMIT 재생재 LOT 인데 그 신재 요청으로 이미 집은 재생재(같은 요청의 취소 아닌 지시서 전부) + 이 LOT 이 신재 요청의 90% 를 넘는다(meta.limitQty 상한 · pickedQty 집은 재생재 · lotQty 이 LOT · 사용자 결정 2026-12-16) · NOT_IN_WAREHOUSE 이 생산 창고의 LOT 이 아니다(meta.whereCode 판정 순서 — OTHER_WAREHOUSE 지시서 창고와 같은 공장의 다른 창고에 보유 재고가 있다(on_hand_qty > 0 합계가 가장 큰 창고, 동률이면 창고 코드 오름차순) · ISSUED 이 LOT 의 POSTED 출고 라인이 있다(issued_at 기준 최신 전표) · NO_STOCK 둘 다 아니다) · LOT_NOT_PICKABLE 피킹할 수 없는 LOT(meta.reasonCode = HELD 보류 · DEFECTIVE 불량 · PENDING 대기 · SCRAPPED 폐기 · NO_STOCK 재고 없음) · LOT_PICKED_ELSEWHERE 다른 열린 지시서가 집은 LOT(meta.pickingOrderNo = 그 피킹 지시 번호). :unpick-lot — LOT_NOT_PICKED 이 지시서가 집은 LOT 이 아니다. 화면 문구는 code 로 만든다. 출고 완료 — ALREADY_COMPLETED 이미 출고 완료(meta.completedByName·completedAt) · COMPLETION_CHANGED 확인 창 뒤 목록이 바뀜(preview 에 새 미리보기 · 피킹 없는 완료가 목록대로 집다가 다른 지시서와 겹쳐 막혀도 목록이 바뀌었으면 이것 · 확인 뒤 바뀐 LOT 수량·위치나 걸린 보류도 이것) · PICKING_INCOMPLETE 피킹을 시작했는데 다 집지 않은 자재(blockers) · LOT_HELD 집은 LOT 에 보류(blockers · 확인 뒤 걸린 보류도) · STATE_LOCKED 출고할 LOT 이 없음. POST /logistics/goods-issues(원천 DISPOSITION_DECISION) — DISPOSAL_ALREADY_REQUESTED 같은 처분 판정에 살아 있는 폐기 요청(등록·전기완료·취소요청, 결재 반려된 등록 전표 제외)이 이미 있다 · omf-all-around#375. 원천 GOODS_RECEIPT 의 기타 출고(OTHER)는 같은 입고 전표·같은 LOT 에 진행 중인 폐기 요청(등록, 결재 반려 제외)이 이미 있다 · omf-all-around#521."
+      "description": "STATE_LOCKED — 통째 지시서에 지금 오퍼레이션(:pick · POST /logistics/goods-issues)을 썼거나, 통째 지시서가 아니거나(새 오퍼레이션), 완료·취소·닫힌 지시서다. 재로드로 풀리지 않는다. :pick-lot — ITEM_NOT_REQUIRED 이 지시서에 필요한 자재가 아니다 · NO_REMAINING_NEED 그 자재의 집을 양(요청 − 집은 합 · 재생재로 집은 양 포함)이 없다 · REGRIND_OVER_LIMIT 재생재 LOT 인데 그 신재 요청으로 이미 집은 재생재(같은 요청의 취소 아닌 지시서 전부) + 이 LOT 이 신재 요청의 90% 를 넘는다(meta.limitQty 상한 · pickedQty 집은 재생재 · lotQty 이 LOT · 사용자 결정 2026-12-16) · NOT_IN_WAREHOUSE 이 생산 창고의 LOT 이 아니다(meta.whereCode 판정 순서 — OTHER_WAREHOUSE 지시서 창고와 같은 공장의 다른 창고에 보유 재고가 있다(on_hand_qty > 0 합계가 가장 큰 창고, 동률이면 창고 코드 오름차순) · ISSUED 이 LOT 의 POSTED 출고 라인이 있다(issued_at 기준 최신 전표) · NO_STOCK 둘 다 아니다) · LOT_NOT_PICKABLE 피킹할 수 없는 LOT(meta.reasonCode = HELD 보류 · DEFECTIVE 불량 · PENDING 대기 · SCRAPPED 폐기 · NO_STOCK 재고 없음) · LOT_PICKED_ELSEWHERE 다른 열린 지시서가 집은 LOT(meta.pickingOrderNo = 그 피킹 지시 번호). :unpick-lot — LOT_NOT_PICKED 이 지시서가 집은 LOT 이 아니다. 화면 문구는 code 로 만든다. 출고 완료 — ALREADY_COMPLETED 이미 출고 완료(meta.completedByName·completedAt) · COMPLETION_CHANGED 확인 창 뒤 목록이 바뀜(preview 에 새 미리보기 · 피킹 없는 완료가 목록대로 집다가 다른 지시서와 겹쳐 막혀도 목록이 바뀌었으면 이것 · 확인 뒤 바뀐 LOT 수량·위치나 걸린 보류도 이것) · PICKING_INCOMPLETE 피킹을 시작했는데 다 집지 않은 자재(blockers) · LOT_HELD 집은 LOT 에 보류(blockers · 확인 뒤 걸린 보류도) · STATE_LOCKED 출고할 LOT 이 없음. POST /logistics/goods-issues(원천 DISPOSITION_DECISION) — DISPOSAL_ALREADY_REQUESTED 같은 처분 판정에 살아 있는 폐기 요청(등록·전기완료·취소요청, 결재 반려된 등록 전표 제외)이 이미 있다 · omf-all-around#375. 원천 GOODS_RECEIPT 의 기타 출고(OTHER)는 같은 입고 전표·같은 LOT 에 진행 중인 폐기 요청(등록, 결재 반려 제외)이 이미 있다 · omf-all-around#521. :pick-item — 같은 code 를 쓰고, LOT_LOCATION_REQUIRED 는 LOT 이 창고 안 여러 위치에 있어 locationId 가 필요하다(meta.locations). 창고는 지시서의 출발 창고다. 근거: 품목 단위 피킹 2단계 · 재고 없는 요청(사용자 결정 2026-12-26)."
      },
      "meta": {
       "type": "object",
@@ -40807,6 +40924,13 @@
        "completedAt": {
         "type": "string",
         "format": "date-time"
+       },
+       "locations": {
+        "type": "array",
+        "description": "LOT_LOCATION_REQUIRED — 그 LOT 을 집을 수 있는 위치",
+        "items": {
+         "$ref": "#/components/schemas/PickingItemLocation"
+        }
        }
       }
      },
@@ -40818,6 +40942,47 @@
      },
      "preview": {
       "$ref": "#/components/schemas/PickingCompletionPreview"
+     }
+    }
+   },
+   "PickingItemPick": {
+    "type": "object",
+    "required": [
+     "lotNo",
+     "businessDate",
+     "occurredAt"
+    ],
+    "description": "품목 단위 지시서에서 LOT 을 찍어 집는다(PDA M-01-08). 근거: 품목 단위 피킹 2단계 · 재고 없는 요청(사용자 결정 2026-12-26)",
+    "properties": {
+     "lotNo": {
+      "type": "string",
+      "maxLength": 100,
+      "description": "스캔한 LOT 번호(지시서 창고의 공장 안에서 유일).",
+      "example": "X-L1"
+     },
+     "qty": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "description": "이번에 더 집는 양(재고 단위). 비우면 남은 수량과 그 위치의 LOT 가용 재고 중 작은 쪽이다. 남은 수량을 넘을 수 없다",
+      "example": 30
+     },
+     "locationId": {
+      "type": "integer",
+      "format": "int64",
+      "description": "LOT 이 창고 안 여러 위치에 있을 때 집는 위치. 한 위치에만 있으면 비운다. 여러 위치인데 비우면 409 LOT_LOCATION_REQUIRED",
+      "example": 1001
+     },
+     "businessDate": {
+      "type": "string",
+      "format": "date",
+      "description": "근거: 공유계약 C-8",
+      "example": "2026-12-01"
+     },
+     "occurredAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "근거: 공유계약 C-1",
+      "example": "2026-12-01T09:12:00+07:00"
      }
     }
    },
