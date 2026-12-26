@@ -58,6 +58,8 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   // 자재별 재고 목록(재고 0 포함 · 사용자 승인 2026-12-25) — 자재 재고 관리 화면의 목록이다.
   // 창고 POP 재고 조회(P-06-02)도 읽지만 여기 넣지 않는다 — 403 을 선언한 경로라 넣으면 그 권한을 가진 «계정»에 열린다. 단말은 단말 범위가 판정한다.
   'GET /inventory/material-stocks': ['W-01-07'],
+  // 수불 줄 목록(사용자 승인 2026-12-26) — 자재 재고 관리의 수불 이력이 수량 · 창고 · LOT 을 한 줄로 읽는다. 제품 재고 관리도 같은 권한 코드다.
+  'GET /inventory/transaction-lines': ['W-01-07'],
   // 자재를 쓰는 품목 목록 — 자재 재고 관리 화면이 자재에서 완제품을 고른다.
   'GET /planning/boms:where-used': ['W-01-07'],
   // 창고 간 수불 확인(사용자 결정 2026-12-21) — 생산 창고 보충 화면의 탭이다.
