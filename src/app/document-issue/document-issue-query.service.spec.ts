@@ -12,7 +12,7 @@ import {
 } from './document-issue-view';
 import { TargetLookup, targetKey } from './document-issue-target-lookup';
 
-const ITEM = { item_code: 'RM-1', item_name: '원재료' };
+const ITEM = { item_code: 'RM-1', item_name: '원재료', erp_spec: '0.5T' };
 
 function row(overrides: Partial<DocumentIssueRow> = {}): DocumentIssueRow {
   return {
@@ -135,6 +135,7 @@ describe('발행 이력 조회 (I-27 P1)', () => {
       lotNo: 'LOT-201',
       itemCode: 'RM-1',
       itemName: '원재료',
+      itemSpec: '0.5T',
       issueSeq: 2,
       reissueReasonCode: 'PRINT_FAILURE',
       reissueReasonName: '인쇄 실패',

@@ -8926,6 +8926,14 @@
       "description": "품목 원래 이름 — 목록·상세 줄마다. 화면 언어 이름은 itemNameKo · itemNameVi 이고, 비었으면 이 값을 보인다",
       "example": "센서 모듈 A"
      },
+     "itemSpec": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "품목 규격(ERP SPEC) — 없으면 null. 화면이 줄마다 품목을 따로 부르지 않게 한다(사용자 승인 2026-12-26)",
+      "example": "0.5Tx120x80"
+     },
      "itemNameKo": {
       "type": [
        "string",
@@ -13522,6 +13530,14 @@
      "itemName": {
       "type": "string",
       "example": "CASE LOWER ASSY"
+     },
+     "itemSpec": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "품목 규격(ERP SPEC) — 없으면 null. 화면이 줄마다 품목을 따로 부르지 않게 한다(사용자 승인 2026-12-26)",
+      "example": "0.5Tx120x80"
      },
      "uomCode": {
       "type": "string",

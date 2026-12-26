@@ -22,6 +22,7 @@ interface ItemRow {
   item_id: bigint;
   item_code: string;
   item_name: string;
+  erp_spec: string | null;
   uom_code: string;
   issued_qty: Prisma.Decimal;
   received_qty: Prisma.Decimal;
@@ -36,6 +37,7 @@ export interface MovementItem {
   itemId: number;
   itemCode: string;
   itemName: string;
+  itemSpec: string | null;
   uomCode: string;
   issuedQty: number;
   receivedQty: number;
@@ -123,7 +125,7 @@ export class WarehouseMovementQueryService {
   /** 품목 한 줄 · 생산 창고 재고 흐름 · 전표 줄(보낸 업무일 · 전표 번호 순). */
   async detail(itemId: number, query: MovementRange): Promise<{ item: MovementItem; stock: MovementStock; documents: MovementDocument[] }> {
     assertMovementRange(query);
-    const item = await this.prisma.item.findUnique({ where: { item_id: itemId }, select: { item_code: true, item_name: true, uom: { select: { uom_code: true } } } });
+    const item = await this.prisma.item.findUnique({ where: { item_id: itemId }, select: { item_code: true, item_name: true, erp_spec: true, uom: { select: { uom_code: true } } } });
     if (item === null) throw new NotFoundException('없는 품목입니다.');
     const calendar = await movementCalendar(this.prisma, query.plantId);
     const lateBefore = firstOnTimeDate(calendar.today, calendar.days);
@@ -140,7 +142,7 @@ export class WarehouseMovementQueryService {
     ]);
     const receipts = await this.receiptsOf(documents);
     const empty: MovementItem = {
-      itemId, itemCode: item.item_code, itemName: item.item_name, uomCode: item.uom.uom_code, issuedQty: 0, receivedQty: 0,
+      itemId, itemCode: item.item_code, itemName: item.item_name, itemSpec: item.erp_spec, uomCode: item.uom.uom_code, issuedQty: 0, receivedQty: 0,
       issueInTransitQty: 0, differenceQty: 0, returnedQty: 0, returnReceivedQty: 0, resultCode: 'MATCHED',
     };
     return {
@@ -183,7 +185,7 @@ export class WarehouseMovementQueryService {
   private itemsSql(query: MovementQuery, lateBefore: string): Prisma.Sql {
     const item = query.itemId === undefined ? Prisma.sql`TRUE` : Prisma.sql`l.item_id = ${BigInt(query.itemId)}`;
     return Prisma.sql`${movementLines(query, lateBefore)}, items AS (
-      SELECT i.item_id, i.item_code, i.item_name, u.uom_code,
+      SELECT i.item_id, i.item_code, i.item_name, i.erp_spec, u.uom_code,
              COALESCE(SUM(l.sent_qty) FILTER (WHERE l.direction_code = 'ISSUE'), 0) AS issued_qty,
              COALESCE(SUM(l.received_qty) FILTER (WHERE l.direction_code = 'ISSUE'), 0) AS received_qty,
              COALESCE(SUM(l.in_transit_qty) FILTER (WHERE l.direction_code = 'ISSUE'), 0) AS issue_in_transit_qty,
@@ -199,7 +201,7 @@ export class WarehouseMovementQueryService {
         JOIN mdm.item i ON i.item_id = l.item_id
         JOIN mdm.uom u ON u.uom_id = i.base_uom_id
        WHERE ${item}
-       GROUP BY i.item_id, i.item_code, i.item_name, u.uom_code
+       GROUP BY i.item_id, i.item_code, i.item_name, i.erp_spec, u.uom_code
     )`;
   }
 }
@@ -209,6 +211,7 @@ function itemOf(row: ItemRow): MovementItem {
     itemId: Number(row.item_id),
     itemCode: row.item_code,
     itemName: row.item_name,
+    itemSpec: row.erp_spec,
     uomCode: row.uom_code,
     issuedQty: Number(row.issued_qty),
     receivedQty: Number(row.received_qty),

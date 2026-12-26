@@ -32,6 +32,7 @@ export interface ShipmentRequestCompletionView {
     itemId: number;
     itemCode: string;
     itemName: string;
+    itemSpec: string | null;
     uomId: number;
     uomCode: string;
     targetQty: number;
@@ -121,7 +122,7 @@ export async function completionView(prisma: PrismaService, view: ShipmentReques
     warehouses: [...warehouses.values()].map(({ lots: _lots, ...rest }) => rest),
     lines: lines.map((line) => ({
       shipmentRequestLineId: line.shipmentRequestLineId, lineNo: line.lineNo, itemId: line.itemId,
-      itemCode: line.itemCode, itemName: line.itemName, uomId: line.uomId, uomCode: line.uomCode,
+      itemCode: line.itemCode, itemName: line.itemName, itemSpec: line.itemSpec ?? null, uomId: line.uomId, uomCode: line.uomCode,
       targetQty: line.allocatedQty, pickedQty: line.pickedQty, overQty: line.overQty, shippedQty: line.shippedQty,
       lotCount: line.lots.filter((lot) => lot.statusCode !== 'REPLACED').length, salesOrderLineId: line.salesOrderLineId,
       warehouse: line.warehouse,

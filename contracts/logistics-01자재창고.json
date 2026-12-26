@@ -22900,6 +22900,14 @@
        },
        "itemName": {
         "type": "string"
+       },
+       "itemSpec": {
+        "type": [
+         "string",
+         "null"
+        ],
+        "description": "품목 규격(ERP SPEC) — 없으면 null. 화면이 줄마다 품목을 따로 부르지 않게 한다(사용자 승인 2026-12-26)",
+        "example": "0.5Tx120x80"
        }
       }
      },
@@ -25143,6 +25151,14 @@
        },
        "itemName": {
         "type": "string"
+       },
+       "itemSpec": {
+        "type": [
+         "string",
+         "null"
+        ],
+        "description": "품목 규격(ERP SPEC) — 없으면 null. 화면이 줄마다 품목을 따로 부르지 않게 한다(사용자 승인 2026-12-26)",
+        "example": "0.5Tx120x80"
        }
       }
      },
@@ -32138,6 +32154,14 @@
       "example": "외장 커버",
       "description": "화면이 보이는 값. 근거: M-01-08 §3"
      },
+     "itemSpec": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "품목 규격(ERP SPEC) — 없으면 null. 화면이 줄마다 품목을 따로 부르지 않게 한다(사용자 승인 2026-12-26)",
+      "example": "0.5Tx120x80"
+     },
      "lotNo": {
       "type": "string",
       "maxLength": 100,
@@ -32488,6 +32512,14 @@
        },
        "itemName": {
         "type": "string"
+       },
+       "itemSpec": {
+        "type": [
+         "string",
+         "null"
+        ],
+        "description": "품목 규격(ERP SPEC) — 없으면 null. 화면이 줄마다 품목을 따로 부르지 않게 한다(사용자 승인 2026-12-26)",
+        "example": "0.5Tx120x80"
        }
       },
       "description": "원천 출고 요청 첫 줄(line_no 가장 작은 줄)의 품목. 화면은 itemCount 로 「외 n종」을 붙인다. 출하 피킹이거나 줄이 없으면 null. 근거: 클라이언트 E2E 점검 25(2026-12-15 사용자 승인)"
@@ -39371,6 +39403,14 @@
        },
        "itemName": {
         "type": "string"
+       },
+       "itemSpec": {
+        "type": [
+         "string",
+         "null"
+        ],
+        "description": "품목 규격(ERP SPEC) — 없으면 null. 화면이 줄마다 품목을 따로 부르지 않게 한다(사용자 승인 2026-12-26)",
+        "example": "0.5Tx120x80"
        }
       }
      },
@@ -40295,6 +40335,14 @@
      },
      "name": {
       "type": "string"
+     },
+     "spec": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "품목 규격(ERP SPEC) — 없으면 null. 화면이 줄마다 품목을 따로 부르지 않게 한다(사용자 승인 2026-12-26)",
+      "example": "0.5Tx120x80"
      },
      "baseUomCode": {
       "type": "string",
@@ -41992,6 +42040,14 @@
      "itemName": {
       "type": "string",
       "example": "자재 M"
+     },
+     "itemSpec": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "품목 규격(ERP SPEC) — 없으면 null. 화면이 줄마다 품목을 따로 부르지 않게 한다(사용자 승인 2026-12-26)",
+      "example": "0.5Tx120x80"
      },
      "uomCode": {
       "type": "string",
@@ -43767,6 +43823,14 @@
      "itemName": {
       "type": "string"
      },
+     "itemSpec": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "품목 규격(ERP SPEC) — 없으면 null. 화면이 줄마다 품목을 따로 부르지 않게 한다(사용자 승인 2026-12-26)",
+      "example": "0.5Tx120x80"
+     },
      "uomCode": {
       "type": "string",
       "description": "품목 기본단위 — 수량은 모두 이 단위"
@@ -44188,6 +44252,14 @@
      "itemName": {
       "type": "string",
       "description": "품목 이름"
+     },
+     "itemSpec": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "품목 규격(ERP SPEC) — 없으면 null. 화면이 줄마다 품목을 따로 부르지 않게 한다(사용자 승인 2026-12-26)",
+      "example": "0.5Tx120x80"
      },
      "uomCode": {
       "type": "string",

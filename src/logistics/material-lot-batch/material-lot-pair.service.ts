@@ -226,7 +226,7 @@ export class MaterialLotPairService {
       this.prisma.partner.findMany({ where: { partner_id: { in: supplierIds } },
         select: { partner_id: true, partner_code: true, partner_name: true } }),
       this.prisma.item.findMany({ where: { item_id: { in: rows.map((row) => row.item_id) } },
-        select: { item_id: true, item_code: true, item_name: true, default_lot_storage_uom_id: true, default_production_lot_size: true,
+        select: { item_id: true, item_code: true, item_name: true, erp_spec: true, default_lot_storage_uom_id: true, default_production_lot_size: true,
           default_package_count: true, default_package_uom_id: true, uom: { select: { uom_code: true } },
           default_package_uom: { select: { uom_code: true } } } }),
       // 기본값 없는 조합도 라인마다 LOT 하나를 만들 수 있어 모든 줄을 계산한다 — 줄마다 따로 읽지 않고 한 번에(공급사 하나면 그 공급사만).
@@ -243,7 +243,7 @@ export class MaterialLotPairService {
       if (supplier === undefined || item === undefined) throw new Error('조합의 공급사·품목이 없다');
       return {
         supplier: { supplierId: Number(supplier.partner_id), code: supplier.partner_code, name: supplier.partner_name },
-        item: { itemId: Number(item.item_id), code: item.item_code, name: item.item_name, baseUomCode: item.uom.uom_code },
+        item: { itemId: Number(item.item_id), code: item.item_code, name: item.item_name, spec: item.erp_spec, baseUomCode: item.uom.uom_code },
         unprintedCount: Number(row.unprinted),
         // 남은 P/O 라인이 없는 조합은 계산에 없다 — 만들 것이 없다.
         creatableCount: plans.get(materialLotComboKey(row.supplier_id, row.item_id))?.lots.length ?? 0,
@@ -258,7 +258,7 @@ export class MaterialLotPairService {
   /** 번호 스캔 찾기(FR-021) — 공장 안 자재 관리 LOT 하나와 그 공급사·품목·탭. */
   async lookup(plantId: number, lotNo: string): Promise<{
     lot: MaterialLotTabRowView; supplier: { supplierId: number; code: string; name: string };
-    item: { itemId: number; code: string; name: string; baseUomCode: string }; tab: MaterialLotTab;
+    item: { itemId: number; code: string; name: string; spec: string | null; baseUomCode: string }; tab: MaterialLotTab;
   }> {
     const lot = await this.prisma.lot.findFirst({
       where: { plant_id: plantId, lot_no: lotNo.trim(), lot_type_code: 'MATERIAL' },
@@ -275,12 +275,12 @@ export class MaterialLotPairService {
     const [rows, supplier, item] = await Promise.all([
       this.tabs.lotRow(lot.lot_id),
       this.prisma.partner.findUniqueOrThrow({ where: { partner_id: supplierId }, select: { partner_code: true, partner_name: true } }),
-      this.prisma.item.findUniqueOrThrow({ where: { item_id: lot.item_id }, select: { item_code: true, item_name: true, uom: { select: { uom_code: true } } } }),
+      this.prisma.item.findUniqueOrThrow({ where: { item_id: lot.item_id }, select: { item_code: true, item_name: true, erp_spec: true, uom: { select: { uom_code: true } } } }),
     ]);
     return {
       lot: rows,
       supplier: { supplierId: Number(supplierId), code: supplier.partner_code, name: supplier.partner_name },
-      item: { itemId: Number(lot.item_id), code: item.item_code, name: item.item_name, baseUomCode: item.uom.uom_code },
+      item: { itemId: Number(lot.item_id), code: item.item_code, name: item.item_name, spec: item.erp_spec, baseUomCode: item.uom.uom_code },
       tab,
     };
   }

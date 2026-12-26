@@ -149,7 +149,7 @@ export class MaterialLotPurchaseOrderService {
       select: { supplier_id: true, status_code: true, purchase_order_line: {
         where: { cancelled_at: null, ...lineInWarehouseWhere(warehouseCode) }, orderBy: { line_no: 'asc' },
         select: { purchase_order_line_id: true, line_no: true, ordered_qty: true, received_qty: true, uom: { select: { uom_code: true } },
-          item: { select: { item_id: true, item_code: true, item_name: true, inspection_required: true, default_lot_storage_uom_id: true,
+          item: { select: { item_id: true, item_code: true, item_name: true, erp_spec: true, inspection_required: true, default_lot_storage_uom_id: true,
             default_production_lot_size: true, default_package_count: true, default_package_uom_id: true,
             uom: { select: { uom_code: true } }, default_package_uom: { select: { uom_code: true } } } } },
       } },
@@ -173,7 +173,7 @@ export class MaterialLotPurchaseOrderService {
       items: lines.map((line) => ({
         purchaseOrderLineId: Number(line.purchase_order_line_id),
         lineNo: line.line_no,
-        item: { itemId: Number(line.item.item_id), code: line.item.item_code, name: line.item.item_name, baseUomCode: line.item.uom.uom_code },
+        item: { itemId: Number(line.item.item_id), code: line.item.item_code, name: line.item.item_name, spec: line.item.erp_spec, baseUomCode: line.item.uom.uom_code },
         uomCode: line.uom.uom_code,
         orderedQty: line.ordered_qty.toNumber(),
         receivedQty: line.received_qty.toNumber(),

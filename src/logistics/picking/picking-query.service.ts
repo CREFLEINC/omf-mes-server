@@ -196,7 +196,7 @@ async function orderMeta(
               orderBy: { line_no: 'asc' },
               select: {
                 item_id: true, requested_qty: true, uom: { select: { uom_code: true } },
-                item: { select: { item_code: true, item_name: true } },
+                item: { select: { item_code: true, item_name: true, erp_spec: true } },
               },
             },
           },
@@ -239,7 +239,7 @@ type RequestForMeta = {
     warehouse: { warehouse_id: bigint; warehouse_code: string; warehouse_name: string };
   } | null;
   material_issue_request_line: {
-    item_id: bigint; requested_qty: Prisma.Decimal; uom: { uom_code: string }; item: { item_code: string; item_name: string };
+    item_id: bigint; requested_qty: Prisma.Decimal; uom: { uom_code: string }; item: { item_code: string; item_name: string; erp_spec: string | null };
   }[];
 };
 
@@ -258,7 +258,7 @@ function requestSummary(request: RequestForMeta | undefined): Pick<OrderMeta, 't
     toLocation: location === null
       ? null
       : { locationId: Number(location.location_id), locationCode: location.location_code, locationAlias: location.alias_name },
-    leadItem: lead === undefined ? null : { itemId: Number(lead.item_id), itemCode: lead.item.item_code, itemName: lead.item.item_name },
+    leadItem: lead === undefined ? null : { itemId: Number(lead.item_id), itemCode: lead.item.item_code, itemName: lead.item.item_name, itemSpec: lead.item.erp_spec },
     requestedQty: oneUom === null ? null : lines.reduce((sum, line) => sum.plus(line.requested_qty), new Prisma.Decimal(0)).toNumber(),
     uomCode: oneUom,
   };
@@ -278,7 +278,7 @@ async function itemViews(
       orderBy: { line_no: 'asc' },
       select: {
         material_issue_request_line_id: true, line_no: true, item_id: true, uom_id: true, requested_qty: true,
-        item: { select: { item_code: true, item_name: true } }, uom: { select: { uom_code: true } },
+        item: { select: { item_code: true, item_name: true, erp_spec: true } }, uom: { select: { uom_code: true } },
       },
     }),
     await pickedOnOtherOrders(db, order),
@@ -313,6 +313,7 @@ async function itemViews(
       itemId: Number(need.itemId),
       itemCode: line?.item.item_code ?? '',
       itemName: line?.item.item_name ?? '',
+      itemSpec: line?.item.erp_spec ?? null,
       uomCode: line?.uom.uom_code ?? '',
       requestedQty: need.requestedQty.toNumber(),
       pickedQty: need.pickedQty.toNumber(),

@@ -7685,6 +7685,14 @@
       "description": "소속 LOT 의 품목 이름. LOT 이 없는 출력물은 null",
       "example": "샘플 원재료"
      },
+     "itemSpec": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "품목 규격(ERP SPEC) — 없으면 null. 화면이 줄마다 품목을 따로 부르지 않게 한다(사용자 승인 2026-12-26)",
+      "example": "0.5Tx120x80"
+     },
      "reprintable": {
       "type": "boolean",
       "description": "지금 이 대상의 라벨을 다시 발행할 수 있는가 — 발행(POST /app/document-issues)과 같은 대상 자격 규칙으로 본다. 폐기·불량 LOT, 실적이 반영되지 않은 생산 LOT, 지워진 위치는 false 다. 단말의 라벨 공정 권한은 보지 않는다(발행 때 403 으로 갈린다). 대상 없이 부르는 단말의 기간 조회(「라벨 발행 이력」 P-06-04 · 사용자 결정 2026-12-09)에서만 싣는다 — 그 밖의 응답에는 키가 없다",

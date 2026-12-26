@@ -26,7 +26,7 @@ export interface ReturnShare {
 /** 반납할 수 있는 LOT 하나 — LOT 조회(§1)와 등록(§4)이 같은 판정을 쓴다. */
 export interface ReturnLotFacts {
   lotId: bigint; lotNo: string; plantId: bigint; statusCode: string;
-  itemId: bigint; itemCode: string; itemName: string;
+  itemId: bigint; itemCode: string; itemName: string; itemSpec: string | null;
   uomId: bigint; uomCode: string; decimalScale: number;
   /** 가장 최근 W/O 출고 라인 — 재고가 나온 자리(출고 창고·도착 위치)와 반납 줄이 거는 출고 라인. */
   issue: WorkOrderIssue;
@@ -64,7 +64,7 @@ export async function loadReturnLots(
     where: { lot_id: { in: [...new Set(lotIds)] }, ...(plantId === null ? {} : { plant_id: plantId }) },
     select: {
       lot_id: true, lot_no: true, plant_id: true, lot_type_code: true, status_code: true,
-      item: { select: { item_id: true, item_code: true, item_name: true } },
+      item: { select: { item_id: true, item_code: true, item_name: true, erp_spec: true } },
       uom: { select: { uom_id: true, uom_code: true, decimal_scale: true } },
     },
   });
@@ -101,7 +101,7 @@ export async function loadReturnLots(
     const first = shares.find((share) => share.fieldPending.greaterThan(0)) ?? shares[0];
     result.set(lot.lot_id, {
       lotId: lot.lot_id, lotNo: lot.lot_no, plantId: lot.plant_id, statusCode: lot.status_code,
-      itemId: lot.item.item_id, itemCode: lot.item.item_code, itemName: lot.item.item_name,
+      itemId: lot.item.item_id, itemCode: lot.item.item_code, itemName: lot.item.item_name, itemSpec: lot.item.erp_spec,
       uomId: lot.uom.uom_id, uomCode: lot.uom.uom_code, decimalScale: lot.uom.decimal_scale,
       issue, shares, holderCaps: new Map(all.map((share) => [share.holding.workOrderId, share.lotCap])), holder: first.holding, finalized: first.finalized,
       returnable: open.reduce((acc, room) => acc.plus(room.returnable), ZERO),
