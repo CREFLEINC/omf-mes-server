@@ -5982,6 +5982,25 @@
       "description": "이 품목을 모품목으로 하는 BOM 이 있는가로 거른다 — ERP 연동 현황 › BOM 탭(W-06-18)의 모품목 목록. false 면 그런 BOM 이 없는 품목만 낸다. plantId 와 함께 오면 「그 공장 BOM 이나 공장이 빈 BOM」만 센다 — true 는 그 공장 BOM 탭에 설 모품목, false 는 같은 공장 품목 중 나머지다"
      },
      {
+      "name": "productionWarehouseId",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "이 생산 창고로 정한 품목만. 근거: 사용자 결정 2026-12-26"
+     },
+     {
+      "name": "productionWarehouseUnassigned",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean"
+      },
+      "description": "참이면 plantId 공장에서 생산 창고를 아직 정하지 않은 품목만 — 정할 수 없는 반제품 · 제품은 뺀다. plantId 가 없으면 400 REQUIRED. 근거: 사용자 결정 2026-12-26"
+     },
+     {
       "name": "inspectionRequired",
       "in": "query",
       "required": false,
@@ -23992,7 +24011,8 @@
      "negativeStockAllowed",
      "isActive",
      "erpSpec",
-     "erpItemGroupCode"
+     "erpItemGroupCode",
+     "productionWarehouses"
     ],
     "description": "ERP 수신본. 원본 필드(itemCode·itemName·itemTypeCode·baseUomId·erpSpec·erpItemGroupCode)는 읽기 전용이고 MES 확장 속성만 편집한다 — QA #34. 원본 필드는 편집 본문(ItemUpdate)에 자리 자체를 두지 않아, 행 단위 출처 표시가 없어도 잠금이 성립한다.",
     "properties": {
@@ -24197,6 +24217,35 @@
       "maxLength": 10,
       "description": "ERP 품목그룹(ITEM_GROUP_CD). ERP 가 비워 보냈거나 ERP 에서 받지 않은 품목은 null",
       "example": "ZZ400"
+     },
+     "productionWarehouses": {
+      "type": "array",
+      "description": "공장마다 정한 생산 창고 — 정하지 않은 공장은 없다. 한 품목이 두 공장에서 쓰이면 둘이다. 고치는 곳은 POST /mdm/item-production-warehouses:assign. 근거: 사용자 결정 2026-12-26",
+      "items": {
+       "type": "object",
+       "required": [
+        "plantId",
+        "warehouseId",
+        "warehouseCode",
+        "warehouseName"
+       ],
+       "properties": {
+        "plantId": {
+         "type": "integer",
+         "format": "int64"
+        },
+        "warehouseId": {
+         "type": "integer",
+         "format": "int64"
+        },
+        "warehouseCode": {
+         "type": "string"
+        },
+        "warehouseName": {
+         "type": "string"
+        }
+       }
+      }
      }
     },
     "x-internal-note": "미착지 둘 — 자재LOT 보관단위·생산LOT 기본크기 되살림(2026-08-30, defaultLotStorageUomId·defaultProductionLotSize 신설 · #64). 개발품 플래그(developmentItem)·재생재 하위코드(mesCategoryCode)는 이미 계약에 있었다(재확인)."
