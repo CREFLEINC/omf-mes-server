@@ -215,7 +215,8 @@ describe('계약 커버리지', () => {
     // 생산 창고 OQC 에서 가져올 LOT GET /quality/lot-oqc-inspections:refill-candidates(사용자 결정 2026-12-25): 757 → 758.
     // 반품 · 폐기 PDA 반출 확정 `:scan-post` · 확정 전 공급사 반품 취소 `:cancel-registered`(사용자 결정 2026-12-25): 758 → 760.
     // 받기 전 재고 이동 반출 취소 POST /logistics/stock-transfers/{stockTransferId}:cancel(사용자 결정 2026-12-25): 760 → 761.
-    expect(registry.size).toBe(761);
+    // 재작업 W/O 발행 정보 GET /quality/nonconformances/{nonconformanceId}/rework-work-orders(사용자 승인 2026-12-26): 761 → 762.
+    expect(registry.size).toBe(762);
     expect(implemented).toBeLessThanOrEqual(registry.size);
   });
 });

@@ -4517,6 +4517,82 @@
     "x-internal-note": "서버가 계약보다 앞서 적은 경로다(장부 P-33 · 선례 P-30). If-Match 는 W/O 가 아니라 **부적합 상세의 ETag** 다 — 잠그는 대상이 부적합이라서다(판정 저장과 같은 규율)."
    }
   },
+  "/quality/nonconformances/{nonconformanceId}/rework-work-orders": {
+   "get": {
+    "tags": [
+     "quality"
+    ],
+    "summary": "재작업 W/O 발행에 필요한 정보",
+    "description": "부적합 하나의 재작업 처분 수량 · 이미 발행한 수량 · 남은 수량과 고를 수 있는 공정, 이미 발행한 재작업 W/O 를 한 번에 낸다. 처분 화면의 「재작업 W/O 발행」이 쓴다 — 생산 화면 권한이 없어도 읽는다. 수량은 `POST /quality/nonconformances/{nonconformanceId}:issue-rework-work-order` 와 같은 규칙으로 센다. ETag 를 그 발행의 If-Match 에 그대로 담는다. 근거: 사용자 승인 2026-12-26",
+    "parameters": [
+     {
+      "name": "nonconformanceId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "format": "int64",
+       "example": 1001
+      }
+     }
+    ],
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "재작업 발행 정보",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ReworkWorkOrderSummary"
+        }
+       }
+      },
+      "headers": {
+       "ETag": {
+        "description": "부적합의 version_no — 재작업 W/O 발행의 If-Match 에 그대로 담는다",
+        "schema": {
+         "type": "string"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 게이팅에 막혔다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "없다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/quality/item-inspection-levels": {
    "get": {
     "tags": [
@@ -10576,6 +10652,157 @@
      "remainingQty": {
       "type": "number",
       "description": "이 발행 뒤 남은 재작업 잔량 — 화면이 중복 발행을 막는 데 쓴다"
+     }
+    }
+   },
+   "ReworkWorkOrderSummary": {
+    "type": "object",
+    "required": [
+     "decidedQty",
+     "issuedQty",
+     "remainingQty",
+     "uomId",
+     "blockedCode",
+     "operations",
+     "workOrders"
+    ],
+    "description": "부적합 하나의 재작업 발행 정보",
+    "properties": {
+     "decidedQty": {
+      "type": "number",
+      "description": "재작업(REWORK) 처분 수량의 합",
+      "example": 9
+     },
+     "issuedQty": {
+      "type": "number",
+      "description": "이미 발행한 수량. 취소한 W/O 는 실적을 남긴 만큼만 센다 — workOrders 의 orderQty 합과 다를 수 있다",
+      "example": 5
+     },
+     "remainingQty": {
+      "type": "number",
+      "description": "더 발행할 수 있는 수량 = decidedQty − issuedQty",
+      "example": 4
+     },
+     "uomId": {
+      "type": "integer",
+      "format": "int64",
+      "description": "위 세 수량의 단위 — 부적합의 단위"
+     },
+     "blockedCode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "enum": [
+       "NO_REWORK_DECISION",
+       "FULLY_ISSUED",
+       "NOT_FROM_WORK_ORDER",
+       "NO_USABLE_OPERATION",
+       null
+      ],
+      "description": "지금 발행할 수 없는 까닭. 발행할 수 있으면 null. NO_REWORK_DECISION 재작업 처분이 없다 · FULLY_ISSUED 남은 수량이 없다 · NOT_FROM_WORK_ORDER 생산계획이 있는 W/O 에서 난 불량이 아니다(수입검사 자재 등) · NO_USABLE_OPERATION 그 품목의 확정 · 유효 Routing 에 MES 관리 공정이 없다. 여럿이면 이 순서로 첫 번째 하나만 낸다"
+     },
+     "operations": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/ReworkOperationOption"
+      },
+      "description": "고를 수 있는 공정 — 그 품목의 확정 · 유효 Routing 에 있는 MES 관리 공정. 기본 Routing 이 앞이다"
+     },
+     "workOrders": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/ReworkWorkOrderIssued"
+      },
+      "description": "이 부적합으로 발행한 재작업 W/O — 먼저 발행한 것이 앞이다"
+     }
+    }
+   },
+   "ReworkOperationOption": {
+    "type": "object",
+    "required": [
+     "routingOperationId",
+     "operationSeq",
+     "operationName",
+     "nameKo",
+     "nameVi",
+     "routingCode",
+     "routingVersion",
+     "isDefault"
+    ],
+    "properties": {
+     "routingOperationId": {
+      "type": "integer",
+      "format": "int64",
+      "description": "발행의 routingOperationId 에 그대로 담는다"
+     },
+     "operationSeq": {
+      "type": "integer",
+      "description": "공정 순번",
+      "example": 10
+     },
+     "operationName": {
+      "type": "string",
+      "example": "사출"
+     },
+     "nameKo": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "공정 한국어 명칭"
+     },
+     "nameVi": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "공정 베트남어 명칭"
+     },
+     "routingCode": {
+      "type": "string"
+     },
+     "routingVersion": {
+      "type": "integer",
+      "description": "Routing Rev — 같은 Routing 의 옛 Rev 와 새 Rev 가 함께 사용 중이면 같은 공정이 Rev 마다 한 줄씩 나온다. 화면은 Rev 를 함께 보인다",
+      "example": 2
+     },
+     "isDefault": {
+      "type": "boolean",
+      "description": "처음 골라 둘 공정 — 불량이 난 W/O 의 공정이다. 그 공정을 더 쓸 수 없으면 같은 Routing 의 다른 Rev 에서 순번과 공정이 같은 줄이고, 그것도 없으면 모든 줄이 false 다. Routing 의 기본 여부가 아니다"
+     }
+    }
+   },
+   "ReworkWorkOrderIssued": {
+    "type": "object",
+    "required": [
+     "workOrderId",
+     "workOrderNo",
+     "statusCode",
+     "orderQty",
+     "createdAt"
+    ],
+    "properties": {
+     "workOrderId": {
+      "type": "integer",
+      "format": "int64",
+      "description": "발행한 재작업 W/O"
+     },
+     "workOrderNo": {
+      "type": "string"
+     },
+     "statusCode": {
+      "type": "string",
+      "description": "W/O 상태 — GET /mdm/code-values?codeGroupCode=WORK_ORDER_STATUS. 취소한 W/O(CANCELLED)도 나온다"
+     },
+     "orderQty": {
+      "type": "number",
+      "description": "W/O 수량"
+     },
+     "createdAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "발행 시각"
      }
     }
    },
