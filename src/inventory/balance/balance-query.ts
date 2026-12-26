@@ -88,6 +88,8 @@ export interface BalanceFilters {
   warehouseId?: number;
   itemId?: number;
   lotId?: number;
+  /** LOT 번호 정확 일치 — 입하 LOT 번호가 없는 생산 LOT 을 번호로 찾는다(사용자 승인 2026-12-26). */
+  lotNo?: string;
   locationId?: number;
   /** 자재 관리 LOT 의 입하 LOT(피처 005 FR-035) — id 정확·번호 일치. */
   inboundLotId?: number;
@@ -222,7 +224,7 @@ export function unstockedItemConditions(c: Conditions, filters: BalanceFilters, 
 
 /** 재고에 거는 조건이 있는가 — 재고 없는 줄은 LOT 도 품질도 없어 어느 것에도 맞지 않는다. */
 export function hasStockCondition(filters: BalanceFilters): boolean {
-  const values = [filters.lotId, filters.locationId, filters.inboundLotId, filters.inboundLotNo, filters.qualityStatusCode,
+  const values = [filters.lotId, filters.lotNo, filters.locationId, filters.inboundLotId, filters.inboundLotNo, filters.qualityStatusCode,
     filters.inventoryStatusCode, filters.ownershipTypeCode, filters.expiryDateTo, filters.expiryWithinDays];
   return values.some((value) => value !== undefined) || filters.heldOnly === true || filters.actionPendingOnly === true;
 }
@@ -234,6 +236,7 @@ function conditionsOf(filters: BalanceFilters, withExpiry: boolean): Conditions 
   if (filters.itemId !== undefined) c.add((p) => `b.item_id = ${p}::bigint`, filters.itemId);
   if (filters.itemIds !== undefined) c.add((p) => `b.item_id = ANY(${p}::bigint[])`, filters.itemIds);
   if (filters.lotId !== undefined) c.add((p) => `b.lot_id = ${p}::bigint`, filters.lotId);
+  if (filters.lotNo !== undefined) c.add((p) => `l.lot_no = ${p}`, filters.lotNo);
   if (filters.locationId !== undefined) c.add((p) => `b.location_id = ${p}::bigint`, filters.locationId);
   if (filters.inboundLotId !== undefined) c.add((p) => `b.lot_id IN (${inboundLotFamilySql('ID', p)})`, filters.inboundLotId);
   if (filters.inboundLotNo !== undefined) c.add((p) => `b.lot_id IN (${inboundLotFamilySql('NO', p)})`, filters.inboundLotNo);
