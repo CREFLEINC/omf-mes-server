@@ -359,7 +359,6 @@ describe('FR-004/005 terminal bearer authentication', () => {
     });
     expect(await statusOf(mobile.guard.canActivate(context('GET /mdm/locations/{locationId}/items', {}, { locationId: '37' }, `Bearer ${mobile.token}`).execution))).toBe(401);
     expect(await statusOf(setup('POP').guard.canActivate(context('GET /mdm/locations/{locationId}/items', {}, { locationId: '37' }, `Bearer ${setup('POP').token}`).execution))).toBe(401);
-    expect(await statusOf(mobile.guard.canActivate(context('GET /mdm/molds', {}, {}, `Bearer ${mobile.token}`).execution))).toBe(401);
   });
 
   // 장부 P-123 — POP 이 옆 설비의 W/O 를 찾으려 같은 공장의 가동 설비 목록을 읽는다.

@@ -46,7 +46,8 @@ export const TERMINAL_READ_OPERATIONS: Readonly<Record<string, readonly Terminal
   'GET /mdm/terminals/{terminalId}/processes': ['POP'],
   'GET /trace/lots': ['POP', 'MOBILE'],
   'GET /logistics/shopfloor-receipts': ['POP'],
-  'GET /production/work-orders/{workOrderId}': ['POP'],
+  // MOBILE — PDA 자재 투입의 금형 스캔(사용자 결정 2026-12-26)이 같은 설비 앞 작업 금형(`previousMoldId`)을 읽는다. 범위는 `mobileInputWorkOrder`.
+  'GET /production/work-orders/{workOrderId}': ['POP', 'MOBILE'],
   // 작업 기록 — POP 「작업 이력」(P-02-17)만 읽는다. 이력 범위의 W/O 만 연다(아래 case).
   'GET /production/work-orders/{workOrderId}/work-log': ['POP'],
   // 「작업 이력」의 탭(사용자 결정 2026-12-09) — 그 W/O 의 반납(마감 조정)·툴 사용실적. `workHistory=true` 로만 읽는다.
@@ -74,8 +75,9 @@ export const TERMINAL_READ_OPERATIONS: Readonly<Record<string, readonly Terminal
   'GET /mdm/items/{itemId}': ['POP', 'MOBILE'],
   // POP 은 교대 시작 시각을 읽어, 교대가 바뀐 뒤에도 앞 사람 사번이 남아 있으면 「작업자 확인」을 띄운다.
   'GET /mdm/shifts': ['POP'],
-  'GET /mdm/molds': ['POP'],
-  'GET /mdm/molds/{moldId}': ['POP'],
+  // MOBILE — PDA 자재 투입의 금형 스캔(사용자 결정 2026-12-26). 생산 창고 PDA 가 단말 공장의 금형을 읽는다.
+  'GET /mdm/molds': ['POP', 'MOBILE'],
+  'GET /mdm/molds/{moldId}': ['POP', 'MOBILE'],
   'GET /mdm/partners': ['POP', 'MOBILE'],
   // POP 은 같은 공장의 가동 설비 목록만 — 옆 설비의 W/O 를 찾아 대신 시작하는 현장 흐름(장부 P-123).
   'GET /mdm/equipments': ['POP', 'MOBILE'],
@@ -284,7 +286,8 @@ export async function assertTerminalReadScope(
       await resultWorkOrder(request.params.workOrderId);
       break;
     case 'GET /production/work-orders/{workOrderId}':
-      if (workHistory) await historyWorkOrder(request.params.workOrderId);
+      if (mobile) await mobileInputWorkOrder(request.params.workOrderId);
+      else if (workHistory) await historyWorkOrder(request.params.workOrderId);
       else if (!await cancelledWorkOrder(request.params.workOrderId)) await ownWorkOrder(request.params.workOrderId, true);
       break;
     case 'GET /production/work-orders/{workOrderId}/work-log':
@@ -358,6 +361,7 @@ export async function assertTerminalReadScope(
       break;
     }
     case 'GET /mdm/molds':
+      if (mobile) await assertMobileInputTerminal(prisma, terminal);
       requirePlantQuery(request, plantId);
       break;
     case 'GET /mdm/shifts': {
@@ -376,6 +380,7 @@ export async function assertTerminalReadScope(
       if (terminal.terminalTypeCode === 'POP') forceQuery(request, { statusCode: IN_SERVICE, includeInactive: undefined });
       break;
     case 'GET /mdm/molds/{moldId}': {
+      if (mobile) await assertMobileInputTerminal(prisma, terminal);
       const moldId = positiveId(request.params.moldId);
       const mold = moldId === null ? null : await prisma.mold.findFirst({
         where: { mold_id: moldId, plant_id: plantId },

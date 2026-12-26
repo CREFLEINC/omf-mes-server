@@ -176,6 +176,60 @@ describe('PDA 생산 자재 투입 (e2e)', () => {
       await prisma.work_order.update({ where: { work_order_id: workOrderId }, data: { status_code: 'CLOSED', closed_at: new Date() } });
       const refused = await asPda(fx.http().get('/api/production/work-sessions').query({ workOrderId: Number(workOrderId) }), pdaG).expect(401);
       expect(refused.body.errors[0].message).toContain('마감됐습니다');
+      expect((await asPda(fx.http().get(`/api/production/work-orders/${workOrderId}`), pdaG).expect(401)).body.errors[0].message).toContain('마감됐습니다');
+    });
+  });
+
+  describe('금형 스캔 조회', () => {
+    /** 계획 금형이 걸린 작업 중 W/O — 같은 설비의 앞 작업(다른 W/O)도 그 금형을 썼다. */
+    async function molded() {
+      const code = `${fx.prefix}-${randomUUID().slice(0, 8)}`;
+      const machine = await prisma.equipment.create({ data: {
+        plant_id: fx.wip.ids.plant, equipment_code: code, equipment_name: '사출기', equipment_type_code: 'MACHINE', status_code: 'IN_SERVICE',
+      } });
+      const mold = await prisma.mold.create({ data: {
+        plant_id: fx.wip.ids.plant, mold_code: code, mold_name: '금형', status_code: 'IN_SERVICE', tool_type_code: 'MOLD',
+        pm_trigger_type_code: 'SHOT', guaranteed_shot_count: 100n, current_shot_count: 40n,
+      } });
+      const [before, workOrderId] = [await workOrder(false), await workOrder()];
+      await prisma.work_session.create({ data: {
+        work_order_id: before, session_no: 1, terminal_id: pop.terminalId, equipment_id: machine.equipment_id, mold_id: mold.mold_id,
+        started_at: new Date('2026-12-07T00:00:00.000Z'), ended_at: new Date('2026-12-07T08:00:00.000Z'), status_code: 'ENDED', idempotency_key: randomUUID(),
+      } });
+      await prisma.work_order.update({ where: { work_order_id: workOrderId }, data: { planned_equipment_id: machine.equipment_id, planned_mold_id: mold.mold_id } });
+      return { workOrderId, moldId: Number(mold.mold_id), code };
+    }
+    const moldPaths = (device: Pda, target: { workOrderId: bigint; moldId: number; code: string }, workWarehouseId?: bigint) => [
+      () => asPda(fx.http().get(`/api/mdm/molds/${target.moldId}`), device, workWarehouseId),
+      () => asPda(fx.http().get('/api/mdm/molds').query({ q: target.code }), device, workWarehouseId),
+      () => asPda(fx.http().get(`/api/production/work-orders/${target.workOrderId}`), device, workWarehouseId),
+    ];
+
+    it('생산 창고 PDA 는 계획 금형의 남은 타수를 읽고, 코드로 금형을 찾고, W/O 상세에서 같은 설비 앞 작업 금형을 읽는다', async () => {
+      const target = await molded();
+      const [detail, list, order] = moldPaths(pdaG, target);
+
+      expect((await detail().expect(200)).body.mold).toMatchObject({ moldId: target.moldId, moldCode: target.code, availableShotCount: 60 });
+      expect((await list().expect(200)).body.items).toEqual([expect.objectContaining({ moldId: target.moldId })]);
+      expect((await order().expect(200)).body).toMatchObject({ plannedMoldId: target.moldId, previousMoldId: target.moldId });
+    });
+
+    it('자재 창고를 작업 창고로 둔 PDA 는 금형도 W/O 상세도 거절되고, 작업 창고를 생산 창고로 바꾸면 읽는다', async () => {
+      const target = await molded();
+      for (const call of moldPaths(pdaMaterial, target)) {
+        expect((await call().expect(401)).body.errors).toEqual([expect.objectContaining({ code: 'PERMISSION_DENIED', message: MOBILE_INPUT_WAREHOUSE_MESSAGE })]);
+      }
+      for (const call of moldPaths(pdaMaterial, target, fx.ids.g)) await call().expect(200);
+    });
+
+    it('PDA 는 다른 공장의 금형과 W/O 상세를 읽지 못한다 — 금형 찾기는 단말 공장 것만 준다', async () => {
+      const target = await molded();
+      const [detail, list, order] = moldPaths(pdaOtherPlant, target);
+
+      await detail().expect(401);
+      expect((await list().expect(200)).body.items).toEqual([]);
+      await asPda(fx.http().get('/api/mdm/molds').query({ q: target.code, plantId: Number(fx.wip.ids.plant) }), pdaOtherPlant).expect(401);
+      await order().expect(401);
     });
   });
 
