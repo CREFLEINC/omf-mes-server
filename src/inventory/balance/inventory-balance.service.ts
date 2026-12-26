@@ -43,7 +43,7 @@ export interface BalanceQuery {
 }
 
 /** 계약 `InventoryBalance` 와 동형. 접힌 축은 비어 온다. */
-interface BalanceView {
+export interface BalanceView {
   groupBy: GroupBy;
   inventoryBalanceId: number | null;
   legalEntityId: number | null;
@@ -180,6 +180,21 @@ export class InventoryBalanceService {
       page: { page: page.page, size: page.size, total: items.length },
       expiryUnknownCount: int(s.expiry_unknown_count),
     };
+  }
+
+  /**
+   * 창고의 위치별 잔액 전부 — `groupBy=LOCATION` 줄과 같은 값 · 같은 기본 순서다. 아직 도착하지 않은 줄(보유 0 · 이동 중)은
+   * 그 위치에 없는 재고라 뺀다. 위치별 재고 목록이 위치와 합친다.
+   */
+  async arrivedByLocation(scope: { plantId: bigint; warehouseId: number; qualityStatusCode?: string }): Promise<BalanceView[]> {
+    // 기준일은 유효기한 조건에만 쓰인다 — 이 조회에는 없다.
+    const built = balanceRowsQuery('LOCATION', { ...scope, today: '' });
+    const raw = await this.prisma.$queryRawUnsafe<RawRow[]>(built.sql, ...built.params);
+    return raw
+      .map((row) => view(row, 'LOCATION'))
+      .filter((row) => row.onHandQty !== 0 || row.inTransitQty <= 0)
+      .sort(sorter(undefined))
+      .map(stripSortOnly);
   }
 
   /**
