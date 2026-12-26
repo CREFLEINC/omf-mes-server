@@ -335,10 +335,12 @@ export class MaterialIssueFixture {
     await p.goods_issue.deleteMany({ where: { goods_issue_no: { startsWith: prefix } } });
     await p.picking_line.deleteMany({ where: { picking_order: warehouse } });
     await p.picking_order.deleteMany({ where: warehouse });
-    await p.material_issue_request_line.deleteMany({ where: { material_issue_request: workOrder } });
+    // W/O 출고 요청과, 배포가 자재창고에 낸 요청.
+    const requests = { OR: [workOrder, { demand_work_order: workOrder.work_order }] };
+    await p.material_issue_request_line.deleteMany({ where: { material_issue_request: requests } });
     // 이관 예정(C안)은 요청·W/O 를 가리킨다 — 요청보다 먼저 지운다.
     await p.work_order_transfer_plan.deleteMany({ where: { to_work_order: workOrder.work_order } });
-    await p.material_issue_request.deleteMany({ where: workOrder });
+    await p.material_issue_request.deleteMany({ where: requests });
     await p.inventory_balance.deleteMany({ where: plant });
     await p.lot_lifecycle_history.deleteMany({ where: { lot: plant } });
     // 부분 출고 분할 계보(피처 008) — 부모·자식이 같은 공장이라 lot 은 한 문장으로 지운다.

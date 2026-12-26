@@ -14,6 +14,7 @@ import { workDateAfter } from '../src/core/calendar/issue-work-date';
 import { ReplenishmentRunService } from '../src/logistics/replenishment/replenishment-run.service';
 import { localDate } from '../src/planning/production-plan/plan-window';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { ReleaseMaterialRequest } from '../src/production/work-order/release-material-request';
 import { MaterialIssueFixture } from './support/material-issue-fixture';
 
 const PREFIX = `RPD${randomUUID().slice(0, 6)}`;
@@ -31,6 +32,8 @@ describe('생산 창고 채우기 — 출고 예정 (e2e)', () => {
     configureApp(app, 'api');
     await app.init();
     prisma = app.get(PrismaService);
+    // 배포가 바로 요청하면 채울 부족이 없다 — 배포 때 요청을 못 만든 W/O 로 둔다.
+    jest.spyOn(app.get(ReleaseMaterialRequest), 'afterRelease').mockResolvedValue();
     fx = new MaterialIssueFixture(app, prisma, PREFIX);
     await fx.setup();
     fx.ids.p1 = await fx.plant('P1', HANOI);

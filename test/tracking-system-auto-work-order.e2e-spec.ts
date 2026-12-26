@@ -11,7 +11,7 @@ import { randomUUID } from 'node:crypto';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { AutoWorkOrderService } from '../src/integration/tracking-system/auto-work-order.service';
-import { ReleaseMaterialRequest } from '../src/integration/tracking-system/release-material-request';
+import { ReleaseMaterialRequest } from '../src/production/work-order/release-material-request';
 import { plantToday } from '../src/planning/routing/routing.service';
 import { PrismaService } from '../src/prisma/prisma.service';
 
@@ -151,7 +151,7 @@ describe('OA 자동 W/O (e2e)', () => {
 
     const plan = await prisma.production_plan.findFirstOrThrow({ where: { production_order_id: orderId }, include: { work_order: true } });
     expect(plan.work_order.map((workOrder) => workOrder.status_code)).toEqual(['RELEASED']);
-    expect(spy).toHaveBeenCalledWith(plan.work_order[0].work_order_id);
+    expect(spy.mock.calls.map(([workOrderId]) => workOrderId)).toEqual([plan.work_order[0].work_order_id]);
     spy.mockRestore();
   });
 

@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { plantPolicyText } from '../../app/policy/plant-policy-text';
@@ -12,7 +12,6 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { WorkOrderCancelService } from '../../production/work-order/work-order-cancel.service';
 import { WorkOrderReleaseService } from '../../production/work-order/work-order-release.service';
 import { lockWorkOrder } from '../../production/work-order/work-order-write.service';
-import { ReleaseMaterialRequest } from './release-material-request';
 
 const ORDER_SELECT = {
   production_order_id: true,
@@ -49,10 +48,7 @@ export class AutoWorkOrderService {
     private readonly confirms: PlanConfirmService,
     private readonly releases: WorkOrderReleaseService,
     private readonly cancels: WorkOrderCancelService,
-    private readonly materials: ReleaseMaterialRequest,
   ) {}
-
-  private readonly logger = new Logger(AutoWorkOrderService.name);
 
   /** 취소된 ERP W/O 나 사람이 세운 계획이 있는 ERP W/O 는 그대로 둔다. 못 하면 까닭을 담은 오류를 던진다. */
   async run(productionOrderId: bigint, now: Date = new Date()): Promise<void> {
@@ -179,19 +175,6 @@ export class AutoWorkOrderService {
     });
     for (const workOrder of pending) {
       await this.releases.release(Number(workOrder.work_order_id), workOrder.version_no, { lotSize: workOrder.order_qty.toNumber() }, null);
-      await this.requestMaterials(workOrder.work_order_id);
-    }
-  }
-
-  /**
-   * 배포 뒤 자재창고 요청(사용자 결정 2026-12-21). 못 만들어도 배포는 그대로다 — 자재 준비에 부족으로 남고 자동 보충 러너가
-   * 생산일 3근무일 안에 다시 본다. 배포 트랜잭션에 넣지 않는다 — 공장 전체 자재 준비 계산이 W/O 잠금을 오래 쥔다.
-   */
-  private async requestMaterials(workOrderId: bigint): Promise<void> {
-    try {
-      await this.materials.requestFor(workOrderId);
-    } catch (error) {
-      this.logger.warn(`W/O ${workOrderId} 배포 뒤 자재창고 요청을 만들지 못함 — ${error instanceof Error ? error.message : String(error)}`);
     }
   }
 }

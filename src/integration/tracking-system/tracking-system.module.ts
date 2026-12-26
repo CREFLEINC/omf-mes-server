@@ -15,7 +15,6 @@ import { ProductionModule } from '../../production/production.module';
 import { SyncLease } from '../erp/sync-lease';
 import { AUTO_WORK_ORDER_LEASE, AutoWorkOrderRunner } from './auto-work-order.runner';
 import { AutoWorkOrderService } from './auto-work-order.service';
-import { ReleaseMaterialRequest } from './release-material-request';
 import { TrackingSystemController } from './tracking-system.controller';
 import { StockIssueService } from './stock-issue.service';
 import { StockMoveService } from './stock-move.service';
@@ -29,8 +28,6 @@ import { WorkOrderCloseReportService } from './work-order-close-report.service';
   controllers: [TrackingSystemController],
   providers: [
     AutoWorkOrderService,
-    // 추적 W/O 배포 뒤 자재창고 요청 — 보충 요청이 피킹 지시·인계 알림을 같은 tx 에 쓴다.
-    ReleaseMaterialRequest,
     PickingHandoverNotifier,
     StockMoveService,
     StockIssueService,
