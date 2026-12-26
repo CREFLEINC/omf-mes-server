@@ -111,6 +111,8 @@ export interface BalanceFilters {
   /** 유효기한 축 — 이 둘은 「판정 불가」 계수와 짝이라 따로 둔다. */
   expiryDateTo?: string;
   expiryWithinDays?: number;
+  /** 줄의 최근 입출고 기간 — `timezone` 의 현지 날짜이고 양 끝을 포함한다. */
+  moved?: { from?: string; to?: string; timezone: string };
   /** 임박 판정의 기준일. 공장 로컬 오늘이다. */
   today: string;
 }
@@ -225,11 +227,11 @@ export function unstockedItemConditions(c: Conditions, filters: BalanceFilters, 
 /** 재고에 거는 조건이 있는가 — 재고 없는 줄은 LOT 도 품질도 없어 어느 것에도 맞지 않는다. */
 export function hasStockCondition(filters: BalanceFilters): boolean {
   const values = [filters.lotId, filters.lotNo, filters.locationId, filters.inboundLotId, filters.inboundLotNo, filters.qualityStatusCode,
-    filters.inventoryStatusCode, filters.ownershipTypeCode, filters.expiryDateTo, filters.expiryWithinDays];
+    filters.inventoryStatusCode, filters.ownershipTypeCode, filters.expiryDateTo, filters.expiryWithinDays, filters.moved];
   return values.some((value) => value !== undefined) || filters.heldOnly === true || filters.actionPendingOnly === true;
 }
 
-function conditionsOf(filters: BalanceFilters, withExpiry: boolean): Conditions {
+function conditionsOf(groupBy: GroupBy, filters: BalanceFilters, withExpiry: boolean): Conditions {
   const c = new Conditions();
   if (filters.plantId !== undefined) c.add((p) => `b.plant_id = ${p}::bigint`, filters.plantId);
   if (filters.warehouseId !== undefined) c.add((p) => `b.warehouse_id = ${p}::bigint`, filters.warehouseId);
@@ -263,7 +265,25 @@ function conditionsOf(filters: BalanceFilters, withExpiry: boolean): Conditions 
       );
     }
   }
+  if (filters.moved !== undefined) addMovedPeriod(c, groupBy, filters.moved);
   return c;
+}
+
+/**
+ * 최근 입출고 기간 — 잔액 행이 아니라 «묶은 줄»의 마지막 시각(응답 `lastTransactionAt`)으로 거른다. 행으로 거르면 줄의 수량이 줄어든다.
+ * 다른 조건이 다 걸린 뒤에 부른다 — 줄에 보이는 값과 같은 행들로 마지막 시각을 센다. 묶는 키에 NULL 이 있어(소유 거래처 · LOT) 잔액 id 로 고른다.
+ */
+function addMovedPeriod(c: Conditions, groupBy: GroupBy, { from, to, timezone }: NonNullable<BalanceFilters['moved']>): void {
+  const where = c.where;
+  c.params.push(timezone, from ?? null, to ?? null);
+  const at = c.params.length;
+  const day = `(m.moved_at AT TIME ZONE $${at - 2}::text)::date`;
+  c.raw(`b.inventory_balance_id IN (
+     SELECT m.inventory_balance_id FROM (
+       SELECT b.inventory_balance_id, max(b.last_transaction_at) OVER (PARTITION BY ${GROUP_KEYS[groupBy].join(', ')}) AS moved_at
+         ${FROM}
+        WHERE ${where}
+     ) m WHERE ${day} >= coalesce($${at - 1}::date, '-infinity') AND ${day} <= coalesce($${at}::date, 'infinity'))`);
 }
 
 /** 행 값이 아니라 판정을 따라 내는 칸. */
@@ -311,7 +331,7 @@ const INBOUND_LOT_JOIN = `
  * 하나일 때만 이름을 싣던 칸이라 접힌 id 로 붙이면 같은 값이 나온다.
  */
 export function balanceRowsQuery(groupBy: GroupBy, filters: BalanceFilters): BuiltQuery {
-  const c = conditionsOf(filters, true);
+  const c = conditionsOf(groupBy, filters, true);
   const keys = GROUP_KEYS[groupBy];
   const byLot = groupBy === 'LOT';
   const sql = `
@@ -359,8 +379,8 @@ export function balanceRowsQuery(groupBy: GroupBy, filters: BalanceFilters): Bui
  * 요약과 「판정 불가」 계수. ⚠ 유효기한 필터를 **빼고** 센다 — 「임박 판정을 할 수 없는
  * LOT 이 몇인가」가 그 계수의 뜻이라, 임박 필터로 걸러낸 뒤 세면 언제나 0 이 된다.
  */
-export function balanceSummaryQuery(filters: BalanceFilters): BuiltQuery {
-  const c = conditionsOf(filters, false);
+export function balanceSummaryQuery(groupBy: GroupBy, filters: BalanceFilters): BuiltQuery {
+  const c = conditionsOf(groupBy, filters, false);
   const sql = `
     SELECT count(DISTINCT b.item_id)::int AS item_count,
            count(DISTINCT b.lot_id)::int AS lot_count,

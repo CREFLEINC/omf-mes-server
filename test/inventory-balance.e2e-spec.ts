@@ -199,6 +199,46 @@ describe('재고 잔액 (e2e)', () => {
     }
   });
 
+  it('최근 입출고 기간 — 줄의 lastTransactionAt 을 공장 현지 날짜로 거르고, 목록 · 건수 · 요약이 같다', async () => {
+    const saved = await prisma.inventory_balance.findMany({ where: { item_id: BigInt(itemId) } });
+    // A · N 은 하노이 4월 1일 23:59, B 는 하노이 4월 2일 0시(UTC 로는 셋 다 4월 1일).
+    const movedAt = (lot: number, at: string) =>
+      prisma.inventory_balance.updateMany({ where: { lot_id: BigInt(lot) }, data: { last_transaction_at: new Date(at) } });
+    await movedAt(lotA, '2026-04-01T16:59:00.000Z');
+    await movedAt(noExpiryLot, '2026-04-01T16:59:00.000Z');
+    await movedAt(lotB, '2026-04-01T17:00:00.000Z');
+    const from = (day: string) => `&lastTransactionDateFrom=${day}`;
+    const to = (day: string) => `&lastTransactionDateTo=${day}`;
+    const byItem = `itemId=${itemId}&plantId=${plantId}`;
+    try {
+      // 품목 줄은 마지막 LOT(B)의 날짜다 — 맞으면 줄 전체 수량이 그대로 나오고, 아니면 줄이 통째로 빠진다.
+      const second = await list(`${byItem}${from('2026-04-02')}${to('2026-04-02')}`);
+      expect(second.items.map((row) => row.onHandQty)).toEqual([20]);
+      expect(second.summary).toMatchObject({ itemCount: 1, lotCount: 3, onHandQty: 20 });
+      const first = await list(`${byItem}${to('2026-04-01')}`);
+      expect([first.items.length, first.page.total, first.summary.onHandQty]).toEqual([0, 0, 0]);
+      expect((await list(`${byItem}${from('2026-04-03')}`)).page.total).toBe(0);
+
+      const lots = await list(`${byItem}&groupBy=LOT${to('2026-04-01')}`);
+      expect(lots.items.map((row) => row.lotId).sort()).toEqual([lotA, noExpiryLot].sort());
+      expect([lots.page.total, lots.summary.onHandQty]).toEqual([2, 14]);
+
+      // 다 나간 LOT(0) 의 입출고는 0 을 함께 볼 때만 줄의 날짜에 든다.
+      await prisma.inventory_balance.updateMany({ where: { lot_id: BigInt(lotB) }, data: { on_hand_qty: 0 } });
+      expect((await list(`${byItem}${to('2026-04-01')}`)).items.map((row) => row.onHandQty)).toEqual([14]);
+      expect((await list(`${byItem}&includeZero=true${to('2026-04-01')}`)).page.total).toBe(0);
+    } finally {
+      for (const row of saved) {
+        await prisma.inventory_balance.update({
+          where: { inventory_balance_id: row.inventory_balance_id },
+          data: { on_hand_qty: row.on_hand_qty, last_transaction_at: row.last_transaction_at },
+        });
+      }
+    }
+    const rejected = await list(`itemId=${itemId}${from('2026-04-01')}`, 400);
+    expect(rejected.errors?.map((error) => error.field)).toEqual(['plantId']);
+  });
+
   it('⭐ 로케이션으로 접으면 위치마다 갈린다', async () => {
     const body = await list(`itemId=${itemId}&groupBy=LOCATION`);
     const warehouses = body.items.map((r) => r.warehouseId);

@@ -165,6 +165,7 @@ export const PRODUCTION_VI: Readonly<Record<string, string>> = {
 
   // 닫힌 공정 인계 · W/O 목록 조회
   '공정 인계는 반제품 투입으로 바뀌었습니다.': 'Chuyển công đoạn đã đổi thành đưa bán thành phẩm vào.',
+  '기간 조건은 공장을 함께 보내야 합니다.': 'Khi lọc theo khoảng thời gian, hãy chọn cả nhà máy.',
   '마감 기간은 workHistory=true 와 함께 씁니다.': 'Khoảng thời gian đóng chỉ dùng cùng workHistory=true.',
   '작업 이력은 정렬이 정해져 있습니다 — sort 를 빼세요.': 'Lịch sử làm việc có thứ tự cố định. Hãy bỏ sort.',
   '작업 이력은 마감 기간이 필요합니다 — closedFrom 과 closedTo 를 함께 주세요.': 'Lịch sử làm việc cần khoảng thời gian đóng. Hãy gửi cả closedFrom và closedTo.',

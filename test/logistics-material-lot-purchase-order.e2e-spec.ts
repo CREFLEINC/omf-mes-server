@@ -129,6 +129,16 @@ describe('POP P-01-01 P/O 표·발주 품목 표 (e2e)', () => {
     expect(second.items.map((row) => row.purchaseOrderNo)).toEqual([po.p8.no, po.p1.no]);
   });
 
+  it('납기 기간 — 양 끝을 포함하고 한쪽만 줘도 된다, 납기 없는 P/O 는 빠지고 건수도 같은 조건이다', async () => {
+    const found = async (query: Record<string, string | number>) => {
+      const body = (await popGet(ORDERS).query({ plantId: Number(ids.plant), ...query }).expect(200)).body as { items: OrderRow[]; page: { total: number } };
+      return [body.items.map((row) => row.purchaseOrderNo), body.page.total];
+    };
+    expect(await found({ expectedReceiptDateFrom: '2026-12-05', expectedReceiptDateTo: '2026-12-05' })).toEqual([[po.p2.no, po.p8.no], 2]);
+    expect(await found({ expectedReceiptDateTo: '2026-12-04' })).toEqual([[po.p4.no], 1]);
+    expect(await found({ expectedReceiptDateFrom: '2026-12-05', size: 1 })).toEqual([[po.p2.no], 3]);
+  });
+
   it('라인 목록 — 남은 라인만(취소·다 받은 라인 빼고) 라인 번호 순, 수는 라인 몫 · P/O 표의 수는 라인 값의 합이다', async () => {
     const lines = await linesOf(po.p1.orderId);
     expectShape('/logistics/material-lot-purchase-order-lines', { items: lines });

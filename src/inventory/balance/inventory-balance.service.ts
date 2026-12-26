@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE } from '../../common/errors';
 import { PageMeta, pageRequest } from '../../common/pagination';
+import { localDate } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
 import { MaterialItemRow, materialItemsQuery } from '../material-stock/material-items-query';
 import { materialNeeds } from '../material-stock/material-need';
@@ -37,6 +38,7 @@ export interface BalanceQuery {
   includeZero?: boolean | string; heldOnly?: boolean | string;
   itemTypeCode?: string[] | string; actionPendingOnly?: boolean | string;
   expiryDateTo?: string; expiryWithinDays?: number;
+  lastTransactionDateFrom?: string; lastTransactionDateTo?: string;
   finishedItemId?: number; includeUnstocked?: boolean | string; q?: string;
   sort?: string;
   page?: number; size?: number;
@@ -144,7 +146,7 @@ export class InventoryBalanceService {
     const page = pageRequest({ page: loose(query.page), size: loose(query.size) });
 
     const rowsQuery = balanceRowsQuery(groupBy, filters);
-    const summaryQuery = balanceSummaryQuery(filters);
+    const summaryQuery = balanceSummaryQuery(groupBy, filters);
     const [raw, summaryRows] = await Promise.all([
       this.prisma.$queryRawUnsafe<RawRow[]>(rowsQuery.sql, ...rowsQuery.params),
       this.prisma.$queryRawUnsafe<RawRow[]>(summaryQuery.sql, ...summaryQuery.params),
@@ -225,7 +227,14 @@ export class InventoryBalanceService {
         { scope: 'field', field: 'plantId', code: ERROR_CODE.REQUIRED, message: '완제품 조건과 재고 없는 줄은 공장을 함께 보내야 합니다.' },
       ]);
     }
-    const today = await this.today(scope.warehouseId, plantId);
+    const movedFrom = optionalDate('lastTransactionDateFrom', query.lastTransactionDateFrom);
+    const movedTo = optionalDate('lastTransactionDateTo', query.lastTransactionDateTo);
+    const hasPeriod = movedFrom !== undefined || movedTo !== undefined;
+    if (hasPeriod && plantId === undefined && scope.warehouseId === undefined) {
+      throw badRequest('plantId', '기간 조건은 공장이나 창고를 함께 보내야 합니다.');
+    }
+    const timezone = await this.timezoneOf(scope.warehouseId, plantId);
+    const today = localDate(new Date(), timezone);
     const itemIds = await this.materialsOf(plantId, finishedItemId, today);
     const q = query.q?.trim();
     const lotNo = query.lotNo?.trim();
@@ -241,6 +250,7 @@ export class InventoryBalanceService {
         ? {}
         : { expiryDateTo: assertDateString('expiryDateTo', query.expiryDateTo) }),
       expiryWithinDays: assertId('expiryWithinDays', query.expiryWithinDays),
+      ...(hasPeriod ? { moved: { from: movedFrom, to: movedTo, timezone } } : {}),
       ...(itemIds === undefined ? {} : { itemIds }),
       ...(q === undefined || q === '' ? {} : { q }),
       ...(lotNo === undefined || lotNo === '' ? {} : { lotNo }),
@@ -276,7 +286,7 @@ export class InventoryBalanceService {
     }));
   }
 
-  private async today(warehouseId: number | undefined, plantId: bigint | undefined): Promise<string> {
+  private async timezoneOf(warehouseId: number | undefined, plantId: bigint | undefined): Promise<string> {
     const plant =
       warehouseId !== undefined
         ? (
@@ -288,12 +298,7 @@ export class InventoryBalanceService {
         : plantId !== undefined
           ? await this.prisma.plant.findUnique({ where: { plant_id: plantId }, select: { timezone_code: true } })
           : null;
-    return new Intl.DateTimeFormat('en-CA', {
-      timeZone: plant?.timezone_code ?? 'UTC',
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).format(new Date());
+    return plant?.timezone_code ?? 'UTC';
   }
 }
 
@@ -404,6 +409,10 @@ function assertSort(value: string | undefined): BalanceSort | undefined {
   if (parsed !== null) return parsed;
   // 「지정된 열만 받는다」(계약 · 공유계약 L-4) — 임의 열 정렬은 인덱스가 없다.
   throw badRequest('sort', `${SORT_FIELDS.join(' · ')} 중 하나이고, 뒤에 ,asc · ,desc 를 붙일 수 있습니다.`);
+}
+
+function optionalDate(field: string, value: string | undefined): string | undefined {
+  return value === undefined || value === '' ? undefined : assertDateString(field, value);
 }
 
 function assertDateString(field: string, value: string): string {

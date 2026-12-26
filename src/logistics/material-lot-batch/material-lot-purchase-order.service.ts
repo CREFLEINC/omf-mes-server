@@ -17,6 +17,8 @@ export interface MaterialLotPurchaseOrderQuery {
   plantId: number;
   supplierId?: number;
   q?: string;
+  expectedReceiptDateFrom?: string;
+  expectedReceiptDateTo?: string;
   page?: number;
   size?: number;
 }
@@ -90,6 +92,8 @@ export class MaterialLotPurchaseOrderService {
         JOIN logistics.purchase_order po ON po.purchase_order_id = pol.purchase_order_id
        WHERE po.plant_id = ${query.plantId} AND ${OPEN_LINE} ${inWarehouse}
              ${query.supplierId === undefined ? Prisma.empty : Prisma.sql`AND po.supplier_id = ${query.supplierId}`}
+             ${query.expectedReceiptDateFrom === undefined ? Prisma.empty : Prisma.sql`AND po.expected_receipt_date >= ${query.expectedReceiptDateFrom}::date`}
+             ${query.expectedReceiptDateTo === undefined ? Prisma.empty : Prisma.sql`AND po.expected_receipt_date <= ${query.expectedReceiptDateTo}::date`}
              ${needle === null ? Prisma.empty : Prisma.sql`AND (po.purchase_order_no ILIKE ${needle} OR po.erp_purchase_order_no ILIKE ${needle}
                OR EXISTS (SELECT 1 FROM mdm.partner p WHERE p.partner_id = po.supplier_id
                            AND (p.partner_code ILIKE ${needle} OR p.partner_name ILIKE ${needle}))
