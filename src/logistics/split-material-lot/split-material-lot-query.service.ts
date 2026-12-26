@@ -98,7 +98,8 @@ type LocationSystemRole = 'PUTAWAY_STAGING' | 'WAREHOUSE_WHOLE';
 
 export type SplitMaterialLotList = PagedResponse<SplitMaterialLotView> & { unprintedCount: number };
 
-interface Row {
+/** 라벨 줄 — 분할 LOT 목록과 합친 라벨 목록이 같이 쓴다. */
+export interface SplitLabelRow {
   row_kind: SplitMaterialLotRowKind;
   lot_id: bigint; lot_no: string; status_code: string; lifecycle_status_code: string | null;
   item_id: bigint; item_code: string; item_name: string; uom_id: bigint; uom_code: string; label_qty: Prisma.Decimal; label_qty_changed: boolean;
@@ -109,6 +110,7 @@ interface Row {
   source_warehouse_id: bigint; source_warehouse_code: string; source_warehouse_name: string;
   warehouse_code: string | null; location_code: string | null; location_system_role_code: LocationSystemRole | null;
   issue_count: bigint | null; last_issue_seq: number | null; last_outcome: string | null; last_issued_at: Date | null;
+  unprinted: boolean;
 }
 
 /**
@@ -128,31 +130,32 @@ export class SplitMaterialLotQueryService {
       : Prisma.sql`NOT x.unprinted AND ${issuedWindow(query.issuedFrom, query.issuedTo, now)}`;
     const warehouseIds = [query.warehouseId === undefined ? null : BigInt(query.warehouseId), query.terminalWarehouseId ?? null]
       .filter((id): id is bigint => id !== null);
-    const base = splitLabelRowsSql(BigInt(query.plantId), warehouseIds, query.pickingOrderId === undefined ? null : BigInt(query.pickingOrderId), state === 'UNPRINTED');
+    const base = splitLabelRowsSql(BigInt(query.plantId), warehouseIds, query.pickingOrderId === undefined ? null : BigInt(query.pickingOrderId), state === 'UNPRINTED' ? pendingSplitLotsSql(BigInt(query.plantId)) : null);
     // 한 출고로 함께 생긴 분할 줄과 남은 원래 줄이 이어 붙는다 — 분할 먼저.
     const order = state === 'UNPRINTED'
       ? Prisma.sql`split_at ASC, goods_issue_line_id ASC NULLS FIRST, picking_line_id ASC NULLS FIRST, kind_order ASC, lot_id ASC`
       : Prisma.sql`split_at DESC, goods_issue_line_id DESC NULLS LAST, picking_line_id DESC NULLS LAST, kind_order ASC, lot_id DESC`;
     const [rows, [counts]] = await Promise.all([
-      this.prisma.$queryRaw<Row[]>`
+      this.prisma.$queryRaw<SplitLabelRow[]>`
         SELECT * FROM (${base}) x WHERE ${where} ORDER BY ${order} LIMIT ${page.take} OFFSET ${page.skip}`,
       this.prisma.$queryRaw<{ total: bigint; unprinted: bigint }[]>`
         SELECT COUNT(*) FILTER (WHERE ${where}) AS total, COUNT(*) FILTER (WHERE x.unprinted) AS unprinted
           FROM (${base}) x`,
     ]);
-    const pickingLineIdsOf = (row: Row): bigint[] => (row.row_kind === 'SPLIT' && row.picking_line_id !== null ? [row.picking_line_id] : []);
-    const [suppliers, demandOf] = await Promise.all([
-      materialLotSuppliers(this.prisma, rows.map((row) => row.lot_id)),
-      demandWorkOrdersByPickingLine(this.prisma, rows.flatMap(pickingLineIdsOf)),
-    ]);
-    return {
-      ...pagedResponse(rows.map((row) => view(row, suppliers.get(row.lot_id) ?? null, demandOf(pickingLineIdsOf(row)))), Number(counts.total), page),
-      unprintedCount: Number(counts.unprinted),
-    };
+    return { ...pagedResponse(await splitLabelViews(this.prisma, rows), Number(counts.total), page), unprintedCount: Number(counts.unprinted) };
   }
 }
 
-function view(row: Row, supplier: LotSupplier | null, demand: DemandWorkOrderView[]): SplitMaterialLotView {
+export async function splitLabelViews(prisma: PrismaService, rows: readonly SplitLabelRow[]): Promise<SplitMaterialLotView[]> {
+  const pickingLineIdsOf = (row: SplitLabelRow): bigint[] => (row.row_kind === 'SPLIT' && row.picking_line_id !== null ? [row.picking_line_id] : []);
+  const [suppliers, demandOf] = await Promise.all([
+    materialLotSuppliers(prisma, rows.map((row) => row.lot_id)),
+    demandWorkOrdersByPickingLine(prisma, rows.flatMap(pickingLineIdsOf)),
+  ]);
+  return rows.map((row) => view(row, suppliers.get(row.lot_id) ?? null, demandOf(pickingLineIdsOf(row))));
+}
+
+function view(row: SplitLabelRow, supplier: LotSupplier | null, demand: DemandWorkOrderView[]): SplitMaterialLotView {
   return {
     rowKind: row.row_kind,
     lotId: Number(row.lot_id),
@@ -215,20 +218,22 @@ const COVERED_BY_BUNDLE_LABEL = Prisma.sql`(l.row_kind = 'SPLIT' AND (l.issue_co
  *   마지막 분할의 것이다. 미발행 = (마지막 라벨이 마지막 분할보다 앞섬 또는 마지막 인쇄 실패) 이고 재고가 남아 있음 —
  *   다 쓰거나 폐기해 붙일 실물이 없으면 대기에 두지 않는다(사용자 결정 2026-12-04).
  * - 마지막 라벨 뒤에 재고 조정으로 수량이 바뀐(「수량 변경」 · omf-all-around#458) LOT 도 재고가 남아 있으면 미발행이다.
+ *
+ * `candidates` 는 볼 LOT 을 고르는 질의(`lot_id` 한 칸)다 — 그 LOT 의 줄만 만든다. null 이면 공장 전체다.
  */
-function splitLabelRowsSql(plantId: bigint, warehouseIds: readonly bigint[], pickingOrderId: bigint | null, pendingOnly: boolean): Prisma.Sql {
+export function splitLabelRowsSql(plantId: bigint, warehouseIds: readonly bigint[], pickingOrderId: bigint | null, candidates: Prisma.Sql | null): Prisma.Sql {
   // 출고 전 소포장은 출고가 없다 — 피킹 지시의 창고가 출고 창고다.
   const filters = [
     ...warehouseIds.map((id) => Prisma.sql` AND sw.warehouse_id = ${id}`),
     ...(pickingOrderId === null ? [] : [Prisma.sql` AND po.picking_order_id = ${pickingOrderId}`]),
   ];
   const narrowed = filters.length === 0 ? Prisma.empty : Prisma.join(filters, '');
-  const pending = pendingOnly ? pendingLotsSql(plantId) : Prisma.empty;
-  const inPending = (column: string): Prisma.Sql =>
-    pendingOnly ? Prisma.sql` AND ${Prisma.raw(column)} IN (SELECT lot_id FROM pending)` : Prisma.empty;
+  const candidate = candidates === null ? Prisma.empty : Prisma.sql`candidate AS MATERIALIZED (${candidates}), `;
+  const inCandidates = (column: string): Prisma.Sql =>
+    candidates === null ? Prisma.empty : Prisma.sql` AND ${Prisma.raw(column)} IN (SELECT lot_id FROM candidate)`;
   return Prisma.sql`
     -- 원래 LOT 의 마지막 바뀜(split_at) = 떼어 낸 분할·되돌린 소포장(사용자 결정 2026-12-21) 중 늦은 것. 소포장을 모두 되돌려도 줄이 남는다.
-    WITH ${pending}child AS (
+    WITH ${candidate}child AS (
       SELECT DISTINCT ON (c.parent_lot_id) c.parent_lot_id AS lot_id, c.source_type_code AS child_source, c.source_id AS child_source_id,
              COALESCE(m.changed_at, r.occurred_at, c.created_at) AS split_at,
              MAX(CASE WHEN m.changed_at IS NULL THEN COALESCE(r.occurred_at, c.created_at) END) OVER (PARTITION BY c.parent_lot_id) AS live_split_at
@@ -241,7 +246,7 @@ function splitLabelRowsSql(plantId: bigint, warehouseIds: readonly bigint[], pic
           SELECT h.changed_at FROM trace.lot_lifecycle_history h
            WHERE h.lot_id = c.lot_id AND h.transition_code = ${PICKING_SPLIT_MERGED.transitionCode} ORDER BY h.changed_at DESC LIMIT 1
         ) m ON c.source_type_code = ${PICKING_SPLIT_SOURCE} AND c.lifecycle_status_code = ${VOIDED}
-       WHERE (${LIVE_SPLIT('c')} OR m.changed_at IS NOT NULL) AND c.plant_id = ${plantId}${inPending('c.parent_lot_id')}
+       WHERE (${LIVE_SPLIT('c')} OR m.changed_at IS NOT NULL) AND c.plant_id = ${plantId}${inCandidates('c.parent_lot_id')}
        ORDER BY c.parent_lot_id, COALESCE(m.changed_at, r.occurred_at, c.created_at) DESC, c.lot_id DESC
     ), own AS (
       SELECT l.lot_id, COALESCE(r.occurred_at, l.created_at) AS split_at
@@ -250,7 +255,7 @@ function splitLabelRowsSql(plantId: bigint, warehouseIds: readonly bigint[], pic
           SELECT r.occurred_at FROM trace.lot_relation r
            WHERE r.target_lot_id = l.lot_id AND r.relation_type_code = ${SPLIT_RELATION} LIMIT 1
         ) r ON true
-       WHERE ${LIVE_SPLIT('l')} AND l.plant_id = ${plantId}${inPending('l.lot_id')}
+       WHERE ${LIVE_SPLIT('l')} AND l.plant_id = ${plantId}${inCandidates('l.lot_id')}
     ), kinded AS (
       SELECT l.*, ${labelQtyChangedSql('l', Prisma.sql`${LABEL}`)} AS label_qty_changed, x.issue_count, x.first_issued_at, x.last_issue_seq, x.last_outcome, x.last_issued_at,
              ch.child_source, ch.child_source_id, ch.split_at AS child_split_at, ch.live_split_at AS child_live_split_at, own.split_at AS own_split_at,
@@ -341,8 +346,8 @@ function splitLabelRowsSql(plantId: bigint, warehouseIds: readonly bigint[], pic
  * ⛔ 위 `unprinted` 식이 참이려면 아래 셋 중 하나여야 한다 — 그 식을 고치면 여기도 같이 고친다.
  *   ① 분할 줄: 라벨 발행 기록이 없다 ② 실패한 인쇄가 있다 ③ 재고가 남아 있고, 떼어 낸 분할이 있거나(잔량 줄) 재고 조정 줄이 있다(「수량 변경」).
  */
-function pendingLotsSql(plantId: bigint): Prisma.Sql {
-  return Prisma.sql`pending AS MATERIALIZED (
+export function pendingSplitLotsSql(plantId: bigint): Prisma.Sql {
+  return Prisma.sql`
       SELECT l.lot_id FROM trace.lot l
        WHERE ${LIVE_SPLIT('l')} AND l.plant_id = ${plantId}
          AND NOT EXISTS (SELECT 1 FROM app.document_issue_log d
@@ -357,8 +362,7 @@ function pendingLotsSql(plantId: bigint): Prisma.Sql {
         UNION
         SELECT al.lot_id FROM inventory.inventory_adjustment_line al WHERE al.lot_id IS NOT NULL
       ) s
-       WHERE EXISTS (SELECT 1 FROM inventory.inventory_balance b WHERE b.lot_id = s.lot_id AND b.on_hand_qty > 0)
-    ), `;
+       WHERE EXISTS (SELECT 1 FROM inventory.inventory_balance b WHERE b.lot_id = s.lot_id AND b.on_hand_qty > 0)`;
 }
 
 export function labelState(value: string | undefined): LabelState {
