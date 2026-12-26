@@ -1,0 +1,18 @@
+import { Controller, Get, Query, Req } from '@nestjs/common';
+import type { Request } from 'express';
+
+import { Contract } from '../../common/contract';
+import { requireTerminal } from '../../logistics/product-lot-split/product-lot-split-view';
+import { ToolLabelTargetPage, ToolLabelTargetQuery, ToolLabelTargetService } from './tool-label-target.service';
+
+/** 라벨 발행 대상 목록 — POP 의 라벨 발행 화면만 읽는다. */
+@Controller('app')
+export class LabelTargetController {
+  constructor(private readonly tools: ToolLabelTargetService) {}
+
+  @Get('tool-label-targets')
+  @Contract('GET /app/tool-label-targets')
+  toolTargets(@Req() request: Request, @Query() query: ToolLabelTargetQuery): Promise<ToolLabelTargetPage> {
+    return this.tools.list(query, requireTerminal(request).plantId);
+  }
+}
