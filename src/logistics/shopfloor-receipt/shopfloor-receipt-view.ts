@@ -16,6 +16,7 @@ import { Prisma } from '@prisma/client';
 export const SHOPFLOOR_RECEIPT_LINE_INCLUDE = {
   item: { select: { item_code: true, item_name: true } },
   lot: { select: { lot_no: true } },
+  putaway_location: { select: { location_code: true } },
 } as const;
 
 export const SHOPFLOOR_RECEIPT_INCLUDE = {
@@ -72,6 +73,9 @@ export interface ShopfloorReceiptLineView {
   varianceQty: number;
   uomId: number;
   varianceReasonCode: string | null;
+  /** 받으면서 바로 둔 위치 — 전표 도착 위치(적치 대기 · 창고 전체)로 받은 줄은 null. */
+  putawayLocationId: number | null;
+  putawayLocationCode: string | null;
 }
 
 export interface ShopfloorReceiptDetail {
@@ -118,5 +122,7 @@ export function shopfloorReceiptLineView(row: ShopfloorReceiptLineRow): Shopfloo
     varianceQty: row.variance_qty === null ? 0 : Number(row.variance_qty),
     uomId: Number(row.uom_id),
     varianceReasonCode: row.variance_reason_code,
+    putawayLocationId: row.putaway_location_id === null ? null : Number(row.putaway_location_id),
+    putawayLocationCode: row.putaway_location?.location_code ?? null,
   };
 }
