@@ -3,7 +3,7 @@ import { HttpStatus } from '@nestjs/common';
 import { ContractException, ERROR_CODE, ErrorItem } from '../../common/errors';
 import { inboundLotFamilySql, inboundLotOfSql } from '../../core/lot';
 import { lotActionPendingSql } from '../../quality/disposition/disposition-pending';
-import { INVENTORY_AVAILABLE, LOT_JUDGED_QUALITIES, LOT_NORMAL, QUALITY_NORMAL } from '../../core/picking/picking-generation';
+import { HAS_QTY_SQL, INVENTORY_AVAILABLE, LOT_JUDGED_QUALITIES, LOT_NORMAL, QUALITY_NORMAL } from '../../core/picking/picking-generation';
 
 /**
  * 잔액 집계 SQL 을 짓는다.
@@ -403,18 +403,25 @@ export function itemStockQuery(scope: { plantId: bigint; warehouseId?: number })
   const c = new Conditions();
   c.add((p) => `b.plant_id = ${p}::bigint`, scope.plantId);
   if (scope.warehouseId !== undefined) c.add((p) => `b.warehouse_id = ${p}::bigint`, scope.warehouseId);
+  // 다 쓴 LOT 의 0 줄(1년 치의 96.6%)은 수량을 더하기 전에 뺀다. 최근 입출고 시각은 0 줄도 보고, 0 줄만 있는 품목도 0 으로 남는다.
   const sql = `
-    SELECT b.item_id,
-           ${ON_HAND_SUM} AS on_hand_qty,
-           coalesce(sum(b.reserved_qty) ${STOCKED}, 0) AS reserved_qty,
-           coalesce(sum(b.picked_qty) ${STOCKED}, 0) AS picked_qty,
-           ${BLOCKED_SUM} AS blocked_qty,
-           ${AVAILABLE_SUM} AS available_qty,
-           ${IN_TRANSIT_SUM} AS in_transit_qty,
-           max(b.last_transaction_at) AS last_transaction_at
-      ${FROM}
-     WHERE ${c.where}
-     GROUP BY b.item_id`;
+    SELECT t.item_id, coalesce(q.on_hand_qty, 0) AS on_hand_qty, coalesce(q.reserved_qty, 0) AS reserved_qty,
+           coalesce(q.picked_qty, 0) AS picked_qty, coalesce(q.blocked_qty, 0) AS blocked_qty,
+           coalesce(q.available_qty, 0) AS available_qty, coalesce(q.in_transit_qty, 0) AS in_transit_qty, t.last_transaction_at
+      FROM (SELECT b.item_id, max(b.last_transaction_at) AS last_transaction_at
+              FROM inventory.inventory_balance b WHERE ${c.where} GROUP BY b.item_id) t
+      LEFT JOIN (
+        SELECT b.item_id,
+               ${ON_HAND_SUM} AS on_hand_qty,
+               coalesce(sum(b.reserved_qty) ${STOCKED}, 0) AS reserved_qty,
+               coalesce(sum(b.picked_qty) ${STOCKED}, 0) AS picked_qty,
+               ${BLOCKED_SUM} AS blocked_qty,
+               ${AVAILABLE_SUM} AS available_qty,
+               ${IN_TRANSIT_SUM} AS in_transit_qty
+          ${FROM}
+         WHERE ${c.where} AND ${HAS_QTY_SQL}
+         GROUP BY b.item_id
+      ) q ON q.item_id = t.item_id`;
   return { sql, params: c.params };
 }
 

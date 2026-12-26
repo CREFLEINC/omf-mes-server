@@ -29,16 +29,18 @@ export function materialItemsQuery(
     c.add((p) => `i.item_type_code = ANY(${p}::text[])`, MATERIAL_ITEM_TYPES);
     c.params.push(scope.plantId);
     const plant = `$${c.params.length}::bigint`;
-    let stocked = `s.item_id = i.item_id AND s.plant_id = ${plant}`;
+    let stocked = `s.plant_id = ${plant}`;
     if (scope.warehouseId !== undefined) {
       c.params.push(scope.warehouseId);
       stocked += ` AND s.warehouse_id = $${c.params.length}::bigint`;
     }
-    c.raw(`(EXISTS (SELECT 1 FROM inventory.inventory_balance s WHERE ${stocked})
-         OR i.item_id IN (SELECT bc.component_item_id
-                            FROM planning.bom bm
-                            JOIN planning.bom_component bc ON bc.bom_id = bm.bom_id
-                           WHERE bm.plant_id = ${plant} AND bm.is_default))`);
+    // `EXISTS … OR IN …` 은 품목마다 잔액 표를 처음부터 훑게 만든다 — 두 묶음을 합쳐 한 번에 거른다.
+    c.raw(`i.item_id IN (SELECT s.item_id FROM inventory.inventory_balance s WHERE ${stocked}
+                         UNION ALL
+                         SELECT bc.component_item_id
+                           FROM planning.bom bm
+                           JOIN planning.bom_component bc ON bc.bom_id = bm.bom_id
+                          WHERE bm.plant_id = ${plant} AND bm.is_default)`);
   }
   narrow?.(c);
   const sql = `

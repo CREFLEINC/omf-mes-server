@@ -44,6 +44,12 @@ export const PICKABLE_BALANCE: Prisma.inventory_balanceWhereInput = {
   lot: { is: { status_code: LOT_NORMAL, lot_hold: { none: { released_at: null } } } },
 };
 
+/**
+ * 수량이 하나라도 남은 잔액 줄(`b`). 수량을 더하는 raw SQL 이 다 쓴 LOT 의 0 줄(1년 치의 96.6%)을 읽지 않게 건다 — 넷이 모두 0 이면
+ * 어떤 합에도 보탤 것이 없다. ⛔ 부분 색인 `ix_inventory_balance_stocked` 의 조건과 글자까지 같아야 색인을 탄다(바인드 변수로 쓰지 않는다).
+ */
+export const HAS_QTY_SQL = '(b.on_hand_qty <> 0 OR b.reserved_qty <> 0 OR b.picked_qty <> 0 OR b.blocked_qty <> 0)';
+
 export interface PickingPlan extends PickingAllocation {
   orderNos: string[];
   assignedWorkerId: bigint | null;

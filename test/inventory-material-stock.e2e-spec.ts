@@ -16,6 +16,7 @@ import { contractValidator } from './support/wip-lot-fixture';
 
 const PREFIX = `MST${randomUUID().slice(0, 6)}`;
 const code = (key: string): string => `${PREFIX}-${key}`;
+const USED_AT = '2026-12-20T03:00:00.000Z';
 
 type Place = { warehouseId: bigint; locationId: bigint };
 interface Row { itemCode: string; [field: string]: unknown }
@@ -73,7 +74,7 @@ describe('자재별 재고 목록 (e2e)', () => {
     await stock('X', mat, 2, { quality: 'DEFECTIVE' });
     await stock('X', prod, 7);
     await stock('X', prod, 3, { status: 'IN_TRANSIT' });
-    await stock('W', prod, 0);
+    await stock('W', prod, 0, { usedAt: USED_AT });
     await stock('SF', prod, 3, { status: 'IN_TRANSIT' });
     await stock('MD', mat, 5);
     await stock('FG', mat, 5);
@@ -114,7 +115,7 @@ describe('자재별 재고 목록 (e2e)', () => {
     });
   }
 
-  async function stock(key: string, at: Place, qty: number, as: { held?: boolean; quality?: string; status?: string } = {}): Promise<void> {
+  async function stock(key: string, at: Place, qty: number, as: { held?: boolean; quality?: string; status?: string; usedAt?: string } = {}): Promise<void> {
     const warehouse = await prisma.warehouse.findUniqueOrThrow({ where: { warehouse_id: at.warehouseId } });
     const lot = await prisma.lot.create({
       data: {
@@ -127,6 +128,7 @@ describe('자재별 재고 목록 (e2e)', () => {
         legal_entity_id: fx.ids.entity, business_unit_id: fx.ids.unit, plant_id: warehouse.plant_id, warehouse_id: at.warehouseId,
         location_id: at.locationId, item_id: item[key], lot_id: lot.lot_id, quality_status_code: as.quality ?? 'NORMAL',
         inventory_status_code: as.status ?? 'AVAILABLE', ownership_type_code: 'OWNED', on_hand_qty: qty, uom_id: fx.ids.uom,
+        last_transaction_at: as.usedAt ?? null,
       },
     });
     if (as.held) {
@@ -172,6 +174,10 @@ describe('자재별 재고 목록 (e2e)', () => {
     // Z 는 B 공장 것이고 V 는 기본이 아닌 BOM 에만 있어 빠진다.
     expect(codes(await list(`plantId=${plantA}`))).toEqual(['KG', 'SF', 'W', 'X', 'Y'].map(code));
     expect(codes(await list(`plantId=${plantB}`))).toEqual([code('Z')]);
+  });
+
+  it('다 써서 수량 0 인 잔액만 남은 자재도 마지막 수불 시각과 함께 싣는다', async () => {
+    expect(rowOf(await list(`plantId=${plantA}`), 'W')).toMatchObject({ onHandQty: 0, availableQty: 0, status: 'NONE', lastTransactionAt: USED_AT });
   });
 
   it('수량은 같은 조건의 잔액 조회와 같다 — 불량 · LOT 보류는 가용에서 빠지고 이동 중은 보유에 넣지 않는다', async () => {
