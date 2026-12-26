@@ -20,7 +20,7 @@ const ROW = {
 
 /** 창고 서비스가 부르는 자리만 흉내 낸다 — `taken` 은 이미 쓰는 창고 위치 코드다. */
 function fakePrisma(taken: string[] = []) {
-  return {
+  const prisma = {
     code_value: {
       findMany: jest.fn(async () => [{ code: 'RAW', code_group: { group_code: 'WAREHOUSE_TYPE' } }]),
       // ERP 창고 코드가 아니다.
@@ -36,7 +36,9 @@ function fakePrisma(taken: string[] = []) {
     },
     location: { count: jest.fn(async () => 2) },
     $queryRawUnsafe: jest.fn(async () => [{ total: 2n }]),
+    item_production_warehouse: { deleteMany: jest.fn(async () => ({ count: 0 })) },
   };
+  return { ...prisma, $transaction: <T>(work: (tx: typeof prisma) => Promise<T>) => work(prisma) };
 }
 
 const CREATE = { plantId: 1, businessUnitId: 2, warehouseCode: 'WH-01', warehouseName: '자재창고', warehouseTypeCode: 'RAW' };

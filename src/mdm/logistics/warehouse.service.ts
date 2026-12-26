@@ -4,7 +4,7 @@ import { Prisma } from '@prisma/client';
 import { ERROR_CODE, field, one } from '../../common/errors';
 import { assertUpdated } from '../../common/optimistic-lock';
 import { PagedResponse, pagedResponse } from '../../common/pagination';
-import { IN_PROCESS_WAREHOUSE } from '../../core/material-issue/production-warehouse';
+import { IN_PROCESS_WAREHOUSE, PRODUCTION_WAREHOUSE } from '../../core/material-issue/production-warehouse';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
   Editability,
@@ -250,21 +250,26 @@ export class WarehouseService {
       typeCode: input.warehouseTypeCode, plantId: current.plant_id, selfId: BigInt(warehouseId),
       sent: input.handledItemTypeCodes, current: current.handled_item_type_codes,
     });
-    const updated = await this.prisma.warehouse.updateMany({
-      // ⛔ version_no 를 조건에 건다. 0행이면 그 사이 누가 먼저 저장했다.
-      where: { warehouse_id: warehouseId, version_no: version },
-      data: {
-        business_unit_id: input.businessUnitId,
-        warehouse_code: input.warehouseCode,
-        warehouse_name: input.warehouseName,
-        warehouse_type_code: input.warehouseTypeCode,
-        is_external: input.isExternal,
-        is_defect: input.isDefect,
-        ...optional('alias_name', aliasName),
-        replenish_source_warehouse_id: replenishSource,
-        handled_item_type_codes: handledItemTypes,
-        version_no: { increment: 1 },
-      },
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const saved = await tx.warehouse.updateMany({
+        // ⛔ version_no 를 조건에 건다. 0행이면 그 사이 누가 먼저 저장했다.
+        where: { warehouse_id: warehouseId, version_no: version },
+        data: {
+          business_unit_id: input.businessUnitId,
+          warehouse_code: input.warehouseCode,
+          warehouse_name: input.warehouseName,
+          warehouse_type_code: input.warehouseTypeCode,
+          is_external: input.isExternal,
+          is_defect: input.isDefect,
+          ...optional('alias_name', aliasName),
+          replenish_source_warehouse_id: replenishSource,
+          handled_item_type_codes: handledItemTypes,
+          version_no: { increment: 1 },
+        },
+      });
+      // 생산창고가 아니게 되면 이 창고로 정한 품목은 미지정으로 돌아간다(사용자 결정 2026-12-26).
+      if (saved.count > 0 && input.warehouseTypeCode !== PRODUCTION_WAREHOUSE) await tx.item_production_warehouse.deleteMany({ where: { warehouse_id: warehouseId } });
+      return saved;
     });
     await this.assertExists(warehouseId, updated.count);
     return this.get(warehouseId);
