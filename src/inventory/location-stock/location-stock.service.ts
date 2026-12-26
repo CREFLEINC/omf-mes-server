@@ -1,23 +1,20 @@
-import { HttpStatus, Injectable } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 
-import { ContractException, ERROR_CODE } from '../../common/errors';
 import { PagedResponse, pagedResponse, pageRequest } from '../../common/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
 import { BalanceView, InventoryBalanceService } from '../balance/inventory-balance.service';
-import { LocationPlace, locationPlaces, searchPlaces } from './location-places';
+import { LocationPlace, locationPlaces, PlaceScope, placesInScope, searchPlaces } from './location-places';
 import { LocationStockZoneList, stockZones } from './location-stock-zones';
 
-export interface LocationStockQuery {
-  warehouseId: number;
+export interface LocationStockQuery extends PlaceScope {
   stock?: 'ALL' | 'STOCKED' | 'EMPTY';
-  scopeLocationId?: number; unzoned?: boolean | string;
   qualityStatusCode?: string;
   q?: string;
   page?: number; size?: number;
 }
 
 /** 계약 `LocationStock` — 빈 위치는 `stock` 이 null 이다. */
-type LocationStockView = Omit<LocationPlace, 'path'> & { stock: BalanceView | null };
+type LocationStockView = Omit<LocationPlace, 'path' | 'isActive'> & { stock: BalanceView | null };
 
 export interface LocationStockResponse extends PagedResponse<LocationStockView> {
   summary: { locationCount: number; lotCount: number };
@@ -33,7 +30,7 @@ export class LocationStockService {
   async list(query: LocationStockQuery, plantId: bigint): Promise<LocationStockResponse> {
     const page = pageRequest(query);
     const all = await locationPlaces(this.prisma, query.warehouseId);
-    const places = searchPlaces(await this.inScope(all, query), query.q);
+    const places = searchPlaces(await placesInScope(this.prisma, all, query), query.q);
     const rows = await this.rowsOf(places, query, plantId);
     return {
       ...pagedResponse(rows.slice(page.skip, page.skip + page.take), rows.length, page),
@@ -49,16 +46,6 @@ export class LocationStockService {
     return stockZones(searchPlaces(await locationPlaces(this.prisma, query.warehouseId), query.q));
   }
 
-  private async inScope(places: LocationPlace[], query: LocationStockQuery): Promise<LocationPlace[]> {
-    const unzoned = query.unzoned === true || query.unzoned === 'true';
-    const scope = query.scopeLocationId;
-    if (scope === undefined) return unzoned ? places.filter((place) => place.zone === null) : places;
-    if (unzoned) throw badScope('구역과 「구역 없음」을 함께 고를 수 없습니다.');
-    const owned = await this.prisma.location.count({ where: { location_id: scope, warehouse_id: query.warehouseId, is_deleted: false } });
-    if (owned === 0) throw badScope('이 창고의 위치가 아닙니다.');
-    return places.filter((place) => place.path.has(scope));
-  }
-
   private async rowsOf(places: LocationPlace[], query: LocationStockQuery, plantId: bigint): Promise<LocationStockView[]> {
     const choice = query.stock ?? 'ALL';
     const [stocks, stocked] = await Promise.all([
@@ -70,7 +57,7 @@ export class LocationStockService {
       const same = byLocation.get(stock.locationId) ?? [];
       if (same.push(stock) === 1) byLocation.set(stock.locationId, same);
     }
-    return places.flatMap(({ path: _path, ...place }): LocationStockView[] => {
+    return places.flatMap(({ path: _path, isActive: _isActive, ...place }): LocationStockView[] => {
       const found = byLocation.get(place.location.locationId);
       if (found !== undefined) return found.map((stock) => ({ ...place, stock }));
       // 다른 품질의 재고만 있는 위치는 빈 위치가 아니다(사용자 승인 2026-12-26).
@@ -87,8 +74,4 @@ export class LocationStockService {
     });
     return new Set(rows.map((row) => Number(row.location_id)));
   }
-}
-
-function badScope(message: string): ContractException {
-  return new ContractException(HttpStatus.BAD_REQUEST, [{ scope: 'field', field: 'scopeLocationId', code: ERROR_CODE.INVALID, message }]);
 }
