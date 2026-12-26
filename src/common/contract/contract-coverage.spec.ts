@@ -220,7 +220,8 @@ describe('계약 커버리지', () => {
     // 품목의 생산 창고 POST /mdm/item-production-warehouses:assign(사용자 결정 2026-12-26): 763 → 764.
     // 수불 줄 목록 GET /inventory/transaction-lines(사용자 승인 2026-12-26): 764 → 765.
     // 위치별 재고 목록 GET /inventory/location-stocks(사용자 승인 2026-12-26): 765 → 766.
-    expect(registry.size).toBe(766);
+    // 위치별 재고 화면의 구역 · 랙 목록 GET /inventory/location-stock-zones(사용자 승인 2026-12-26): 766 → 767.
+    expect(registry.size).toBe(767);
     expect(implemented).toBeLessThanOrEqual(registry.size);
   });
 });

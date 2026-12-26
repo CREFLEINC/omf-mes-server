@@ -17,6 +17,7 @@ export const TERMINAL_INVENTORY_OPERATIONS: Readonly<Record<string, readonly Ter
   'GET /inventory/transaction-lines': ['POP'],
   // 창고가 지정된 POP 만 — 재고 조회 화면의 위치별 보기(사용자 승인 2026-12-26).
   'GET /inventory/location-stocks': ['POP'],
+  'GET /inventory/location-stock-zones': ['POP'],
   'GET /inventory/counts': ['MOBILE'],
   // PDA 재고실사 화면이 실사 전체의 진행 건수(`summary`)를 읽는다(omf-mes-client#2815).
   'GET /inventory/counts/{inventoryCountId}': ['MOBILE'],
@@ -80,6 +81,7 @@ export async function assertTerminalInventoryScope(
       await Promise.all([optional(ownWarehouse, query.warehouseId), optional(ownLocation, query.locationId), optional(ownLot, query.lotId)]);
       break;
     case 'GET /inventory/location-stocks':
+    case 'GET /inventory/location-stock-zones':
       // 재고 잔액과 같은 범위다 — 창고 없는 POP 은 못 읽고, 같은 공장의 다른 창고는 본다.
       if ((terminal.warehouseId ?? null) === null) throw denied();
       await Promise.all([ownWarehouse(query.warehouseId), optional(ownLocation, query.scopeLocationId)]);
