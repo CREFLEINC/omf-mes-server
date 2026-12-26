@@ -11,6 +11,7 @@ import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { workDateAfter } from '../src/core/calendar/issue-work-date';
 import { ReleaseMaterialRequest } from '../src/integration/tracking-system/release-material-request';
+import { itemShortages } from '../src/logistics/material-readiness/item-shortage';
 import { ReplenishmentRunService } from '../src/logistics/replenishment/replenishment-run.service';
 import { localDate } from '../src/planning/production-plan/plan-window';
 import { PrismaService } from '../src/prisma/prisma.service';
@@ -123,6 +124,25 @@ describe('생산 창고의 기본 자재 창고 (e2e)', () => {
     expect(await requested(s)).toEqual([
       [s.base.warehouseId, fx.items.X, 5, 0], [s.base.warehouseId, fx.items.X, 4, 0], [s.other.warehouseId, fx.items.Y, 3, 0],
     ]);
+  });
+
+  /** 자재 준비의 자재 창고 여유와 공장의 부족 — [X 여유, Y 여유, X 부족, Y 부족]. */
+  async function materialView(s: Site) {
+    const res = await request(app.getHttpServer()).get('/api/logistics/material-readiness/work-orders').set('Cookie', fx.replenishmentCookie)
+      .query({ plantId: Number(s.plantId), productionDateFrom: productionDate, productionDateTo: productionDate }).expect(200);
+    const lines = res.body.items[0].lines as { itemId: number; materialWarehouseQty: number }[];
+    const short = await itemShortages(prisma, s.plantId, [fx.items.X, fx.items.Y]);
+    const keys = [fx.items.X, fx.items.Y];
+    return [...keys.map((id) => lines.find((l) => l.itemId === Number(id))?.materialWarehouseQty), ...keys.map((id) => short.get(id)?.shortageQty.toNumber() ?? 0)];
+  }
+
+  it('자재 준비 · 부족 계산은 그 생산 창고가 요청할 수 있는 자재 창고의 재고만 센다', async () => {
+    const s = await site();
+    expect(await materialView(s)).toEqual([12, 0, 8, 10]);
+    await fx.manage(s.prod.warehouseId, 'Y', s.other.warehouseId);
+    expect(await materialView(s)).toEqual([12, 500, 8, 0]);
+    await prisma.warehouse.update({ where: { warehouse_id: s.prod.warehouseId }, data: { replenish_source_warehouse_id: null } });
+    expect(await materialView(s)).toEqual([512, 500, 0, 0]);
   });
 
   it('관리 품목은 품목에 정한 창고가 기본 자재 창고보다 먼저다', async () => {
