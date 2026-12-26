@@ -15,6 +15,7 @@ import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { localDate } from '../src/planning/production-plan/plan-window';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { untilLockWaits, whileLocked } from './support/lock-wait';
 import { Place, ReplenishmentFixture } from './support/replenishment-fixture';
 
 const PREFIX = `RRQ${randomUUID().slice(0, 6)}`;
@@ -214,6 +215,58 @@ describe('창고 보충 직접 요청 (e2e)', () => {
     expect(byItem.body.items.map((i: { sourceWarehouseId: number }) => i.sourceWarehouseId)).toEqual(expect.arrayContaining([Number(w.MAT.warehouseId), Number(fresh.warehouseId)]));
     const bad = await planned({ includeUnplanned: true }).expect(400);
     expect(bad.body.errors).toContainEqual(expect.objectContaining({ code: 'REQUIRED' }));
+  });
+
+  describe('이미 오고 있는 자재를 또 요청할 때 (사용자 결정 2026-12-26)', () => {
+    let to: Place;
+    let from: Place;
+    const ask = (qty: number, confirmed?: number) => fx.create({ productionWarehouseId: to.warehouseId, lines: [{ item: 'Y', qty, source: from.warehouseId, confirmed }] });
+    const requestCount = () => prisma.material_issue_request.count({ where: { source_warehouse_id: from.warehouseId } });
+
+    beforeEach(async () => {
+      const key = randomUUID().slice(0, 4);
+      to = await fx.warehouse(fx.ids.p1, `CP${key}`, 'PRODUCTION');
+      from = await fx.warehouse(fx.ids.p1, `CM${key}`, 'MATERIAL');
+      await fx.stock(from, 'Y', 100);
+    });
+
+    it('본 것보다 많이 오고 있으면 409 와 오는 수량을 주고 만들지 않는다 — 그 수량을 확인하고 다시 보내면 만든다', async () => {
+      const id = BigInt((await ask(30, 0).expect(201)).body.requests[0].materialIssueRequestId);
+      await fx.pick(id, 10);
+      await fx.issue(id, 10);
+
+      const refused = await ask(20, 0).expect(409);
+      expect(refused.body.errors).toEqual([expect.objectContaining({ code: 'ALREADY_REQUESTED' })]);
+      expect(refused.body.alreadyRequested).toEqual([{ itemId: Number(fx.items.Y), confirmedInProgressQty: 0, inProgressQty: 30, pendingIssueQty: 20, inTransitQty: 10 }]);
+      const validate = validator('/logistics/replenishment-requests', 'post', 409);
+      expect(validate(refused.body) ? [] : validate.errors).toEqual([]);
+      // 안 나간 20 만 보고 이동 중 10 을 놓친 화면도 막는다.
+      await ask(20, 20).expect(409);
+      expect(await requestCount()).toBe(1);
+
+      await ask(20, 30).expect(201);
+      expect(await requestCount()).toBe(2);
+    });
+
+    it('두 사람이 동시에 누르면 한 명만 만들고 다른 한 명은 확인을 받는다', async () => {
+      const statuses = await whileLocked(
+        prisma,
+        (tx) => tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`mir:${from.warehouseId}:${fx.items.Y}`}, 0))::text`,
+        async (release) => {
+          const running = Promise.all([ask(20, 0).then((r) => r.status), ask(20, 0).then((r) => r.status)]);
+          await untilLockWaits(prisma, 2);
+          release();
+          return running;
+        },
+      );
+      expect(statuses.sort()).toEqual([201, 409]);
+      expect(await requestCount()).toBe(1);
+    });
+
+    it('칸을 보내지 않는 옛 화면은 확인하지 않는다', async () => {
+      await ask(20).expect(201);
+      await ask(20).expect(201);
+    });
   });
 
   it('배정은 열린 피킹 지시가 LOT 에 잡아 두고 아직 집지 않은 양을 빼고 센다 — 두 요청이 한 LOT 을 넘치게 받지 않는다(사용자 결정 2026-12-21)', async () => {

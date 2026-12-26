@@ -95,7 +95,7 @@ export class ReplenishmentFixture extends MaterialIssueFixture {
   create(
     body: {
       productionWarehouseId: bigint;
-      lines: { item: ItemKey; qty: number; source?: bigint }[];
+      lines: { item: ItemKey; qty: number; source?: bigint; confirmed?: number }[];
       remarks?: string;
     },
     cookie = this.replenishmentCookie,
@@ -111,6 +111,7 @@ export class ReplenishmentFixture extends MaterialIssueFixture {
         lines: body.lines.map((l) => ({
           itemId: Number(this.items[l.item]),
           requestedQty: l.qty,
+          ...(l.confirmed === undefined ? {} : { confirmedInProgressQty: l.confirmed }),
           ...(l.source === undefined
             ? {}
             : { sourceWarehouseId: Number(l.source) }),

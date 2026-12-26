@@ -4,7 +4,9 @@ import { Prisma } from '@prisma/client';
 import { ContractException, ERROR_CODE, ErrorItem, field } from '../../common/errors';
 import { DocumentStateService } from '../../core/document-state';
 import { arrivalLocationId } from '../../core/material-issue/production-warehouse';
+import { lockPairs, pairKey } from '../../core/material-issue/planned-stock';
 import { ReplenishmentCreator, ReplenishmentLine, sourceGroups } from '../../core/material-issue/replenishment-create';
+import { replenishmentStock } from '../../core/material-issue/replenishment-stock';
 import { NumberingService } from '../../core/numbering';
 import { PickingHandoverNotifier } from '../../core/picking';
 import { localDate } from '../../planning/production-plan/plan-window';
@@ -18,7 +20,7 @@ export interface ReplenishmentRequestCreate {
   productionWarehouseId: number;
   businessDate: string;
   remarks?: string | null;
-  lines: { itemId: number; requestedQty: number; sourceWarehouseId?: number | null }[];
+  lines: { itemId: number; requestedQty: number; sourceWarehouseId?: number | null; confirmedInProgressQty?: number }[];
 }
 
 export interface SkippedLineView {
@@ -57,6 +59,9 @@ export class ReplenishmentRequestService {
     const requestNos = await this.numbering.nextMany('MATERIAL_ISSUE_REQUEST', plantId, body.businessDate, count);
     const pickingNos = await this.numbering.nextMany('PICKING_ORDER', plantId, body.businessDate, count);
     const created = await this.prisma.$transaction(async (tx) => {
+      // 도착 · 출고 창고를 한 번에 잠근다 — W/O 배포 때 요청과 같다. 나눠 잠그면 서로 기다릴 수 있다.
+      await lockPairs(tx, lines.flatMap(({ itemId, sourceWarehouseId }) => [{ warehouseId, itemId }, { warehouseId: sourceWarehouseId, itemId }]));
+      await assertConfirmed(tx, warehouseId, body.lines);
       const result = await this.creator.write(
         tx,
         {
@@ -147,4 +152,24 @@ export class ReplenishmentRequestService {
     throwIfAny(errors);
     return lines.map(({ index: _index, ...line }) => line);
   }
+}
+
+/** 화면에서 본 「오고 있는 양」보다 지금이 많으면 409 — 그사이 다른 사람이나 자동 요청이 같은 자재를 요청했다. 잠근 «뒤»에 부른다. */
+async function assertConfirmed(tx: Prisma.TransactionClient, warehouseId: bigint, lines: ReplenishmentRequestCreate['lines']): Promise<void> {
+  const confirmed = new Map(lines.flatMap((line) => (line.confirmedInProgressQty === undefined ? [] : [[BigInt(line.itemId), line.confirmedInProgressQty] as const])));
+  const stock = await replenishmentStock(tx, [...confirmed.keys()].map((itemId) => ({ warehouseId, itemId })));
+  const alreadyRequested = [...confirmed].flatMap(([itemId, confirmedInProgressQty]) => {
+    const now = stock.get(pairKey(warehouseId, itemId));
+    if (now === undefined || now.inProgressQty.lte(confirmedInProgressQty)) return [];
+    return [{
+      itemId: Number(itemId), confirmedInProgressQty, inProgressQty: now.inProgressQty.toNumber(),
+      pendingIssueQty: now.pendingIssueQty.toNumber(), inTransitQty: now.inTransitQty.toNumber(),
+    }];
+  });
+  if (alreadyRequested.length === 0) return;
+  throw new ContractException(
+    HttpStatus.CONFLICT,
+    [{ scope: 'screen', code: ERROR_CODE.ALREADY_REQUESTED, message: '이미 요청해서 오고 있는 자재가 있습니다. 오는 수량을 확인하고 다시 요청하세요.' }],
+    { alreadyRequested },
+  );
 }

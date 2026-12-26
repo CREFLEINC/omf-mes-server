@@ -318,6 +318,7 @@ export const LOGISTICS_VI: Readonly<Record<string, string>> = {
   '투입한 LOT 이 있어 수령을 취소할 수 없습니다. 투입을 먼저 취소하세요. LOT: {0}':
     'Có LOT đã đưa vào sản xuất nên không thể hủy phiếu nhận hàng. Hãy hủy đưa vào sản xuất trước. LOT: {0}',
   '수령 뒤 옮기거나 쓴 LOT 이 있어 취소할 수 없습니다. LOT: {0}': 'Có LOT đã được chuyển hoặc sử dụng sau khi nhận nên không thể hủy. LOT: {0}',
+  '이미 요청해서 오고 있는 자재가 있습니다. 오는 수량을 확인하고 다시 요청하세요.': 'Có vật tư đã được yêu cầu và đang trên đường về. Vui lòng kiểm tra số lượng đang về rồi yêu cầu lại.',
   '자재 창고에 보낼 수 있는 남은 수량이 없습니다.': 'Kho vật tư không còn số lượng có thể xuất.',
   '자재 피킹 출고만 PDA 에서 취소할 수 있습니다.': 'Trên PDA chỉ hủy được phiếu xuất kho lấy hàng vật tư.',
   '이미 취소된 출고입니다.': 'Phiếu xuất kho này đã hủy rồi.',

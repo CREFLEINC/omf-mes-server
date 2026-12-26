@@ -13666,7 +13666,7 @@
      "logistics"
     ],
     "summary": "창고 보충 직접 요청",
-    "description": "생산 창고가 자재 창고에 W/O 없이 자재를 요청한다(유형 REPLENISHMENT · 구분 DIRECT). 줄을 출고 자재 창고별로 묶어 창고마다 요청 한 장을 만들고 같은 트랜잭션에서 배포한다(피킹 지시·인계 알림, 담당자 없음). 도착 위치 = 생산 창고가 나뉘었으면 적치 대기, 아니면 창고 전체. (출고 자재 창고, 품목)의 쓸 수 있는 양(가용 − 예정)까지만 요청하고 넘는 양은 shortageQty, 0 인 줄은 만들지 않고 skippedLines 로 알린다. 모든 줄이 0 이면 409 PLANNED_STOCK_CONFLICT(overridable=false — 다른 요청의 예정분을 가져가는 길은 없다). 근거: 피처 004 생산 창고 보충 · omf-all-around#230 PDA 에서는 부를 수 없다 — 자재 요청은 관리웹에서만 한다(사용자 결정 2026-12-26). 단말이 부르면 401.",
+    "description": "생산 창고가 자재 창고에 W/O 없이 자재를 요청한다(유형 REPLENISHMENT · 구분 DIRECT). 줄을 출고 자재 창고별로 묶어 창고마다 요청 한 장을 만들고 같은 트랜잭션에서 배포한다(피킹 지시·인계 알림, 담당자 없음). 도착 위치 = 생산 창고가 나뉘었으면 적치 대기, 아니면 창고 전체. (출고 자재 창고, 품목)의 쓸 수 있는 양(가용 − 예정)까지만 요청하고 넘는 양은 shortageQty, 0 인 줄은 만들지 않고 skippedLines 로 알린다. 모든 줄이 0 이면 409 PLANNED_STOCK_CONFLICT(overridable=false — 다른 요청의 예정분을 가져가는 길은 없다). 근거: 피처 004 생산 창고 보충 · omf-all-around#230 줄에 confirmedInProgressQty 를 실으면 그사이 다른 사람이나 자동 요청이 같은 자재를 요청했는지 본다 — 두 사람이 동시에 눌러도 늦은 쪽이 409 ALREADY_REQUESTED 를 받는다(사용자 결정 2026-12-26). PDA 에서는 부를 수 없다 — 자재 요청은 관리웹에서만 한다(사용자 결정 2026-12-26). 단말이 부르면 401.",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -13732,11 +13732,18 @@
       }
      },
      "409": {
-      "description": "PLANNED_STOCK_CONFLICT — 모든 줄의 쓸 수 있는 양이 0",
+      "description": "PLANNED_STOCK_CONFLICT — 모든 줄의 쓸 수 있는 양이 0 · ALREADY_REQUESTED — 화면에서 본 것보다 많은 양이 이미 오고 있다",
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/PlannedStockConflictResponse"
+         "oneOf": [
+          {
+           "$ref": "#/components/schemas/PlannedStockConflictResponse"
+          },
+          {
+           "$ref": "#/components/schemas/AlreadyRequestedResponse"
+          }
+         ]
         }
        }
       }
@@ -35261,6 +35268,11 @@
          ],
          "format": "int64",
          "description": "출고 자재 창고. 비우면 관리 품목은 그 값, 아니면 생산 창고의 기본 자재 창고(replenishSourceWarehouseId · 사용자 결정 2026-12-26), 기본이 비었거나 사용 중지면 같은 공장 자재창고(불량 아님) 가운데 쓸 수 있는 양(가용 − 예정)이 가장 많은 곳(같으면 창고 코드순 앞). 같은 공장 활성·생산 창고 자신 아님·불량창고 아님(아니면 400 INVALID). 같은 품목·같은 출고 자재 창고 줄이 둘이면 400 INVALID"
+        },
+        "confirmedInProgressQty": {
+         "type": "number",
+         "minimum": 0,
+         "description": "요청하는 사람이 화면에서 본, 이 생산 창고로 이미 오고 있는 그 품목의 양(요청했지만 아직 안 나간 양 + 이동 중 · 품목 기본 단위). 지금 양이 이보다 많으면 409 ALREADY_REQUESTED 로 다시 확인받는다 — 응답의 inProgressQty 를 보여 주고, 그래도 요청하면 그 값을 실어 다시 보낸다. 없다고 본 화면은 0 을 보낸다. 빼면 확인하지 않는다. 근거: 사용자 결정 2026-12-26"
         }
        }
       }
@@ -43763,6 +43775,58 @@
        }
       },
       "description": "만들 품목."
+     }
+    }
+   },
+   "AlreadyRequestedResponse": {
+    "type": "object",
+    "required": [
+     "errors",
+     "alreadyRequested"
+    ],
+    "description": "이미 오고 있는 자재를 또 요청했다. 아무것도 만들지 않았다. 근거: 사용자 결정 2026-12-26",
+    "properties": {
+     "errors": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/ErrorItem"
+      }
+     },
+     "alreadyRequested": {
+      "type": "array",
+      "description": "확인한 양보다 많이 오고 있는 품목만",
+      "items": {
+       "type": "object",
+       "required": [
+        "itemId",
+        "confirmedInProgressQty",
+        "inProgressQty",
+        "pendingIssueQty",
+        "inTransitQty"
+       ],
+       "properties": {
+        "itemId": {
+         "type": "integer",
+         "format": "int64"
+        },
+        "confirmedInProgressQty": {
+         "type": "number",
+         "description": "요청이 실은 값"
+        },
+        "inProgressQty": {
+         "type": "number",
+         "description": "지금 오고 있는 양 = pendingIssueQty + inTransitQty"
+        },
+        "pendingIssueQty": {
+         "type": "number",
+         "description": "요청했지만 자재 창고에서 아직 안 나간 양"
+        },
+        "inTransitQty": {
+         "type": "number",
+         "description": "자재 창고에서 나갔지만 아직 받지 않은 양"
+        }
+       }
+      }
      }
     }
    }
