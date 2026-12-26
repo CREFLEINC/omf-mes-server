@@ -17,6 +17,7 @@ const WAITING = 'WAITING';
  * 요청을 잠그고, 대기가 아니면 아무것도 하지 않는다(「한 번만」은 이 가드가 지킨다). 출발 창고에서만 배정해
  * 피킹 지시를 쓰고 T2 를 알린 뒤 배포 상태로 옮긴다. 재고가 모자라면 집을 수 있는 만큼만 지시에 담는다.
  * 통째 요청(생산 창고 W/O 출고)은 배정하지 않고 지시서 머리만 낸다 — 재고가 없어도 낸다(품목 단위 피킹 1단계 ③ · `openWholeLotPicking`).
+ * `itemLevel`(W/O 부족분을 재고와 상관없이 낸 보충 요청)도 머리만 낸다 — 품목 단위 지시서다(사용자 결정 2026-12-26).
  * 대기 중에 넘겨받은 자재(W/O 자재 이관 · 사용자 결정 2026-12-10)는 창고에서 나갈 것이 없다 — 그만큼 빼고 배정한다.
  * W/O 요청이면 먼저 같은 라인 바로 앞 W/O 가 남길 양을 이관 예정으로 잡고(C안 · `carryover-plan.ts`) 그것도 뺀다.
  * 이관으로 다 채워졌으면 지시 없이 배포 상태가 된다(요청은 W/O 마감 때 닫힌다). 이미 다 출고됐으면 바로 출고 완료로 닫는다.
@@ -41,7 +42,7 @@ export class MaterialIssueReleaser {
     requestId: bigint,
     pickingOrderNo: string,
     appUserId: number | null,
-    options: { zaloNotBefore?: Date; now?: Date; worker?: RequestAuditWorker } = {},
+    options: { zaloNotBefore?: Date; now?: Date; worker?: RequestAuditWorker; itemLevel?: boolean } = {},
   ): Promise<boolean> {
     const [locked] = await tx.$queryRaw<{ status_code: string }[]>`
       SELECT status_code FROM logistics.material_issue_request
@@ -92,10 +93,10 @@ export class MaterialIssueReleaser {
       }))
       .filter(({ qty }) => qty.gt(0))
       .map(({ line, qty }) => ({ lineNo: line.line_no, itemId: line.item_id, uomId: line.uom_id, qty }));
-    if (request.whole_lot) {
+    if (request.whole_lot || options.itemLevel === true) {
       if (demands.length > 0) {
         await openWholeLotPicking(tx, this.pickingNotices, {
-          pickingOrderNo, requestId, issueRequestNo: request.issue_request_no, warehouseId: source.warehouse_id, workOrderId: request.work_order_id,
+          pickingOrderNo, itemLevel: !request.whole_lot, requestId, issueRequestNo: request.issue_request_no, warehouseId: source.warehouse_id, workOrderId: request.work_order_id,
           assignedWorkerId: request.work_order?.responsible_worker_id ?? null, itemIds: [...new Set(demands.map((d) => d.itemId))],
           ...(options.zaloNotBefore === undefined ? {} : { zaloNotBefore: options.zaloNotBefore }),
         }, appUserId);

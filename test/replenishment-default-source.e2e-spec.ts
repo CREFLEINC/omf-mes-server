@@ -97,32 +97,74 @@ describe('생산 창고의 기본 자재 창고 (e2e)', () => {
     });
   const ask = (s: Site, item: 'X' | 'Y', qty: number, source?: bigint) => fx.create({ productionWarehouseId: s.prod.warehouseId, lines: [{ item, qty, source }] });
 
-  it('W/O 배포 때 — 재고가 더 많은 창고가 아니라 기본 자재 창고에 있는 만큼 요청하고, 기본에 없는 자재는 요청하지 않는다', async () => {
+  it('W/O 배포 때 — 재고가 더 많은 창고가 아니라 기본 자재 창고에 모자란 양을 모두 요청한다, 거기 재고가 없는 자재도', async () => {
     const s = await site();
     await app.get(ReleaseMaterialRequest).requestFor(s.workOrderId);
-    expect(await requested(s)).toEqual([[s.base.warehouseId, fx.items.X, 12, 8]]);
+    expect(await requested(s)).toEqual([[s.base.warehouseId, fx.items.X, 20, 0], [s.base.warehouseId, fx.items.Y, 10, 0]]);
   });
 
-  it('자동 보충 — 기본 자재 창고에 있는 만큼 요청하고, 기본에 없는 자재는 다른 창고에 있어도 NO_SOURCE_STOCK 이다', async () => {
+  it('자동 보충 — W/O 몫은 기본 자재 창고에 재고가 없어도 모두 요청하고, 다시 돌려도 더 요청하지 않는다', async () => {
     const s = await site();
-    const run = await app.get(ReplenishmentRunService).runNow(Number(s.prod.warehouseId), Number(fx.ids.user));
-    const lineOf = (key: 'X' | 'Y') => run.lines.find((l) => l.itemId === Number(fx.items[key]));
-    expect(lineOf('X')).toMatchObject({ resultCode: 'SHORTAGE', requestedQty: 12, shortageQty: 8 });
-    expect(lineOf('Y')).toMatchObject({ resultCode: 'NO_SOURCE_STOCK', requestedQty: 0, shortageQty: 10 });
-    expect(await requested(s)).toEqual([[s.base.warehouseId, fx.items.X, 12, 8]]);
+    const run = () => app.get(ReplenishmentRunService).runNow(Number(s.prod.warehouseId), Number(fx.ids.user));
+    const full = [[s.base.warehouseId, fx.items.X, 20, 0], [s.base.warehouseId, fx.items.Y, 10, 0]];
+    expect((await run()).lines.map((l) => [l.resultCode, l.requestedQty])).toEqual([['CREATED', 20], ['CREATED', 10]]);
+    expect(await requested(s)).toEqual(full);
+    expect((await run()).lines).toEqual([]);
+    expect(await app.get(ReleaseMaterialRequest).requestFor(s.workOrderId)).toEqual([]);
+    expect(await requested(s)).toEqual(full);
   });
 
-  it('자재 준비 · 직접 요청 — 창고를 고르지 않으면 기본 자재 창고, 거기 없으면 400 이고 직접 요청에서 고른 다른 창고는 받는다', async () => {
+  it('자동 보충 — 최소 재고를 채우는 몫은 있는 만큼만 얹는다. W/O 가 부르지 않은 자재만 있는 요청은 지금처럼 줄 피킹 지시서다', async () => {
+    const [mixed, plain] = [await site(), await site()];
+    for (const s of [mixed, plain]) {
+      await prisma.replenishment_item.create({
+        data: { warehouse_id: s.prod.warehouseId, item_id: fx.items.X, reorder_point_qty: 5, target_qty: 50, source_warehouse_id: s.base.warehouseId },
+      });
+    }
+    await fx.stock(mixed.base, 'X', 20);
+    await prisma.work_order.update({ where: { work_order_id: plain.workOrderId }, data: { status_code: 'CANCELLED' } });
+    for (const s of [mixed, plain]) await app.get(ReplenishmentRunService).runNow(Number(s.prod.warehouseId), Number(fx.ids.user));
+    // W/O 몫 20 · 유지량까지 50 인데 재고 32 — 32 까지.
+    expect(await requested(mixed)).toEqual([[mixed.base.warehouseId, fx.items.X, 32, 18], [mixed.base.warehouseId, fx.items.Y, 10, 0]]);
+    expect(await requested(plain)).toEqual([[plain.base.warehouseId, fx.items.X, 12, 38]]);
+    expect(await Promise.all([mixed, plain].map(orders))).toEqual([[{ item_level: true, _count: { picking_line: 0 } }], [{ item_level: false, _count: { picking_line: 1 } }]]);
+  });
+
+  /** 그 생산 창고로 낸 요청의 지시서. */
+  const orders = (s: Site) => prisma.picking_order.findMany({
+    where: { source_document_type_code: 'MATERIAL_ISSUE_REQUEST', warehouse_id: s.base.warehouseId }, select: { item_level: true, _count: { select: { picking_line: true } } },
+  });
+
+  it('자재 준비 — W/O 부족분까지는 재고가 없어도 요청하고, 그보다 많은 양과 이미 요청한 양은 있는 만큼만', async () => {
     const s = await site();
-    await askReadiness(s, 'X', 5).expect(201);
+    await askReadiness(s, 'X', 30).expect(201);
+    await askReadiness(s, 'Y', 7).expect(201);
+    await askReadiness(s, 'Y', 7).expect(201);
+    // Y 부족 10 을 모두 요청했다 — 더 요청할 것도 보낼 재고도 없다.
+    await askReadiness(s, 'Y', 7).expect(400);
+    expect(await requested(s)).toEqual([
+      [s.base.warehouseId, fx.items.X, 20, 10], [s.base.warehouseId, fx.items.Y, 7, 0], [s.base.warehouseId, fx.items.Y, 3, 4],
+    ]);
+  });
+
+  it('자재 준비 — 두 사람이 같이 눌러도 재고 없는 양이 두 번 쌓이지 않는다', async () => {
+    const s = await site();
+    const answers = await Promise.all([askReadiness(s, 'Y', 10), askReadiness(s, 'Y', 10)]);
+    expect(answers.map((res) => res.status).filter((status) => status === 201)).toHaveLength(1);
+    expect(await requested(s)).toEqual([[s.base.warehouseId, fx.items.Y, 10, 0]]);
+  });
+
+  it('직접 요청 · W/O 가 부르지 않은 자재 준비 — 창고를 고르지 않으면 기본 자재 창고, 거기 없으면 400 이고 직접 요청에서 고른 다른 창고는 받는다', async () => {
+    const s = await site();
     await ask(s, 'X', 4).expect(201);
+    await prisma.work_order.update({ where: { work_order_id: s.workOrderId }, data: { status_code: 'CANCELLED' } });
     const { warehouse_code: code } = await prisma.warehouse.findUniqueOrThrow({ where: { warehouse_id: s.base.warehouseId } });
     for (const refused of [await askReadiness(s, 'Y', 1).expect(400), await ask(s, 'Y', 1).expect(400)]) {
       expect(refused.body.errors).toEqual([expect.objectContaining({ field: 'lines[0].itemId', code: 'INVALID', message: expect.stringContaining(`기본 자재 창고 ${code} 에`) })]);
     }
     await ask(s, 'Y', 3, s.other.warehouseId).expect(201);
     expect(await requested(s)).toEqual([
-      [s.base.warehouseId, fx.items.X, 5, 0], [s.base.warehouseId, fx.items.X, 4, 0], [s.other.warehouseId, fx.items.Y, 3, 0],
+      [s.base.warehouseId, fx.items.X, 4, 0], [s.other.warehouseId, fx.items.Y, 3, 0],
     ]);
   });
 
@@ -150,7 +192,10 @@ describe('생산 창고의 기본 자재 창고 (e2e)', () => {
     for (const s of [released, auto]) await fx.manage(s.prod.warehouseId, 'X', s.other.warehouseId);
     await app.get(ReleaseMaterialRequest).requestFor(released.workOrderId);
     await app.get(ReplenishmentRunService).runNow(Number(auto.prod.warehouseId), Number(fx.ids.user));
-    for (const s of [released, auto]) expect((await requested(s)).map(([source, item]) => [source, item])).toEqual([[s.other.warehouseId, fx.items.X]]);
+    for (const s of [released, auto]) {
+      const sourceOf = new Map((await requested(s)).map(([source, item]) => [item, source]));
+      expect([sourceOf.get(fx.items.X), sourceOf.get(fx.items.Y)]).toEqual([s.other.warehouseId, s.base.warehouseId]);
+    }
   });
 
   it.each([

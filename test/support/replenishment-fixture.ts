@@ -130,20 +130,26 @@ export class ReplenishmentFixture extends MaterialIssueFixture {
     return res.body.items;
   }
 
-  /** `:pick` 이 하는 일을 표에 옮긴다 — 피킹 줄의 집은 양과 잔액의 picked 는 한 짝이다. */
+  /** `:pick`(품목 단위 지시서는 `:pick-item`)이 하는 일을 표에 옮긴다 — 피킹 줄의 집은 양과 잔액의 picked 는 한 짝이다. */
   async pick(requestId: bigint, qty: number): Promise<void> {
     const [order] = (await this.pickings(requestId)).filter(
       (o) => o.status_code === "REGISTERED",
     );
-    const line = order.picking_line[0];
+    const line = order.picking_line[0] ?? (await this.firstLineOf(requestId));
     await this.db.picking_line.update({
       where: { picking_line_id: line.picking_line_id },
-      data: { picked_qty: { increment: qty } },
+      data: { picked_qty: { increment: qty }, ...(order.item_level ? { planned_qty: line.picked_qty.plus(qty) } : {}) },
     });
     await this.db.inventory_balance.updateMany({
       where: { lot_id: line.lot_id, location_id: line.location_id },
       data: { picked_qty: { increment: qty } },
     });
+  }
+
+  /** 품목 단위 지시서는 줄 없이 나온다 — 요청의 첫 줄에 피킹 줄을 만든다. */
+  private async firstLineOf(requestId: bigint) {
+    const line = await this.db.material_issue_request_line.findFirstOrThrow({ where: { material_issue_request_id: requestId }, orderBy: { line_no: "asc" } });
+    return this.pickingLineFor(line.material_issue_request_line_id);
   }
 
   /** 집은 줄을 실제 출고 경로로 전기한다(모바일 M-01-08 과 같은 본문 — 도착지는 서버가 요청에서 푼다). */

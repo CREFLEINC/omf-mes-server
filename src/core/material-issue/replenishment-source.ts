@@ -51,6 +51,8 @@ async function managedSources(db: Prisma.TransactionClient, warehouseIds: bigint
 export interface RequestSource {
   /** 보낼 자재 창고. 보낼 재고가 있는 창고가 없으면 비운다. */
   warehouseId?: bigint;
+  /** W/O 부족분을 보낼 자재 창고 — 재고가 없으면 생산 창고의 기본 자재 창고다(사용자 결정 2026-12-26). 기본도 없으면 비운다. */
+  demandWarehouseId?: bigint;
   /** 비었을 때의 거절 문구. */
   message: string;
 }
@@ -78,7 +80,7 @@ export async function requestSources(
       ? '어느 자재 창고에도 보낼 수 있는 재고가 없습니다.'
       : `기본 자재 창고 ${base.code} 에 보낼 수 있는 재고가 없습니다. 다른 창고에서 보내려면 직접 요청에서 출고 자재 창고를 고르세요.`;
     const source = managedOf.get(pairKey(warehouseId, itemId)) ?? most(base === undefined ? materials : [base.warehouseId], (id) => free(id, itemId));
-    return source === undefined ? { message } : { warehouseId: source, message };
+    return { warehouseId: source, demandWarehouseId: source ?? base?.warehouseId, message };
   };
 }
 

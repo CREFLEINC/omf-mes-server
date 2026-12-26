@@ -132,6 +132,8 @@ export interface PickingItemView {
   noLotLeft: boolean;
   /** 품목 단위 지시서만 — 남은 수량 가운데 순서대로 나눈 재고로 못 채우는 양(사용자 결정 2026-12-26). */
   noStockQty?: number;
+  /** 품목 단위 지시서만 — 이 자재를 쓸 W/O. 집기 전에는 줄이 없어 품목에 싣는다. */
+  demandWorkOrders?: DemandWorkOrderView[];
   /** 위치 안내 — 열린 지시서의 남은 양만큼 지금 나갈 LOT 의 위치(오래된 순 · 같은 위치 합침 · LOT 번호 없음). */
   locations: GuideLocation[];
 }

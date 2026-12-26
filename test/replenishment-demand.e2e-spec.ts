@@ -49,7 +49,7 @@ describe('생산 창고 채우기 — 출고 예정 (e2e)', () => {
     await app.close();
   });
 
-  it('생산일 3근무일 안 W/O 의 출고 예정만 센다 — 재고 많은 자재창고에서 모자란 만큼, 자재창고에 모자라면 있는 만큼 · 다음 실행은 들어오는 중을 뺀다', async () => {
+  it('생산일 3근무일 안 W/O 의 출고 예정만 센다 — 재고 많은 자재창고에 재고가 모자라도 모자란 만큼 전부 · 다음 실행은 이미 요청한 양을 뺀다', async () => {
     const production = await fx.warehouse(fx.ids.p1, 'PROD');
     const small = await fx.warehouse(fx.ids.p1, 'M1', 'MATERIAL');
     const large = await fx.warehouse(fx.ids.p1, 'M2', 'MATERIAL');
@@ -74,8 +74,8 @@ describe('생산 창고 채우기 — 출고 예정 (e2e)', () => {
     expect(first.checkedItemCount).toBe(3);
     // X: 예정 20(뒤의 50 은 3근무일 밖) − 가용 5 = 15 → 많은 M2 에서.
     expect(lineOf(first, 'X')).toMatchObject({ resultCode: 'CREATED', requestedQty: 15, shortageQty: 0, basisCode: 'DEMAND', demandQty: 20 });
-    // Z: 10 모자란데 M1 에 4 뿐 → 4 만 · 부족 6. Y: 어느 자재창고에도 없다 → 요청 없이 부족 10.
-    expect(lineOf(first, 'Z')).toMatchObject({ resultCode: 'SHORTAGE', requestedQty: 4, shortageQty: 6, basisCode: 'DEMAND' });
+    // Z: 10 모자란데 M1 에 4 뿐 → 그래도 10. Y: 기본 자재 창고가 없고 어느 자재창고에도 없다 → 요청 없이 부족 10.
+    expect(lineOf(first, 'Z')).toMatchObject({ resultCode: 'CREATED', requestedQty: 10, shortageQty: 0, basisCode: 'DEMAND' });
     expect(lineOf(first, 'Y')).toMatchObject({ resultCode: 'NO_SOURCE_STOCK', requestedQty: 0, shortageQty: 10, issueRequestNo: null });
     const sources = await prisma.material_issue_request.findMany({
       where: { replenishment_origin_code: 'AUTO', location: { warehouse_id: production.warehouseId } },
@@ -87,10 +87,10 @@ describe('생산 창고 채우기 — 출고 예정 (e2e)', () => {
       [large.warehouseId, [fx.items.X]],
     ]);
 
-    // 다음 실행 — X 는 들어오는 중 15 로 채워져 줄이 없다. Z 는 M1 에 더 없어 부족 6 이 그대로, Y 도 그대로.
+    // 다음 실행 — 이미 요청한 X 15 · Z 10(재고 없는 6 도)은 다시 요청하지 않는다. Y 는 그대로.
     const second = await runs.runNow(Number(production.warehouseId), Number(fx.ids.user));
     expect(lineOf(second, 'X')).toBeUndefined();
-    expect(lineOf(second, 'Z')).toMatchObject({ resultCode: 'NO_SOURCE_STOCK', shortageQty: 6 });
+    expect(lineOf(second, 'Z')).toBeUndefined();
     expect(lineOf(second, 'Y')).toMatchObject({ resultCode: 'NO_SOURCE_STOCK', shortageQty: 10 });
   });
 

@@ -15,6 +15,8 @@ import { throwIfAny } from '../replenishment/replenishment-rules';
 import { assertRange } from './material-readiness-query.service';
 import { ReadinessLine, readinessLines } from './readiness-allocation';
 
+const ZERO = new Prisma.Decimal(0);
+
 export interface ReadinessRequestBody {
   plantId: number;
   productionDateFrom: string;
@@ -35,6 +37,7 @@ interface Group {
  * 자재 준비 화면에서 보충 요청(사용자 결정 2026-12-21). W/O 를 지정해도 배정은 생산일 순 그대로다 — 생산 창고 재고는
  * 먼저 돌리는 W/O 가 집어 가므로 「누구 몫」 표시는 도착하면 사라진다. 지정한 W/O 는 필요 시각(그 W/O 의 도착 기한)과
  * 비고, 자재창고에 보일 W/O(`demandWorkOrderIds`)에만 쓴다. 지정하지 않은 줄은 조회 기간에 이 자재가 모자란 W/O 를 보인다(사용자 결정 2026-12-25).
+ * 자재창고에 재고가 없어도 W/O 부족분(부족 − 이미 요청했지만 재고 없는 양)까지는 요청하고, 그보다 많이 적은 양은 있는 만큼만이다(사용자 결정 2026-12-26).
  */
 @Injectable()
 export class MaterialReadinessRequestService {
@@ -78,6 +81,10 @@ export class MaterialReadinessRequestService {
             deadlineWorkOrderIds: [...group.deadlineWorkOrderIds],
             actorId: appUserId,
             now,
+            openDemand: async (db) => {
+              const lines = await readinessLines(db, { plantId, timezone: plant.timezone_code, days }, { itemIds: [...group.lines.keys()] });
+              return openDemand(lines.filter((line) => line.warehouseId === group.productionWarehouseId));
+            },
           },
           { requestNos: [requestNos[index]], pickingNos: [pickingNos[index]] },
         );
@@ -127,7 +134,9 @@ export class MaterialReadinessRequestService {
       if (workOrderId !== null && own.length === 0) {
         return errors.push(field(at('workOrderId'), ERROR_CODE.INVALID, '이 생산 창고에서 이 자재를 아직 받아야 하는 배포된 W/O 가 아닙니다.'));
       }
-      const { warehouseId: source, message } = sourceFor(warehouseId, itemId);
+      const open = openDemand(uses).get(itemId) ?? ZERO;
+      const { warehouseId: stocked, demandWarehouseId, message } = sourceFor(warehouseId, itemId);
+      const source = stocked ?? (open.gt(0) ? demandWarehouseId : undefined);
       if (source === undefined) return errors.push(field(at('itemId'), ERROR_CODE.INVALID, message));
       // 필요 시각 — 지정한 W/O 의 도착 기한, 아니면 조회 기간 안에서 이 자재를 쓰는 W/O 의 가장 이른 도착 기한.
       const inRange = uses.filter((d) => d.productionDate >= body.productionDateFrom && d.productionDate <= body.productionDateTo);
@@ -135,8 +144,9 @@ export class MaterialReadinessRequestService {
       const group = groups.get(groupKey) ?? { productionWarehouseId: warehouseId, sourceWarehouseId: source, lines: new Map(), deadlineWorkOrderIds: new Set<bigint>(), workOrderNos: new Set<string>() };
       const line = group.lines.get(itemId);
       const askedFor = (workOrderId === null ? inRange.filter((d) => d.shortageQty.gt(0)) : own).map((d) => d.workOrderId);
+      const requestedQty = new Prisma.Decimal(input.requestedQty).plus(line?.requestedQty ?? 0);
       group.lines.set(itemId, {
-        itemId, uomId, sourceWarehouseId: source, requestedQty: new Prisma.Decimal(input.requestedQty).plus(line?.requestedQty ?? 0),
+        itemId, uomId, sourceWarehouseId: source, requestedQty, demandQty: Prisma.Decimal.min(requestedQty, open),
         demandWorkOrderIds: [...(line?.demandWorkOrderIds ?? []), ...askedFor],
       });
       for (const use of workOrderId === null ? inRange : own) group.deadlineWorkOrderIds.add(use.workOrderId);
@@ -147,4 +157,11 @@ export class MaterialReadinessRequestService {
     throwIfAny(errors);
     return [...groups.values()];
   }
+}
+
+/** 품목마다 더 요청할 W/O 부족분 = 부족 − 이미 요청했지만 자재 창고에 재고가 없는 양. */
+function openDemand(lines: readonly ReadinessLine[]): Map<bigint, Prisma.Decimal> {
+  const open = new Map<bigint, Prisma.Decimal>();
+  for (const line of lines) open.set(line.itemId, (open.get(line.itemId) ?? ZERO).plus(line.shortageQty).minus(line.requestedNoStockQty));
+  return open;
 }

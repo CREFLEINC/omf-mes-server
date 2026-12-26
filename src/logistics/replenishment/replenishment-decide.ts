@@ -93,14 +93,14 @@ export async function decideItems(tx: Prisma.TransactionClient, warehouseId: big
     if (decision.kind === 'SKIP') result.lines.push(row(itemId, decision.result, meta, ZERO));
     if (decision.kind !== 'REQUEST') continue;
     const source = sourceOf.get(itemId);
-    // 어느 자재창고에도 재고가 없다 — 요청 없이 부족으로 남기고 다음 실행 때 다시 본다.
+    // 기본 자재 창고가 없고 어느 자재창고에도 재고가 없다 — 요청 없이 부족으로 남기고 다음 실행 때 다시 본다.
     if (source === undefined) {
       result.lines.push(row(itemId, 'NO_SOURCE_STOCK', meta, decision.qty));
       continue;
     }
     const covered = (s?.availableQty ?? ZERO).plus(s?.inProgressQty ?? ZERO);
     result.requested.push({
-      itemId, uomId: uomOf.get(itemId) as bigint, requestedQty: decision.qty, sourceWarehouseId: source,
+      itemId, uomId: uomOf.get(itemId) as bigint, requestedQty: decision.qty, demandQty: decision.demandQty, sourceWarehouseId: source,
       demandWorkOrderIds: uncoveredWorkOrders(demands, covered), ...meta,
     });
   }

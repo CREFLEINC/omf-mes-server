@@ -49,7 +49,7 @@ describe('자동 보충 판단 (피처 004 · US5 · 사용자 결정 2026-12-09
 
   it('관리 품목이면 출고 예정 몫과 유지량 몫 가운데 큰 쪽', () => {
     // 가용 100 · 출고 예정 400(전부 3근무일 안) → 예정 몫 300 · 쓸 수 있는 양 −300 → 유지량 몫 500.
-    expect(qty(decide(item(-300, { availableQty: d(100), demandQty: d(400) })))).toBe(500);
+    expect(decide(item(-300, { availableQty: d(100), demandQty: d(400) }))).toEqual({ kind: 'REQUEST', qty: d(500), demandQty: d(300) });
   });
 
   it('만든 줄 결과 — 그대로 CREATED, 줄였으면 SHORTAGE, 못 만들었으면 NO_SOURCE_STOCK', () => {
