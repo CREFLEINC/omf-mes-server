@@ -25,6 +25,9 @@ export interface InventoryAdjustmentView {
   approvalRequestId: number | null;
   adjustedAt: string | null;
   erpMessageQueued: boolean;
+  /** 목록에만 — 화면이 조정마다 결재 요청과 라인을 따로 묻지 않게(사용자 결정 2026-12-26). `lines` 는 `withLines` 일 때. */
+  approvalStatusCode?: string | null;
+  lines?: InventoryAdjustmentLineView[];
 }
 
 export interface InventoryAdjustmentLineView {

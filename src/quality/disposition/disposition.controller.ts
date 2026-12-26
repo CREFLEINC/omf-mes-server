@@ -52,11 +52,26 @@ export class DispositionController {
     ]);
     const rendered = rows.map(dispositionDecisionView);
     assertFollowUpInvariant(query, rendered);
+    const matched = query.lotIds === undefined ? undefined : await this.matchedLots(rendered.map((row) => row.view), query.lotIds);
 
     return {
-      items: rendered.map((row) => row.view),
+      items: rendered.map(({ view }) => (matched === undefined ? view : { ...view, matchedLotIds: matched.get(view.nonconformanceId) ?? [] })),
       page: { page: page.page, size: page.size, total: countRows[0]?.total ?? 0 },
     };
+  }
+
+  private async matchedLots(views: DispositionDecisionView[], lotIds: number[]): Promise<Map<number, number[]>> {
+    const rows = await this.prisma.nonconformance_lot.findMany({
+      where: { nonconformance_id: { in: views.map((view) => view.nonconformanceId) }, lot_id: { in: lotIds } },
+      select: { nonconformance_id: true, lot_id: true },
+      orderBy: { lot_id: 'asc' },
+    });
+    const matched = new Map<number, number[]>();
+    for (const row of rows) {
+      const id = Number(row.nonconformance_id);
+      matched.set(id, [...(matched.get(id) ?? []), Number(row.lot_id)]);
+    }
+    return matched;
   }
 
   @Get('disposition-decisions/:dispositionDecisionId')

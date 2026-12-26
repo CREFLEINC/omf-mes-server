@@ -45,6 +45,9 @@ export interface GoodsIssueView extends GoodsIssueSummary {
   /** 이동 중으로 나간 출고 — 생산창고 입고가 받은 양을 재고로 옮기고, 줄마다 위치를 바로 정할 수 있다. */
   inTransit: boolean;
   postedAt: string | null;
+  /** 목록에만 — 화면이 전표마다 결재 요청과 라인을 따로 묻지 않게(사용자 결정 2026-12-26). `lines` 는 `withLines` 일 때. */
+  approvalStatusCode?: string | null;
+  lines?: GoodsIssueLineView[];
 }
 
 export interface GoodsIssueLineView {

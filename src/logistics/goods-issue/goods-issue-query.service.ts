@@ -32,6 +32,8 @@ export interface GoodsIssueQuery {
   supplierId?: unknown;
   goodsIssueLineId?: unknown;
   lotId?: unknown;
+  lotIds?: number[];
+  withLines?: unknown;
   awaitingShopfloorReceiptOnly?: unknown;
   /** 덜 받아서 나머지를 더 받을 수 있는 출고만(client#2727) — 첫 수령을 기다리는 출고와 겹치지 않는다. */
   partiallyReceivedOnly?: unknown;
@@ -84,11 +86,17 @@ export async function shopfloorReceiptWhere(
   };
 }
 
-/** 자재 / 제품 재고 관리의 폐기 처리 이력(omf-all-around#375) — 그 품목 유형의 라인이 하나라도 있는 전표. `lotId` 축과 겹치지 않게 AND 로 묶는다. */
-const itemTypeWhere = (codes: string[] | undefined): Prisma.goods_issueWhereInput =>
-  codes === undefined
-    ? {}
-    : { AND: [{ goods_issue_line: { some: { item: { item_type_code: { in: codes } } } } }] };
+/**
+ * 자재 / 제품 재고 관리의 폐기 처리 이력(omf-all-around#375) — 그 품목 유형의 라인이 하나라도 있는 전표 — 와 여러 LOT 거르기.
+ * `lotId` 축과 겹치지 않게 AND 로 묶는다.
+ */
+function lineWhere(codes: string[] | undefined, lotIds: number[] | undefined): Prisma.goods_issueWhereInput {
+  const and: Prisma.goods_issueWhereInput[] = [
+    ...(codes === undefined ? [] : [{ goods_issue_line: { some: { item: { item_type_code: { in: codes } } } } }]),
+    ...(lotIds === undefined ? [] : [{ goods_issue_line: { some: { lot_id: { in: lotIds } } } }]),
+  ];
+  return and.length === 0 ? {} : { AND: and };
+}
 
 const codeList = (raw: string[] | string | undefined): string[] | undefined => {
   if (raw === undefined) return undefined;
@@ -140,12 +148,16 @@ export class GoodsIssueQueryService {
       // 「출고번호 검색」(계약) — goodsIssueLineId 축과 갈린다(라인 QR 은 이 축으로 안 풀린다).
       ...(query.q === undefined ? {} : { goods_issue_no: { contains: query.q, mode: 'insensitive' } }),
       ...issuedAtWhere(query.issuedAtFrom, query.issuedAtTo),
-      ...itemTypeWhere(codeList(query.itemTypeCode)),
+      ...lineWhere(codeList(query.itemTypeCode), query.lotIds),
     };
 
     const [rows, total] = await Promise.all([
       this.prisma.goods_issue.findMany({
         where,
+        include: {
+          approval_request: { select: { status_code: true } },
+          ...(isTrue(query.withLines) ? { goods_issue_line: { orderBy: { line_no: 'asc' }, include: GOODS_ISSUE_LINE_INCLUDE } } : {}),
+        },
         // 기본 최신 우선(입고·P/O 선례 · tie-break 는 PK). `issuedAt,asc` 면 오래된 순(omf-all-around#395).
         orderBy:
           query.sort === 'issuedAt,asc'
@@ -157,7 +169,15 @@ export class GoodsIssueQueryService {
       this.prisma.goods_issue.count({ where }),
     ]);
     const summaryOf = await goodsIssueSummaries(this.prisma, rows);
-    return pagedResponse(rows.map((row) => goodsIssueView(row, summaryOf(row))), total, page);
+    return pagedResponse(
+      rows.map((row) => ({
+        ...goodsIssueView(row, summaryOf(row)),
+        approvalStatusCode: row.approval_request?.status_code ?? null,
+        ...(isTrue(query.withLines) ? { lines: row.goods_issue_line.map(goodsIssueLineView) } : {}),
+      })),
+      total,
+      page,
+    );
   }
 
   /** 없으면 404 다(계약 선언). */
