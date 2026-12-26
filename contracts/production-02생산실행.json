@@ -4141,6 +4141,15 @@
        "type": "integer",
        "default": 50
       }
+     },
+     {
+      "name": "withLots",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean"
+      },
+      "description": "W/O 마다 자재 LOT(lots)을 함께 받는다 — GET …/work-orders/{workOrderId}/lots 를 같은 scope·issueWarehouseId 로 부른 것과 같은 값·순서. 켜지 않으면 채우지 않는다(사용자 결정 2026-12-26)"
      }
     ],
     "security": [
@@ -11336,6 +11345,13 @@
         "description": "그 밖의 자재 품목 수(서로 다른 자재 품목 수 − 1). 자재 1종이면 0"
        }
       }
+     },
+     "lots": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/MaterialReturnWorkOrderLot"
+      },
+      "description": "이 W/O 의 자재 LOT — withLots=true 일 때만 싣는다"
      }
     },
     "required": [
