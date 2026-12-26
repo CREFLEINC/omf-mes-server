@@ -44,11 +44,12 @@ describe("발행 단순 부모 잠금 (I-27 C2a)", () => {
     });
   });
 
-  it("개체·금형·위치를 각 부모 표에서 잠그고 LOT 원천을 보존한다", async () => {
+  it("개체·금형·위치·설비를 각 부모 표에서 잠그고 LOT 원천을 보존한다", async () => {
     const setup = fake({
       serials: [{ serial_number_id: 11n, lot_id: 31n }],
       molds: [{ target_id: 12n }],
       locations: [{ target_id: 13n }],
+      equipments: [{ target_id: 14n }],
     });
 
     const facts = await lockSimpleDocumentIssueTargets(
@@ -57,6 +58,7 @@ describe("발행 단순 부모 잠금 (I-27 C2a)", () => {
         target("SERIAL_NUMBER", 11n),
         target("MOLD", 12n),
         target("LOCATION", 13n),
+        target("EQUIPMENT", 14n),
       ],
     );
 
@@ -64,12 +66,14 @@ describe("발행 단순 부모 잠금 (I-27 C2a)", () => {
       expect.stringMatching(/trace\.serial_number[\s\S]*FOR NO KEY UPDATE/),
       expect.stringMatching(/mdm\.mold[\s\S]*FOR NO KEY UPDATE/),
       expect.stringMatching(/mdm\.location[\s\S]*FOR NO KEY UPDATE/),
+      expect.stringMatching(/mdm\.equipment[\s\S]*FOR NO KEY UPDATE/),
     ]);
     expect(facts.get(targetKey("SERIAL_NUMBER", 11n))).toMatchObject({
       lotId: 31n,
     });
     expect(facts.has(targetKey("MOLD", 12n))).toBe(true);
     expect(facts.has(targetKey("LOCATION", 13n))).toBe(true);
+    expect(facts.has(targetKey("EQUIPMENT", 14n))).toBe(true);
   });
 
   it("없는 부모를 가짜 사실로 채우지 않는다", async () => {
@@ -98,6 +102,7 @@ interface FakeRows {
   serials?: unknown[];
   molds?: unknown[];
   locations?: unknown[];
+  equipments?: unknown[];
 }
 
 function fake(rows: FakeRows = {}) {
@@ -112,6 +117,7 @@ function fake(rows: FakeRows = {}) {
       if (text.includes("FROM trace.serial_number")) return rows.serials ?? [];
       if (text.includes("FROM mdm.mold")) return rows.molds ?? [];
       if (text.includes("FROM mdm.location")) return rows.locations ?? [];
+      if (text.includes("FROM mdm.equipment")) return rows.equipments ?? [];
       return [];
     }),
   };

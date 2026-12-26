@@ -80,6 +80,7 @@ export type DocumentIssueTargetFacts =
     }
   | { targetTypeCode: "MOLD"; targetId: bigint }
   | { targetTypeCode: "LOCATION"; targetId: bigint }
+  | { targetTypeCode: "EQUIPMENT"; targetId: bigint }
   | {
       targetTypeCode: "INSPECTION_RESULT";
       targetId: bigint;
@@ -199,6 +200,8 @@ export function qualifyDocumentIssueTarget(
       break;
     case "LOCATION_LABEL":
       break;
+    case "EQUIPMENT_LABEL":
+      break;
   }
 
   assertLotMatches(target, sourceLotId);
@@ -252,6 +255,7 @@ function assertSupportedPair(
     CERTIFICATE_OF_ANALYSIS: ["INSPECTION_RESULT"],
     TOOL_LABEL: ["MOLD"],
     LOCATION_LABEL: ["LOCATION"],
+    EQUIPMENT_LABEL: ["EQUIPMENT"],
   };
   if (!(supported[documentTypeCode] ?? []).includes(targetTypeCode))
     fail(
