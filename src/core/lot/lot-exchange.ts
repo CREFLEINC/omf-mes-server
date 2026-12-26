@@ -34,15 +34,18 @@ export interface LotExchangeInput {
 
 /**
  * 한 LOT 에서 불량을 떼어 불량 LOT 으로, 다른 LOT 의 제품을 그 자리로 옮기는 원장 한 건 — 되돌릴 때 `reverse()` 한 번으로 모두 돌아간다.
- * 불량 LOT 은 뺀 자리에 그대로 선다. 채운 제품은 불량이 빠진 잔액 행(위치 · 품질 · 재고 상태)으로 들어간다.
+ * 불량 LOT 은 뺀 자리에 한 줄로 선다 — 품질 상태가 다른 잔액에서 빼도 먼저 담긴 줄에 더한다. 두 줄이면 폐기 출고와 재고 이동이
+ * 어느 줄을 낼지 정하지 못해 막히고, 불량인지는 잔액이 아니라 LOT 상태가 말한다.
+ * 채운 제품은 불량이 빠진 잔액 행(위치 · 품질 · 재고 상태)으로 들어간다.
  * ⛔ LOT 행은 호출자가 id 순으로 먼저 잠근다. 수량이 모자란지도 호출자가 먼저 걸러 이유를 알린다 — 여기서 모자라면 던진다.
  */
 export async function exchangeLotStockWithin(tx: Tx, posting: InventoryPostingService, input: LotExchangeInput): Promise<void> {
-  const rows = withoutInTransit(await lockBalancesByLots(tx, [input.lotId, ...input.refills.map((refill) => refill.lotId)]));
+  const rows = withoutInTransit(await lockBalancesByLots(tx, [input.lotId, input.defectLotId, ...input.refills.map((refill) => refill.lotId)]));
   const removed = takeFrom(rows, input.lotId, input.locationId, input.removedQty);
   const home = removed[0].row;
+  const pool = rows.find((row) => row.lotId === input.defectLotId && row.locationId === input.locationId) ?? home;
   const moves = [
-    ...removed.map((take) => ({ ...take, toLotId: input.defectLotId, to: take.row })),
+    ...removed.map((take) => ({ ...take, toLotId: input.defectLotId, to: pool })),
     ...input.refills.flatMap((refill) =>
       takeFrom(rows, refill.lotId, refill.locationId, refill.qty).map((take) => ({ ...take, toLotId: input.lotId, to: home }))),
   ];
