@@ -8,6 +8,7 @@ import request from 'supertest';
 
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
+import { applyProductionWarehouseFill, planProductionWarehouseFill } from '../src/mdm/item/item-production-warehouse-fill';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { ITEMS, ItemKey } from './support/material-issue-fixture';
 import { Place, ReplenishmentFixture } from './support/replenishment-fixture';
@@ -115,6 +116,35 @@ describe('품목의 생산 창고 (e2e)', () => {
 
     const detail = await http().get(`/api/mdm/items/${fx.items.Y}`).set('Cookie', fx.cookie).expect(200);
     expect(detail.body.item.productionWarehouses).toEqual([expect.objectContaining({ plantId: Number(p2), warehouseCode: `${PREFIX}-OTHER` })]);
+  });
+
+  it('처음 채우기 — 그 공장 확정 BOM 의 자재 가운데 비어 있는 것만 단위로 갈라 정한다', async () => {
+    const other = await prisma.uom.findFirstOrThrow({ where: { uom_id: { not: fx.ids.uom } } });
+    const base = await prisma.uom.findUniqueOrThrow({ where: { uom_id: fx.ids.uom } });
+    const bom = (plantId: bigint, version: number, status: string, keys: ItemKey[]) => prisma.bom.create({ data: {
+      parent_item_id: fx.ids.fg, bom_code: `${PREFIX}-F`, bom_version: version, status_code: status, plant_id: plantId,
+      effective_from: new Date('2026-01-01T00:00:00Z'), base_qty: 1, base_uom_id: fx.ids.uom,
+      bom_component: { create: keys.map((key, index) => ({ component_item_id: fx.items[key], required_qty: 1, uom_id: fx.ids.uom, sequence_no: index + 1 })) },
+    } });
+    const made = [await bom(p1, 1, 'CONFIRMED', ['X', 'Y', 'V']), await bom(p1, 2, 'CONFIRMED', ['Y', 'Z']), await bom(p1, 3, 'OBSOLETE', ['W']), await bom(p2, 4, 'CONFIRMED', ['W'])];
+    await prisma.item.update({ where: { item_id: fx.items.Y }, data: { base_uom_id: other.uom_id } });
+    try {
+      await assign(w.B, ['X']).expect(200);
+      const input = { plantCode: `${PREFIX}-P1`, uomCode: base.uom_code, matchedWarehouseCode: `${PREFIX}-A`, otherWarehouseCode: `${PREFIX}-B` };
+      const plan = await planProductionWarehouseFill(prisma, input);
+      expect([plan.alreadyAssigned, ...plan.groups.map((group) => group.items.map((item) => item.itemCode))]).toEqual([1, [`${PREFIX}-Z`], [`${PREFIX}-Y`]]);
+      expect(await saved()).toEqual(['P1:X:B']);
+
+      expect(await applyProductionWarehouseFill(prisma, plan)).toBe(2);
+      expect(await saved()).toEqual(['P1:X:B', 'P1:Y:B', 'P1:Z:A']);
+      expect(await applyProductionWarehouseFill(prisma, plan)).toBe(0);
+      await expect(planProductionWarehouseFill(prisma, { ...input, otherWarehouseCode: `${PREFIX}-MAT` })).rejects.toThrow('생산창고가 아닙니다');
+    } finally {
+      const ids = made.map((row) => row.bom_id);
+      await prisma.bom_component.deleteMany({ where: { bom_id: { in: ids } } });
+      await prisma.bom.deleteMany({ where: { bom_id: { in: ids } } });
+      await prisma.item.update({ where: { item_id: fx.items.Y }, data: { base_uom_id: fx.ids.uom } });
+    }
   });
 
   it('창고가 생산창고가 아니게 되면 그 창고로 정한 품목은 미지정으로 돌아간다', async () => {
