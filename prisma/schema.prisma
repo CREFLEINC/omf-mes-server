@@ -1870,6 +1870,8 @@ model shopfloor_receipt_line {
   putaway_task              putaway_task[]
   inventory_transaction_line_id BigInt?
   inventory_transaction_line    inventory_transaction_line? @relation(fields: [inventory_transaction_line_id], references: [inventory_transaction_line_id], onDelete: NoAction, onUpdate: NoAction)
+  putaway_location_id           BigInt?
+  putaway_location              location?                   @relation(fields: [putaway_location_id], references: [location_id], onDelete: NoAction, onUpdate: NoAction)
 
   @@schema("logistics")
 }
@@ -2548,6 +2550,7 @@ model location {
   putaway_task_putaway_task_recommended_location_idTolocation                       putaway_task[]               @relation("putaway_task_recommended_location_idTolocation")
   recycle_entry                                                                     recycle_entry[]
   shopfloor_receipt                                                                 shopfloor_receipt[]
+  shopfloor_receipt_line                                                            shopfloor_receipt_line[]
   stock_transfer_line_stock_transfer_line_from_location_idTolocation                stock_transfer_line[]        @relation("stock_transfer_line_from_location_idTolocation")
   stock_transfer_line_stock_transfer_line_to_location_idTolocation                  stock_transfer_line[]        @relation("stock_transfer_line_to_location_idTolocation")
   equipment                                                                         equipment[]
