@@ -17,9 +17,8 @@ export async function receivedNotStocked(
 ): Promise<Map<bigint, Prisma.Decimal>> {
   const received = new Map<bigint, Prisma.Decimal>();
   if (itemIds.length === 0) return received;
-  const lotIds = await pendingCandidateIds(db, plantId, Prisma.sql`
+  const lotIds = await pendingCandidateIds(db, plantId, ['RECEIVING', 'RECEIVED'], Prisma.sql`
     l.item_id = ANY(${[...new Set(itemIds)]}::bigint[]) AND l.status_code IN ('NORMAL', 'INSPECTION_PENDING')
-    AND (l.inbound_lot_id IS NULL OR il.status_code IN ('RECEIVING', 'RECEIVED'))
     AND NOT EXISTS (SELECT 1 FROM trace.lot_hold h WHERE h.lot_id = l.lot_id AND h.released_at IS NULL AND h.reason_code <> ${INSPECTION_HOLD_REASON})
     AND NOT (l.status_code = 'INSPECTION_PENDING' AND EXISTS (
       SELECT 1 FROM quality.inspection_request r
