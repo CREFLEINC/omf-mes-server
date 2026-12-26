@@ -54,6 +54,16 @@ export async function usesProductionWarehouses(db: Prisma.TransactionClient, pla
   return row !== null;
 }
 
+/** 같은 판정을 공장 여럿에 한 번에 — 새 규칙인 공장만 남긴다. */
+export async function productionWarehousePlants(db: Pick<Prisma.TransactionClient, 'warehouse'>, plantIds: readonly bigint[]): Promise<Set<bigint>> {
+  const rows = await db.warehouse.findMany({
+    where: { plant_id: { in: [...plantIds] }, warehouse_type_code: PRODUCTION_WAREHOUSE },
+    select: { plant_id: true },
+    distinct: ['plant_id'],
+  });
+  return new Set(rows.map((row) => row.plant_id));
+}
+
 /** D 는 «W/O 공장의 활성» 생산창고 전부다 — 라인을 가리지 않는다. */
 export async function resolveCandidates(
   db: Prisma.TransactionClient,

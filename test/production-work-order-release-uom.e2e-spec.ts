@@ -205,7 +205,7 @@ describe('W/O 배포 — 자재 출고요청 단위 환산·확인 (e2e)', () =>
     expect(created.body.lines.map((line: { uomId: number; requestedQty: number }) => [line.uomId, line.requestedQty])).toEqual([[Number(ids.kg), 0.367]]);
   });
 
-  it('⭐ 여러 W/O 의 소요를 한 번에 — W/O 마다 부른 것과 같고 보낸 순서를 지키며, 없는 W/O 는 뺀다', async () => {
+  it('⭐ 여러 W/O 의 소요를 한 번에 — W/O 마다 부른 것과 같고 보낸 순서를 지키며, 없는 W/O 는 뺀다 · 점검 내용과 생산 창고 규칙도 목록이 함께 낸다', async () => {
     const [resin, noRule] = [await workOrder(ids.operationResin), await workOrder(ids.operationNoRule)];
     const get = (path: string) => request(app.getHttpServer()).get(`/api/production/${path}`).set('Cookie', cookie);
     const listed = await get(`work-order-material-requirements?workOrderIds=${noRule},999999999,${resin}`).expect(200);
@@ -213,6 +213,14 @@ describe('W/O 배포 — 자재 출고요청 단위 환산·확인 (e2e)', () =>
     expect(singles.map((rows) => rows.length)).toEqual([1, 2]);
     expect(listed.body).toEqual({ items: [{ workOrderId: Number(noRule), items: singles[0] }, { workOrderId: Number(resin), items: singles[1] }] });
     await get('work-order-material-requirements').expect(400);
+
+    const picked = await get(`work-orders?workOrderIds=${noRule},${resin}&withValidation=true&withProgress=false&size=2`).expect(200);
+    expect(picked.body.items).toHaveLength(2);
+    for (const item of picked.body.items as { workOrderId: number; validation: { findings: unknown[] }; productionWarehouseMode: boolean }[]) {
+      const [detail, validation] = [await get(`work-orders/${item.workOrderId}`).expect(200), await get(`work-orders/${item.workOrderId}/validation`).expect(200)];
+      expect(item.validation.findings).toEqual(validation.body.findings);
+      expect(item.productionWarehouseMode).toBe(detail.body.productionWarehouseMode);
+    }
   });
 
   function requirements(workOrderId: bigint): Promise<Requirement[]> {

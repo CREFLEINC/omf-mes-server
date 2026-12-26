@@ -30,6 +30,7 @@ import { wholeLotDetail } from './whole-lot-lots';
 
 export interface MaterialIssueRequestQuery {
   workOrderId?: unknown;
+  workOrderIds?: number[];
   statusCode?: string;
   requiredAtFrom?: string;
   requiredAtTo?: string;
@@ -151,6 +152,7 @@ export class MaterialIssueRequestQueryService {
     const destinationWarehouseId = int(query.destinationWarehouseId);
     const itemId = int(query.itemId);
     const and: Prisma.material_issue_requestWhereInput[] = [];
+    if (query.workOrderIds !== undefined) and.push({ work_order_id: { in: query.workOrderIds } });
     const replenishmentStatus = replenishmentStatusWhere(query.replenishmentStatus);
     if (replenishmentStatus !== undefined) and.push(replenishmentStatus);
     // 공장 = 출발 창고의 공장. 출발 창고가 없는 옛 요청만 W/O 공장으로 거른다(피처 004 research R-2).
