@@ -10,8 +10,8 @@ import { PickingHandoverNotifier } from '../../core/picking';
 import { localDate } from '../../planning/production-plan/plan-window';
 import type { LogisticsWriteActor } from '../logistics-write-actor';
 import { PrismaService } from '../../prisma/prisma.service';
-import { freestMaterialWarehouses } from './replenishment-decide';
 import { productionWarehousePlant, sourceWarehouseErrors, throwIfAny } from './replenishment-rules';
+import { requestSources } from '../../core/material-issue/replenishment-source';
 
 /** 계약 `ReplenishmentRequestCreate`. 줄 품목은 그 생산 창고의 관리 품목만, 출고 자재 창고를 비우면 관리 품목 값을 쓴다. */
 export interface ReplenishmentRequestCreate {
@@ -104,19 +104,17 @@ export class ReplenishmentRequestService {
   }
 
   /**
-   * 수량·품목·출고 자재 창고·중복 줄. 출고 자재 창고를 비우면 관리 품목은 그 값, 아니면 여유가 가장 많은 자재창고다
+   * 수량·품목·출고 자재 창고·중복 줄. 출고 자재 창고를 비우면 `requestSources` 가 고른다
    * (관리 품목이 아니어도 받는다 · 사용자 결정 2026-12-21 — #474 의 막음을 푼다).
    * 틀린 줄을 모아 한 번에 400 으로 낸다.
    */
   private async resolveLines(body: ReplenishmentRequestCreate, warehouseId: bigint, plantId: bigint): Promise<ReplenishmentLine[]> {
     const itemIds = [...new Set(body.lines.map((line) => BigInt(line.itemId)))];
-    const [items, managed] = await Promise.all([
+    const [items, sourceFor] = await Promise.all([
       this.prisma.item.findMany({ where: { item_id: { in: itemIds } }, select: { item_id: true, is_active: true, base_uom_id: true } }),
-      this.prisma.replenishment_item.findMany({ where: { warehouse_id: warehouseId, item_id: { in: itemIds } }, select: { item_id: true, source_warehouse_id: true } }),
+      requestSources(this.prisma, plantId, [warehouseId], itemIds),
     ]);
     const itemOf = new Map(items.map((row) => [row.item_id, row]));
-    const managedSource = new Map(managed.map((row) => [row.item_id, row.source_warehouse_id]));
-    const freest = await freestMaterialWarehouses(this.prisma, plantId, itemIds.filter((id) => !managedSource.has(id)));
     const errors: ErrorItem[] = [];
     const seen = new Set<string>();
     const lines: (ReplenishmentLine & { index: number })[] = [];
@@ -128,9 +126,10 @@ export class ReplenishmentRequestService {
         return;
       }
       if (!(input.requestedQty > 0)) errors.push(field(`lines[${index}].requestedQty`, ERROR_CODE.RANGE, '요청 수량은 0 보다 커야 합니다.'));
-      const source = input.sourceWarehouseId != null ? BigInt(input.sourceWarehouseId) : (managedSource.get(itemId) ?? freest.get(itemId));
+      const picked = sourceFor(warehouseId, itemId);
+      const source = input.sourceWarehouseId != null ? BigInt(input.sourceWarehouseId) : picked.warehouseId;
       if (source === undefined) {
-        errors.push(field(`lines[${index}].itemId`, ERROR_CODE.INVALID, '어느 자재 창고에도 보낼 수 있는 재고가 없습니다.'));
+        errors.push(field(`lines[${index}].itemId`, ERROR_CODE.INVALID, picked.message));
         return;
       }
       const key = `${source}:${itemId}`;

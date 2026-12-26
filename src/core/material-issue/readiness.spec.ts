@@ -5,6 +5,7 @@ import { ReadinessLine, allocateReadiness } from './readiness';
 import { noRegrind } from './regrind-cover';
 
 const d = (v: number) => new Prisma.Decimal(v);
+const mat = (warehouseId: bigint, qty: number) => ({ key: pairKey(warehouseId, 1n), qty: d(qty) });
 const line = (id: bigint, qty: number, date: string, opts: { warehouseId?: bigint; late?: boolean } = {}): ReadinessLine => ({
   warehouseId: opts.warehouseId ?? 10n,
   itemId: 1n,
@@ -25,7 +26,7 @@ describe('allocateReadiness', () => {
     const result = allocateReadiness([line(2n, 30, '2026-12-12'), line(1n, 30, '2026-12-11')], {
       available: new Map([[pairKey(10n, 1n), d(20)]]),
       incoming: new Map([[pairKey(10n, 1n), d(15)]]),
-      material: new Map([[pairKey(1n, 1n), d(10)]]),
+      material: new Map([[pairKey(10n, 1n), [mat(20n, 10)]]]),
     });
     // 줄 1: 가용 20 + 들어오는 중 10. 줄 2: 들어오는 중 5 + 자재창고 10 + 없음 15.
     expect(view(result, 1n)).toEqual([10, 0, 0, 0]);
@@ -36,19 +37,29 @@ describe('allocateReadiness', () => {
     const result = allocateReadiness([line(1n, 30, '2026-12-11', { late: true })], {
       available: new Map([[pairKey(10n, 1n), d(5)]]),
       incoming: new Map([[pairKey(10n, 1n), d(10)]]),
-      material: new Map([[pairKey(1n, 1n), d(100)]]),
+      material: new Map([[pairKey(10n, 1n), [mat(20n, 100)]]]),
     });
     expect(view(result, 1n)).toEqual([10, 15, 0, 25]);
   });
 
-  it('자재창고 여유는 공장·품목마다 한 몫이다 — 두 생산 창고가 나눠 쓴다(이른 줄 먼저)', () => {
+  it('두 생산 창고가 같은 자재창고에 요청하면 그 여유를 나눠 쓴다(이른 줄 먼저)', () => {
     const result = allocateReadiness([line(1n, 10, '2026-12-12', { warehouseId: 10n }), line(2n, 10, '2026-12-11', { warehouseId: 11n })], {
       available: new Map(),
       incoming: new Map(),
-      material: new Map([[pairKey(1n, 1n), d(12)]]),
+      material: new Map([[pairKey(10n, 1n), [mat(20n, 12)]], [pairKey(11n, 1n), [mat(20n, 12)]]]),
     });
     expect(view(result, 2n)).toEqual([0, 10, 0, 0]);
     expect(view(result, 1n)).toEqual([0, 2, 8, 8]);
+  });
+
+  it('요청할 자재창고가 다르면 다른 생산 창고의 자재창고 여유로 덮지 않는다', () => {
+    const result = allocateReadiness([line(1n, 10, '2026-12-11', { warehouseId: 10n }), line(2n, 10, '2026-12-12', { warehouseId: 11n })], {
+      available: new Map(),
+      incoming: new Map(),
+      material: new Map([[pairKey(10n, 1n), [mat(20n, 4)]], [pairKey(11n, 1n), [mat(21n, 50)]]]),
+    });
+    expect(view(result, 1n)).toEqual([0, 4, 6, 6]);
+    expect(view(result, 2n)).toEqual([0, 10, 0, 0]);
   });
 
   it('재생재는 신재 가용 다음에 덮는다 — 요청마다 상한까지, 창고 여유는 이른 줄이 먼저 쓴다', () => {
