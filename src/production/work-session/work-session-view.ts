@@ -47,6 +47,7 @@ export function workSessionView(row: WorkSessionRow & Partial<Pick<WorkSessionDi
     shiftId: id(row.shift_id),
     equipmentId: id(row.equipment_id),
     moldId: id(row.mold_id),
+    moldConfirmedAt: row.mold_confirmed_at?.toISOString(),
     terminalId: Number(row.terminal_id),
     terminalCode: row.terminal?.terminal_code,
     workerId: worker === undefined ? undefined : Number(worker.worker_id),

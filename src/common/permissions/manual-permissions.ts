@@ -611,6 +611,8 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   'POST /production/work-sessions/{workSessionId}:force-end': ['W-02-05'],
   // 작업 시작 취소 — 작업 시작 화면(`P-02-01`)이 잘못 시작한 세션을 되돌린다(omf-all-around#484).
   'POST /production/work-sessions/{workSessionId}:cancel-start': ['P-02-01'],
+  // 금형 확인 — 투입 화면(`P-02-03`)이 스캔한 계획 금형을 열린 세션에 남긴다(사용자 결정 2026-12-26).
+  'POST /production/work-sessions/{workSessionId}:confirm-mold': ['P-02-03'],
   // W/O 마감 상세의 일자별 실적 — 상세·누계를 보는 마감(`W-02-05`)·진행현황(`W-02-08`) 화면과 같은 권한(장부 P-122).
   'GET /production/work-orders/{workOrderId}/daily-results': ['W-02-05', 'W-02-08'],
   // 최종 마감(피처 017 · omf-all-around#363) — 관리웹 계정만. 단말은 이 오퍼레이션을 쓸 수 없다(단말 목록에 없다).

@@ -30,6 +30,8 @@ export const TERMINAL_PRODUCTION_OPERATIONS: Readonly<Record<string, readonly ('
   'POST /trace/lots/{lotId}:complete': ['POP'],
   'POST /production/work-sessions/{workSessionId}:end': ['POP'],
   'POST /production/work-sessions/{workSessionId}:cancel-start': ['POP'],
+  // 금형 확인(사용자 결정 2026-12-26) — 금형 스캔은 투입 화면(P-02-03 · PDA 자재 투입)의 일이라 「자재 투입」 범위로 본다.
+  'POST /production/work-sessions/{workSessionId}:confirm-mold': ['POP', 'MOBILE'],
 };
 
 export async function assertTerminalProductionScope(
@@ -234,6 +236,14 @@ export async function assertTerminalProductionScope(
     case 'POST /production/work-sessions/{workSessionId}:end':
       await endableSession(request.params.workSessionId);
       break;
+    case 'POST /production/work-sessions/{workSessionId}:confirm-mold': {
+      // 세션을 연 단말이 아니어도 된다 — 투입 단말은 작업 시작 단말과 따로다(피처 017). 없는 세션은 범위 밖이다.
+      const id = positiveId(request.params.workSessionId);
+      const row = id === null ? null : await prisma.work_session.findUnique({ where: { work_session_id: id }, select: { work_order_id: true } });
+      if (row === null) throw denied();
+      await ownWorkOrder(String(row.work_order_id), 'can_input_material');
+      break;
+    }
     case 'POST /production/work-sessions/{workSessionId}/workers':
       await ownSession(request.params.workSessionId);
       if (given(body.workerId)) await plantWorkers([body.workerId]);
