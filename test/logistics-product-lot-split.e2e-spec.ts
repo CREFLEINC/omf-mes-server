@@ -27,6 +27,8 @@ function validator(path: string, method: string, status: string): ValidateFuncti
   return ajv.compile({ $ref: `https://omf-mes.invalid/contract#${pointer}` });
 }
 
+const SPEC = '0.5Tx120x80';
+
 describe('생산 LOT 수량 분리 (e2e)', () => {
   let app: INestApplication;
   let prisma: PrismaService;
@@ -40,6 +42,7 @@ describe('생산 LOT 수량 분리 (e2e)', () => {
     prisma = app.get(PrismaService);
     f = new ProductLotSplitFixture(app, prisma);
     await f.setup();
+    await prisma.item.update({ where: { item_id: f.ids.itemA }, data: { erp_spec: SPEC } });
   }, 120_000);
 
   afterAll(async () => {
@@ -70,6 +73,7 @@ describe('생산 LOT 수량 분리 (e2e)', () => {
 
       expect(validator('/logistics/product-lot-splits:lookup', 'get', '200')(response.body)).toBe(true);
       expect(response.body.lot).toMatchObject({
+        itemSpec: SPEC,
         lotId: lot.lotId, lotNo: lot.lotNo, itemCode: 'PLSE2E-A', statusCode: 'NORMAL', workOrderNo, labelQty: 128,
       });
       expect(response.body.blocked).toBeNull();
@@ -508,6 +512,7 @@ describe('생산 LOT 수량 분리 (e2e)', () => {
       const page = await f.list({ page: 1, size: 1 }).expect(200);
 
       expect(validator('/logistics/product-lot-splits', 'get', '200')(all.body)).toBe(true);
+      expect(page.body.items[0].item.itemSpec).toBe(SPEC);
       const ids = (all.body.items as { productLotSplitId: number }[]).map((row) => row.productLotSplitId);
       expect(ids).toEqual(expect.arrayContaining([splits[0].productLotSplitId, splits[1].productLotSplitId]));
       expect(ids).not.toContain(splits[2].productLotSplitId);
