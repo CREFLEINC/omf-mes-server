@@ -134,6 +134,15 @@ export function withoutEmptyBalances<T extends { on_hand_qty: Prisma.Decimal }>(
 }
 
 /**
+ * 낼 양이 행들의 가용 합과 같으면 가용이 있는 행 전부 — 다 내는 것이라 어느 행을 낼지 고를 일이 없다. 아니면 null(문의 031 은 그대로).
+ * PQC 의뢰가 열린 동안 만든 제품은 검사 대기로, 그 뒤에 만든 제품은 정상으로 서서 한 LOT 이 두 행일 수 있다(omf-all-around#302).
+ */
+export function rowsTakenWhole<T extends { available_qty: Prisma.Decimal | null }>(rows: T[], qty: Prisma.Decimal): { row: T; qty: Prisma.Decimal }[] | null {
+  const parts = rows.flatMap((row) => (row.available_qty?.greaterThan(0) ? [{ row, qty: row.available_qty }] : []));
+  return parts.reduce((sum, part) => sum.plus(part.qty), new Prisma.Decimal(0)).equals(qty) ? parts : null;
+}
+
+/**
  * 이동 중(`IN_TRANSIT`) 행을 뺀다 — 보낸 창고에서는 빠졌고 받을 창고는 아직 받지 않은 양이라 어느 창고의 재고도 아니다(사용자 결정 2026-12-20).
  * 쓰거나 세는 자리가 부른다. 다루는 곳은 수령 · 수령 취소 · 남은 양 처리 · 재고 이동 도착뿐이다.
  */
