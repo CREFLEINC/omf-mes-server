@@ -14674,7 +14674,7 @@
      "mdm"
     ],
     "summary": "설비 수정",
-    "description": "근거: W-05-12 §4-B · W-05-11 §4-A",
+    "description": "근거: W-05-12 §4-B · W-05-11 §4-A. 설비 QR 라벨(EQUIPMENT_LABEL)이 한 번이라도 발행된 설비는 equipmentCode 를 바꿀 수 없다 — 붙여 둔 QR 이 읽히지 않게 된다. 바꾸려 하면 400 STATE_LOCKED(field equipmentCode)이고, 상세의 editability.reason 은 LABEL_ISSUED 다. 같은 코드를 그대로 보내는 수정(이름 등)은 된다(사용자 결정 2026-12-26)",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
