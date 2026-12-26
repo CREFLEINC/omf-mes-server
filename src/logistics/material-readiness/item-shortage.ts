@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client';
 
 import { weeklyWorkingDays } from '../../app/policy/working-days';
 import { localDate } from '../../planning/production-plan/plan-window';
+import { takeMaterial } from '../../core/material-issue/replenishment-source';
 import { ReadinessLine, readinessLines } from './readiness-allocation';
 
 const ZERO = new Prisma.Decimal(0);
@@ -25,18 +26,20 @@ export const shortageView = (shortage: ItemShortage | undefined): ShortageView =
 
 /**
  * 자재 준비의 부족(생산 창고에도 없고 오는 중도 아닌 양)을 배정 순서대로 자재창고 여유(와 `received`)로 덮고 남은 양 — 모자라지 않은 품목은 없다.
- * 자재창고 여유는 품목마다 한 몫이다(줄마다 같은 값이 실려 온다) — 생산 창고가 여럿이어도 한 번만 쓴다.
+ * 자재창고 여유는 그 생산 창고가 요청할 수 있는 창고만이고, 생산 창고 여럿이 같은 창고에 요청해도 한 번만 쓴다.
  */
 export function shortageByItem(
-  lines: readonly Pick<ReadinessLine, 'itemId' | 'shortageQty' | 'materialWarehouseQty' | 'arrivalDueDate'>[],
+  lines: readonly Pick<ReadinessLine, 'itemId' | 'shortageQty' | 'materialStocks' | 'arrivalDueDate'>[],
   received: ReadonlyMap<bigint, Prisma.Decimal> = new Map(),
 ): Map<bigint, ItemShortage> {
-  const left = new Map<bigint, Prisma.Decimal>();
+  const used = new Map<string, Prisma.Decimal>();
+  const left = new Map(received);
   const result = new Map<bigint, ItemShortage>();
   for (const line of lines) {
-    const pool = left.get(line.itemId) ?? line.materialWarehouseQty.plus(received.get(line.itemId) ?? ZERO);
-    left.set(line.itemId, Prisma.Decimal.max(pool.minus(line.shortageQty), ZERO));
-    const rest = line.shortageQty.minus(pool);
+    const unfilled = line.shortageQty.minus(takeMaterial(used, line.materialStocks, line.shortageQty));
+    const arrived = Prisma.Decimal.min(unfilled, left.get(line.itemId) ?? ZERO);
+    left.set(line.itemId, (left.get(line.itemId) ?? ZERO).minus(arrived));
+    const rest = unfilled.minus(arrived);
     if (rest.lte(0)) continue;
     const found = result.get(line.itemId);
     result.set(line.itemId, { shortageQty: rest.plus(found?.shortageQty ?? ZERO), shortageDate: found?.shortageDate ?? line.arrivalDueDate });
