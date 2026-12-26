@@ -83,7 +83,9 @@ const FROM = Prisma.sql`
 export class TransactionLineListService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async list(query: TransactionLineQuery): Promise<PagedResponse<unknown>> {
+  /** `terminalPlantId` — 단말은 보낸 공장과 상관없이 단말 공장의 창고를 거친 줄만 본다(재고 잔액과 같음 · 사용자 결정 2026-12-22). */
+  async list(input: TransactionLineQuery, terminalPlantId?: bigint): Promise<PagedResponse<unknown>> {
+    const query = terminalPlantId === undefined ? input : { ...input, plantId: Number(terminalPlantId) };
     if (query.itemId === undefined && query.lotId === undefined) {
       throw new ContractException(HttpStatus.BAD_REQUEST, ['itemId', 'lotId'].map((field) => ({
         scope: 'field', field, code: ERROR_CODE.REQUIRED, message: '품목이나 LOT 을 정해 조회합니다.',
