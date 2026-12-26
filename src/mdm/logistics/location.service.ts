@@ -34,6 +34,7 @@ export const LOCATION_REFERRERS: readonly Referrer[] = [
   ['logistics.putaway_task', 'recommended_location_id'],
   ['logistics.recycle_entry', 'destination_location_id'],
   ['logistics.shopfloor_receipt', 'destination_location_id'],
+  ['logistics.shopfloor_receipt_line', 'putaway_location_id'],
   ['logistics.stock_transfer_line', 'from_location_id'],
   ['logistics.stock_transfer_line', 'to_location_id'],
   ['mdm.equipment', 'location_id'],
