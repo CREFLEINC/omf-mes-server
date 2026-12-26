@@ -5228,6 +5228,14 @@
       "description": "화면에 그대로 그리는 품목 이름 — itemCode 와 같이 계약이 표시 문자열까지 내려 준다(POP 「출하 이력」 P-04-09 의 LOT 표 · 사용자 결정 2026-12-09)",
       "example": "샘플 품목"
      },
+     "itemSpec": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "품목 규격(ERP SPEC) — 없으면 null. 화면이 줄마다 품목을 따로 부르지 않게 한다(사용자 승인 2026-12-26)",
+      "example": "0.5Tx120x80"
+     },
      "lotId": {
       "type": "integer",
       "format": "int64",
@@ -5858,6 +5866,14 @@
       "type": "string",
       "example": "센서 모듈 A",
       "description": "품목 이름(표시용 · POP 찾기 줄·W-04-02 · 피처 010)"
+     },
+     "itemSpec": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "품목 규격(ERP SPEC) — 없으면 null. 화면이 줄마다 품목을 따로 부르지 않게 한다(사용자 승인 2026-12-26)",
+      "example": "0.5Tx120x80"
      },
      "uomCode": {
       "type": "string",
@@ -7168,6 +7184,14 @@
         "itemName": {
          "type": "string",
          "example": "품목"
+        },
+        "itemSpec": {
+         "type": [
+          "string",
+          "null"
+         ],
+         "description": "품목 규격(ERP SPEC) — 없으면 null. 화면이 줄마다 품목을 따로 부르지 않게 한다(사용자 승인 2026-12-26)",
+         "example": "0.5Tx120x80"
         },
         "uomId": {
          "type": "integer",

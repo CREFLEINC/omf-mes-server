@@ -14,6 +14,7 @@ export interface ShipmentAllocationRow {
   item_id: bigint;
   item_code: string;
   item_name: string;
+  erp_spec?: string | null;
   lot_id: bigint;
   lot_no: string | null;
   warehouse_id: bigint;
@@ -30,6 +31,8 @@ export interface ShipmentLotAllocationView {
   itemId: number;
   itemCode: string;
   itemName: string;
+  /** 품목 규격 — 출하 내역 상세만 싣는다. */
+  itemSpec?: string | null;
   lotId: number;
   lotNo?: string;
   warehouseId: number;
@@ -55,6 +58,7 @@ export function shipmentLotAllocationView(
     itemId: Number(row.item_id),
     itemCode: row.item_code,
     itemName: row.item_name,
+    itemSpec: row.erp_spec,
     lotId: Number(row.lot_id),
     lotNo: row.lot_no ?? undefined,
     warehouseId: Number(row.warehouse_id),

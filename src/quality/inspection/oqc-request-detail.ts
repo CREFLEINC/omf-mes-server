@@ -33,6 +33,7 @@ export interface OqcRequestLotView {
 export interface OqcItemDisplay {
   itemCode: string;
   itemName: string;
+  itemSpec: string | null;
   uomCode: string;
 }
 
@@ -65,7 +66,7 @@ type Row = { inspection_request_id: bigint; inspection_type_code: string; target
 async function itemDisplaysOf(prisma: PrismaService, rows: readonly Row[]): Promise<(row: Row) => OqcItemDisplay> {
   const unique = (values: bigint[]) => [...new Set(values.map(String))].map(BigInt);
   const [items, uoms] = await Promise.all([
-    prisma.item.findMany({ where: { item_id: { in: unique(rows.map((row) => row.item_id)) } }, select: { item_id: true, item_code: true, item_name: true } }),
+    prisma.item.findMany({ where: { item_id: { in: unique(rows.map((row) => row.item_id)) } }, select: { item_id: true, item_code: true, item_name: true, erp_spec: true } }),
     prisma.uom.findMany({ where: { uom_id: { in: unique(rows.map((row) => row.uom_id)) } }, select: { uom_id: true, uom_code: true } }),
   ]);
   const itemOf = new Map(items.map((item) => [String(item.item_id), item]));
@@ -73,6 +74,7 @@ async function itemDisplaysOf(prisma: PrismaService, rows: readonly Row[]): Prom
   return (row) => ({
     itemCode: itemOf.get(String(row.item_id))?.item_code ?? '',
     itemName: itemOf.get(String(row.item_id))?.item_name ?? '',
+    itemSpec: itemOf.get(String(row.item_id))?.erp_spec ?? null,
     uomCode: uomOf.get(String(row.uom_id)) ?? '',
   });
 }

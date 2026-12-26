@@ -29,7 +29,7 @@ export type GoodsIssueBundleList = PagedResponse<GoodsIssueBundleView> & { unpri
 /** 묶음 라벨 줄 — 묶음 목록과 합친 라벨 목록이 같이 쓴다. */
 export interface BundleLabelRow {
   goods_issue_id: bigint; goods_issue_no: string; issued_at: Date;
-  item_id: bigint; item_code: string; item_name: string; uom_id: bigint; uom_code: string; qty: Prisma.Decimal;
+  item_id: bigint; item_code: string; item_name: string; erp_spec: string | null; uom_id: bigint; uom_code: string; qty: Prisma.Decimal;
   label_line_id: bigint; label_line_no: number;
   source_warehouse_id: bigint; source_warehouse_code: string; source_warehouse_name: string;
   warehouse_code: string | null; location_code: string | null; system_role_code: 'PUTAWAY_STAGING' | 'WAREHOUSE_WHOLE' | null;
@@ -113,7 +113,7 @@ export function bundleLabelRowsSql(plantId: bigint, warehouseIds: readonly bigin
        WHERE gi.bundled AND gi.status_code = ${POSTED} AND gi.cancelled_at IS NULL AND sw.plant_id = ${plantId}${narrowed}
        GROUP BY gi.goods_issue_id, gil.item_id, gil.uom_id
     )
-    SELECT b.goods_issue_id, gi.goods_issue_no, gi.issued_at, i.item_id, i.item_code, i.item_name, u.uom_id, u.uom_code, b.qty,
+    SELECT b.goods_issue_id, gi.goods_issue_no, gi.issued_at, i.item_id, i.item_code, i.item_name, i.erp_spec, u.uom_id, u.uom_code, b.qty,
            b.label_line_id, b.label_line_no,
            sw.warehouse_id AS source_warehouse_id, sw.warehouse_code AS source_warehouse_code, sw.warehouse_name AS source_warehouse_name,
            w.warehouse_code, loc.location_code, loc.system_role_code,
@@ -139,7 +139,7 @@ function view(row: BundleLabelRow, lots: GoodsIssueBundleView['lots'], demand: D
     goodsIssueId: Number(row.goods_issue_id),
     goodsIssueNo: row.goods_issue_no,
     issuedAt: row.issued_at.toISOString(),
-    item: { itemId: Number(row.item_id), itemCode: row.item_code, itemName: row.item_name },
+    item: { itemId: Number(row.item_id), itemCode: row.item_code, itemName: row.item_name, itemSpec: row.erp_spec },
     qty: row.qty.toNumber(),
     uomId: Number(row.uom_id),
     uomCode: row.uom_code,

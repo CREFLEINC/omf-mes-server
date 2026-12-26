@@ -50,6 +50,7 @@ export interface DocumentIssueView {
   lotNo: string | null;
   itemCode: string | null;
   itemName: string | null;
+  itemSpec: string | null;
   issueSeq: number;
   reissueReasonCode: string | null;
   reissueReasonName: string | null;
@@ -69,7 +70,7 @@ export interface DocumentIssueView {
 export const DOCUMENT_ISSUE_INCLUDE = {
   app_user: true,
   issued_worker: true,
-  lot: { include: { item: { select: { item_code: true, item_name: true } } } },
+  lot: { include: { item: { select: { item_code: true, item_name: true, erp_spec: true } } } },
 } satisfies Prisma.document_issue_logInclude;
 export type DocumentIssueRow = Prisma.document_issue_logGetPayload<{
   include: typeof DOCUMENT_ISSUE_INCLUDE;
@@ -126,6 +127,7 @@ export function documentIssueView(
     lotNo,
     itemCode: row.lot?.item.item_code ?? null,
     itemName: row.lot?.item.item_name ?? null,
+    itemSpec: row.lot?.item.erp_spec ?? null,
     issueSeq: positiveInt(row.issue_seq, 'issueSeq'),
     reissueReasonCode: reasonCode,
     reissueReasonName: reasonName,

@@ -33,6 +33,7 @@ interface Row {
   item_id: bigint;
   item_code: string;
   item_name: string;
+  erp_spec: string | null;
   uom_code: string;
   sent_qty: Prisma.Decimal;
   received_qty: Prisma.Decimal | null;
@@ -57,6 +58,7 @@ export interface MovementDocumentRow {
   itemId: number;
   itemCode: string;
   itemName: string;
+  itemSpec: string | null;
   uomCode: string;
   sentQty: number;
   receivedQty: number | null;
@@ -103,7 +105,7 @@ export class WarehouseMovementDocumentQueryService {
       SELECT l.document_type_code, l.document_no, l.business_date, l.direction_code,
              fw.warehouse_id AS from_warehouse_id, fw.warehouse_code AS from_warehouse_code, fw.warehouse_name AS from_warehouse_name,
              tw.warehouse_id AS to_warehouse_id, tw.warehouse_code AS to_warehouse_code, tw.warehouse_name AS to_warehouse_name,
-             i.item_id, i.item_code, i.item_name, u.uom_code,
+             i.item_id, i.item_code, i.item_name, i.erp_spec, u.uom_code,
              SUM(l.sent_qty) AS sent_qty, SUM(l.received_qty) AS received_qty,
              SUM(l.in_transit_qty) AS in_transit_qty, SUM(l.difference_qty) AS difference_qty,
              SUM(l.open_difference_qty) AS open_difference_qty,
@@ -138,6 +140,7 @@ function rowOf(row: Row, lateDays: (sent: string) => number): MovementDocumentRo
     itemId: Number(row.item_id),
     itemCode: row.item_code,
     itemName: row.item_name,
+    itemSpec: row.erp_spec,
     uomCode: row.uom_code,
     sentQty: Number(row.sent_qty),
     receivedQty: row.received_qty === null ? null : Number(row.received_qty),

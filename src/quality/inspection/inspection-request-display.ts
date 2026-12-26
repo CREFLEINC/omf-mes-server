@@ -4,6 +4,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 export interface InspectionRequestDisplay {
   itemCode: string;
   itemName: string;
+  itemSpec: string | null;
   itemNameKo: string | null;
   itemNameVi: string | null;
   lotNo: string | null;
@@ -32,7 +33,7 @@ export async function inspectionRequestDisplays(prisma: PrismaService, rows: rea
   const [items, lots, inboundLots, workOrders, planVersions] = await Promise.all([
     prisma.item.findMany({
       where: { item_id: { in: unique(rows.map((row) => row.item_id)) } },
-      select: { item_id: true, item_code: true, item_name: true, name_ko: true, name_vi: true },
+      select: { item_id: true, item_code: true, item_name: true, erp_spec: true, name_ko: true, name_vi: true },
     }),
     lotIds.length === 0 ? [] : prisma.lot.findMany({
       where: { lot_id: { in: lotIds } },
@@ -75,6 +76,7 @@ export async function inspectionRequestDisplays(prisma: PrismaService, rows: rea
     return {
       itemCode: item?.item_code ?? '',
       itemName: item?.item_name ?? '',
+      itemSpec: item?.erp_spec ?? null,
       itemNameKo: item?.name_ko ?? null,
       itemNameVi: item?.name_vi ?? null,
       lotNo: lot?.lot_no ?? null,

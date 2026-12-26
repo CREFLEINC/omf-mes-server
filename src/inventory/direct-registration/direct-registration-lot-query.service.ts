@@ -34,7 +34,7 @@ export interface DirectRegistrationLotView {
   lotTypeCode: string;
   statusCode: string;
   documentTypeCode: 'MATERIAL_LOT_LABEL' | 'PRODUCTION_LOT_LABEL';
-  item: { itemId: number; itemCode: string; itemName: string };
+  item: { itemId: number; itemCode: string; itemName: string; itemSpec: string | null };
   qty: number;
   /** 라벨에 찍을 수량 — 자재는 부분 출고로 떼어 낸 양을 뺀다(omf-all-around#407). 재고 조정 증감은 더한다(#458). */
   labelQty: number;
@@ -56,7 +56,7 @@ export type DirectRegistrationLotList = PagedResponse<DirectRegistrationLotView>
 /** 직접 등록 LOT 라벨 줄 — 직접 등록 목록과 합친 라벨 목록이 같이 쓴다. */
 export interface DirectLabelRow {
   lot_id: bigint; lot_no: string; lot_type_code: string; status_code: string;
-  item_id: bigint; item_code: string; item_name: string; qty: Prisma.Decimal; label_qty: Prisma.Decimal; label_qty_changed: boolean; uom_code: string;
+  item_id: bigint; item_code: string; item_name: string; erp_spec: string | null; qty: Prisma.Decimal; label_qty: Prisma.Decimal; label_qty_changed: boolean; uom_code: string;
   registration_no: string; manufactured_on: Date | null; place: string | null; posted_at: Date;
   warehouse_code: string | null; location_code: string | null; location_alias_name: string | null;
   issue_count: bigint | null; last_issue_seq: number | null; last_outcome: string | null; last_issued_at: Date | null;
@@ -110,7 +110,7 @@ export class DirectRegistrationLotQueryService {
 /** `filters` 는 `AND` 로 시작하는 조건 — l(LOT) · i(품목) · r(등록) · bt(등록 묶음) · cur(지금 재고 위치) · x(마지막 발행)를 쓴다. */
 export function directLabelRowsSql(plantId: bigint, filters: Prisma.Sql): Prisma.Sql {
   return Prisma.sql`
-    SELECT l.lot_id, l.lot_no, l.lot_type_code, l.status_code, i.item_id, i.item_code, i.item_name,
+    SELECT l.lot_id, l.lot_no, l.lot_type_code, l.status_code, i.item_id, i.item_code, i.item_name, i.erp_spec,
            l.initial_qty AS qty,
            CASE WHEN l.lot_type_code = 'MATERIAL' THEN ${materialLotLabelQtySql('l')} ELSE l.initial_qty + ${lotAdjustedQtySql('l')} END AS label_qty,
            ${labelQtyChangedSql('l', LABEL_TYPE_SQL)} AS label_qty_changed, u.uom_code, r.registration_no, r.manufactured_on, r.posted_at,
@@ -162,7 +162,7 @@ export function directLabelView(row: DirectLabelRow): DirectRegistrationLotView 
     lotTypeCode: row.lot_type_code,
     statusCode: row.status_code,
     documentTypeCode: row.lot_type_code === 'MATERIAL' ? 'MATERIAL_LOT_LABEL' : 'PRODUCTION_LOT_LABEL',
-    item: { itemId: Number(row.item_id), itemCode: row.item_code, itemName: row.item_name },
+    item: { itemId: Number(row.item_id), itemCode: row.item_code, itemName: row.item_name, itemSpec: row.erp_spec },
     qty: Number(row.qty),
     labelQty: Number(row.label_qty),
     labelQtyChanged: row.label_qty_changed,

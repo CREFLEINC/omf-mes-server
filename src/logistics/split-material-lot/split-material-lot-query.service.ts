@@ -71,7 +71,7 @@ export interface SplitMaterialLotView {
   lotNo: string;
   statusCode: string;
   lifecycleStatusCode: string | null;
-  item: { itemId: number; itemCode: string; itemName: string };
+  item: { itemId: number; itemCode: string; itemName: string; itemSpec: string | null };
   uomId: number;
   uomCode: string;
   qty: number;
@@ -102,7 +102,7 @@ export type SplitMaterialLotList = PagedResponse<SplitMaterialLotView> & { unpri
 export interface SplitLabelRow {
   row_kind: SplitMaterialLotRowKind;
   lot_id: bigint; lot_no: string; status_code: string; lifecycle_status_code: string | null;
-  item_id: bigint; item_code: string; item_name: string; uom_id: bigint; uom_code: string; label_qty: Prisma.Decimal; label_qty_changed: boolean;
+  item_id: bigint; item_code: string; item_name: string; erp_spec: string | null; uom_id: bigint; uom_code: string; label_qty: Prisma.Decimal; label_qty_changed: boolean;
   parent_lot_id: bigint | null; parent_lot_no: string | null; split_at: Date;
   goods_issue_id: bigint | null; goods_issue_no: string | null; goods_issue_line_id: bigint | null; line_no: number | null;
   picking_order_id: bigint | null; picking_order_no: string | null; picking_line_id: bigint | null; picking_line_no: number | null;
@@ -162,7 +162,7 @@ function view(row: SplitLabelRow, supplier: LotSupplier | null, demand: DemandWo
     lotNo: row.lot_no,
     statusCode: row.status_code,
     lifecycleStatusCode: row.lifecycle_status_code,
-    item: { itemId: Number(row.item_id), itemCode: row.item_code, itemName: row.item_name },
+    item: { itemId: Number(row.item_id), itemCode: row.item_code, itemName: row.item_name, itemSpec: row.erp_spec },
     uomId: Number(row.uom_id),
     uomCode: row.uom_code,
     // 라벨 수량 — `materialLotLabelQtySql`(반납 LOT 은 실물, 아니면 처음 수량 − 부분 출고로 떼어 낸 양 · 피처 019 · #407).
@@ -275,7 +275,7 @@ export function splitLabelRowsSql(plantId: bigint, warehouseIds: readonly bigint
        WHERE l.plant_id = ${plantId} AND (ch.lot_id IS NOT NULL OR own.lot_id IS NOT NULL)
     )
     SELECT l.row_kind, CASE l.row_kind WHEN 'SPLIT' THEN 0 ELSE 1 END AS kind_order,
-           l.lot_id, l.lot_no, l.status_code, l.lifecycle_status_code, i.item_id, i.item_code, i.item_name,
+           l.lot_id, l.lot_no, l.status_code, l.lifecycle_status_code, i.item_id, i.item_code, i.item_name, i.erp_spec,
            u.uom_id, u.uom_code, ${materialLotLabelQtySql('l')} AS label_qty,
            l.label_qty_changed, p.lot_id AS parent_lot_id, p.lot_no AS parent_lot_no,
            CASE l.row_kind WHEN 'SPLIT' THEN l.own_split_at ELSE l.child_split_at END AS split_at,

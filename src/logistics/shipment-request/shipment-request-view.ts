@@ -93,7 +93,7 @@ export interface SalesOrderLineFact {
 export interface ShipmentRequestDisplayFacts {
   salesOrderNos: Map<string, string>;
   salesOrderLines: Map<string, SalesOrderLineFact>;
-  items: Map<string, { itemCode: string; itemName: string }>;
+  items: Map<string, { itemCode: string; itemName: string; itemSpec: string | null }>;
   uomCodes: Map<string, string>;
   /** 고객·납품처(거래처) — PDA 카드·POP 찾기·P-04-06 머리(피처 010 검증 1회차). */
   partners?: Map<string, ShipmentRequestPartnerView>;
@@ -246,6 +246,7 @@ export interface ShipmentRequestLineView {
   itemId: number;
   itemCode: string;
   itemName: string;
+  itemSpec: string | null;
   requestedQty: number;
   allocatedQty: number;
   pickedQty: number;
@@ -419,6 +420,7 @@ export function shipmentRequestLineView(
     itemId: Number(row.item_id),
     itemCode: item?.itemCode ?? '',
     itemName: item?.itemName ?? '',
+    itemSpec: item?.itemSpec ?? null,
     requestedQty: Number(row.requested_qty),
     allocatedQty: Number(row.allocated_qty),
     pickedQty: Number(picked),

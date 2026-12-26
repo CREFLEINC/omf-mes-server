@@ -35,7 +35,7 @@ interface ItemRef { itemId: number; itemCode: string; itemName: string }
 
 interface LotFact {
   lot_id: bigint; lot_no: string;
-  item: { item_id: bigint; item_code: string; item_name: string };
+  item: { item_id: bigint; item_code: string; item_name: string; erp_spec: string | null };
   uom: { uom_id: bigint; uom_code: string; decimal_scale: number };
 }
 
@@ -54,7 +54,7 @@ export interface MaterialReturnWorkOrder {
 
 /** 계약 `MaterialReturnWorkOrderLot`(§3). */
 export interface MaterialReturnWorkOrderLot {
-  lotId: number; lotNo: string; item: ItemRef; uom: { uomId: number; uomCode: string; decimalScale: number };
+  lotId: number; lotNo: string; item: ItemRef & { itemSpec: string | null }; uom: { uomId: number; uomCode: string; decimalScale: number };
   goodsIssueLineId: number; issuedAt: string; issueQty: number; returnableQty: number; suggestedQty: number; fieldReturnPendingQty: number; labelUnprinted: boolean;
 }
 
@@ -62,7 +62,7 @@ export interface MaterialReturnWorkOrderLot {
 export interface MaterialReturnLotLookup {
   lotId: number;
   lotNo: string;
-  item: { itemId: number; itemCode: string; itemName: string };
+  item: ItemRef & { itemSpec: string | null };
   uom: { uomId: number; uomCode: string; decimalScale: number };
   returnableQty: number;
   /** 남은 양 참고값 — 실적으로 쓴 양을 뺀 남은 양(허용 % 없이). 화면은 안내로만 보이고 수량 칸을 채우지 않는다. `returnableQty` 는 허용 % 를 더한 받는 상한이다. */
@@ -142,7 +142,7 @@ export class MaterialReturnQueryService {
         lastIssuedAt: lastIssuedAt(lots),
         finalized: finalized.has(row.work_order_id), returnableLotCount: lots.length,
         unprintedLotCount: lots.filter((lot) => lot.labelUnprinted).length,
-        returnableMaterial: { item: top.item, otherItemCount: new Set(lots.map((lot) => lot.item.itemId)).size - 1 },
+        returnableMaterial: { item: { itemId: top.item.itemId, itemCode: top.item.itemCode, itemName: top.item.itemName }, otherItemCount: new Set(lots.map((lot) => lot.item.itemId)).size - 1 },
       };
     });
     return pagedResponse(items, open.length, page);
@@ -183,7 +183,7 @@ export class MaterialReturnQueryService {
   private async lotFacts(lotIds: readonly bigint[]): Promise<Map<bigint, LotFact>> {
     const facts = lotIds.length === 0 ? [] : await this.prisma.lot.findMany({
       where: { lot_id: { in: [...lotIds] } },
-      select: { lot_id: true, lot_no: true, item: { select: { item_id: true, item_code: true, item_name: true } }, uom: { select: { uom_id: true, uom_code: true, decimal_scale: true } } },
+      select: { lot_id: true, lot_no: true, item: { select: { item_id: true, item_code: true, item_name: true, erp_spec: true } }, uom: { select: { uom_id: true, uom_code: true, decimal_scale: true } } },
     });
     return new Map(facts.map((lot) => [lot.lot_id, lot]));
   }
@@ -210,7 +210,7 @@ export class MaterialReturnQueryService {
       if (scope === 'fieldReturn' && fieldReturnPendingQty <= 0) return [];
       return [{
         lotId: Number(lot.lot_id), lotNo: lot_no,
-        item: { itemId: Number(item.item_id), itemCode: item.item_code, itemName: item.item_name },
+        item: { itemId: Number(item.item_id), itemCode: item.item_code, itemName: item.item_name, itemSpec: item.erp_spec },
         uom: { uomId: Number(uom.uom_id), uomCode: uom.uom_code, decimalScale: uom.decimal_scale },
         goodsIssueLineId: Number(lot.goods_issue_line_id), issuedAt: lot.issued_at.toISOString(),
         issueQty: Number(lot.issue_qty), returnableQty: returnable.toNumber(), suggestedQty: suggested.toNumber(),
@@ -265,7 +265,7 @@ export class MaterialReturnQueryService {
     ]);
     return {
       lotId: Number(facts.lotId), lotNo: facts.lotNo,
-      item: { itemId: Number(facts.itemId), itemCode: facts.itemCode, itemName: facts.itemName },
+      item: { itemId: Number(facts.itemId), itemCode: facts.itemCode, itemName: facts.itemName, itemSpec: facts.itemSpec },
       uom: { uomId: Number(facts.uomId), uomCode: facts.uomCode, decimalScale: facts.decimalScale },
       returnableQty: facts.returnable.toNumber(), suggestedQty: facts.suggested.toNumber(),
       fieldReturnPendingQty: fieldReturnPending(facts.issue).toNumber(),

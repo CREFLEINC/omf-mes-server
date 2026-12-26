@@ -27,6 +27,7 @@ export interface LotOqcLookupView {
   itemId: number;
   itemCode: string;
   itemName: string;
+  itemSpec: string | null;
   uomCode: string;
   stocks: LotOqcStockView[];
   /** 제품 입고 전 수량 — 아직 제품 창고에 넣지 않은 양. */
@@ -66,7 +67,7 @@ export class LotOqcQueryService {
     ]);
     return {
       lotId: Number(lot.lot_id), lotNo: lot.lot_no, lotStatusCode: lot.status_code,
-      itemId: Number(lot.item_id), itemCode: lot.item.item_code, itemName: lot.item.item_name, uomCode: lot.uom.uom_code,
+      itemId: Number(lot.item_id), itemCode: lot.item.item_code, itemName: lot.item.item_name, itemSpec: lot.item.erp_spec, uomCode: lot.uom.uom_code,
       stocks: state.stocks.map((row) => ({
         warehouseId: Number(row.warehouse_id), warehouseCode: row.warehouse_code, warehouseName: row.warehouse_name, qty: Number(row.qty),
       })),

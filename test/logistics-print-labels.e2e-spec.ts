@@ -16,9 +16,12 @@ import { PrismaService } from '../src/prisma/prisma.service';
 import { MaterialReturnFixture, MR_PREFIX, TerminalSession } from './support/material-return-fixture';
 import { contractValidator } from './support/wip-lot-fixture';
 
+const SPEC = '0.5Tx120x80';
+
+interface Item { item: { itemSpec: string | null } }
 interface Label {
   kind: string; labelState: string; splitNo: number | null; siblingLotIds: number[];
-  split: { lotId: number; lotNo: string } | null; bundle: { labelLineId: number; labelLineNo: number; goodsIssueNo: string } | null; direct: { lotId: number; lotNo: string } | null;
+  split: (Item & { lotId: number; lotNo: string }) | null; bundle: (Item & { labelLineId: number; labelLineNo: number; goodsIssueNo: string }) | null; direct: (Item & { lotId: number; lotNo: string }) | null;
 }
 interface Listing { items: Label[]; page: { total: number }; kindCounts: { split: number; bundle: number; direct: number }; otherStateTotal: number | null }
 
@@ -87,6 +90,7 @@ describe('출고 LOT 라벨 통합 목록 (e2e)', () => {
     fx = new MaterialReturnFixture(app, prisma);
     await fx.setup();
     name = `${MR_PREFIX}-${fx.run}`;
+    await prisma.item.update({ where: { item_id: fx.ids.itemA }, data: { erp_spec: SPEC } });
     warehouse = (await prisma.warehouse.create({ data: {
       plant_id: fx.ids.plant, business_unit_id: fx.ids.unit, warehouse_code: `${name}-W`, warehouse_name: 'w', warehouse_type_code: 'MATERIAL', management_level_code: 'WAREHOUSE',
     } })).warehouse_id;
@@ -116,6 +120,11 @@ describe('출고 LOT 라벨 통합 목록 (e2e)', () => {
 
   afterAll(async () => {
     await app.close();
+  });
+
+  it('줄마다 품목 규격을 싣는다 — 화면이 품목을 따로 부르지 않는다', async () => {
+    const specs = (await list()).items.map((row) => (row.split ?? row.bundle ?? row.direct)?.item.itemSpec);
+    expect(specs).toEqual(Array(9).fill(SPEC));
   });
 
   const NEWEST = ['D2', 'BUNDLE', 'D1', 'S1', 'S2', 'S10', 'BOX', 'D3S', 'D3'];

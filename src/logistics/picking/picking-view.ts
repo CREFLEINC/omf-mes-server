@@ -18,7 +18,7 @@ import { GuideLocation } from './whole-lot/location-guide';
  */
 
 export const PICKING_LINE_INCLUDE = {
-  item: { select: { item_code: true, item_name: true, shelf_life_days: true } },
+  item: { select: { item_code: true, item_name: true, erp_spec: true, shelf_life_days: true } },
   lot: { select: { lot_no: true, expiry_date: true, manufactured_at: true } },
   location: { select: { location_code: true, alias_name: true } },
   material_issue_request_line: { select: { required_qty: true, package_qty: true } },
@@ -55,7 +55,7 @@ export interface PickingOrderView {
   toWarehouse: { warehouseId: number; warehouseCode: string; warehouseName: string } | null;
   /** 받는 위치 — 원천 출고 요청의 입고지. 입고지가 없는 W/O 출고(바로 소모)와 출하 피킹은 null. */
   toLocation: { locationId: number; locationCode: string; locationAlias: string | null } | null;
-  leadItem: { itemId: number; itemCode: string; itemName: string } | null;
+  leadItem: { itemId: number; itemCode: string; itemName: string; itemSpec: string | null } | null;
   requestedQty: number | null;
   uomCode: string | null;
   /**
@@ -100,6 +100,7 @@ export interface PickingLineView {
   holdReasonCode: string | null;
   itemCode: string;
   itemName: string;
+  itemSpec: string | null;
   lotNo: string;
   locationCode: string;
   expiryDate: string | null;
@@ -121,6 +122,7 @@ export interface PickingItemView {
   itemId: number;
   itemCode: string;
   itemName: string;
+  itemSpec: string | null;
   uomCode: string;
   requestedQty: number;
   pickedQty: number;
@@ -236,6 +238,7 @@ export function pickingLineView(
     holdReasonCode,
     itemCode: row.item.item_code,
     itemName: row.item.item_name,
+    itemSpec: row.item.erp_spec,
     lotNo: row.lot.lot_no,
     locationCode: row.location.location_code,
     expiryDate: toDateString(row.lot.expiry_date),

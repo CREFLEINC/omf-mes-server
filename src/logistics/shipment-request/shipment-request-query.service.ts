@@ -376,7 +376,7 @@ async function displayFactsOf(
       where: { sales_order_line_id: { in: orderLineIds } },
       select: { sales_order_line_id: true, line_no: true, ordered_qty: true, shipped_qty: true, cancelled_at: true, sales_order: { select: { sales_order_no: true } } },
     }),
-    lines.length === 0 ? [] : db.item.findMany({ where: { item_id: { in: unique(lines.map((line) => line.item_id)) } }, select: { item_id: true, item_code: true, item_name: true } }),
+    lines.length === 0 ? [] : db.item.findMany({ where: { item_id: { in: unique(lines.map((line) => line.item_id)) } }, select: { item_id: true, item_code: true, item_name: true, erp_spec: true } }),
     lines.length === 0 ? [] : db.uom.findMany({ where: { uom_id: { in: unique(lines.map((line) => line.uom_id)) } }, select: { uom_id: true, uom_code: true } }),
     partnerIds.length === 0 ? [] : db.partner.findMany({ where: { partner_id: { in: partnerIds } }, select: { partner_id: true, partner_code: true, partner_name: true } }),
   ]);
@@ -386,7 +386,7 @@ async function displayFactsOf(
       salesOrderNo: row.sales_order.sales_order_no, lineNo: row.line_no,
       orderedQty: Number(row.ordered_qty), shippedQty: Number(row.shipped_qty), cancelled: row.cancelled_at !== null,
     }])),
-    items: new Map(items.map((row) => [String(row.item_id), { itemCode: row.item_code, itemName: row.item_name }])),
+    items: new Map(items.map((row) => [String(row.item_id), { itemCode: row.item_code, itemName: row.item_name, itemSpec: row.erp_spec }])),
     uomCodes: new Map(uoms.map((row) => [String(row.uom_id), row.uom_code])),
     partners: new Map(partners.map((row) => [String(row.partner_id), {
       partnerId: Number(row.partner_id), partnerCode: row.partner_code, partnerName: row.partner_name,

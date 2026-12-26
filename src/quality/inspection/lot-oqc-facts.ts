@@ -13,7 +13,7 @@ import { OQC } from './oqc-lot-result';
 
 const LOT_SELECT = {
   lot_id: true, lot_no: true, lot_type_code: true, status_code: true, item_id: true, uom_id: true,
-  item: { select: { item_code: true, item_name: true, serial_control_type_code: true } }, uom: { select: { uom_code: true } },
+  item: { select: { item_code: true, item_name: true, erp_spec: true, serial_control_type_code: true } }, uom: { select: { uom_code: true } },
   plant: { select: { timezone_code: true } },
   lot_hold: { where: { released_at: null }, select: { lot_hold_id: true }, take: 1 },
 } satisfies Prisma.lotSelect;
