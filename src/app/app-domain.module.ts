@@ -41,6 +41,8 @@ import { DocumentIssueRenditionService } from './document-issue/document-issue-r
 import { DocumentIssueController } from './document-issue/document-issue.controller';
 import { PrinterQueryService } from './document-issue/printer-query.service';
 import { PrinterController } from './document-issue/printer.controller';
+import { LabelTargetController } from './label-target/label-target.controller';
+import { ToolLabelTargetService } from './label-target/tool-label-target.service';
 import { NIGHTLY_MAINTENANCE_LEASE, NightlyMaintenanceRunner } from './nightly-maintenance/nightly-maintenance.runner';
 import { NoticeController } from './notice/notice.controller';
 import { NoticeService } from './notice/notice.service';
@@ -108,6 +110,7 @@ import { TerminalWorkCountService } from './terminal-work/terminal-work-count.se
     HandoverAlertTypeController,
     HandoverAlertSettingController,
     TerminalWorkCountController,
+    LabelTargetController,
     MobileReleaseController,
     PopReleaseController,
     NotificationSubscriptionController,
@@ -149,6 +152,7 @@ import { TerminalWorkCountService } from './terminal-work/terminal-work-count.se
     NotificationSettingService,
     HandoverAlertSettingService,
     TerminalWorkCountService,
+    ToolLabelTargetService,
     NotificationSubscriptionService,
     NotificationWriteService,
     ApprovalRouteService,

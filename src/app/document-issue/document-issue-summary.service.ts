@@ -43,32 +43,7 @@ export class DocumentIssueSummaryService {
     query: DocumentIssueSummaryQuery,
   ): Promise<DocumentIssueSummaryResponse> {
     assertTargetIds(query.targetIds);
-    const distinctIds = [...new Set(query.targetIds)].map((id) => BigInt(id));
-    const documentTypeFilter =
-      query.documentTypeCode === undefined
-        ? Prisma.empty
-        : Prisma.sql`AND l.document_type_code = ${query.documentTypeCode}`;
-    const rows = await this.prisma.$queryRaw<SummaryRow[]>(Prisma.sql`
-      /* I-27 document issue summary */
-      WITH ranked AS (
-        SELECT l.target_id,
-               COUNT(*) OVER (PARTITION BY l.target_id) AS issue_count,
-               l.issue_seq,
-               l.issued_at,
-               l.print_outcome_code,
-               ROW_NUMBER() OVER (
-                 PARTITION BY l.target_id
-                 ORDER BY l.issued_at DESC, l.document_issue_log_id DESC
-               ) AS row_rank
-          FROM app.document_issue_log l
-         WHERE l.target_type_code = ${query.targetTypeCode}
-           AND l.target_id IN (${Prisma.join(distinctIds)})
-           ${documentTypeFilter}
-      )
-      SELECT target_id, issue_count, issue_seq, issued_at, print_outcome_code
-        FROM ranked
-       WHERE row_rank = 1
-    `);
+    const rows = await documentIssueRows(this.prisma, query);
     const byTarget = new Map(
       rows.map((row) => [row.target_id.toString(), row]),
     );
@@ -82,6 +57,45 @@ export class DocumentIssueSummaryService {
       ),
     };
   }
+}
+
+/** 발행한 적 있는 대상마다 한 줄 — 발행 횟수와 마지막 발행. */
+async function documentIssueRows(prisma: Pick<Prisma.TransactionClient, '$queryRaw'>, query: DocumentIssueSummaryQuery): Promise<SummaryRow[]> {
+  if (query.targetIds.length === 0) return [];
+  const distinctIds = [...new Set(query.targetIds)].map((id) => BigInt(id));
+  const documentTypeFilter =
+    query.documentTypeCode === undefined
+      ? Prisma.empty
+      : Prisma.sql`AND l.document_type_code = ${query.documentTypeCode}`;
+  return prisma.$queryRaw<SummaryRow[]>(Prisma.sql`
+    /* I-27 document issue summary */
+    WITH ranked AS (
+      SELECT l.target_id,
+             COUNT(*) OVER (PARTITION BY l.target_id) AS issue_count,
+             l.issue_seq,
+             l.issued_at,
+             l.print_outcome_code,
+             ROW_NUMBER() OVER (
+               PARTITION BY l.target_id
+               ORDER BY l.issued_at DESC, l.document_issue_log_id DESC
+             ) AS row_rank
+        FROM app.document_issue_log l
+       WHERE l.target_type_code = ${query.targetTypeCode}
+         AND l.target_id IN (${Prisma.join(distinctIds)})
+         ${documentTypeFilter}
+    )
+    SELECT target_id, issue_count, issue_seq, issued_at, print_outcome_code
+      FROM ranked
+     WHERE row_rank = 1
+  `);
+}
+
+/** 대상마다의 발행 요약 — 화면이 고른 1000건이 아니라 서버가 고른 대상이라 수를 묻지 않는다. */
+export async function documentIssuesOf(
+  prisma: Pick<Prisma.TransactionClient, '$queryRaw'>, targetTypeCode: DocumentTargetType, targetIds: number[], documentTypeCode: string,
+): Promise<Map<number, DocumentIssueSummary>> {
+  const rows = await documentIssueRows(prisma, { targetTypeCode, targetIds, documentTypeCode });
+  return new Map(rows.map((row) => [Number(row.target_id), summaryView(targetTypeCode, Number(row.target_id), row)]));
 }
 
 function summaryView(
