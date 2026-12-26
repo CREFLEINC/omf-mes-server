@@ -70,6 +70,7 @@ export const LOGISTICS_VI: Readonly<Record<string, string>> = {
   '적치 대기 자리에는 둘 수 없습니다.': 'Không thể cất vào khu chờ cất.',
   '구역·랙이 아니라 맨 아래 위치를 스캔하세요.': 'Hãy quét vị trí cấp cuối, không phải khu vực hay giá.',
   '불량 LOT 은 불량창고에만 둘 수 있습니다.': 'LOT lỗi chỉ được để ở kho hàng lỗi.',
+  '불량 LOT 은 불량창고·재작업창고로만 옮길 수 있습니다. ({0})': 'LOT lỗi chỉ chuyển được vào kho hàng lỗi hoặc kho sửa lại. ({0})',
   '정상 LOT 은 불량창고에 둘 수 없습니다.': 'LOT bình thường không được để ở kho hàng lỗi.',
   '입하 마감 전인 LOT 입니다.': 'LOT này chưa chốt nhập hàng.',
   'IQC 판정 전(검사 대기·보류)인 LOT 입니다.': 'LOT này chưa có đánh giá IQC (chờ kiểm tra hoặc tạm giữ).',
