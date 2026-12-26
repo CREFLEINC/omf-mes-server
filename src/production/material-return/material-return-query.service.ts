@@ -7,6 +7,7 @@ import { PRODUCTION_WAREHOUSE } from '../../core/material-issue/production-wareh
 import { VERDICT_MESSAGES } from '../../logistics/putaway-direct/location-verdict';
 import { PagedResponse, pageRequest, pagedResponse } from '../../common/pagination';
 import { unprintedSplitLotIds } from '../../logistics/split-material-lot/split-material-lot-query.service';
+import { localDate } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
 import { FinalCloseProbe } from './final-close';
 import {
@@ -23,6 +24,7 @@ import { OpenReturnLot, WorkOrderRow, returnWorkOrderLots, returnWorkOrders } fr
 
 export interface MaterialReturnWorkOrderQuery {
   q?: string; plantId?: number; page?: number; size?: number; scope?: 'fieldReturn';
+  lastIssuedDateFrom?: string; lastIssuedDateTo?: string;
   /** 그 창고에서 나간 LOT 만 — PDA 가 자기 창고를 보낸다. */
   issueWarehouseId?: number;
 }
@@ -110,21 +112,23 @@ export class MaterialReturnQueryService {
    */
   async workOrders(plantId: bigint | null, query: MaterialReturnWorkOrderQuery): Promise<PagedResponse<MaterialReturnWorkOrder>> {
     const page = pageRequest(query);
+    const inPeriod = await this.issuedPeriod(plantId, query);
     // 후보 W/O·그 LOT·미발행·LOT 정보는 한 번에 읽고, 품목 여지(실적으로 쓴 양)만 W/O 마다 센다(#489).
     const { rows, lots, unprinted } = await returnWorkOrders(this.prisma, plantId, query.q?.trim(), warehouseOf(query.issueWarehouseId));
     const facts = await this.lotFacts(lots.map((lot) => lot.lot_id));
     const issues = query.scope === 'fieldReturn' ? await this.issuesByLine(lots) : undefined;
     const byWorkOrder = new Map<bigint, OpenReturnLot[]>();
     for (const lot of lots) byWorkOrder.set(lot.work_order_id, [...(byWorkOrder.get(lot.work_order_id) ?? []), lot]);
+    // 실적으로 다 쓴 LOT 을 뺀 «남은» LOT 의 최근 출고 시각 — 줄 세우기 · 기간이 화면에 보이는 이 값을 쓴다.
+    const lastIssuedAt = (lots: MaterialReturnWorkOrderLot[]) => lots.reduce((max, lot) => (lot.issuedAt > max ? lot.issuedAt : max), '');
     const open: { row: WorkOrderRow; lots: MaterialReturnWorkOrderLot[] }[] = [];
     for (let at = 0; at < rows.length; at += ROOM_CONCURRENCY) {
       const chunk = await Promise.all(rows.slice(at, at + ROOM_CONCURRENCY).map(async (row) => ({
         row, lots: await this.returnableLots(row.work_order_id, byWorkOrder.get(row.work_order_id) ?? [], facts, unprinted, issues, query.scope),
       })));
-      open.push(...chunk.filter((entry) => entry.lots.length > 0));
+      open.push(...chunk.filter((entry) => entry.lots.length > 0 && inPeriod(lastIssuedAt(entry.lots))));
     }
-    // 실적으로 다 쓴 LOT 을 뺀 «남은» LOT 의 최근 출고 시각으로 다시 줄 세운다 — 같으면 W/O id 역순.
-    const lastIssuedAt = (lots: MaterialReturnWorkOrderLot[]) => lots.reduce((max, lot) => (lot.issuedAt > max ? lot.issuedAt : max), '');
+    // 같으면 W/O id 역순.
     open.sort((a, b) => lastIssuedAt(b.lots).localeCompare(lastIssuedAt(a.lots)) || (a.row.work_order_id < b.row.work_order_id ? 1 : -1));
     const shown = open.slice(page.skip, page.skip + page.take);
     const finalized = await this.finalClose.finalizedWorkOrders(this.prisma, shown.map(({ row }) => row.work_order_id));
@@ -142,6 +146,17 @@ export class MaterialReturnQueryService {
       };
     });
     return pagedResponse(items, open.length, page);
+  }
+
+  /** 최근 출고 기간(양 끝 포함) — 공장 현지 날짜로 본다. */
+  private async issuedPeriod(plantId: bigint | null, { lastIssuedDateFrom: from, lastIssuedDateTo: to }: MaterialReturnWorkOrderQuery): Promise<(issuedAt: string) => boolean> {
+    if (from === undefined && to === undefined) return () => true;
+    if (plantId === null) throw one(field('plantId', ERROR_CODE.REQUIRED, '기간 조건은 공장을 함께 보내야 합니다.'));
+    const plant = await this.prisma.plant.findUnique({ where: { plant_id: plantId }, select: { timezone_code: true } });
+    return (issuedAt) => {
+      const day = localDate(new Date(issuedAt), plant?.timezone_code ?? 'UTC');
+      return (from === undefined || from <= day) && (to === undefined || day <= to);
+    };
   }
 
   /** W/O 의 자재 LOT(§3) — 없는 W/O(단말이면 단말 공장 밖 라인의 W/O 도)는 404. */

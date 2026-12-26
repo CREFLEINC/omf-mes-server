@@ -86,6 +86,32 @@ describe('반납 입고 — W/O 로 찾기 (e2e)', () => {
     expect(finalized.body.items).toEqual([expect.objectContaining({ workOrderId: Number(old.workOrderId), finalized: true })]);
   });
 
+  it('최근 출고 기간 — 줄의 lastIssuedAt 을 공장 현지 날짜로 거르고 건수도 같다, 계정이 공장 없이 보내면 400', async () => {
+    const before = await fx.workOrder();
+    const after = await fx.workOrder();
+    // 하노이 11월 10일 23:59 와 11월 11일 0시 — UTC 로는 같은 날이다. 뒤 W/O 는 앞날 출고도 있지만 최근 것으로 본다.
+    await fx.issue((await fx.lot('A')).lotId, 5, before.workOrderId, { at: '2026-11-10T16:59:00.000Z' });
+    await fx.issue((await fx.lot('A')).lotId, 5, after.workOrderId, { at: '2026-11-10T16:00:00.000Z' });
+    await fx.issue((await fx.lot('B')).lotId, 5, after.workOrderId, { at: '2026-11-10T17:00:00.000Z' });
+    const found = async (query: Record<string, string | number>) => {
+      const { body } = await fx.as(fx.http().get(`${RETURNS}/work-orders`).query({ q: `${fx.run}-WO`, ...query }), fx.pop).expect(200);
+      return [(body.items as WorkOrderItem[]).map((row) => row.workOrderId), body.page.total];
+    };
+    const [first, second] = [Number(before.workOrderId), Number(after.workOrderId)];
+    expect(await found({ lastIssuedDateFrom: '2026-11-10', lastIssuedDateTo: '2026-11-10' })).toEqual([[first], 1]);
+    expect(await found({ lastIssuedDateFrom: '2026-11-11', lastIssuedDateTo: '2026-11-11' })).toEqual([[second], 1]);
+    expect(await found({ lastIssuedDateTo: '2026-11-11', size: 1 })).toEqual([[second], 2]);
+
+    // 출고 창고와 함께 쓰면 그 창고에서 나간 LOT 의 날짜로 본다.
+    await fx.issue((await fx.lot('C')).lotId, 5, before.workOrderId, { at: '2026-11-11T05:00:00.000Z', warehouseId: fx.ids.g2 });
+    expect(await found({ lastIssuedDateTo: '2026-11-10' })).toEqual([[], 0]);
+    expect(await found({ lastIssuedDateTo: '2026-11-10', issueWarehouseId: Number(fx.ids.g) })).toEqual([[first], 1]);
+
+    const web = (query: object) => fx.as(fx.http().get(`${RETURNS}/work-orders`).query({ lastIssuedDateTo: '2026-11-10', ...query }), 'session');
+    expect((await web({}).expect(400)).body.errors).toEqual([expect.objectContaining({ field: 'plantId' })]);
+    await web({ plantId: Number(fx.ids.plant) }).expect(200);
+  });
+
   it('⭐ 출고 창고 조건 — 그 창고에서 나간 LOT 의 W/O 만 나오고, 두 창고 자재를 받은 W/O 는 양쪽에 나오되 LOT 은 창고별로 갈린다', async () => {
     const [here, there, both] = [await fx.workOrder(), await fx.workOrder(), await fx.workOrder()];
     const [hereLot, thereLot, bothHere, bothThere] = [await fx.lot('A'), await fx.lot('A'), await fx.lot('A'), await fx.lot('C')];

@@ -71,4 +71,5 @@ export const INVENTORY_VI: Readonly<Record<string, string>> = {
 
   // 재고 조회
   '공장·창고·품목·LOT·입하 LOT 중 적어도 하나로 좁혀야 합니다.': 'Hãy lọc theo ít nhất một trong các mục: nhà máy, kho, mặt hàng, LOT, LOT nhập hàng.',
+  '기간 조건은 공장이나 창고를 함께 보내야 합니다.': 'Khi lọc theo khoảng thời gian, hãy chọn cả nhà máy hoặc kho.',
 };
