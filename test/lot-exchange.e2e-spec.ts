@@ -79,6 +79,28 @@ describe('LOT 사이 재고 교환 (e2e)', () => {
     expect((await prisma.lot.findUniqueOrThrow({ where: { lot_id: defectLotId } })).lifecycle_status_code).not.toBe('VOIDED');
   });
 
+  it('⭐ 검사 대기 재고와 정상 재고에서 뺀 불량도 불량 LOT 에는 한 줄로 서고, 되돌리면 저마다 제 상태로 돌아간다', async () => {
+    const [pending, normal, defectLotId] = [await make([{ warehouse: 'wh1', qty: 25 }]), await make([{ warehouse: 'wh1', qty: 25 }]), await make([])];
+    await prisma.inventory_balance.updateMany({ where: { lot_id: pending }, data: { quality_status_code: 'INSPECTION_PENDING' } });
+    await exchange({ lotId: normal, defectLotId, refills: [] });
+    await exchange({ lotId: pending, defectLotId, refills: [] });
+    expect(await stock(defectLotId)).toEqual([[f.ids.loc1a, 'NORMAL', 4]]);
+
+    await reverse(normal);
+    expect(await stock(defectLotId)).toEqual([[f.ids.loc1a, 'NORMAL', 2]]);
+    await reverse(pending);
+
+    expect([await stock(normal), await stock(pending), await stock(defectLotId)]).toEqual([
+      [[f.ids.loc1a, 'NORMAL', 25]], [[f.ids.loc1a, 'INSPECTION_PENDING', 25]], [[f.ids.loc1a, 'NORMAL', 0]],
+    ]);
+  });
+
+  it('불량 LOT 의 재고가 다른 자리에 있어도 뺀 불량은 뺀 자리에 선다', async () => {
+    const [lotId, defectLotId] = [await make([{ warehouse: 'wh1', qty: 25 }]), await make([{ warehouse: 'wh2', qty: 3 }])];
+    await exchange({ lotId, defectLotId, refills: [] });
+    expect(await stock(defectLotId)).toEqual([[f.ids.loc2, 'NORMAL', 3], [f.ids.loc1a, 'NORMAL', 2]]);
+  });
+
   it('집어 둔 수량과 이동 중 수량은 옮기지 않는다', async () => {
     const defectLotId = await make([]);
     const picked = await make([{ warehouse: 'wh1', qty: 25, picked: 24 }]);
