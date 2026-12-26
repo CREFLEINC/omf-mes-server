@@ -4,7 +4,7 @@ import { Prisma } from '@prisma/client';
 import { ContractException, ERROR_CODE, ErrorItem, field } from '../../common/errors';
 import { InventoryPostingService } from '../../core/inventory-posting';
 import type { ConsumeMove } from '../../core/inventory-posting';
-import { withoutEmptyBalances, withoutInTransit } from '../../core/inventory-posting/balance-lock';
+import { rowsTakenWhole, withoutEmptyBalances, withoutInTransit } from '../../core/inventory-posting/balance-lock';
 import { lockLots } from '../../core/lot/lot-picking-lock';
 import { settlePutawayTasks } from '../putaway/putaway-settle';
 import { assertPickBagLines } from './issue-pick-bags';
@@ -95,6 +95,8 @@ export interface PostIssueInput {
    * 조건이 맞지 않으면 지금처럼 400 이다. `splitPartial` 과 같이 켜면 이것은 무시한다.
    */
   splitPickedRows?: boolean;
+  /** 한 줄이 쓰는 7칸에 잔액 행이 둘 이상이면, 줄 양이 가용 합 «전부»일 때만 행마다 나눠 낸다(폐기 · 반품). 피킹을 소진하는 원천에는 켜지 않는다. */
+  splitWholeRows?: boolean;
   /** 도착 줄을 이동 중(`IN_TRANSIT`)으로 세운다 — 판정은 `isInTransitIssue`. 품질은 그대로다. */
   inTransit?: boolean;
 }
@@ -121,9 +123,15 @@ interface BalanceRow extends BalanceKey {
   picked_qty: Prisma.Decimal;
 }
 
-/** 원장·출고 줄 하나 — `from` 이 있으면 그 잔액 행에서 낸다(집은 행마다 나눔). */
+/** 원장·출고 줄 하나 — `from` 이 있으면 그 잔액 행에서 낸다(행마다 나눔). */
 interface PostedPiece extends IssuedPiece {
   from?: BalanceRow;
+}
+
+/** 행마다 나눠 낼 때 한 행이 내는 양. */
+interface RowPart {
+  row: BalanceRow;
+  qty: Prisma.Decimal;
 }
 
 type Tx = Prisma.TransactionClient;
@@ -168,8 +176,8 @@ export async function postIssue(
 
   const errors: ErrorItem[] = [];
   const picked = new Map<string, BalanceRow>();
-  /** 집은 행마다 나눠 내는 키 → 집은 양이 있는 행들(`splitPickedRows`). */
-  const pickedRows = new Map<string, BalanceRow[]>();
+  /** 행마다 나눠 내는 키 → 행과 그 행이 낼 양(`splitPickedRows` · `splitWholeRows`). */
+  const rowParts = new Map<string, RowPart[]>();
   for (const [id, { qty, index }] of demanded) {
     const rows = withoutEmptyBalances(found.get(id) ?? []);
     if (rows.length === 0) {
@@ -178,15 +186,17 @@ export async function postIssue(
       );
       continue;
     }
-    const split = rows.length > 1 ? splittablePickedRows(input, fromKeys, id, found.get(id) ?? [], qty) : null;
+    const split = rows.length > 1 ? splittableRows(input, fromKeys, id, found.get(id) ?? [], qty) : null;
     if (split !== null) {
-      pickedRows.set(id, split);
+      rowParts.set(id, split);
       continue;
     }
     if (rows.length > 1) {
       // 설계 미정 — 문의 031. 계약이 품질·재고 상태 칸을 안 실어 어느 잔액을 깎을지 모른다.
       errors.push(
-        field(`lines[${index}].lotId`, ERROR_CODE.INVALID, '재고 차원이 둘 이상이라 어느 것을 낼지 정할 수 없습니다.'),
+        field(`lines[${index}].lotId`, ERROR_CODE.INVALID, input.splitWholeRows === true
+          ? '이 LOT 은 재고가 두 가지 상태로 나뉘어 있어 일부만 낼 수 없습니다. 낼 수 있는 수량 전부를 한 줄로 내세요.'
+          : '재고 차원이 둘 이상이라 어느 것을 낼지 정할 수 없습니다.'),
       );
       continue;
     }
@@ -200,11 +210,11 @@ export async function postIssue(
   // ⭐ 판정 오류는 소진 «전»에 낸다 — 없는 행을 소진하려 들면 코어가 다른 400 을 던진다.
   if (errors.length > 0) throw new ContractException(HttpStatus.BAD_REQUEST, errors);
 
-  const consumed = await consumePicked(tx, posting, input, fromKeys, picked, pickedRows);
+  const consumed = await consumePicked(tx, posting, input, fromKeys, picked, rowParts);
 
   for (const [id, { qty, index }] of demanded) {
-    // 나눈 행은 저마다 집은 양만 낸다 — 집은 양은 가용에서 빠져 있어 소진 뒤 가용이 음수가 되지 않는다.
-    if (pickedRows.has(id)) continue;
+    // 나눈 행은 저마다 집은 양이나 가용 전부만 낸다 — 집은 양은 가용에서 빠져 있어 소진 뒤 가용이 음수가 되지 않는다.
+    if (rowParts.has(id)) continue;
     const row = picked.get(id) as BalanceRow;
     // ⛔ `on_hand_qty` 만 보면 안 된다 — 트리거 첫 갈래가 「on_hand < reserved+picked+blocked」도
     //    막아 예약이 걸린 재고를 내면 500 이다. ⛔ `item.negative_stock_allowed` 는 보지 않는다 —
@@ -238,7 +248,7 @@ export async function postIssue(
     : new Map<number, IssuedPiece[]>();
   const piecesOf = (index: number): PostedPiece[] =>
     splits.get(index) ??
-    pickedRows.get(keyOf(fromKeys[index]))?.map((row) => ({ lotId: lines[index].lotId, qty: row.picked_qty, from: row })) ??
+    rowParts.get(keyOf(fromKeys[index]))?.map(({ row, qty }) => ({ lotId: lines[index].lotId, qty, from: row })) ??
     [{ lotId: lines[index].lotId, qty: lines[index].issueQty }];
 
   const posted = await posting.post(tx, {
@@ -349,7 +359,7 @@ async function writeIssuedPieces(
           inventory_transaction_line_id: ledger[cursor].inventory_transaction_line_id,
           created_by: appUserId == null ? null : BigInt(appUserId),
         },
-        // 집은 행마다 나눈 조각은 원래 LOT 이다 — 분할 LOT 이 아니라 원천을 옮길 것이 없다.
+        // 행마다 나눈 조각은 원래 LOT 이다 — 분할 LOT 이 아니라 원천을 옮길 것이 없다.
         splitLotId: piece.lotId === line.lotId ? null : piece.lotId,
       });
       cursor += 1;
@@ -422,7 +432,7 @@ async function consumePicked(
   input: PostIssueInput,
   fromKeys: BalanceKey[],
   picked: Map<string, BalanceRow>,
-  pickedRows: Map<string, BalanceRow[]>,
+  rowParts: Map<string, RowPart[]>,
 ): Promise<Map<string, Prisma.Decimal>> {
   const consumed = new Map<string, Prisma.Decimal>();
   if (!CONSUMES_PICKED.includes(input.header.sourceDocumentTypeCode)) return consumed;
@@ -430,7 +440,7 @@ async function consumePicked(
   const moves: ConsumeMove[] = [];
   for (const [index, line] of input.lines.entries()) {
     const id = keyOf(fromKeys[index]);
-    const parts = pickedRows.get(id)?.map((row) => ({ row, qty: row.picked_qty })) ?? [{ row: picked.get(id) as BalanceRow, qty: line.issueQty }];
+    const parts = rowParts.get(id) ?? [{ row: picked.get(id) as BalanceRow, qty: line.issueQty }];
     for (const { row, qty } of parts) moves.push({
       dimension: {
         legalEntityId: row.legalEntityId,
@@ -457,23 +467,24 @@ async function consumePicked(
 }
 
 /**
- * 집은 행마다 나눠 낼 수 있으면 집은 양이 있는 행들을, 아니면 null(→ 지금처럼 400 「차원이 둘 이상」).
- * 피킹이 행마다 올린 양을 그대로 소진하므로, 어느 행을 깎을지 서버가 고르지 않는다(문의 031 은 그대로).
+ * 행마다 나눠 낼 수 있으면 행과 낼 양을, 아니면 null(→ 400).
+ * 피킹이 행마다 올린 양을 그대로 소진하거나 가용 전부를 내므로, 어느 행을 깎을지 서버가 고르지 않는다(문의 031 은 그대로).
  * 한 키를 두 줄이 쓰면 조각을 어느 줄에 붙일지 정할 수 없어 나누지 않는다.
  */
-function splittablePickedRows(
+function splittableRows(
   input: PostIssueInput,
   fromKeys: BalanceKey[],
   id: string,
   rows: BalanceRow[],
   demandedQty: Prisma.Decimal,
-): BalanceRow[] | null {
+): RowPart[] | null {
+  if (fromKeys.filter((key) => keyOf(key) === id).length !== 1) return null;
+  if (input.splitWholeRows === true) return rowsTakenWhole(rows, demandedQty);
   if (input.splitPickedRows !== true || input.splitPartial === true) return null;
   if (input.header.sourceDocumentTypeCode !== PICKING_ORDER) return null;
-  if (fromKeys.filter((key) => keyOf(key) === id).length !== 1) return null;
   const withPicked = rows.filter((row) => row.picked_qty.gt(0));
   const total = withPicked.reduce((sum, row) => sum.plus(row.picked_qty), ZERO);
-  return total.equals(demandedQty) ? withPicked : null;
+  return total.equals(demandedQty) ? withPicked.map((row) => ({ row, qty: row.picked_qty })) : null;
 }
 
 /**

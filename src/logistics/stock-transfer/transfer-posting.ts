@@ -8,6 +8,7 @@ import {
   BalanceLockKey,
   LockedBalanceRow,
   lockBalancesInOrder,
+  rowsTakenWhole,
   withoutEmptyBalances,
 } from '../../core/inventory-posting/balance-lock';
 
@@ -68,6 +69,19 @@ const RETURN_GOES_TO_ERP: boolean = false;
 /** 돌아온 자재가 불량창고에 서는 모양 — 불량으로 입고한 재고와 같다(`receipt-gate.ts`). */
 const RETURNED = { qualityStatusCode: 'DEFECTIVE', inventoryStatusCode: 'ON_HOLD' } as const;
 
+/** 반출 원장 줄 하나 — 같은 `lineIndex` 가 둘이면 상태가 다른 잔액 행에서 나눠 냈다. */
+export interface TransferIssuePiece {
+  lineIndex: number;
+  qty: Prisma.Decimal;
+  ledgerLineId: bigint;
+}
+
+/** 낼 잔액 행 — `qty` 가 null 이면 줄 수량 그대로 낸다(행이 하나라 나누지 않는다). */
+interface PickedRow {
+  row: LockedBalanceRow;
+  qty: Prisma.Decimal | null;
+}
+
 /** 조직 축은 **끝점 창고마다 따로** 푼다 — 두 창고의 법인·사업장·공장이 갈릴 수 있다. */
 type OrgAxis = Omit<BalanceLockKey, 'locationId' | 'itemId' | 'lotKey'>;
 
@@ -83,14 +97,15 @@ const keyOf = (k: BalanceLockKey): string =>
  * 이라 자리를 정해야 한다. 계획 도착 위치를 미리 쓴다 — 새 개념이 0 이고, 「아직 도착 안
  * 했다」는 `inventory_status_code = IN_TRANSIT` 가 말한다(I-13.md §3-4).
  *
- * 돌려주는 것은 전표 라인이 되짚을 원장 라인 id 들(요청 순서)이다.
+ * 돌려주는 것은 전표 라인이 되짚을 원장 라인들(요청 순서)이다. 한 LOT 의 재고가 상태가 다른 행 둘이면 전부 보낼 때만 행마다
+ * 나눠 낸다 — 도착이 행마다 원래 상태로 되돌리므로 검사 대기 · 보류 재고가 이동 한 번으로 정상이 되지 않는다.
  */
 export async function postTransferIssue(
   tx: Tx,
   posting: InventoryPostingService,
   input: PostTransferIssueInput,
   appUserId: number | undefined,
-): Promise<bigint[]> {
+): Promise<TransferIssuePiece[]> {
   const { lines } = input;
   const source = await orgAxis(tx, input.fromWarehouseId);
   const destination = await orgAxis(tx, input.toWarehouseId);
@@ -122,30 +137,40 @@ export async function postTransferIssue(
   }
 
   const errors: ErrorItem[] = [];
-  const picked = new Map<string, LockedBalanceRow>();
+  // 다른 공장으로는 LOT 을 한 줄로만 보낸다 — 일반 이동은 `assertInterPlantIssue` 가 앞에서 막고, 반송은 여기서 막는다.
+  const splittable = input.interPlantReturn !== true;
+  const picked = new Map<string, PickedRow[]>();
   for (const [id, { qty, index }] of demanded) {
     const held = withoutEmptyBalances(found.get(id) ?? []);
     // 아직 도착하지 않은 이동 중(IN_TRANSIT) 재고는 내지 않는다 — 내면 앞 이동의 도착이 뺄 잔액을 잃는다(omf-all-around#468).
     const rows = held.filter((row) => row.inventory_status_code !== IN_TRANSIT);
     const at = `lines[${index}]`;
+    // 한 키를 두 줄이 쓰면 나눈 조각을 어느 줄에 붙일지 정할 수 없다.
+    const whole = rows.length > 1 && splittable && fromKeys.filter((key) => keyOf(key) === id).length === 1 ? rowsTakenWhole(rows, qty) : null;
     if (held.length === 0) {
       errors.push(field(`${at}.lotId`, ERROR_CODE.NEGATIVE_BALANCE, '이 위치에 그 LOT 의 재고가 없습니다.'));
     } else if (rows.length === 0) {
       errors.push(field(`${at}.lotId`, ERROR_CODE.INVALID, '아직 도착하지 않은 이동 중인 재고입니다. 먼저 도착 처리하세요.'));
+    } else if (whole !== null) {
+      picked.set(id, whole);
     } else if (rows.length > 1) {
       // 설계 미정 — 문의 031. 계약이 품질·재고 상태 칸을 안 실어 어느 잔액을 깎을지 모른다.
-      errors.push(field(`${at}.lotId`, ERROR_CODE.INVALID, '재고 차원이 둘 이상이라 어느 것을 낼지 정할 수 없습니다.'));
+      errors.push(field(`${at}.lotId`, ERROR_CODE.INVALID, splittable
+        ? '이 LOT 은 재고가 두 가지 상태로 나뉘어 있어 일부만 옮길 수 없습니다. 옮길 수 있는 수량 전부를 한 줄로 옮기세요.'
+        : '재고 차원이 둘 이상이라 어느 것을 낼지 정할 수 없습니다.'));
     } else if (rows[0].available_qty === null) {
       // ⛔ 생성 컬럼인데 Prisma 타입이 `Decimal?` 이다 — 조용히 0 으로 두지 않고 던진다.
       throw new Error(`available_qty 가 비어 있다: inventory_balance ${id}`);
     } else if (rows[0].available_qty.lessThan(qty)) {
       errors.push(field(`${at}.requestedQty`, ERROR_CODE.NEGATIVE_BALANCE, '보유 수량보다 많이 옮길 수 없습니다.'));
     } else {
-      picked.set(id, rows[0]);
+      picked.set(id, [{ row: rows[0], qty: null }]);
     }
   }
   if (errors.length > 0) throw new ContractException(HttpStatus.BAD_REQUEST, errors);
-  await assertDefectiveStockStaysWithin(tx, input.toWarehouseId, [...picked.values()]);
+  await assertDefectiveStockStaysWithin(tx, input.toWarehouseId, [...picked.values()].flat().map(({ row }) => row));
+  const pieces = lines.flatMap((line, lineIndex) =>
+    (picked.get(keyOf(fromKeys[lineIndex])) as PickedRow[]).map(({ row, qty }) => ({ line, lineIndex, from: row, qty: qty ?? line.qty })));
 
   const daily = (!input.interPlantReturn || RETURN_GOES_TO_ERP) && (await movesDaily(tx, input));
   if (daily) await tx.stock_transfer.update({ where: { stock_transfer_id: input.stockTransferId }, data: { erp_move_daily: true } });
@@ -164,13 +189,12 @@ export async function postTransferIssue(
     idempotencyKey: `${SOURCE_DOCUMENT_TYPE}:${input.stockTransferNo}:ISSUE`,
     ...(daily || input.interPlantReturn ? { erpMove: false } : {}),
     createdBy: appUserId,
-    lines: lines.map((line, index) => {
+    lines: pieces.map(({ line, from, qty }) => {
       // ⚠ 품질·소유 축은 계약이 안 싣는 칸이라 «잠근 잔액 행»에서 되읽는다(문의 031).
-      const from = picked.get(keyOf(fromKeys[index])) as LockedBalanceRow;
       return {
         itemId: Number(line.itemId),
         lotId: Number(line.lotId),
-        qty: Number(line.qty),
+        qty: Number(qty),
         uomId: Number(line.uomId),
         from: {
           warehouseId: Number(input.fromWarehouseId),
@@ -192,7 +216,8 @@ export async function postTransferIssue(
   // 흡수가 오면 잔액은 안 옮겨졌는데 되짚기가 그대로 돈다 — 조용히 지나느니 되돌린다.
   if (posted.alreadyPosted) throw new Error(`원장이 이미 있다: ${input.stockTransferNo}`);
 
-  return ledgerLineIds(tx, posted.inventoryTransactionId, input.businessDate, lines.length);
+  const ledger = await ledgerLineIds(tx, posted.inventoryTransactionId, input.businessDate, pieces.length);
+  return pieces.map(({ lineIndex, qty }, at) => ({ lineIndex, qty, ledgerLineId: ledger[at] }));
 }
 
 /**

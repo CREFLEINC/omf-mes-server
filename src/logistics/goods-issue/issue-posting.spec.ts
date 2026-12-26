@@ -767,6 +767,23 @@ describe('출고 전기 — 집은 잔액 행마다 나눔(splitPickedRows)', ()
     expect(error.getResponse()).toMatchObject({ errors: [{ field: 'lines[0].lotId', code: ERROR_CODE.INVALID }] });
   });
 
+  it('splitWholeRows — 가용 전부를 내면 행마다 나눠 내고, 일부만 · 가진 것보다 많이 · 켜지 않았으면 400 INVALID 다', async () => {
+    const rows = [balance({ on_hand_qty: d(6), available_qty: d(6) }), balance({ quality_status_code: 'INSPECTION_PENDING', on_hand_qty: d(4), available_qty: d(4) })];
+    const header = { ...pickingHeader, issueTypeCode: 'OTHER', sourceDocumentTypeCode: 'DISPOSITION_DECISION' };
+    const { tx, posting, consumed, posted, backfilled, created } = fake({ balances: rows });
+
+    await postIssue(tx, posting, input({ header, lines: [line({ issueQty: d(10) })], splitWholeRows: true }), 1);
+    expect(consumed).toEqual([]);
+    expect(posted[0].lines.map((l) => [l.from?.qualityStatusCode, l.qty])).toEqual([['NORMAL', 6], ['INSPECTION_PENDING', 4]]);
+    expect(backfilled[0]).toMatchObject({ data: { inventory_transaction_line_id: 5000n, issue_qty: d(6) } });
+    expect(created[0]).toMatchObject({ data: { picking_line_id: null, lot_id: LOT, issue_qty: d(4), inventory_transaction_line_id: 5001n } });
+
+    for (const over of [6, 11].map((qty) => ({ lines: [line({ issueQty: d(qty) })], splitWholeRows: true })).concat({ lines: [line({ issueQty: d(10) })], splitWholeRows: false })) {
+      const denied = await thrown(() => postIssue(tx, posting, input({ header, ...over }), 1));
+      expect(denied.getResponse()).toMatchObject({ errors: [{ field: 'lines[0].lotId', code: ERROR_CODE.INVALID }] });
+    }
+  });
+
   it('같은 키를 두 줄이 쓰면 조각을 붙일 줄을 정할 수 없어 400 INVALID 다', async () => {
     const { tx, posting } = fake({ balances: twoPicked() });
     const half = line({ issueQty: d(5), pickingLineId: 77n });

@@ -98,6 +98,10 @@ export const LOGISTICS_VI: Readonly<Record<string, string>> = {
   '출발 위치와 도착 위치가 같을 수 없습니다.': 'Vị trí đi và vị trí đến phải khác nhau.',
   '출발 창고와 도착 창고가 같을 수 없습니다.': 'Kho đi và kho đến phải khác nhau.',
   '없는 재고 이동입니다.': 'Phiếu chuyển kho không tồn tại.',
+  '이 LOT 은 재고가 두 가지 상태로 나뉘어 있어 일부만 옮길 수 없습니다. 옮길 수 있는 수량 전부를 한 줄로 옮기세요.':
+    'Tồn kho của LOT này đang chia thành hai trạng thái nên không chuyển được một phần. Hãy chuyển toàn bộ số lượng chuyển được trong một dòng.',
+  '이 LOT 은 재고가 두 가지 상태로 나뉘어 있어 일부만 낼 수 없습니다. 낼 수 있는 수량 전부를 한 줄로 내세요.':
+    'Tồn kho của LOT này đang chia thành hai trạng thái nên không xuất được một phần. Hãy xuất toàn bộ số lượng xuất được trong một dòng.',
   '이동 라인이 1건 이상이어야 합니다.': 'Cần ít nhất 1 dòng chuyển kho.',
   '도착 라인이 1건 이상이어야 합니다.': 'Cần ít nhất 1 dòng đến nơi.',
   '이미 도착 확정한 이동입니다.': 'Phiếu chuyển kho này đã được xác nhận đến nơi rồi.',
