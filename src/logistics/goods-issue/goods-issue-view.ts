@@ -42,6 +42,8 @@ export interface GoodsIssueView extends GoodsIssueSummary {
   erpMessageQueued: boolean;
   remarks: string | null;
   bundled: boolean;
+  /** 이동 중으로 나간 출고 — 생산창고 입고가 받은 양을 재고로 옮기고, 줄마다 위치를 바로 정할 수 있다. */
+  inTransit: boolean;
   postedAt: string | null;
 }
 
@@ -90,6 +92,7 @@ export function goodsIssueView(row: GoodsIssueRow, summary: GoodsIssueSummary): 
     erpMessageQueued: false,
     remarks: row.remarks,
     bundled: row.bundled,
+    inTransit: row.in_transit,
     postedAt: row.posted_at?.toISOString() ?? null,
     ...summary,
   };

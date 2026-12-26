@@ -16,6 +16,7 @@ import {
 } from './shopfloor-receipt-view';
 import { assertLinesAgainstRemaining, IssueRemaining, issueRemaining } from './issue-remaining';
 import { postInTransitReceipt } from './receipt-in-transit';
+import { PutawayDesignation, planLinePutaway } from './receipt-putaway-location';
 import { ISSUE_POSTED, RECEIPT_REGISTERED } from './shopfloor-receipt.constants';
 
 /** 계약 `ShopfloorReceiptLineCreate` — required 6 · 선택 `varianceReasonCode`(I-9.md §1-3). */
@@ -27,6 +28,9 @@ export interface ShopfloorReceiptCreateLine {
   receivedQty: number;
   uomId: number;
   varianceReasonCode?: string | null;
+  /** 받으면서 바로 둘 위치 — 실으면 그 줄은 적치 대기를 거치지 않고 적치 지시도 없다(사용자 승인 2026-12-26). */
+  putawayLocationId?: number | null;
+  confirmUndesignated?: boolean;
 }
 
 /** 계약 `ShopfloorReceiptCreate` — required 6 · 선택 `workOrderId`(창고 보충 출고면 비운다 · 피처 004). */
@@ -82,12 +86,13 @@ export class ShopfloorReceiptService {
    */
   async receive(input: ShopfloorReceiptCreate, actor: LogisticsWriteActor, options: ReceiveOptions = {}): Promise<ShopfloorReceiptDetail> {
     const plantId = await this.assertCreatable(input, options);
+    const designations = await planLinePutaway(this.prisma, input);
     const putawayNos = await this.putawayNumbers(input, plantId);
     // ⛔ 번호는 `$transaction` 을 «열기 전»에 뽑는다 — 안에서 부르면 한 요청이 커넥션을
     //    둘 쥐어 풀 고갈 시 `P2024` 로 죽는다(I-2 R-2 · `material-issue-request.service.ts:62`
     //    그대로). 결번은 허용한다. 기간 축은 클라이언트가 준 `businessDate` 그대로다(C-8).
     const no = await this.numbering.next('SHOPFLOOR_RECEIPT', plantId, input.businessDate);
-    const detail = await this.prisma.$transaction((tx) => this.write(tx, input, no, actor, options, putawayNos));
+    const detail = await this.prisma.$transaction((tx) => this.write(tx, input, no, actor, options, putawayNos, designations));
     // 창고 보충 수령(W/O 없음) — 생산 창고에 들어왔으면 덜 집은 배포 요청에 피킹 지시를 다시 낸다(W/O 배포 자재 부족 개편 ⑤).
     if (input.workOrderId == null && input.destinationLocationId != null) {
       await this.repicks.afterArrival({
@@ -102,13 +107,13 @@ export class ShopfloorReceiptService {
 
   /**
    * 창고 보충 수령(W/O 없음)이 나뉜 생산 창고의 적치 대기로 들어오면 받은 줄마다 적치 지시를 만든다(피처 004 · R-8).
-   * 번호는 트랜잭션 밖에서 받은 수량 > 0 인 줄 수만큼 — 쓰지 않으면 결번이다.
+   * 번호는 트랜잭션 밖에서 받은 수량 > 0 인 줄 수만큼 — 쓰지 않으면 결번이다. 받으면서 위치를 정한 줄은 지시가 없다.
    */
   private async putawayNumbers(input: ShopfloorReceiptCreate, plantId: bigint): Promise<string[]> {
     if (input.workOrderId != null || input.destinationLocationId == null) return [];
     const location = await this.prisma.location.findUnique({ where: { location_id: input.destinationLocationId }, select: { system_role_code: true } });
     if (location?.system_role_code !== PUTAWAY_STAGING) return [];
-    const count = input.lines.filter((line) => line.receivedQty > 0).length;
+    const count = input.lines.filter((line) => line.receivedQty > 0 && line.putawayLocationId == null).length;
     return count === 0 ? [] : this.numbering.nextMany('PUTAWAY_TASK', plantId, input.businessDate, count);
   }
 
@@ -120,6 +125,7 @@ export class ShopfloorReceiptService {
     actor: LogisticsWriteActor,
     options: ReceiveOptions,
     putawayNos: string[],
+    designations: PutawayDesignation[],
   ): Promise<ShopfloorReceiptDetail> {
     // 나머지 수령이 겹치면 같은 물건을 두 번 받는다 — 출고 행을 잠그고 남은 양을 다시 센다(I-9 §3-8).
     const [locked] = await tx.$queryRaw<{ status_code: string; in_transit: boolean }[]>`
@@ -159,9 +165,11 @@ export class ShopfloorReceiptService {
         received_qty: line.receivedQty,
         uom_id: line.uomId,
         variance_reason_code: line.varianceReasonCode ?? null,
+        putaway_location_id: line.putawayLocationId ?? null,
         created_by: actor.appUserId ?? null,
       })),
     });
+    if (designations.length > 0) await tx.location_item.createMany({ data: designations, skipDuplicates: true });
 
     if (locked.in_transit) {
       await postInTransitReceipt(tx, this.posting, {
@@ -307,7 +315,7 @@ async function createPutawayTasks(
   appUserId: number | undefined,
 ): Promise<bigint[]> {
   const lines = await tx.shopfloor_receipt_line.findMany({
-    where: { shopfloor_receipt_id: shopfloorReceiptId, received_qty: { gt: 0 } },
+    where: { shopfloor_receipt_id: shopfloorReceiptId, received_qty: { gt: 0 }, putaway_location_id: null },
     orderBy: { shopfloor_receipt_line_id: 'asc' },
   });
   const ids: bigint[] = [];
