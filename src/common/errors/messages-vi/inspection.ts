@@ -182,6 +182,8 @@ export const INSPECTION_VI: Readonly<Record<string, string>> = {
   'inspectedFrom·inspectedTo 는 함께 보내거나 함께 생략한다.': 'inspectedFrom và inspectedTo phải gửi cùng nhau hoặc cùng bỏ trống.',
   '{0} 중 하나이고 asc·desc 만 받는다.': 'Phải là một trong {0} và chỉ nhận asc hoặc desc.',
   '검사 기간은 검사 이력 조회(inspectionHistory=true)에서만 씁니다.': 'Khoảng thời gian kiểm tra chỉ dùng khi tra cứu lịch sử kiểm tra (inspectionHistory=true).',
+  '검사 대기·완료 구분은 출하검사(OQC)만 조회합니다.': 'Phân loại chờ kiểm tra / đã kiểm tra chỉ dùng cho kiểm tra xuất hàng (OQC).',
+  '검사 대기·완료 구분은 다른 상태 조건과 함께 쓸 수 없습니다.': 'Không thể dùng phân loại chờ kiểm tra / đã kiểm tra cùng với điều kiện trạng thái khác.',
   '검사 이력은 출하검사(OQC)만 조회합니다.': 'Lịch sử kiểm tra chỉ tra cứu được cho kiểm tra xuất hàng (OQC).',
   '검사 이력은 검사 기간이 필요합니다 — inspectedFrom 과 inspectedTo 를 함께 주세요.': 'Lịch sử kiểm tra cần khoảng thời gian kiểm tra. Hãy gửi cả inspectedFrom và inspectedTo.',
   '검사 기간은 시작보다 뒤여야 하고 92일을 넘을 수 없습니다.': 'Ngày kết thúc phải sau ngày bắt đầu và khoảng thời gian kiểm tra không quá 92 ngày.',

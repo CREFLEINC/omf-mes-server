@@ -123,29 +123,50 @@ export async function oqcRequestDetail(prisma: PrismaService, row: Row): Promise
   };
 }
 
+type CountRow = Omit<Row, 'uom_id'>;
+export type OqcLotCounts = Pick<OqcRequestSummary, 'pickedLotCount' | 'pickedQty' | 'lotJudgmentSummary'>;
+
+/** 출하 OQC 새 흐름 의뢰마다 살아 있는 피킹 LOT 수와 판정 수 — 의뢰 id 로 준다. 그 밖의 의뢰는 없다. */
+export async function oqcLotCounts(prisma: PrismaService, rows: readonly CountRow[]): Promise<Map<bigint, OqcLotCounts>> {
+  const oqc = rows.filter(isShipmentOqc);
+  if (oqc.length === 0) return new Map();
+  const requestIds = [...new Set(oqc.map((row) => row.target_id))];
+  const [lots, statuses] = await Promise.all([
+    lotsOf(prisma, requestIds, [...new Set(oqc.map((row) => row.item_id))]), oqcLotStatusesOf(prisma, requestIds),
+  ]);
+  const keyOf = (shipmentRequestId: bigint, itemId: bigint) => `${shipmentRequestId}:${itemId}`;
+  const membersOf = new Map<string, typeof lots>();
+  for (const lot of lots) {
+    if (lot.status_code === 'REPLACED') continue;
+    const key = keyOf(lot.shipment_request_line.shipment_request_id, lot.shipment_request_line.item_id);
+    const members = membersOf.get(key);
+    if (members === undefined) membersOf.set(key, [lot]);
+    else members.push(lot);
+  }
+  return new Map(oqc.map((row) => {
+    const members = membersOf.get(keyOf(row.target_id, row.item_id)) ?? [];
+    const count = (status: OqcLotStatus) => members.filter((lot) => statuses.get(lot.shipment_request_lot_id) === status).length;
+    return [row.inspection_request_id, {
+      pickedLotCount: members.length,
+      pickedQty: members.reduce((sum, lot) => sum + Number(lot.picked_qty), 0),
+      lotJudgmentSummary: { notInspected: count('NOT_INSPECTED'), accepted: count('ACCEPTED'), rejected: count('REJECTED'), held: count('HELD') },
+    }];
+  }));
+}
+
 /** 목록 행 요약 — 지시서 번호·피킹 LOT 수·LOT 판정 수(POP 「판정 대기/판정 완료」 탭은 미검사 수로 가른다). */
 export async function oqcListSummaries(prisma: PrismaService, rows: readonly Row[]): Promise<(OqcRequestSummary | undefined)[]> {
   const oqc = rows.filter(isShipmentOqc);
   if (oqc.length === 0) return rows.map(() => undefined);
   const requestIds = [...new Set(oqc.map((row) => row.target_id))];
-  const [requests, lots, statuses, display] = await Promise.all([
+  const [requests, counts, display] = await Promise.all([
     prisma.shipment_request.findMany({ where: { shipment_request_id: { in: requestIds } }, select: { shipment_request_id: true, shipment_request_no: true } }),
-    lotsOf(prisma, requestIds, [...new Set(oqc.map((row) => row.item_id))]),
-    oqcLotStatusesOf(prisma, requestIds),
+    oqcLotCounts(prisma, oqc),
     itemDisplaysOf(prisma, oqc),
   ]);
   const noOf = new Map(requests.map((request) => [String(request.shipment_request_id), request.shipment_request_no]));
   return rows.map((row) => {
-    if (!isShipmentOqc(row)) return undefined;
-    const members = lots.filter((lot) => lot.status_code !== 'REPLACED'
-      && lot.shipment_request_line.shipment_request_id === row.target_id && lot.shipment_request_line.item_id === row.item_id);
-    const count = (status: OqcLotStatus) => members.filter((lot) => statuses.get(lot.shipment_request_lot_id) === status).length;
-    return {
-      ...display(row),
-      shipmentRequestNo: noOf.get(String(row.target_id)) ?? '',
-      pickedLotCount: members.length,
-      pickedQty: members.reduce((sum, lot) => sum + Number(lot.picked_qty), 0),
-      lotJudgmentSummary: { notInspected: count('NOT_INSPECTED'), accepted: count('ACCEPTED'), rejected: count('REJECTED'), held: count('HELD') },
-    };
+    const lots = counts.get(row.inspection_request_id);
+    return lots === undefined ? undefined : { ...display(row), shipmentRequestNo: noOf.get(String(row.target_id)) ?? '', ...lots };
   });
 }
