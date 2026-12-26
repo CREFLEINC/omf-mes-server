@@ -9130,7 +9130,7 @@
      "logistics"
     ],
     "summary": "반출 등록",
-    "description": "반출 스캔이 곧 이동 문서를 만드는 행위이므로 생성과 반출이 한 오퍼레이션이다. X-Worker-No 는 관리웹(계정 세션)이 부르면 없어도 된다 — 행위자는 계정이다(사용자 결정 2026-12-25). 실었는데 없는 사번이면 400 INVALID 다. 단말은 반드시 싣는다. 아직 도착하지 않은 이동 중(IN_TRANSIT) 재고는 내지 않는다 — 400 INVALID(lines[i].lotId · omf-all-around#468). ⭐ 마지막 생산 창고 OQC(P-04-11) 판정이 불합격 · 보류인 LOT 은 불량창고로만 옮긴다 — 아니면 409 LOT_OQC_NOT_PASSED(사용자 결정 2026-12-16). 불합격 LOT 은 창고 유형이 재작업창고(REWORK)인 창고로도 옮긴다(omf-all-around#523). 나눈 LOT 은 나뉘기 전 원래 LOT 의 판정을 이어받는다. 「정상」으로 처분됐어도 OQC 를 다시 합격해야 한다. 검사하지 않은 LOT 은 막지 않는다. ERP 재고이동: 출발 · 도착 창고의 공장이 다르면 반출 때 보내지 않고 도착한 양만 받은 업무일의 하루 합산으로 보낸다 — 수불유형 T21, 공장은 보낸 공장 · 도착 공장은 받은 공장(사용자 결정 2026-12-24). 자재 창고 ↔ 생산 창고도 하루 합산(T02 · T01)이고, 그 밖의 같은 공장 이동은 반출 때 T01 로 보낸다. 근거: M-01-10 §5-6 ⭐ 공장간 이동(출발 · 도착 창고의 공장이 다름 · 사용자 결정 2026-12-24)에만 거는 규칙: 불량창고 · 재공창고는 출발지도 도착지도 될 수 없다(400 INVALID fromWarehouseId · toWarehouseId). 정상이고 보류가 없는 LOT 만 보낸다(400 STATE_LOCKED lines[i].lotId). 입하 LOT 이 있는 자재는 그 입하 LOT 이 최종 마감(입고 마감)된 것만 보낸다 — 아니면 400 STATE_LOCKED lines[i].lotId(사용자 결정 2026-12-25 · 입하를 거치지 않은 LOT 은 걸리지 않는다). LOT 은 통째로 한 줄에 보낸다 — 그 LOT 의 재고가 이 자리 하나뿐이고 요청 수량이 그 전부여야 한다(아니면 400 INVALID lines[i].requestedQty · 일부만 보내려면 먼저 LOT 을 나눈다). 집었거나 예약 · 묶인 재고는 400 STATE_LOCKED. 받는 공장에 같은 번호의 LOT 이 있으면 400 UNIQUE_VIOLATION(lines[i].lotId). 같은 공장 안의 이동에는 걸지 않는다. ⭐ 불량으로 입고한 재고(잔액 품질 상태가 불량 — 수입검사 불합격 LOT 을 불량창고에 넣은 것)는 불량창고 · 재작업창고로만 옮긴다 — 아니면 409 DEFECTIVE_STOCK_STAYS. 재검 합격으로 LOT 이 정상이 됐어도 같다: 일반 창고로 꺼내는 길은 재고 재등록(POST /logistics/stock-reinstatements) · 반품 · 폐기다(12-25 점검 10). ⭐ 공장간 반송(transferTypeCode=INTERPLANT_RETURN · 사용자 결정 2026-12-25): 다른 공장에서 받아 도착 검사에서 불합격한 자재를 「반품」 처분(returnDecisionId)으로 보낸 공장의 불량창고에 돌려보낸다. 위 공장간 이동 규칙 대신 이 규칙을 건다 — returnDecisionId 가 공장간 이동 도착 검사 부적합의 반품 처분이 아니면 400 INVALID(returnDecisionId). 출발 창고는 그 LOT 이 있는 창고다(일반 창고 · 불량창고 모두). 도착 창고는 그 자재를 보낸 공장의 불량창고여야 한다(아니면 400 INVALID toWarehouseId). 줄의 LOT 은 그 처분의 부적합에 담긴 LOT 이어야 하고(400 INVALID lines[i].lotId) 통째로 한 줄에 보낸다(400 INVALID lines[i].requestedQty). 보류 · 불량 LOT 이어도 보낸다. 이미 반송한 LOT 은 400 STATE_LOCKED, 받는 공장에 같은 번호의 LOT 이 있으면 400 UNIQUE_VIOLATION. ERP 로 보내지 않는다(반출 · 도착 모두 — ERP 처리 방식은 정해지지 않았다). ⭐ 단말(PDA)은 출발 창고가 단말 공장이어야 한다 — 도착 창고는 다른 공장이어도 된다. 그때 창고가 지정된 단말은 자기 창고에서만 보낸다(아니면 401 PERMISSION_DENIED).",
+    "description": "반출 스캔이 곧 이동 문서를 만드는 행위이므로 생성과 반출이 한 오퍼레이션이다. X-Worker-No 는 관리웹(계정 세션)이 부르면 없어도 된다 — 행위자는 계정이다(사용자 결정 2026-12-25). 실었는데 없는 사번이면 400 INVALID 다. 단말은 반드시 싣는다. 아직 도착하지 않은 이동 중(IN_TRANSIT) 재고는 내지 않는다 — 400 INVALID(lines[i].lotId · omf-all-around#468). ⭐ 마지막 생산 창고 OQC(P-04-11) 판정이 불합격 · 보류인 LOT 은 불량창고로만 옮긴다 — 아니면 409 LOT_OQC_NOT_PASSED(사용자 결정 2026-12-16). 불합격 LOT 은 창고 유형이 재작업창고(REWORK)인 창고로도 옮긴다(omf-all-around#523). 나눈 LOT 은 나뉘기 전 원래 LOT 의 판정을 이어받는다. 「정상」으로 처분됐어도 OQC 를 다시 합격해야 한다. 검사하지 않은 LOT 은 막지 않는다. ⭐ 불량 LOT(상태 DEFECTIVE — 생산 창고 OQC 에서 뺀 불량 LOT 등)도 불량창고 · 재작업창고로만 옮긴다 — 아니면 409 LOT_DEFECTIVE(사용자 결정 2026-12-26). 재작업 · 정상 · 특채로 처분해 불량 상태에서 벗어나면 이 규칙은 걸리지 않는다. ERP 재고이동: 출발 · 도착 창고의 공장이 다르면 반출 때 보내지 않고 도착한 양만 받은 업무일의 하루 합산으로 보낸다 — 수불유형 T21, 공장은 보낸 공장 · 도착 공장은 받은 공장(사용자 결정 2026-12-24). 자재 창고 ↔ 생산 창고도 하루 합산(T02 · T01)이고, 그 밖의 같은 공장 이동은 반출 때 T01 로 보낸다. 근거: M-01-10 §5-6 ⭐ 공장간 이동(출발 · 도착 창고의 공장이 다름 · 사용자 결정 2026-12-24)에만 거는 규칙: 불량창고 · 재공창고는 출발지도 도착지도 될 수 없다(400 INVALID fromWarehouseId · toWarehouseId). 정상이고 보류가 없는 LOT 만 보낸다(400 STATE_LOCKED lines[i].lotId). 입하 LOT 이 있는 자재는 그 입하 LOT 이 최종 마감(입고 마감)된 것만 보낸다 — 아니면 400 STATE_LOCKED lines[i].lotId(사용자 결정 2026-12-25 · 입하를 거치지 않은 LOT 은 걸리지 않는다). LOT 은 통째로 한 줄에 보낸다 — 그 LOT 의 재고가 이 자리 하나뿐이고 요청 수량이 그 전부여야 한다(아니면 400 INVALID lines[i].requestedQty · 일부만 보내려면 먼저 LOT 을 나눈다). 집었거나 예약 · 묶인 재고는 400 STATE_LOCKED. 받는 공장에 같은 번호의 LOT 이 있으면 400 UNIQUE_VIOLATION(lines[i].lotId). 같은 공장 안의 이동에는 걸지 않는다. ⭐ 불량으로 입고한 재고(잔액 품질 상태가 불량 — 수입검사 불합격 LOT 을 불량창고에 넣은 것)는 불량창고 · 재작업창고로만 옮긴다 — 아니면 409 DEFECTIVE_STOCK_STAYS. 재검 합격으로 LOT 이 정상이 됐어도 같다: 일반 창고로 꺼내는 길은 재고 재등록(POST /logistics/stock-reinstatements) · 반품 · 폐기다(12-25 점검 10). ⭐ 공장간 반송(transferTypeCode=INTERPLANT_RETURN · 사용자 결정 2026-12-25): 다른 공장에서 받아 도착 검사에서 불합격한 자재를 「반품」 처분(returnDecisionId)으로 보낸 공장의 불량창고에 돌려보낸다. 위 공장간 이동 규칙 대신 이 규칙을 건다 — returnDecisionId 가 공장간 이동 도착 검사 부적합의 반품 처분이 아니면 400 INVALID(returnDecisionId). 출발 창고는 그 LOT 이 있는 창고다(일반 창고 · 불량창고 모두). 도착 창고는 그 자재를 보낸 공장의 불량창고여야 한다(아니면 400 INVALID toWarehouseId). 줄의 LOT 은 그 처분의 부적합에 담긴 LOT 이어야 하고(400 INVALID lines[i].lotId) 통째로 한 줄에 보낸다(400 INVALID lines[i].requestedQty). 보류 · 불량 LOT 이어도 보낸다. 이미 반송한 LOT 은 400 STATE_LOCKED, 받는 공장에 같은 번호의 LOT 이 있으면 400 UNIQUE_VIOLATION. ERP 로 보내지 않는다(반출 · 도착 모두 — ERP 처리 방식은 정해지지 않았다). ⭐ 단말(PDA)은 출발 창고가 단말 공장이어야 한다 — 도착 창고는 다른 공장이어도 된다. 그때 창고가 지정된 단말은 자기 창고에서만 보낸다(아니면 401 PERMISSION_DENIED).",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -9208,7 +9208,7 @@
       }
      },
      "409": {
-      "description": "저장 충돌. 다시 읽어 오면 풀린다 · LOT_OQC_NOT_PASSED(마지막 생산 창고 OQC 가 불합격 · 보류인 LOT — 다시 읽어도 풀리지 않는다)",
+      "description": "저장 충돌. 다시 읽어 오면 풀린다 · LOT_OQC_NOT_PASSED(마지막 생산 창고 OQC 가 불합격 · 보류인 LOT) · LOT_DEFECTIVE(불량 LOT) · DEFECTIVE_STOCK_STAYS(불량으로 입고한 재고) — 셋 다 다시 읽어도 풀리지 않는다",
       "content": {
        "application/json": {
         "schema": {
@@ -23132,7 +23132,9 @@
      "code": {
       "type": "string",
       "enum": [
-       "LOT_OQC_NOT_PASSED"
+       "LOT_OQC_NOT_PASSED",
+       "LOT_DEFECTIVE",
+       "DEFECTIVE_STOCK_STAYS"
       ],
       "example": "LOT_OQC_NOT_PASSED",
       "description": "업무 규칙으로 막힌 이유. 저장 충돌이면 싣지 않는다."
