@@ -24090,12 +24090,22 @@
    },
    "ItemText": {
     "type": "object",
-    "description": "품목명과 규격(ERP SPEC)",
+    "description": "화면이 품목을 표시할 때 쓰는 칸 — 품목명·규격(ERP SPEC)과 유형·기본 단위 등",
     "required": [
      "itemId",
      "itemCode",
      "itemName",
-     "itemSpec"
+     "itemSpec",
+     "nameKo",
+     "nameVi",
+     "itemTypeCode",
+     "baseUomId",
+     "fifoPolicyCode",
+     "storageConditionCode",
+     "negativeStockAllowed",
+     "isActive",
+     "defaultProductionLotSize",
+     "erpItemGroupCode"
     ],
     "properties": {
      "itemId": {
@@ -24118,6 +24128,62 @@
       ],
       "description": "품목 규격(ERP SPEC) — 없으면 null",
       "example": "0.5Tx120x80"
+     },
+     "nameKo": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "품목명(한국어)"
+     },
+     "nameVi": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "품목명(베트남어)"
+     },
+     "itemTypeCode": {
+      "type": "string",
+      "description": "품목 유형"
+     },
+     "baseUomId": {
+      "type": "integer",
+      "format": "int64",
+      "description": "기본 단위"
+     },
+     "fifoPolicyCode": {
+      "type": "string",
+      "description": "선입선출 기준"
+     },
+     "storageConditionCode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "보관 조건"
+     },
+     "negativeStockAllowed": {
+      "type": "boolean",
+      "description": "마이너스 재고 허용"
+     },
+     "isActive": {
+      "type": "boolean",
+      "description": "사용 여부 — 사용 중지 품목도 나온다"
+     },
+     "defaultProductionLotSize": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "description": "LOT 기본 크기(기본 단위)"
+     },
+     "erpItemGroupCode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "ERP 품목 그룹"
      }
     }
    },

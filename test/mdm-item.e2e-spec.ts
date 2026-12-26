@@ -112,16 +112,21 @@ describe('품목 마스터 (e2e)', () => {
 
   it('품목명·규격 묶음 조회 — 번호와 코드로 물은 품목을 겹치지 않게 한 줄씩 내고, 없는 품목은 뺀다', async () => {
     const stopped = await createItem(`${PREFIX}-TEXT`);
-    await prisma.item.update({ where: { item_id: stopped }, data: { erp_spec: '0.5T', is_active: false } });
+    await prisma.item.update({ where: { item_id: stopped }, data: { erp_spec: '0.5T', is_active: false, default_production_lot_size: 500, name_vi: 'Vật tư' } });
     const texts = (query: string) => request(app.getHttpServer()).get(`/api/mdm/item-texts${query}`).set('Cookie', cookie).expect(200);
 
     const { body } = await texts(`?itemIds=${stopped},${plainItemId},999999999&itemCodes=${PREFIX}-TEXT,${PREFIX}-A,${PREFIX}-TEX`);
 
     expect(validator('GET /mdm/item-texts')(body)).toBe(true);
     expect(body.items).toHaveLength(2);
+    // 상세를 하나씩 부르던 화면이 그대로 쓴다 — 같은 이름의 칸은 상세와 값이 같아야 한다.
+    for (const { itemSpec, ...row } of body.items as { itemId: number; itemSpec: string | null }[]) {
+      const detail = await request(app.getHttpServer()).get(`/api/mdm/items/${row.itemId}`).set('Cookie', cookie).expect(200);
+      expect(detail.body.item).toMatchObject({ ...row, erpSpec: itemSpec });
+    }
     expect(body.items).toEqual(expect.arrayContaining([
-      { itemId: stopped, itemCode: `${PREFIX}-TEXT`, itemName: expect.any(String), itemSpec: '0.5T' },
-      { itemId: plainItemId, itemCode: `${PREFIX}-A`, itemName: expect.any(String), itemSpec: null },
+      expect.objectContaining({ itemId: stopped, itemSpec: '0.5T', isActive: false, defaultProductionLotSize: 500, nameVi: 'Vật tư' }),
+      expect.objectContaining({ itemId: plainItemId, itemCode: `${PREFIX}-A`, itemSpec: null, isActive: true }),
     ]));
     expect((await texts(`?itemCodes=${PREFIX}-A`)).body.items.map((row: { itemId: number }) => row.itemId)).toEqual([plainItemId]);
     expect((await texts('')).body.items).toEqual([]);
