@@ -11,6 +11,7 @@ import { itemIqcReady } from '../../quality/inspection-plan/confirmed-version';
 import { ensureItemIqcPlan } from '../../quality/inspection-plan/item-iqc-plan-sync';
 import { Editability, ReferenceQuery, assertCodeValues, optional, referencePage, referenceWhere } from '../../common/master';
 import { itemPlantWhere, plantCodeOf } from './item-plant';
+import { ItemProductionWarehouseView, PRODUCTION_WAREHOUSES, productionWarehouseViews, productionWarehouseWhere } from './item-production-warehouse-view';
 import { siteToday } from '../../planning/routing/routing.service';
 
 /** 계약 `Item` 과 동형. 위(ERP 원본)와 아래(MES 확장)를 화면이 나눠 그린다. */
@@ -41,6 +42,7 @@ interface ItemView {
   defaultPackageCount: number | null;
   erpSpec: string | null;
   erpItemGroupCode: string | null;
+  productionWarehouses: ItemProductionWarehouseView[];
 }
 
 export interface ItemUpdate {
@@ -74,9 +76,11 @@ export interface ItemQuery extends ReferenceQuery {
   plantId?: number;
   hasBom?: boolean;
   inspectionRequired?: boolean;
+  productionWarehouseId?: number;
+  productionWarehouseUnassigned?: boolean;
 }
 
-type ItemRow = Prisma.itemGetPayload<object>;
+type ItemRow = Prisma.itemGetPayload<{ include: typeof PRODUCTION_WAREHOUSES }>;
 
 /**
  * ⛔ 계약이 못박았다 — 「`editability` 는 `itemCode` 등 ERP 원본 필드가 «항상 잠김»임을
@@ -116,8 +120,8 @@ export class ItemService {
       ...(query.hasRouting === undefined
         ? {}
         : { routing: query.hasRouting ? { some: {} } : { none: {} } }),
-      // q 가 최상위 OR 를 쓴다 — 공장 조건은 AND 에 싣는다.
-      ...(query.plantId === undefined ? {} : { AND: [itemPlantWhere(query.plantId, plantCode ?? null)] }),
+      // q 가 최상위 OR 를, 유형 조건이 item_type_code 를 쓴다 — 공장 · 생산 창고 조건은 AND 에 싣는다.
+      AND: [...(query.plantId === undefined ? [] : [itemPlantWhere(query.plantId, plantCode ?? null)]), ...productionWarehouseWhere(query)],
       ...(query.hasBom === undefined ? {} : bomWhere(query.hasBom, query.plantId)),
       ...(query.inspectionRequired === undefined ? {} : { inspection_required: query.inspectionRequired }),
     });
@@ -129,6 +133,7 @@ export class ItemService {
     const [rows, total] = await Promise.all([
       this.prisma.item.findMany({
         where,
+        include: PRODUCTION_WAREHOUSES,
         orderBy: { item_code: 'asc' },
         skip: page.skip,
         take: page.take,
@@ -154,7 +159,7 @@ export class ItemService {
   async get(
     itemId: number,
   ): Promise<{ item: ItemView; editability: Editability; versionNo: number; iqcPlanReady: boolean }> {
-    const row = await this.prisma.item.findUnique({ where: { item_id: itemId } });
+    const row = await this.prisma.item.findUnique({ where: { item_id: itemId }, include: PRODUCTION_WAREHOUSES });
     if (!row) throw new NotFoundException('없는 품목입니다.');
     return {
       item: view(row), editability: ITEM_EDITABILITY, versionNo: row.version_no,
@@ -304,6 +309,7 @@ function view(row: ItemRow): ItemView {
     defaultPackageCount: row.default_package_count,
     erpSpec: row.erp_spec,
     erpItemGroupCode: row.erp_item_group_code,
+    productionWarehouses: productionWarehouseViews(row.item_production_warehouse),
   };
 }
 

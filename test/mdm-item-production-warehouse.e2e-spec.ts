@@ -92,6 +92,31 @@ describe('품목의 생산 창고 (e2e)', () => {
     expect(await saved()).toEqual([]);
   });
 
+  it('품목 목록 · 상세에 공장마다 정한 창고가 실리고, 창고로 · 미지정으로 거른다 — 미지정에는 반제품 · 제품이 없다', async () => {
+    await assign(w.A, ['X']).expect(200);
+    await assign(w.OTHER, ['X', 'Y'], p2).expect(200);
+    const list = async (query: object) => {
+      const res = await http().get('/api/mdm/items').query({ q: PREFIX, size: 50, ...query }).set('Cookie', fx.cookie).expect(200);
+      const validate = contractValidator('mdm-기준정보.json', 'GET /mdm/items');
+      expect(validate(res.body) ? [] : validate.errors).toEqual([]);
+      return (res.body.items as { itemCode: string; productionWarehouses: { plantId: number; warehouseId: number; warehouseCode: string }[] }[]);
+    };
+    const codes = async (query: object) => (await list(query)).map((row) => row.itemCode.replace(`${PREFIX}-`, ''));
+
+    expect((await list({})).find((row) => row.itemCode === `${PREFIX}-X`)?.productionWarehouses).toEqual([
+      expect.objectContaining({ plantId: Number(p1), warehouseId: Number(w.A.warehouseId), warehouseCode: `${PREFIX}-A` }),
+      expect.objectContaining({ plantId: Number(p2), warehouseId: Number(w.OTHER.warehouseId), warehouseCode: `${PREFIX}-OTHER` }),
+    ]);
+    expect(await codes({ productionWarehouseId: Number(w.OTHER.warehouseId) })).toEqual(['X', 'Y']);
+    expect(await codes({ productionWarehouseUnassigned: true, plantId: Number(p1) })).toEqual(['W', 'Y', 'Z']);
+    expect(await codes({ productionWarehouseUnassigned: true, plantId: Number(p1), itemTypeCode: 'SEMI_FINISHED' })).toEqual([]);
+    const refused = await http().get('/api/mdm/items').query({ productionWarehouseUnassigned: true }).set('Cookie', fx.cookie).expect(400);
+    expect(refused.body.errors).toEqual([expect.objectContaining({ field: 'plantId', code: 'REQUIRED' })]);
+
+    const detail = await http().get(`/api/mdm/items/${fx.items.Y}`).set('Cookie', fx.cookie).expect(200);
+    expect(detail.body.item.productionWarehouses).toEqual([expect.objectContaining({ plantId: Number(p2), warehouseCode: `${PREFIX}-OTHER` })]);
+  });
+
   it('창고가 생산창고가 아니게 되면 그 창고로 정한 품목은 미지정으로 돌아간다', async () => {
     const turning = await fx.warehouse(p1, 'TURN', 'PRODUCTION');
     await assign(turning, ['X']).expect(200);
