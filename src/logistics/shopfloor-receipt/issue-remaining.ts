@@ -102,6 +102,27 @@ export async function partiallyReceivedIssueIds(db: Prisma.TransactionClient): P
 }
 
 /**
+ * 나갔지만 생산 창고가 아직 다 받지 않은 출고가 있는 창고 보충 요청(사용자 결정 2026-12-26) — 한 번도 안 받았거나 덜 받은 것.
+ * 되돌림 · 분실로 모두 처리한 출고는 더 받을 것이 없어 뺀다.
+ */
+export async function requestsWithUnreceivedIssue(db: Prisma.TransactionClient): Promise<bigint[]> {
+  const partial = await partiallyReceivedIssueIds(db);
+  const rows = await db.$queryRaw<{ id: bigint }[]>`
+    SELECT DISTINCT r.material_issue_request_id AS id
+      FROM logistics.goods_issue gi
+      JOIN logistics.picking_order po ON gi.source_document_type_code = 'PICKING_ORDER' AND po.picking_order_id = gi.source_document_id
+      JOIN logistics.material_issue_request r
+        ON po.source_document_type_code = 'MATERIAL_ISSUE_REQUEST' AND r.material_issue_request_id = po.source_document_id
+     WHERE r.request_type_code = 'REPLENISHMENT' AND gi.status_code = 'POSTED'
+       AND (gi.goods_issue_id = ANY(${partial}::bigint[])
+         OR (NOT EXISTS (SELECT 1 FROM logistics.shopfloor_receipt sr WHERE sr.goods_issue_id = gi.goods_issue_id AND sr.status_code <> 'CANCELLED')
+           AND EXISTS (SELECT 1 FROM logistics.goods_issue_line gil WHERE gil.goods_issue_id = gi.goods_issue_id
+                          AND gil.issue_qty > COALESCE((SELECT SUM(x.qty) FROM logistics.in_transit_resolution x
+                                WHERE x.goods_issue_line_id = gil.goods_issue_line_id AND x.status_code IN ('DONE', 'PENDING_APPROVAL')), 0))))`;
+  return rows.map((row) => row.id);
+}
+
+/**
  * 본문 줄 = 남은 양이 있는 출고 줄 전건이고 `issuedQty` 는 그 줄의 남은 양이다. 다르면 그사이 다른 사람이 받았거나 처리한 것이라
  * 덮어쓰지 않고 거절한다 — 같은 물건이 두 번 들어가지 않는다.
  */

@@ -120,6 +120,30 @@ describe('덜 받은 출고의 나머지 수령 (e2e)', () => {
     http().post(`/api/logistics/shopfloor-receipts/${shopfloorReceiptId}:cancel`).set('Cookie', fx.replenishmentCookie).set('Idempotency-Key', randomUUID())
       .send({ versionNo: 1, cancelReason: '잘못 받음' }).expect(status);
 
+  it('아직 다 받지 않은 출고가 있는 요청만 목록에서 거른다 — 안 받음 · 덜 받음은 나오고, 출고 전 · 다 받음 · 모두 되돌림은 빠진다', async () => {
+    const listed = async () => {
+      const res = await http().get('/api/logistics/material-issue-requests').query({ hasUnreceivedIssue: true, destinationWarehouseId: Number(PROD.warehouseId), size: 100 })
+        .set('Cookie', fx.replenishmentCookie).expect(200);
+      return (res.body.items as { materialIssueRequestId: number }[]).map((row) => row.materialIssueRequestId);
+    };
+    const requestOf = async (goodsIssueId: number) => {
+      const issue = await prisma.goods_issue.findUniqueOrThrow({ where: { goods_issue_id: goodsIssueId } });
+      return Number((await prisma.picking_order.findUniqueOrThrow({ where: { picking_order_id: issue.source_document_id } })).source_document_id);
+    };
+    const notIssued = (await fx.create({ productionWarehouseId: PROD.warehouseId, lines: [{ item: 'X', qty: 1 }] }).expect(201)).body.requests[0].materialIssueRequestId;
+    const [returned, received] = [await ship(5), await ship(10)];
+    const [returnedRequest, receivedRequest] = [await requestOf(returned), await requestOf(received)];
+    expect(await listed()).toEqual([receivedRequest, returnedRequest]);
+
+    await resolve(returned, 5, 'RETURN_TO_SENDER');
+    await web(received, await bodyOf(received, 4)).expect(201);
+    expect(await listed()).toEqual([receivedRequest]);
+
+    await web(received, await bodyOf(received, 6)).expect(201);
+    expect(await listed()).toEqual([]);
+    expect(await prisma.material_issue_request.count({ where: { material_issue_request_id: notIssued, status_code: 'REGISTERED' } })).toBe(1);
+  });
+
   it('⭐ 100 을 90 · 6 · 4 로 나눠 받는다 — 수령 세 장 · 받은 날마다 원장 · 생산 창고 100 · 이동 중 0 · 다 받은 뒤엔 거절', async () => {
     const id = await ship(100);
     const before = await stockOf(id);

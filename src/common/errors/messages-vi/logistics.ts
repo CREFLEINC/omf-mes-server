@@ -306,12 +306,7 @@ export const LOGISTICS_VI: Readonly<Record<string, string>> = {
   '보낸 창고가 취소한 이동입니다. 받을 수 없습니다.': 'Kho gửi đã hủy phiếu chuyển kho này. Không nhận được.',
   '보낸 창고가 취소한 이동입니다.': 'Kho gửi đã hủy phiếu chuyển kho này.',
   // 생산 창고 PDA 자재 요청(사용자 결정 2026-12-25)
-  '생산 창고가 지정된 기기에서만 자재를 요청할 수 있습니다.': 'Chỉ máy đã gán kho sản xuất mới yêu cầu được vật tư.',
-  '지금 작업 창고로 받을 자재만 요청할 수 있습니다.': 'Chỉ yêu cầu được vật tư nhận về kho làm việc hiện tại.',
-  '보내는 창고는 기기에서 고를 수 없습니다.': 'Không thể chọn kho xuất trên máy này.',
-  '창고가 지정된 기기에서만 자재 요청을 볼 수 있습니다.': 'Chỉ máy đã gán kho mới xem được yêu cầu vật tư.',
-  '지금 작업 창고로 오는 자재 요청만 볼 수 있습니다.': 'Chỉ xem được yêu cầu vật tư gửi về kho làm việc hiện tại.',
-  '지금 작업 창고에서 직접 낸 자재 요청만 취소할 수 있습니다.': 'Chỉ hủy được yêu cầu vật tư do chính kho làm việc hiện tại tạo.',
+  '자재 요청은 관리웹에서 해 주세요.': 'Vui lòng yêu cầu vật tư trên Web quản trị.',
   '자재 창고가 피킹을 시작한 요청은 취소할 수 없습니다.': 'Không thể hủy yêu cầu mà kho vật tư đã bắt đầu soạn hàng.',
   '끝났거나 닫힌 요청은 고칠 수 없습니다.': 'Không thể sửa yêu cầu đã kết thúc hoặc đã đóng.',
   // 생산 창고 PDA 수령 취소(사용자 결정 2026-12-25)
