@@ -88,6 +88,8 @@ const ID_RESOLVED = [
   // 세션 사건(종료 · 중단·재개)을 한 작업자가 사건에 남는다(`performed_worker_id` · 사용자 결정 2026-12-09).
   'production/work-session/work-session-end.service.ts',
   'production/work-session/work-session-event.service.ts',
+  // 금형을 확인한 작업자가 세션에 남는다(`mold_confirmed_worker_id` · 사용자 결정 2026-12-26).
+  'production/work-session/work-session-mold-confirm.service.ts',
   // 작업을 시작한 사람이 세션의 주작업자 행이 된다(P-88).
   'production/work-session/work-session.service.ts',
 ];
@@ -344,7 +346,8 @@ describe('X-Worker-No 판정 — 한 벌로 모은 자리', () => {
     // 창고 PDA 보류 등록 취소 `:cancel`(사용자 결정 2026-12-25) — 판정은 보류 등록과 같은 단말 품질 쓰기 범위: 46 → 47.
     // 반품 · 폐기 PDA 반출 확정 `:scan-post`(사용자 결정 2026-12-25) — 판정은 `:pick` 과 같은 `logisticsWriteActorOf`: 47 → 48.
     // PDA 재고 이동 반출 취소 `:cancel`(사용자 결정 2026-12-25) — 판정은 `:pick` 과 같은 `logisticsWriteActorOf`: 48 → 49.
-    expect(required).toBe(49);
+    // 금형 확인 `:confirm-mold`(사용자 결정 2026-12-26) — 판정은 세션 사건과 같은 `resolveWorkerId`: 49 → 50.
+    expect(required).toBe(50);
   });
 });
 

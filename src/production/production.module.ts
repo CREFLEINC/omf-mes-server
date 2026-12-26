@@ -59,6 +59,7 @@ import { TransferPlanSettleService } from './work-order/close-adjustment/transfe
 import { WorkSessionCancelStartService } from './work-session/work-session-cancel-start.service';
 import { WorkSessionEndService } from './work-session/work-session-end.service';
 import { WorkSessionEventService } from './work-session/work-session-event.service';
+import { WorkSessionMoldConfirmService } from './work-session/work-session-mold-confirm.service';
 import { WorkSessionQueryService } from './work-session/work-session-query.service';
 import { WorkSessionWorkerService } from './work-session/work-session-worker.service';
 import { WorkSessionController } from './work-session/work-session.controller';
@@ -147,6 +148,7 @@ import { WorkSessionService } from './work-session/work-session.service';
     WorkSessionEndService,
     WorkSessionCancelStartService,
     WorkSessionEventService,
+    WorkSessionMoldConfirmService,
     WorkSessionWorkerService,
     PrecheckDecisionQueryService,
     MaterialReturnService,

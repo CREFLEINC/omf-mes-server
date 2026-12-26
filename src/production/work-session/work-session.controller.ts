@@ -13,6 +13,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { WorkSessionCancelStartService } from './work-session-cancel-start.service';
 import { WorkSessionEnd, WorkSessionEndService, WorkSessionForceEnd } from './work-session-end.service';
 import { WorkSessionEventCreate, WorkSessionEventService } from './work-session-event.service';
+import { WorkSessionMoldConfirm, WorkSessionMoldConfirmService } from './work-session-mold-confirm.service';
 import {
   WorkSessionWorkerJoin,
   WorkSessionWorkerLeave,
@@ -40,6 +41,7 @@ export class WorkSessionController {
     private readonly ends: WorkSessionEndService,
     private readonly cancelStarts: WorkSessionCancelStartService,
     private readonly eventWrites: WorkSessionEventService,
+    private readonly moldConfirms: WorkSessionMoldConfirmService,
     private readonly workerWrites: WorkSessionWorkerService,
     private readonly idempotency: IdempotencyService,
     private readonly jwt: JwtService,
@@ -104,6 +106,19 @@ export class WorkSessionController {
     const idempotencyKey = String(request.headers['idempotency-key']);
     await runIdempotent(this.idempotency, request, HttpStatus.NO_CONTENT, () =>
       this.cancelStarts.cancelStart(workSessionId, { appUserId, terminalId, workerNo, idempotencyKey }), FAMILY_CONFLICT_CODE);
+  }
+  /** 금형 확인 — 계획 금형을 스캔한 단말이 열린 세션에 남긴다. 계약 응답이 200 이다. */
+  @Post(':workSessionId\\:confirm-mold')
+  @Contract('POST /production/work-sessions/{workSessionId}:confirm-mold')
+  @HttpCode(HttpStatus.OK)
+  async confirmMold(
+    @Req() request: Request,
+    @Param('workSessionId', ParseIntPipe) workSessionId: number,
+    @Body() body: WorkSessionMoldConfirm,
+  ): Promise<WorkSessionView> {
+    const context = await this.contextOf(request);
+    return runIdempotent(this.idempotency, request, HttpStatus.OK, () =>
+      this.moldConfirms.confirm(workSessionId, body, context), FAMILY_CONFLICT_CODE);
   }
   /** 관리웹 강제 종료 — 계정만 부른다(단말 범위에 없다). 계약 응답이 200 이다. */
   @Post(':workSessionId\\:force-end')

@@ -190,4 +190,7 @@ export const PRODUCTION_VI: Readonly<Record<string, string>> = {
     'ERP W/O này đã bị hủy. Nếu vẫn muốn sản xuất, hãy chọn "Giữ nguyên lệnh sản xuất" ở màn hình "Quản trị xác nhận thay đổi P/O".',
   '배포한 작업지시는 수량을 바꿀 수 없습니다. 편성을 수정한 뒤 다시 배포하세요.':
     'Không thể đổi số lượng của lệnh sản xuất đã phát hành. Hãy sửa phần đã lập rồi phát hành lại.',
+  // 금형 확인(사용자 결정 2026-12-26)
+  '이 작업지시의 금형이 아닙니다. 계획 금형은 {0} 입니다.': 'Không phải khuôn của lệnh sản xuất này. Khuôn theo kế hoạch là {0}.',
+  '이 작업지시에는 계획한 금형이 없습니다.': 'Lệnh sản xuất này không có khuôn theo kế hoạch.',
 };
