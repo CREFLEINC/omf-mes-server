@@ -52,6 +52,8 @@ interface InspectionPlanView {
   /** RoHS 대상(Y/N) — 기록용이고 판정에 쓰지 않는다(사용자 결정 2026-12-07). */
   rohsFlag: boolean;
   isActive: boolean;
+  /** 가장 최근 판의 상태 — 목록에만 싣는다. 화면이 기준마다 판 목록을 부르지 않게 한다. */
+  latestVersionStatusCode?: string | null;
 }
 
 export interface InspectionPlanWrite {
@@ -141,10 +143,15 @@ export class InspectionPlanService {
         orderBy: { inspection_plan_code: 'asc' },
         skip: page.skip,
         take: page.take,
+        include: { inspection_plan_version: { select: { status_code: true }, orderBy: { plan_version: 'desc' }, take: 1 } },
       }),
       this.prisma.inspection_plan.count({ where }),
     ]);
-    return pagedResponse(rows.map(view), total, page);
+    return pagedResponse(
+      rows.map((row) => ({ ...view(row), latestVersionStatusCode: row.inspection_plan_version[0]?.status_code ?? null })),
+      total,
+      page,
+    );
   }
 
   async get(inspectionPlanId: number, scope?: TerminalQualityReadScope): Promise<InspectionPlanResult> {

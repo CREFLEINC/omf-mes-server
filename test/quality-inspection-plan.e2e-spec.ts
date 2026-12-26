@@ -233,6 +233,21 @@ describe('검사기준 헤더 (e2e)', () => {
     expect(detail.body.editability).toMatchObject({ reason: 'REFERENCED', referenceCount: 1 });
   });
 
+  it('⭐ 목록이 기준마다 가장 최근 판의 상태를 싣는다 — 판이 없으면 null(사용자 결정 2026-12-26)', async () => {
+    const id = await create('LATEST');
+    const latest = async () => {
+      const { body } = await request(app.getHttpServer())
+        .get(`/api/quality/inspection-plans?q=${PREFIX}-LATEST`).set('Cookie', cookie).expect(200);
+      expect(validator('GET /quality/inspection-plans')(body)).toBe(true);
+      return body.items.find((row: { inspectionPlanId: number }) => row.inspectionPlanId === id).latestVersionStatusCode;
+    };
+    expect(await latest()).toBeNull();
+    // 큰 판을 먼저 넣는다 — 넣은 순서가 아니라 판 번호로 고른다.
+    await addVersion(id, REVISION_STATUS.DRAFT, 2);
+    await addVersion(id, REVISION_STATUS.CONFIRMED);
+    expect(await latest()).toBe(REVISION_STATUS.DRAFT);
+  });
+
   it('⛔ 어휘 밖 검사유형·없는 대상·중복 코드는 400 이다', async () => {
     const badType = await request(app.getHttpServer())
       .post('/api/quality/inspection-plans')
@@ -768,11 +783,11 @@ describe('검사기준 헤더 (e2e)', () => {
   }
 
   /** 버전 API 는 다음 PR 이다 — 참조와 확정 상태를 세우려면 DB 로 넣는다. */
-  async function addVersion(inspectionPlanId: number, statusCode: string): Promise<void> {
+  async function addVersion(inspectionPlanId: number, statusCode: string, planVersion = 1): Promise<void> {
     await prisma.inspection_plan_version.create({
       data: {
         inspection_plan_id: inspectionPlanId,
-        plan_version: 1,
+        plan_version: planVersion,
         effective_from: new Date('2026-01-01'),
         sampling_method_code: 'FULL_INSPECTION',
         inspection_frequency_code: 'PRODUCTION_LOT',
