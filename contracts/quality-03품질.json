@@ -1354,6 +1354,19 @@
        "example": "2026-12-10T00:00:00+07:00"
       },
       "description": "마지막 검사 시각 기간의 끝(미만). inspectionHistory=true 와 함께만 쓴다 — 따로 주면 400 이다"
+     },
+     {
+      "name": "oqcWorkState",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "WAITING",
+        "DONE"
+       ],
+       "example": "WAITING"
+      },
+      "description": "POP OQC 검사(P-04-06)의 「대기」 · 「완료」 목록. DONE = 확정된 의뢰(COMPLETED)와, 열려 있지만(pendingOnly=true 에 드는 것) 피킹 LOT 이 하나 이상이고 미검사 LOT 이 없는 출하 OQC 의뢰. WAITING = 열린 의뢰의 나머지. 정렬 — WAITING 은 의뢰 시각 오래된 순이고 피킹 LOT 이 없어 판정할 수 없는 출하 OQC 의뢰는 맨 뒤, DONE 은 열린 의뢰 먼저 그다음 확정된 의뢰(각각 의뢰 시각 오래된 순). 응답에 workStateCounts 를 함께 싣는다. inspectionTypeCode=OQC 와 함께만 쓰고(아니면 400) pendingOnly=true · statusCode · inspectionHistory=true 와는 함께 쓰지 않는다(400). 근거: POP PC 모드 쪽 나눔(사용자 승인 2026-12-26)"
      }
     ],
     "security": [
@@ -1377,6 +1390,24 @@
           },
           "page": {
            "$ref": "#/components/schemas/PageMeta"
+          },
+          "workStateCounts": {
+           "type": "object",
+           "description": "oqcWorkState 를 준 때만 싣는다 — 나머지 조건이 같은 두 상태의 건수",
+           "properties": {
+            "waiting": {
+             "type": "integer",
+             "example": 3
+            },
+            "done": {
+             "type": "integer",
+             "example": 3
+            }
+           },
+           "required": [
+            "waiting",
+            "done"
+           ]
           }
          },
          "required": [
@@ -8959,6 +8990,15 @@
       "format": "date-time",
       "example": "2026-12-08T08:12:00+07:00",
       "description": "그 의뢰의 마지막 검사 시각(검사 결과 inspectedAt 의 가장 늦은 값) — 검사 이력(inspectionHistory=true) 목록의 줄에만 싣는다. 그 밖의 응답에는 키가 없다"
+     },
+     "lastJudgmentCode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "example": "ACCEPTED",
+      "x-code-key": "CD-INSPECTION-RESULT-OVERALL-JUDGMENT",
+      "description": "마지막(회차가 가장 큰 · 취소하지 않은) 검사 결과의 종합 판정 — 비어 있으면 null. 검사 이력(inspectionHistory=true) 목록에서 lotJudgmentSummary 가 없는 줄에만 싣는다. LOT 마다 판정하는 출하 OQC 는 lotJudgmentSummary 로 본다(사용자 승인 2026-12-26)"
      },
      "processId": {
       "type": [
