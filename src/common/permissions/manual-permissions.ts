@@ -194,6 +194,8 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   'GET /logistics/split-material-lots': ['P-01-02'],
   'GET /logistics/goods-issue-bundles': ['P-01-02'],
   'GET /inventory/stock-direct-registration-lots': ['P-06-03'],
+  // 위 세 목록을 합친 라벨 목록(사용자 승인 2026-12-26) — POP 단말만. 계정 세션은 서비스가 403 으로 막는다.
+  'GET /logistics/print-labels': ['P-01-02', 'P-06-03'],
   'POST /trace/lots:void': ['P-01-01', 'W-01-14'],
   // PDA 입하 받기·해제·공급사 LOT(피처 005 §3) — 받기와 공급사 LOT 입력은 스캔 화면 M-01-01 뿐이고(M-01-03 에는 입력
   // 화면이 없다), 해제는 스캔 화면 카드와 입하 마감 화면 M-01-03 둘 다 한다.
