@@ -222,7 +222,8 @@ describe('계약 커버리지', () => {
     // 위치별 재고 목록 GET /inventory/location-stocks(사용자 승인 2026-12-26): 765 → 766.
     // 위치별 재고 화면의 구역 · 랙 목록 GET /inventory/location-stock-zones(사용자 승인 2026-12-26): 766 → 767.
     // 라벨 발행 대상 목록 GET /app/tool-label-targets · location-label-targets · location-label-zones(사용자 승인 2026-12-26): 767 → 770.
-    expect(registry.size).toBe(770);
+    // 출고 LOT 라벨 통합 목록 GET /logistics/print-labels(사용자 승인 2026-12-26): 770 → 771.
+    expect(registry.size).toBe(771);
     expect(implemented).toBeLessThanOrEqual(registry.size);
   });
 });

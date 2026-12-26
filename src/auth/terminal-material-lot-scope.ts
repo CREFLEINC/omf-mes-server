@@ -29,6 +29,8 @@ export const TERMINAL_MATERIAL_LOT_OPERATIONS: Readonly<Record<string, readonly 
   'GET /logistics/goods-issue-bundles': ['POP'],
   // 직접 등록 LOT 라벨 목록(omf-all-around#376) — 공장 범위(GET 규칙). 창고가 지정된 단말은 자기 창고만(사용자 결정 2026-12-15).
   'GET /inventory/stock-direct-registration-lots': ['POP'],
+  // 위 세 목록을 합친 라벨 목록(사용자 승인 2026-12-26) — 공장은 서비스가 단말 공장으로 정한다. 창고가 지정된 단말은 자기 창고만.
+  'GET /logistics/print-labels': ['POP'],
   'GET /mdm/supplier-item-defaults': ['POP'],
   'GET /mdm/items/{itemId}/uom-conversions': ['POP'],
   'POST /logistics/material-lot-batches': ['POP'],
@@ -73,7 +75,7 @@ export async function assertTerminalMaterialLotScope(
   if (key.startsWith('GET ')) {
     if (query.plantId !== undefined && id(query.plantId) !== terminal.plantId) throw denied();
     const ownWarehouse = terminal.warehouseId ?? null;
-    if (key === 'GET /inventory/stock-direct-registration-lots' && ownWarehouse !== null
+    if ((key === 'GET /inventory/stock-direct-registration-lots' || key === 'GET /logistics/print-labels') && ownWarehouse !== null
       && query.warehouseId !== undefined && id(query.warehouseId) !== ownWarehouse) throw denied();
     return;
   }
