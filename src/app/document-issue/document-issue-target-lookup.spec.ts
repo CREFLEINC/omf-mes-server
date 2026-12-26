@@ -4,7 +4,7 @@ import {
 } from './document-issue-target-lookup';
 
 describe('발행 대상 이름 배치 조회 (I-27 P1r)', () => {
-  it('6종을 유형별 한 번씩 묶고 확정 이름·화면으로 매핑한다', async () => {
+  it('7종을 유형별 한 번씩 묶고 확정 이름·화면으로 매핑한다', async () => {
     const tx = {
       lot: {
         findMany: jest
@@ -42,6 +42,11 @@ describe('발행 대상 이름 배치 조회 (I-27 P1r)', () => {
             { inspection_result_id: 7n, inspection_result_no: '검사-7' },
           ]),
       },
+      equipment: {
+        findMany: jest
+          .fn()
+          .mockResolvedValue([{ equipment_id: 8n, equipment_name: '설비-8' }]),
+      },
     };
     const rows = [
       ['LOT', 1n],
@@ -51,6 +56,7 @@ describe('발행 대상 이름 배치 조회 (I-27 P1r)', () => {
       ['MOLD', 5n],
       ['LOCATION', 6n],
       ['INSPECTION_RESULT', 7n],
+      ['EQUIPMENT', 8n],
     ].map(([target_type_code, target_id]) => ({ target_type_code, target_id }));
 
     const result = await loadDocumentIssueTargets(tx as never, rows as never);
@@ -76,6 +82,7 @@ describe('발행 대상 이름 배치 조회 (I-27 P1r)', () => {
           targetKey('INSPECTION_RESULT', 7n),
           { displayName: '검사-7', screenId: 'W-04-03' },
         ],
+        [targetKey('EQUIPMENT', 8n), { displayName: '설비-8', screenId: 'W-05-12' }],
       ]),
     );
     expect(tx.lot.findMany).toHaveBeenCalledWith(
@@ -94,6 +101,7 @@ describe('발행 대상 이름 배치 조회 (I-27 P1r)', () => {
       mold: { findMany: findMany() },
       location: { findMany: findMany() },
       inspection_result: { findMany: findMany() },
+      equipment: { findMany: findMany() },
     };
 
     await expect(loadDocumentIssueTargets(tx as never, [])).resolves.toEqual(
