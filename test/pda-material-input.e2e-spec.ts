@@ -14,6 +14,7 @@ import { MOBILE_INPUT_WAREHOUSE_MESSAGE } from '../src/auth/terminal-mobile-inpu
 import { PrismaService } from '../src/prisma/prisma.service';
 import { MOBILE_NOT_STARTED_MESSAGE, MOBILE_OTHER_WAREHOUSE_MESSAGE } from '../src/production/material-consumption/input-judgment';
 import { FinalCloseFixture, PopTerminal } from './support/final-close-fixture';
+import { contractValidator } from './support/wip-lot-fixture';
 
 const AT = (hour: number) => `2026-12-08T${String(hour).padStart(2, '0')}:00:00.000Z`;
 type Lot = { lotId: bigint; itemId: bigint };
@@ -141,6 +142,29 @@ describe('PDA 생산 자재 투입 (e2e)', () => {
       expect((await get('/api/production/work-sessions', { workOrderId: Number(workOrderId) })).body.items).toHaveLength(1);
       const issued = await get(`/api/production/work-orders/${workOrderId}/issued-lots`);
       expect((issued.body.items as { lotId: number }[]).map((row) => row.lotId)).toEqual([Number(lot.lotId)]);
+    });
+
+    it('PDA 의 W/O 고르기 목록은 생산라인 · 계획일 · 교대를 이름과 함께 싣는다 — PDA 는 그 마스터를 읽지 못한다', async () => {
+      const workOrderId = await workOrder();
+      const shift = await prisma.shift.create({ data: {
+        plant_id: fx.wip.ids.plant, shift_code: `${fx.prefix}-${randomUUID().slice(0, 4)}`, shift_name: '야간', crosses_midnight: true,
+        start_time: new Date('1970-01-01T20:00:00.000Z'), end_time: new Date('1970-01-01T08:00:00.000Z'),
+      } });
+      const stored = await prisma.work_order.update({
+        where: { work_order_id: workOrderId }, data: { planned_shift_id: shift.shift_id },
+        include: { production_line: true, production_plan: true },
+      });
+
+      const list = await asPda(fx.http().get('/api/production/work-orders').query({ open: 'true', size: 100 }), pdaG).expect(200);
+      expect(contractValidator('production-02생산실행.json', 'GET /production/work-orders')(list.body)).toBe(true);
+      const row = (list.body.items as { workOrderId: number }[]).find((item) => item.workOrderId === Number(workOrderId));
+      expect(row).toMatchObject({
+        planDate: stored.production_plan?.plan_date.toISOString().slice(0, 10),
+        plannedShift: { shiftId: Number(shift.shift_id), shiftCode: shift.shift_code, shiftName: '야간', startTime: '20:00:00', endTime: '08:00:00' },
+        productionLine: {
+          productionLineId: Number(stored.production_line_id), lineCode: stored.production_line?.line_code, lineName: stored.production_line?.line_name,
+        },
+      });
     });
 
     it('자재 창고를 작업 창고로 고른 PDA 는 일곱 경로가 모두 거절되고, 작업 창고를 생산 창고로 바꾸면 열린다', async () => {

@@ -18070,6 +18070,73 @@
       "example": "Máy ép số 1",
       "description": "계획 설비의 베트남어 이름(설비 마스터 nameVi). 계획 설비가 없거나 이름이 없으면 null 이고 화면은 plannedEquipmentName 을 보인다. 사용자 결정 2026-12-10"
      },
+     "planDate": {
+      "type": "string",
+      "format": "date",
+      "description": "W/O 가 속한 생산계획의 계획 날짜 — 야간 교대의 새벽 W/O 도 계획 날짜로 묶을 수 있다. 생산계획 없이 만든 W/O 는 키가 없다. 모양은 PickingOrder.planDate 와 같다(다만 값이 없으면 null 이 아니라 키가 없다). 근거: 클라이언트 요청 omf-mes-client#2917 (사용자 결정 2026-12-26)",
+      "example": "2026-12-16"
+     },
+     "plannedShift": {
+      "type": "object",
+      "required": [
+       "shiftId",
+       "shiftCode",
+       "shiftName",
+       "startTime",
+       "endTime"
+      ],
+      "properties": {
+       "shiftId": {
+        "type": "integer",
+        "format": "int64"
+       },
+       "shiftCode": {
+        "type": "string"
+       },
+       "shiftName": {
+        "type": "string"
+       },
+       "startTime": {
+        "type": "string",
+        "description": "공장 현지 시각 HH:MM:SS",
+        "example": "06:00:00"
+       },
+       "endTime": {
+        "type": "string",
+        "description": "공장 현지 시각 HH:MM:SS",
+        "example": "18:00:00"
+       }
+      },
+      "description": "계획 교대(plannedShiftId)의 코드·이름·시각 — 교대 마스터를 읽지 못하는 PDA 가 W/O 고르기 목록에 보인다. 계획 교대가 없으면 키가 없다. 모양은 PickingOrder.plannedShift 와 같다. 근거: 클라이언트 요청 omf-mes-client#2917 (사용자 결정 2026-12-26)"
+     },
+     "productionLine": {
+      "type": "object",
+      "required": [
+       "productionLineId",
+       "lineCode",
+       "lineName",
+       "nameVi"
+      ],
+      "properties": {
+       "productionLineId": {
+        "type": "integer",
+        "format": "int64"
+       },
+       "lineCode": {
+        "type": "string"
+       },
+       "lineName": {
+        "type": "string"
+       },
+       "nameVi": {
+        "type": [
+         "string",
+         "null"
+        ]
+       }
+      },
+      "description": "생산라인(productionLineId)의 코드·이름. nameVi 는 베트남어 이름(없으면 null). 생산라인이 없으면 키가 없다. 모양은 PickingOrder.productionLine 과 같다. 근거: 클라이언트 요청 omf-mes-client#2917 (사용자 결정 2026-12-26)"
+     },
      "itemCode": {
       "type": "string",
       "example": "ITM-0001",
