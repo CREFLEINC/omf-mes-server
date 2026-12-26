@@ -55,6 +55,7 @@ export const WAREHOUSE_REFERRERS: readonly Referrer[] = [
   ['logistics.shipment_request_line', 'warehouse_id'],
   ['logistics.stock_transfer', 'from_warehouse_id'],
   ['logistics.stock_transfer', 'to_warehouse_id'],
+  ['mdm.item_production_warehouse', 'warehouse_id'],
   ['mdm.location', 'warehouse_id'],
   // 생산창고를 채워 주는 자재 창고(사용자 결정 2026-12-09).
   ['mdm.warehouse', 'replenish_source_warehouse_id'],
