@@ -972,6 +972,24 @@
       "description": "정렬. 지정된 열만 받는다. 열만 주면 그 열의 기본 방향이다 — onHandQty · availableQty · lastTransactionAt 은 내림차순(큰 것 · 최근 것 먼저), 나머지는 오름차순. `,asc` · `,desc` 를 붙이면 그 방향이다(omf-all-around#379). ⚠ 값이 없는 줄은 방향과 상관없이 맨 뒤다. ⭐ earliestExpiryDate 오름차순이 FEFO 권장 순서다(M-04-01 §5-1). ⚠ earliestExpiryDate·manufacturedAt 은 groupBy=LOT 일 때만 뜻이 있다 — 접힌 줄에는 유효기한이 여럿이다. ⚠ 유효기한이 없는 LOT 은 항상 맨 뒤에 따로 모은다 — 섞지 않는다(공유계약 L-10 · M-04-01 §5-2). ⭐ lotCreatedAt 은 LOT 등록 시각이다 — 오름차순이 먼저 들어온 LOT 부터다(선입선출 순서). LOT 이 하나로 정해지지 않는 줄은 값이 없어 맨 뒤다(omf-mes-client#2758 · 사용자 결정 2026-12-25)"
      },
      {
+      "name": "lastTransactionDateFrom",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "format": "date"
+      },
+      "description": "줄의 lastTransactionAt 이 공장 현지 날짜로 이 날 이후인 것(포함). 응답의 줄마다 보이는 값으로 거른다 — 수량이 0 인 잔액의 입출고는 includeZero 일 때만 그 값에 든다. 시각이 없는 줄은 빠진다. 목록 · page.total · 요약이 같은 조건이고 재고 없는 줄(includeUnstocked)은 싣지 않는다. ⚠ 범위 조건으로 세지 않는다. 어느 공장의 날짜인지 정하도록 warehouseId 나 plantId 가 함께 와야 한다 — 없으면 400(plantId). 단말은 단말 공장이다. 근거: 창고 POP PC 모드 쪽 나눔(사용자 승인 2026-12-26)"
+     },
+     {
+      "name": "lastTransactionDateTo",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "format": "date"
+      },
+      "description": "줄의 lastTransactionAt 이 공장 현지 날짜로 이 날 이전인 것(포함). 뜻과 규칙은 lastTransactionDateFrom 과 같다"
+     },
+     {
       "name": "page",
       "in": "query",
       "schema": {
@@ -15167,6 +15185,24 @@
        "type": "string"
       },
       "description": "발주번호(MES·ERP) · 공급사 코드·이름 · 남은 라인의 품목 코드·이름(부분 일치)"
+     },
+     {
+      "name": "expectedReceiptDateFrom",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "format": "date"
+      },
+      "description": "납기(expectedReceiptDate)가 이 날 이후인 것(포함). 납기가 없는 P/O 는 빠진다. page.total 도 같은 조건이다. 근거: 창고 POP PC 모드 쪽 나눔(사용자 승인 2026-12-26)"
+     },
+     {
+      "name": "expectedReceiptDateTo",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "format": "date"
+      },
+      "description": "납기(expectedReceiptDate)가 이 날 이전인 것(포함). 납기가 없는 P/O 는 빠진다"
      },
      {
       "name": "page",
