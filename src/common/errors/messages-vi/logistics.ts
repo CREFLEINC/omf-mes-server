@@ -247,6 +247,8 @@ export const LOGISTICS_VI: Readonly<Record<string, string>> = {
   '도착 위치를 확인하세요.': 'Hãy kiểm tra vị trí đến.',
   '출고의 도착 위치가 아닙니다.': 'Không phải vị trí đến của phiếu xuất kho.',
   '어느 자재 창고에도 보낼 수 있는 재고가 없습니다.': 'Không kho vật tư nào còn hàng để gửi.',
+  '기본 자재 창고 {0} 에 보낼 수 있는 재고가 없습니다. 다른 창고에서 보내려면 직접 요청에서 출고 자재 창고를 고르세요.':
+    'Kho vật tư mặc định {0} không còn hàng để gửi. Muốn gửi từ kho khác, hãy chọn kho vật tư xuất ở phần yêu cầu trực tiếp.',
   '창고 보충 출고가 아니면 W/O 를 보내야 합니다.': 'Nếu không phải xuất kho để bổ sung cho kho thì phải gửi W/O.',
   '공장을 풀 계획이 없습니다(문의 040).': 'W/O này không có kế hoạch sản xuất nên không xác định được nhà máy (mục 040).',
   '출고 라인 전건을 실어야 합니다.': 'Phải gửi tất cả các dòng của phiếu xuất kho.',

@@ -1,0 +1,150 @@
+/**
+ * 생산 창고의 기본 자재 창고(사용자 결정 2026-12-26) — 보충 요청 네 곳(W/O 배포 때 · 자동 보충 · 자재 준비 · 창고를 비운 직접 요청)이
+ * 관리 품목의 창고 → 기본 자재 창고 → 재고가 가장 많은 자재창고 순으로 고른다. 기본이 있으면 재고가 없어도 다른 창고로 가지 않는다.
+ */
+import { INestApplication } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import { randomUUID } from 'node:crypto';
+import request from 'supertest';
+
+import { AppModule } from '../src/app.module';
+import { configureApp } from '../src/app.setup';
+import { workDateAfter } from '../src/core/calendar/issue-work-date';
+import { ReleaseMaterialRequest } from '../src/integration/tracking-system/release-material-request';
+import { ReplenishmentRunService } from '../src/logistics/replenishment/replenishment-run.service';
+import { localDate } from '../src/planning/production-plan/plan-window';
+import { PrismaService } from '../src/prisma/prisma.service';
+import { Place, ReplenishmentFixture } from './support/replenishment-fixture';
+
+const PREFIX = `RDS${randomUUID().slice(0, 6)}`;
+const HANOI = 'Asia/Ho_Chi_Minh';
+
+describe('생산 창고의 기본 자재 창고 (e2e)', () => {
+  let app: INestApplication;
+  let prisma: PrismaService;
+  let fx: ReplenishmentFixture;
+  let trackingBom: bigint;
+  let productionDate: string;
+  let seq = 0;
+
+  beforeAll(async () => {
+    const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    app = moduleRef.createNestApplication();
+    configureApp(app, 'api');
+    await app.init();
+    prisma = app.get(PrismaService);
+    fx = new ReplenishmentFixture(app, prisma, PREFIX);
+    await fx.setup();
+    // 제품 1 에 X 2 · Y 1.
+    trackingBom = (await prisma.bom.create({
+      data: {
+        parent_item_id: fx.ids.fg, bom_code: `${PREFIX}-BOM-TR`, bom_version: 1, status_code: 'CONFIRMED',
+        effective_from: new Date('2026-01-01T00:00:00.000Z'), base_qty: 1, base_uom_id: fx.ids.uom,
+      },
+    })).bom_id;
+    await prisma.bom_component.createMany({
+      data: (['X', 'Y'] as const).map((key, index) => ({
+        bom_id: trackingBom, component_item_id: fx.items[key], required_qty: 2 - index, uom_id: fx.ids.uom, sequence_no: index + 1,
+      })),
+    });
+    productionDate = workDateAfter(localDate(new Date(), HANOI), 5, 2);
+  }, 120_000);
+
+  afterAll(async () => {
+    await fx.cleanup();
+    await app.close();
+  });
+
+  interface Site { plantId: bigint; prod: Place; base: Place; other: Place; workOrderId: bigint }
+
+  /** 공장 하나와 배포된 추적 W/O(제품 10 → X 20 · Y 10). 기본 자재 창고 BASE 에는 X 12, 다른 자재창고 OTHER 에는 X · Y 가 많다. */
+  async function site(): Promise<Site> {
+    const key = `S${++seq}`;
+    const plantId = await fx.plant(key, HANOI);
+    const prod = await fx.warehouse(plantId, `${key}-PROD`);
+    const base = await fx.warehouse(plantId, `${key}-BASE`, 'MATERIAL');
+    const other = await fx.warehouse(plantId, `${key}-OTHER`, 'MATERIAL');
+    const lineId = await fx.line(key, `${key}-L`, await fx.department(`${key}-D`, [prod.warehouseId]));
+    await prisma.warehouse.update({ where: { warehouse_id: prod.warehouseId }, data: { replenish_source_warehouse_id: base.warehouseId } });
+    await prisma.operation_policy.create({
+      data: { policy_code: 'BACKFLUSH_WAREHOUSE', plant_id: plantId, value_text: `${PREFIX}-${key}-PROD`, effective_from: new Date('2026-01-01') },
+    });
+    await fx.stock(base, 'X', 12);
+    await fx.stock(other, 'X', 500);
+    await fx.stock(other, 'Y', 500);
+    const planId = await fx.plan(plantId, `${key}-TR`, fx.ids.unit);
+    await prisma.production_plan.update({ where: { production_plan_id: planId }, data: { created_automatically: true, bom_id: trackingBom } });
+    const workOrderId = await fx.workOrder({ plantKey: key, lineId, operation: 'XYZ', productionDate, planId });
+    await prisma.work_order.update({ where: { work_order_id: workOrderId }, data: { order_qty: 10, status_code: 'RELEASED' } });
+    return { plantId, prod, base, other, workOrderId };
+  }
+
+  /** 그 생산 창고로 낸 요청 줄 — [출고 자재 창고, 품목, 요청, 부족]. */
+  async function requested(s: Site) {
+    const lines = await prisma.material_issue_request_line.findMany({
+      where: { material_issue_request: { location: { warehouse_id: s.prod.warehouseId } } },
+      include: { material_issue_request: { select: { source_warehouse_id: true } } },
+      orderBy: { material_issue_request_line_id: 'asc' },
+    });
+    return lines.map((l) => [l.material_issue_request.source_warehouse_id, l.item_id, l.requested_qty.toNumber(), l.shortage_qty.toNumber()]);
+  }
+  const askReadiness = (s: Site, item: 'X' | 'Y', qty: number) => request(app.getHttpServer())
+    .post('/api/logistics/material-readiness/requests').set('Cookie', fx.replenishmentCookie).set('Idempotency-Key', randomUUID())
+    .send({
+      plantId: Number(s.plantId), productionDateFrom: productionDate, productionDateTo: productionDate,
+      lines: [{ productionWarehouseId: Number(s.prod.warehouseId), itemId: Number(fx.items[item]), requestedQty: qty, carryUnitCount: null, workOrderId: null }],
+    });
+  const ask = (s: Site, item: 'X' | 'Y', qty: number, source?: bigint) => fx.create({ productionWarehouseId: s.prod.warehouseId, lines: [{ item, qty, source }] });
+
+  it('W/O 배포 때 — 재고가 더 많은 창고가 아니라 기본 자재 창고에 있는 만큼 요청하고, 기본에 없는 자재는 요청하지 않는다', async () => {
+    const s = await site();
+    await app.get(ReleaseMaterialRequest).requestFor(s.workOrderId);
+    expect(await requested(s)).toEqual([[s.base.warehouseId, fx.items.X, 12, 8]]);
+  });
+
+  it('자동 보충 — 기본 자재 창고에 있는 만큼 요청하고, 기본에 없는 자재는 다른 창고에 있어도 NO_SOURCE_STOCK 이다', async () => {
+    const s = await site();
+    const run = await app.get(ReplenishmentRunService).runNow(Number(s.prod.warehouseId), Number(fx.ids.user));
+    const lineOf = (key: 'X' | 'Y') => run.lines.find((l) => l.itemId === Number(fx.items[key]));
+    expect(lineOf('X')).toMatchObject({ resultCode: 'SHORTAGE', requestedQty: 12, shortageQty: 8 });
+    expect(lineOf('Y')).toMatchObject({ resultCode: 'NO_SOURCE_STOCK', requestedQty: 0, shortageQty: 10 });
+    expect(await requested(s)).toEqual([[s.base.warehouseId, fx.items.X, 12, 8]]);
+  });
+
+  it('자재 준비 · 직접 요청 — 창고를 고르지 않으면 기본 자재 창고, 거기 없으면 400 이고 직접 요청에서 고른 다른 창고는 받는다', async () => {
+    const s = await site();
+    await askReadiness(s, 'X', 5).expect(201);
+    await ask(s, 'X', 4).expect(201);
+    const { warehouse_code: code } = await prisma.warehouse.findUniqueOrThrow({ where: { warehouse_id: s.base.warehouseId } });
+    for (const refused of [await askReadiness(s, 'Y', 1).expect(400), await ask(s, 'Y', 1).expect(400)]) {
+      expect(refused.body.errors).toEqual([expect.objectContaining({ field: 'lines[0].itemId', code: 'INVALID', message: expect.stringContaining(`기본 자재 창고 ${code} 에`) })]);
+    }
+    await ask(s, 'Y', 3, s.other.warehouseId).expect(201);
+    expect(await requested(s)).toEqual([
+      [s.base.warehouseId, fx.items.X, 5, 0], [s.base.warehouseId, fx.items.X, 4, 0], [s.other.warehouseId, fx.items.Y, 3, 0],
+    ]);
+  });
+
+  it('관리 품목은 품목에 정한 창고가 기본 자재 창고보다 먼저다', async () => {
+    const [released, auto] = [await site(), await site()];
+    for (const s of [released, auto]) await fx.manage(s.prod.warehouseId, 'X', s.other.warehouseId);
+    await app.get(ReleaseMaterialRequest).requestFor(released.workOrderId);
+    await app.get(ReplenishmentRunService).runNow(Number(auto.prod.warehouseId), Number(fx.ids.user));
+    for (const s of [released, auto]) expect((await requested(s)).map(([source, item]) => [source, item])).toEqual([[s.other.warehouseId, fx.items.X]]);
+  });
+
+  it.each([
+    ['비었으면', (s: Site) => prisma.warehouse.update({ where: { warehouse_id: s.prod.warehouseId }, data: { replenish_source_warehouse_id: null } })],
+    ['사용 중지면', (s: Site) => prisma.warehouse.update({ where: { warehouse_id: s.base.warehouseId }, data: { is_active: false } })],
+  ])('기본 자재 창고가 %s 재고가 가장 많은 자재창고에서', async (_, change) => {
+    const [released, auto] = [await site(), await site()];
+    for (const s of [released, auto]) await change(s);
+    await app.get(ReleaseMaterialRequest).requestFor(released.workOrderId);
+    await app.get(ReplenishmentRunService).runNow(Number(auto.prod.warehouseId), Number(fx.ids.user));
+    for (const s of [released, auto]) {
+      expect((await requested(s)).sort((a, b) => Number(a[1]) - Number(b[1]))).toEqual(
+        [[s.other.warehouseId, fx.items.X, 20, 0], [s.other.warehouseId, fx.items.Y, 10, 0]].sort((a, b) => Number(a[1]) - Number(b[1])),
+      );
+    }
+  });
+});
