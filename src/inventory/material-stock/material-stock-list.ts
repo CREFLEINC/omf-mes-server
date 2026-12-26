@@ -39,6 +39,7 @@ export interface MaterialStockResponse {
 
 export interface MaterialStockListing {
   q?: string;
+  itemTypeCode?: string[];
   status?: MaterialStockStatus;
   sort?: string;
   page?: number;
@@ -109,11 +110,13 @@ function matchesText(row: MaterialStockView, q: string | undefined): boolean {
 }
 
 /**
- * 검색 → 건수 → 상태 → 정렬 → 쪽. 건수는 검색만 따르고 상태 조건은 따르지 않는다(상태 탭 · 홈 배지의 숫자다).
- * 전체 생산 가능 대수는 검색 · 상태 · 쪽과 상관없이 그 완제품의 자재 «전부» 에서 가장 적은 값이다.
+ * 검색 · 품목 유형 → 건수 → 상태 → 정렬 → 쪽. 건수는 검색 · 품목 유형만 따르고 상태 조건은 따르지 않는다(상태 탭 · 홈 배지의 숫자다).
+ * 전체 생산 가능 대수는 검색 · 품목 유형 · 상태 · 쪽과 상관없이 그 완제품의 자재 «전부» 에서 가장 적은 값이다.
  */
 export function listed(rows: MaterialStockView[], query: MaterialStockListing, finished: boolean): MaterialStockResponse {
-  const searched = rows.filter((row) => matchesText(row, query.q));
+  // 빈 값은 거르지 않는다 — 재고 잔액의 같은 조건과 같다.
+  const types = query.itemTypeCode?.filter((code) => code !== '') ?? [];
+  const searched = rows.filter((row) => matchesText(row, query.q) && (types.length === 0 || types.includes(row.itemTypeCode)));
   const count = (status: MaterialStockStatus): number => searched.filter((row) => row.status === status).length;
   const shown = (query.status === undefined ? searched : searched.filter((row) => row.status === query.status)).sort(sorterOf(query.sort, finished));
   const producible = rows.flatMap((row) => (row.producibleQty === null ? [] : [row.producibleQty]));

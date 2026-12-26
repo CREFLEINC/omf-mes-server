@@ -220,6 +220,20 @@ describe('자재별 재고 목록 (e2e)', () => {
     expect(searched.counts).toEqual({ all: 1, none: 0, short: 0, enough: 1, notRequired: 0, requestShort: 0, incoming: 0 });
   });
 
+  it('품목 유형으로 거르면 목록 · page.total · 건수가 같이 줄어든다 — 여럿은 쉼표로 보내고, 상태 조건과 함께 써도 건수는 상태를 빼고 센다', async () => {
+    const semi = await list(`plantId=${plantA}&itemTypeCode=SEMI_FINISHED`);
+    expect(codes(semi)).toEqual([code('SF')]);
+    expect(semi.page.total).toBe(1);
+    expect(semi.counts).toEqual({ all: 1, none: 0, short: 0, enough: 1, notRequired: 0, requestShort: 0, incoming: 0 });
+
+    const raw = await list(`plantId=${plantA}&itemTypeCode=RAW_MATERIAL,SUBSIDIARY_MATERIAL&status=NONE`);
+    expect(codes(raw)).toEqual(['KG', 'W', 'Y'].map(code));
+    expect(raw.counts).toMatchObject({ all: 4, none: 3, enough: 1 });
+    // 대상 자재 안에서 거른다 — 재고가 있는 상품(MD)은 유형을 보내도 나오지 않는다. 빈 값은 거르지 않는다.
+    expect((await list(`plantId=${plantA}&itemTypeCode=MERCHANDISE`)).counts.all).toBe(0);
+    expect((await list(`plantId=${plantA}&itemTypeCode=`)).counts.all).toBe(5);
+  });
+
   describe('창고 POP 단말 — 재고 조회(P-06-02 · omf-mes-client#2758 · 사용자 결정 2026-12-25)', () => {
     const tokens: Record<string, string> = {};
     const asTerminal = (key: string, query: string) =>
