@@ -9014,7 +9014,7 @@
      "logistics"
     ],
     "summary": "생산창고 입고 확정",
-    "description": "화면이 「입고 확정」 한 버튼이므로 등록이 곧 확정이다. 근거: M-01-09 §5-6 workOrderId 는 선택 — 비우면 창고 보충 출고만 받는다(공장은 출고의 출발 창고). destinationLocationId 는 출고 도착 위치와 같아야 한다. 권한은 그대로 M-01-09(웹 W-02-12 는 …/arrivals/{goodsIssueId}:receive). 이동 중으로 보낸 출고(응답 stockPosted=true)면 받은 양을 이동 중에서 빼서 도착 위치의 생산 창고 재고로 세운다 — 덜 받은 양은 이동 중에 남고, 남은 양을 다시 받을 수 있다(받을 때마다 수령 전표가 하나씩 선다 · 사용자 결정 2026-12-25). 남은 양 = 보낸 − 받은(취소한 수령 뺌) − 되돌림·분실 처리(결재 대기 포함). 남은 양이 없으면 400 STATE_LOCKED. 이동 중 재고를 쓰기 전 확정한 출고는 한 번만 받는다. 이동 중 수량보다 많이 받으면 400 NEGATIVE_BALANCE. 근거: 피처 004 생산 창고 보충 · omf-all-around#230",
+    "description": "화면이 「입고 확정」 한 버튼이므로 등록이 곧 확정이다. 근거: M-01-09 §5-6 workOrderId 는 선택 — 비우면 창고 보충 출고만 받는다(공장은 출고의 출발 창고). destinationLocationId 는 출고 도착 위치와 같아야 한다. 권한은 그대로 M-01-09(웹 W-02-12 는 …/arrivals/{goodsIssueId}:receive). 이동 중으로 보낸 출고(응답 stockPosted=true)면 받은 양을 이동 중에서 빼서 도착 위치의 생산 창고 재고로 세운다 — 덜 받은 양은 이동 중에 남고, 남은 양을 다시 받을 수 있다(받을 때마다 수령 전표가 하나씩 선다 · 사용자 결정 2026-12-25). 남은 양 = 보낸 − 받은(취소한 수령 뺌) − 되돌림·분실 처리(결재 대기 포함). 남은 양이 없으면 400 STATE_LOCKED. 이동 중 재고를 쓰기 전 확정한 출고는 한 번만 받는다. 이동 중 수량보다 많이 받으면 400 NEGATIVE_BALANCE. 근거: 피처 004 생산 창고 보충 · omf-all-around#230 ⭐ 줄마다 putawayLocationId 를 실으면 그 줄은 받으면서 그 위치 재고가 되고 적치 지시가 없다 — 싣지 않은 줄만 적치 대기로 들어와 putawayTaskIds 에 지시가 선다(사용자 승인 2026-12-26). 지정 위치가 아닌데 confirmUndesignated 가 없으면 409 UNDESIGNATED_NEEDS_CONFIRM — 이 409 는 다시 읽어도 풀리지 않고 확인 표시를 실어 다시 보내야 풀린다.",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -24454,7 +24454,8 @@
      "returnPlanCode",
      "workOrderNo",
      "bundled",
-     "versionNo"
+     "versionNo",
+     "inTransit"
     ],
     "description": "출고 전표. 일반 출고·공급사 반품·기타 출고가 경로를 나누지 않고 issueTypeCode 로 갈린다 — 경로를 나누면 같은 전표가 세 벌로 갈라지고 조회가 세 곳을 봐야 한다. 근거: M-01-08 · W-01-05 · W-01-06",
     "properties": {
@@ -24714,6 +24715,12 @@
        "null"
       ],
       "description": "도착 거래처 이름 — 도착지가 거래처(PARTNER)나 폐기 업체(DISPOSAL_SITE)일 때. 자체 폐기처럼 도착지가 없거나 도착지가 위치(LOCATION)면 null"
+     },
+     "inTransit": {
+      "x-source-column": "in_transit",
+      "type": "boolean",
+      "description": "이동 중으로 나간 출고(자재 창고 → 생산 창고 위치). 생산창고 입고가 받은 양을 이동 중에서 생산 창고 재고로 옮기고, 줄마다 putawayLocationId 로 위치를 바로 정할 수 있다. false 면 확정 때 이미 도착 위치 재고가 됐다. 근거: 이동 중 재고(사용자 결정 2026-12-20) · 사용자 승인 2026-12-26",
+      "example": true
      }
     }
    },
@@ -33837,7 +33844,9 @@
      "issuedQty",
      "receivedQty",
      "varianceQty",
-     "uomId"
+     "uomId",
+     "putawayLocationId",
+     "putawayLocationCode"
     ],
     "description": "생산창고 입고 라인. 차이 수량은 서버가 계산한다 — 화면이 빼지 않는다. 근거: M-01-09 · 공유계약 L-2",
     "properties": {
@@ -33931,6 +33940,26 @@
       "example": "SPILL",
       "x-internal-note": "status_code 가 app.code_t 맨몸이라 값 집합이 데이터에 없다(#64 계열). enum 을 못박으면 값이 정해질 때 계약이 깨진다 — 공유계약 G-2 를 계약에도 적용한다.",
       "x-code-key": "CD-VARIANCE-REASON"
+     },
+     "putawayLocationId": {
+      "x-source-column": "putaway_location_id",
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64",
+      "description": "받으면서 바로 둔 위치. 전표 도착 위치(적치 대기 · 창고 전체)로 받은 줄은 null — 그 줄은 적치 지시(putawayTaskIds)로 옮긴다. 근거: 사용자 승인 2026-12-26",
+      "example": 1001
+     },
+     "putawayLocationCode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 50,
+      "readOnly": true,
+      "description": "putawayLocationId 의 위치 코드 — 화면이 보이는 값",
+      "example": "A-01-3-01"
      }
     }
    },
@@ -33995,6 +34024,20 @@
       "example": "SPILL",
       "x-internal-note": "status_code 가 app.code_t 맨몸이라 값 집합이 데이터에 없다(#64 계열). enum 을 못박으면 값이 정해질 때 계약이 깨진다 — 공유계약 G-2 를 계약에도 적용한다.",
       "x-code-key": "CD-VARIANCE-REASON"
+     },
+     "putawayLocationId": {
+      "x-source-column": "putaway_location_id",
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64",
+      "description": "받으면서 바로 둘 위치(선택 · 사용자 승인 2026-12-26). 실으면 그 줄은 적치 대기를 거치지 않고 이 위치 재고가 되며 적치 지시가 없다 — 싣지 않은 줄은 종전대로 전표 도착 위치(destinationLocationId)로 받는다. 판정은 적치와 같다 — 400 code = NOT_FOUND · INACTIVE · OTHER_PLANT · STAGING(적치 대기 자리) · NOT_LEAF · DEFECT_LOT_NEEDS_DEFECT_WAREHOUSE · NORMAL_LOT_IN_DEFECT_WAREHOUSE · RESTRICTED_LOCATION, 출고가 도착한 창고 밖의 위치는 400 INVALID. 지정 위치가 아니면 confirmUndesignated=true 여야 받는다(아니면 409 UNDESIGNATED_NEEDS_CONFIRM). ⛔ 실을 수 없는 줄(400 INVALID): 도착 위치가 없는 수령(W/O 직접 수령) · 받은 수량 0 · 이동 중이 아닌 출고(GoodsIssue.inTransit=false — 확정 때 이미 도착 위치 재고가 됐으니 적치로 옮긴다). 근거: M-01-09",
+      "example": 1001
+     },
+     "confirmUndesignated": {
+      "type": "boolean",
+      "description": "미지정 위치 확인 — putawayLocationId 의 판정이 UNDESIGNATED 면 true 여야 받는다(아니면 409 UNDESIGNATED_NEEDS_CONFIRM). 받으면 사람이 만든 위치는 그 위치의 보관 품목에 이 품목이 더해진다(적치와 같다). 빠지면 false"
      }
     }
    },

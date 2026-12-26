@@ -17,6 +17,8 @@ function baseLine(overrides: Partial<ShopfloorReceiptLineRow> = {}): ShopfloorRe
     created_by: null,
     item: { item_code: 'IT-1', item_name: '품목' },
     lot: { lot_no: 'LOT-1' },
+    putaway_location_id: null,
+    putaway_location: null,
     ...overrides,
   } as ShopfloorReceiptLineRow;
 }
