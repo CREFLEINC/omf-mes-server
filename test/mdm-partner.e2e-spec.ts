@@ -176,6 +176,16 @@ describe('거래처·판정유형 통제 (e2e)', () => {
     expect(ids).not.toContain(otherPartnerId);
   });
 
+  it('⭐ 목록이 거래처마다 역할을 함께 낸다 — 역할이 없으면 빈 배열이다', async () => {
+    await putRoles(partnerId, ['SUPPLIER', 'CUSTOMER']);
+    await putRoles(otherPartnerId, []);
+
+    const list = await request(app.getHttpServer()).get(`/api/mdm/partners?q=${PREFIX}`).set('Cookie', cookie).expect(200);
+    const rolesOf = new Map(list.body.items.map((p: { partnerId: number; roleTypeCodes: string[] }) => [p.partnerId, p.roleTypeCodes]));
+    expect(rolesOf.get(partnerId)).toEqual(['CUSTOMER', 'SUPPLIER']);
+    expect(rolesOf.get(otherPartnerId)).toEqual([]);
+  });
+
   it('⛔ 권한이 없으면 역할 저장이 403 이고, 낡은 If-Match 는 409 다', async () => {
     const stale = await roleEtag(partnerId);
     await request(app.getHttpServer())

@@ -343,6 +343,19 @@ describe('불량·원인코드 (e2e)', () => {
     expect(listValidate(list.body)).toBe(true);
     expect(list.body.items).toHaveLength(1);
 
+    // 목록 한 번으로 상세의 참조 건수와 연결 공정을 함께 받는다(사용자 결정 2026-12-26).
+    const used = await request(app.getHttpServer())
+      .get(`/api/quality/defect-codes?q=${PREFIX}-M1&withUsage=true`)
+      .set('Cookie', cookie)
+      .expect(200);
+    const usage = new Map(used.body.items.map((row: { defectCodeId: number }) => [row.defectCodeId, row]));
+    for (const id of [major, detail]) {
+      const single = await request(app.getHttpServer()).get(`/api/quality/defect-codes/${id}`).set('Cookie', cookie).expect(200);
+      expect(usage.get(id)).toMatchObject({ referenceCount: single.body.editability.referenceCount });
+    }
+    expect(usage.get(major)).toMatchObject({ referenceCount: 1, processes: [] });
+    expect(usage.get(detail)).toMatchObject({ referenceCount: 1, processes: list.body.items });
+
     await request(app.getHttpServer())
       .delete(`/api/quality/defect-codes/${detail}/processes/${processId}`)
       .set('Cookie', cookie)

@@ -2979,12 +2979,12 @@
      {
       "name": "itemId",
       "in": "query",
-      "required": true,
+      "required": false,
       "schema": {
        "type": "integer",
        "format": "int64"
       },
-      "description": "필수. Rev 목록은 품목을 고른 뒤에 본다 — W-06-01 §3"
+      "description": "품목 하나의 Rev 목록 — W-06-01 §3. itemIds 를 보내지 않으면 필수"
      },
      {
       "name": "usableOnly",
@@ -2993,6 +2993,28 @@
        "type": "boolean"
       },
       "description": "지금 새 작업지시에 걸 수 있는 개정만 낸다. 판정은 서버가 한다 — 화면은 상태 문자열을 알 필요가 없고 알아서도 안 된다(공유계약 G-8). 보내지 않으면 종전대로 전부 낸다 — Routing 관리 화면(W-06-01)은 폐기 개정까지 보여야 하므로 이 파라미터를 쓰지 않는다. 긴급 발행 화면(W-02-07)이 쓴다. 근거: W-02-07 §5-9 · omf-mes#259"
+     },
+     {
+      "name": "itemIds",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "array",
+       "minItems": 1,
+       "maxItems": 100,
+       "items": {
+        "type": "integer",
+        "format": "int64",
+        "minimum": 1
+       }
+      },
+      "style": "form",
+      "explode": false,
+      "example": [
+       1001,
+       1002
+      ],
+      "description": "여러 품목의 Rev 를 한 번에 — 쉼표로 이어 보낸다. 줄은 품목 순, 품목 안에서는 최신 Rev 가 위. 라우팅 관리의 품목 목록이 쓴다(사용자 결정 2026-12-26)"
      }
     ],
     "security": [
@@ -9677,6 +9699,15 @@
        "type": "integer",
        "default": 50
       }
+     },
+     {
+      "name": "withUsage",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean"
+      },
+      "description": "코드마다 쓰인 건수(referenceCount)와 연결 공정(processes)을 함께 받는다 — 불량코드 관리 화면이 쓴다. 켜지 않으면 채우지 않는다"
      }
     ],
     "security": [
@@ -26753,6 +26784,18 @@
       "type": "boolean",
       "default": true,
       "example": true
+     },
+     "referenceCount": {
+      "type": "integer",
+      "example": 0,
+      "description": "이 코드를 가리키는 건수 — 상세 editability.referenceCount 와 같은 셈. withUsage=true 인 목록에만 싣는다"
+     },
+     "processes": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/DefectCodeProcess"
+      },
+      "description": "연결 공정 — GET /quality/defect-codes/{defectCodeId}/processes 와 같은 값·순서. withUsage=true 인 목록에만 싣는다"
      }
     },
     "x-internal-note": "미착지 없음(2026-08-30 전부 되살림) — 다국어(nameKo/nameVi)·처분구분·공정 N:M 매핑."
@@ -28686,6 +28729,14 @@
       "type": "boolean",
       "default": true,
       "example": true
+     },
+     "roleTypeCodes": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "example": "SUPPLIER"
+      },
+      "description": "거래처 역할 — GET /mdm/partners/{partnerId}/roles 와 같은 값. 목록에만 싣는다(사용자 결정 2026-12-26)"
      }
     }
    },

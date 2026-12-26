@@ -8,6 +8,7 @@ import {
   Referrer,
   assertNotBlank,
   countReferences,
+  countReferencesMany,
   filter,
   optional,
   referencePage,
@@ -16,6 +17,7 @@ import {
 import { assertUpdated } from '../../common/optimistic-lock';
 import { PagedResponse, pagedResponse } from '../../common/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
+import { MappingView, mappingView } from './defect-code-process.service';
 import { assertTwoLevel } from './two-level';
 
 /** `quality.defect_code` 를 FK 로 가리키는 자리 전부. 실측이고 e2e 가 대조한다. */
@@ -42,6 +44,9 @@ interface DefectCodeView {
    */
   dispositionTypeCode?: string;
   isActive: boolean;
+  /** `withUsage` 목록에만 — 상세의 `editability.referenceCount` 와 연결 공정 조회를 코드마다 따로 묻지 않게(사용자 결정 2026-12-26). */
+  referenceCount?: number;
+  processes?: MappingView[];
 }
 
 export interface DefectCodeWrite {
@@ -57,6 +62,7 @@ export interface DefectCodeWrite {
 export interface DefectCodeQuery extends ReferenceQuery {
   parentDefectCodeId?: number;
   processId?: number;
+  withUsage?: boolean;
 }
 
 type DefectCodeRow = Prisma.defect_codeGetPayload<object>;
@@ -89,7 +95,24 @@ export class DefectCodeService {
       }),
       this.prisma.defect_code.count({ where }),
     ]);
-    return pagedResponse(rows.map(view), total, page);
+    return pagedResponse(query.withUsage === true ? await this.withUsage(rows) : rows.map(view), total, page);
+  }
+
+  private async withUsage(rows: DefectCodeRow[]): Promise<DefectCodeView[]> {
+    const ids = rows.map((row) => row.defect_code_id);
+    const [counts, mappings] = await Promise.all([
+      countReferencesMany(this.prisma, DEFECT_CODE_REFERRERS, ids),
+      this.prisma.defect_code_process.findMany({
+        where: { defect_code_id: { in: ids } },
+        include: { process: { select: { process_name: true } } },
+        orderBy: { process_id: 'asc' },
+      }),
+    ]);
+    return rows.map((row) => ({
+      ...view(row),
+      referenceCount: counts.get(row.defect_code_id) ?? 0,
+      processes: mappings.filter((mapping) => mapping.defect_code_id === row.defect_code_id).map(mappingView),
+    }));
   }
 
   async get(defectCodeId: number): Promise<DefectCodeResult> {

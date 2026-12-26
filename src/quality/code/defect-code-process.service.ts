@@ -4,11 +4,17 @@ import { ContractException, ERROR_CODE } from '../../common/errors';
 import { PrismaService } from '../../prisma/prisma.service';
 
 /** 계약 `DefectCodeProcess` 와 동형. `processName` 은 조인이다 — 화면 왕복을 없앤다. */
-interface MappingView {
+export interface MappingView {
   defectCodeId: number;
   processId: number;
   processName: string;
 }
+
+export const mappingView = (row: { defect_code_id: bigint; process_id: bigint; process: { process_name: string } }): MappingView => ({
+  defectCodeId: Number(row.defect_code_id),
+  processId: Number(row.process_id),
+  processName: row.process.process_name,
+});
 
 /**
  * 불량코드-공정 매핑(N:M). 결정 12 를 되살린 자원이다(2026-08-30).
@@ -27,11 +33,7 @@ export class DefectCodeProcessService {
       include: { process: { select: { process_name: true } } },
       orderBy: { process_id: 'asc' },
     });
-    return rows.map((row) => ({
-      defectCodeId: Number(row.defect_code_id),
-      processId: Number(row.process_id),
-      processName: row.process.process_name,
-    }));
+    return rows.map(mappingView);
   }
 
   /**
