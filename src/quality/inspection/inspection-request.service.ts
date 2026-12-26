@@ -8,7 +8,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { TerminalQualityReadScope, terminalInspectionRequestWhere } from '../../auth/terminal-quality-read-scope';
 import { InspectionAqlPlanView, inspectionAqlPlan } from './inspection-aql-plan';
 import { InspectionGuideView, inspectionGuides } from './inspection-guide';
-import { inspectionHistoryPage, inspectionHistoryPeriod, inspectionHistorySearchWhere } from './inspection-request-history';
+import { inspectionHistoryPage, inspectionHistoryPeriod, inspectionHistorySearchWhere, lastJudgments } from './inspection-request-history';
 import { InspectionRequestDisplay, inspectionRequestDisplays } from './inspection-request-display';
 import { FOUR_M_CHANGE_INCLUDE, InspectionRequestView, inspectionRequestView } from './inspection-request-view';
 import { InboundLotRequestDetailView, inboundLotRequestDetail, inboundLotSummaries } from './iqc-request-detail';
@@ -71,7 +71,7 @@ export type InspectionRequestDetailView = InspectionRequestView & {
 
 /** 목록 행 — 출하 OQC 새 흐름 의뢰는 지시서 번호·피킹 LOT 수·LOT 판정 수를 더한다(피처 010). */
 export type InspectionRequestListRow = InspectionRequestView & Partial<OqcRequestSummary> & InspectionRequestDisplay & Partial<ManualLinkView> & Partial<TransferArrivalSummary>
-  & { lastInspectedAt?: string; lotOqcJudgmentCode?: string };
+  & { lastInspectedAt?: string; lastJudgmentCode?: string | null; lotOqcJudgmentCode?: string };
 
 @Injectable()
 export class InspectionRequestService {
@@ -89,12 +89,15 @@ export class InspectionRequestService {
       inspectionRequestDisplays(this.prisma, rows), manualLinkViews(this.prisma, rows),
       lotOqcListJudgments(this.prisma, rows), transferArrivalSummaries(this.prisma, rows),
     ]);
+    const judgments = period === null ? undefined
+      : await lastJudgments(this.prisma, rows.filter((_, index) => oqc[index] === undefined).map((row) => row.inspection_request_id));
     return pagedResponse(rows.map((row, index) => ({
       // 도착 검사의 공급사는 묶인 LOT 의 원래 공급사다 — 표시 칸(의뢰 행 기준 · 늘 null)을 덮는다.
       ...inspectionRequestView(row, levels[index], inboundLots[index] ?? arrivals[index]), ...oqc[index], ...lotOqc[index], ...displays[index], ...arrivals[index],
       // 수동 등록 — 연결은 수동 표에 있어 표시 칸을 덮는다(상세와 같다).
       ...manual.get(row.inspection_request_id),
       ...(lastInspectedAt === undefined ? {} : { lastInspectedAt: lastInspectedAt.get(row.inspection_request_id)?.toISOString() }),
+      ...(judgments === undefined || oqc[index] !== undefined ? {} : { lastJudgmentCode: judgments.get(row.inspection_request_id) ?? null }),
     })), total, page);
   }
 

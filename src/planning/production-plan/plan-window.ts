@@ -57,7 +57,7 @@ export function dayStartOf(activeShiftStarts: readonly string[]): string {
   return [...activeShiftStarts].sort()[0] ?? DEFAULT_DAY_START;
 }
 
-function addDays(date: string, days: number): string {
+export function addDays(date: string, days: number): string {
   return new Date(new Date(`${date}T00:00:00.000Z`).getTime() + days * DAY_MS).toISOString().slice(0, 10);
 }
 

@@ -148,10 +148,19 @@ describe('생산 창고 OQC 판정 취소 (e2e)', () => {
     } });
     const single = await x.judge(only.lotId, 'ACCEPTED');
     const history = async () => (await x.f.asTerminal(x.f.http().get('/api/quality/inspection-requests')
-      .query({ inspectionTypeCode: 'OQC', inspectionHistory: true, inspectedFrom: '2026-12-25T00:00:00Z', inspectedTo: '2026-12-26T00:00:00Z', q: only.lotNo }), x.f.pop).expect(200)).body.items.length;
-    expect(await history()).toBe(1);
+      .query({ inspectionTypeCode: 'OQC', inspectionHistory: true, inspectedFrom: '2026-12-25T00:00:00Z', inspectedTo: '2026-12-26T00:00:00Z', q: only.lotNo }), x.f.pop).expect(200))
+      .body.items.map((item: { lastJudgmentCode?: string | null }) => item.lastJudgmentCode);
+    expect(await history()).toEqual(['ACCEPTED']);
+    // 줄의 마지막 판정 — 회차가 가장 큰 결과이고, 취소하면 앞 회차로 돌아간다.
+    const again = await x.prisma.inspection_result.findUniqueOrThrow({ where: { inspection_result_id: BigInt(single.inspectionResultId) } });
+    const { inspection_result_id: _id, ...copy } = again;
+    const second = await x.prisma.inspection_result.create({ data: { ...copy, inspection_result_no: `${x.f.run}-HIST2`, idempotency_key: randomUUID(), inspection_round: again.inspection_round + 1, overall_judgment_code: 'HELD' } as never });
+    expect(await history()).toEqual(['HELD']);
+    await x.prisma.inspection_result.update({ where: { inspection_result_id: second.inspection_result_id }, data: { status_code: 'CANCELLED' } });
+    expect(await history()).toEqual(['ACCEPTED']);
+    await x.prisma.inspection_result.delete({ where: { inspection_result_id: second.inspection_result_id } });
     await cancel(single.inspectionResultId).expect(200);
-    expect(await history()).toBe(0);
+    expect(await history()).toEqual([]);
 
     const row = await x.prisma.inspection_result.findUniqueOrThrow({ where: { inspection_result_id: BigInt(single.inspectionResultId) } });
     const { body } = await x.f.asSession(x.f.http().put(`/api/quality/inspection-results/${single.inspectionResultId}`).set('If-Match', String(row.version_no)).set('Idempotency-Key', randomUUID()))
