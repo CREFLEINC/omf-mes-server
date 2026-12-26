@@ -3,6 +3,7 @@ import type { Request } from 'express';
 
 import { currentSession } from '../../auth/session-resolver.service';
 import { Contract } from '../../common/contract';
+import { HeavyRead } from '../../common/http/heavy-read';
 import { DashboardSummaryQuery, DashboardSummaryService } from './dashboard-summary.service';
 import { DashboardSummary } from './dashboard-view';
 
@@ -16,6 +17,7 @@ export class DashboardController {
 
   @Get()
   @Contract('GET /app/dashboard-summary')
+  @HeavyRead()
   read(@Req() request: Request, @Query() query: DashboardSummaryQuery): Promise<DashboardSummary> {
     const session = currentSession(request);
     if (session === undefined) throw new UnauthorizedException('로그인이 필요합니다.');
