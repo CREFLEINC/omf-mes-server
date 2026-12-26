@@ -882,6 +882,7 @@ model inventory_transaction_line {
 
   @@unique([inventory_transaction_id, business_date, line_no], map: "uq_inventory_transaction_line")
   @@index([lot_id, business_date(sort: Desc)], map: "ix_inventory_line_lot")
+  @@index([item_id, business_date(sort: Desc)], map: "ix_inventory_line_item")
   @@index([from_warehouse_id], map: "ix_inventory_line_from_warehouse")
   @@index([to_warehouse_id], map: "ix_inventory_line_to_warehouse")
   @@index([from_location_id], map: "ix_inventory_line_from_location")
