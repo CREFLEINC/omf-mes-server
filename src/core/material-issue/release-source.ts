@@ -9,7 +9,8 @@ import { chooseSources } from './source-warehouse';
  * ① 생산 창고 D 가운데 재고가 있으면 지금 규칙(`chooseSources`).
  * ② 없으면 그 자재가 가장 많은 자재 창고의 짝 생산 창고(`warehouse.replenish_source_warehouse_id`).
  * ③ 자재 창고에도 없으면 그 자재를 보관하도록 지정된 위치(`location_item`)의 자재 창고의 짝 — 이때는 「자재 창고에도 없음」이다.
- * 짝이 없거나 아무것도 못 찾으면 D 의 코드순 첫 창고다.
+ * ④ 짝이 없거나 아무것도 못 찾으면 그 자재 유형을 담는 생산 창고(`warehouse.handled_item_type_codes` · 사용자 결정 2026-12-26).
+ * 담는 창고도 없으면 D 의 코드순 첫 창고다.
  */
 
 const MATERIAL_WAREHOUSE = 'MATERIAL';
@@ -32,10 +33,10 @@ export async function chooseReleaseSources(
   const unavailable: bigint[] = [];
   if (own.unsourced.length === 0) return { chosen, unavailable };
 
-  const [production, materials] = await Promise.all([
+  const [production, materials, items] = await Promise.all([
     tx.warehouse.findMany({
       where: { warehouse_id: { in: input.warehouseIds } },
-      select: { warehouse_id: true, warehouse_code: true, replenish_source_warehouse_id: true },
+      select: { warehouse_id: true, warehouse_code: true, replenish_source_warehouse_id: true, handled_item_type_codes: true },
       orderBy: { warehouse_code: 'asc' },
     }),
     tx.warehouse.findMany({
@@ -43,8 +44,11 @@ export async function chooseReleaseSources(
       select: { warehouse_id: true, warehouse_code: true },
       orderBy: { warehouse_code: 'asc' },
     }),
+    tx.item.findMany({ where: { item_id: { in: own.unsourced } }, select: { item_id: true, item_type_code: true } }),
   ]);
-  const fallback = production[0].warehouse_id;
+  const typeOf = new Map(items.map((item) => [item.item_id, item.item_type_code]));
+  const fallback = (itemId: bigint) =>
+    (production.find((w) => w.handled_item_type_codes.includes(typeOf.get(itemId) ?? '')) ?? production[0]).warehouse_id;
   const pairOf = new Map(production.flatMap((w) => (w.replenish_source_warehouse_id === null ? [] : [[w.replenish_source_warehouse_id, w.warehouse_id] as const])));
   const materialIds = materials.map((w) => w.warehouse_id);
   const [available, assigned] = await Promise.all([
@@ -69,7 +73,7 @@ export async function chooseReleaseSources(
       const paired = assigned.find((row) => row.item_id === itemId && pairOf.has(row.location.warehouse_id));
       best = paired?.location.warehouse_id ?? null;
     }
-    chosen.set(itemId, (best === null ? undefined : pairOf.get(best)) ?? fallback);
+    chosen.set(itemId, (best === null ? undefined : pairOf.get(best)) ?? fallback(itemId));
   }
   return { chosen, unavailable };
 }

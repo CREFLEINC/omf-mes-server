@@ -264,6 +264,27 @@ describe('배포 → 대기 출고 요청 (e2e)', () => {
     ]);
   });
 
+  it('재고와 보관 위치로 정할 수 없는 자재는 그 유형을 담는 생산 창고에서 나간다 — 재고가 있으면 재고가 먼저, 담는 창고가 없으면 코드순 첫 창고', async () => {
+    const { lineId, warehouses } = await scenario('P4', { A: [['X', 100]], B: [] });
+    const unpaired = await fx.warehouse(fx.ids.p4, `M${scenarioSeq}-1`, 'MATERIAL');
+    await fx.stock(unpaired, 'W', 50);
+    const types = await prisma.item.findMany({ where: { item_id: { in: [fx.items.X, fx.items.V, fx.items.W] } }, select: { item_id: true, item_type_code: true } });
+    await prisma.item.updateMany({ where: { item_id: { in: [fx.items.X, fx.items.W] } }, data: { item_type_code: 'SUBSIDIARY_MATERIAL' } });
+    await prisma.item.update({ where: { item_id: fx.items.V }, data: { item_type_code: 'MERCHANDISE' } });
+    await prisma.warehouse.update({ where: { warehouse_id: warehouses.B }, data: { handled_item_type_codes: ['SUBSIDIARY_MATERIAL'] } });
+    try {
+      const workOrderId = await fx.workOrder({ plantKey: 'P4', lineId, operation: 'WVX', productionDate: fx.nextWeekday('P4', 2) });
+      await fx.release(workOrderId).expect(200);
+      // X 는 부자재지만 A 에 재고가 있다. W 는 짝 없는 자재 창고에만 있어 유형으로 B. V 유형을 담는 창고는 없다 → 코드순 첫 A.
+      expect((await fx.requests(workOrderId)).map((r) => [r.source_warehouse_id, qtys(r.material_issue_request_line)])).toEqual([
+        [warehouses.A, [['V', 10, 0], ['X', 30, 0]]],
+        [warehouses.B, [['W', 20, 0]]],
+      ]);
+    } finally {
+      for (const { item_id, item_type_code } of types) await prisma.item.update({ where: { item_id }, data: { item_type_code } });
+    }
+  });
+
   it('반제품·제품 자재는 생산 창고 요청에 담지 않고, 제품창고에 있는 만큼만 그 창고 출발 요청으로 담는다', async () => {
     await prisma.item.update({ where: { item_id: fx.items.Y }, data: { item_type_code: 'SEMI_FINISHED' } });
     try {
