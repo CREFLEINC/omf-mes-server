@@ -32,6 +32,7 @@ export interface SplitLotFacts {
   item_id: bigint;
   item_code: string;
   item_name: string;
+  erp_spec: string | null;
   serial_control_type_code: string;
   uom_id: bigint;
   uom_code: string;
@@ -62,7 +63,7 @@ export interface SplitLocationFacts {
 export async function loadSplitLotFacts(db: Db, plantId: bigint, by: { lotId: bigint } | { lotNo: string }): Promise<SplitLotFacts | undefined> {
   const where = 'lotId' in by ? Prisma.sql`l.lot_id = ${by.lotId}` : Prisma.sql`l.lot_no = ${by.lotNo}`;
   const [row] = await db.$queryRaw<SplitLotFacts[]>`
-    SELECT l.lot_id, l.lot_no, l.lot_type_code, l.item_id, i.item_code, i.item_name, i.serial_control_type_code,
+    SELECT l.lot_id, l.lot_no, l.lot_type_code, l.item_id, i.item_code, i.item_name, i.erp_spec, i.serial_control_type_code,
            l.uom_id, u.uom_code, u.decimal_scale::int AS decimal_scale, l.status_code, l.lifecycle_status_code, l.source_type_code,
            (SELECT h.reason_code FROM trace.lot_hold h WHERE h.lot_id = l.lot_id AND h.released_at IS NULL LIMIT 1) AS open_hold,
            (SELECT s.split_at FROM trace.product_lot_split s

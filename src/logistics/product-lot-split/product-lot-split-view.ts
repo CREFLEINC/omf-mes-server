@@ -8,7 +8,7 @@ import type { SplitBlock } from './product-lot-split-rules';
 /** 계약 `ProductLotSplitLookup` — POP P-04-08 스캔 조회. */
 export interface ProductLotSplitLookup {
   lot: {
-    lotId: number; lotNo: string; itemCode: string; itemName: string; uomCode: string; statusCode: string;
+    lotId: number; lotNo: string; itemCode: string; itemName: string; itemSpec: string | null; uomCode: string; statusCode: string;
     workOrderNo: string | null; labelQty: number;
   };
   blocked: SplitBlock | null;
@@ -39,7 +39,7 @@ export interface ProductLotSplitView {
   status: 'UNCONFIRMED' | 'CONFIRMED';
   parentLot: SplitLotRef;
   childLot: SplitLotRef;
-  item: { itemId: number; itemCode: string; itemName: string; uomCode: string };
+  item: { itemId: number; itemCode: string; itemName: string; itemSpec: string | null; uomCode: string };
   location: { locationId: number; locationCode: string };
   splitAt: string;
   splitWorkerNo: string | null;

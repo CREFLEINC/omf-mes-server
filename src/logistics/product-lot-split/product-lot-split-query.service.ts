@@ -26,7 +26,7 @@ export interface ProductLotSplitListQuery {
 export type ProductLotSplitPage = PagedResponse<ProductLotSplitView> & { unconfirmedCount: number };
 
 const SPLIT_INCLUDE = {
-  parent_lot: { select: { lot_no: true, item: { select: { item_id: true, item_code: true, item_name: true } }, uom: { select: { uom_code: true } } } },
+  parent_lot: { select: { lot_no: true, item: { select: { item_id: true, item_code: true, item_name: true, erp_spec: true } }, uom: { select: { uom_code: true } } } },
   child_lot: { select: { lot_no: true } },
   location: { select: { location_code: true } },
 } satisfies Prisma.product_lot_splitInclude;
@@ -53,7 +53,7 @@ export class ProductLotSplitQueryService {
     const blocked = lotBlocked(lot);
     return {
       lot: {
-        lotId: Number(lot.lot_id), lotNo: lot.lot_no, itemCode: lot.item_code, itemName: lot.item_name, uomCode: lot.uom_code,
+        lotId: Number(lot.lot_id), lotNo: lot.lot_no, itemCode: lot.item_code, itemName: lot.item_name, itemSpec: lot.erp_spec, uomCode: lot.uom_code,
         statusCode: lot.status_code, workOrderNo: workOrder?.work_order_no ?? null, labelQty: Number(labelQty.get(lot.lot_id) ?? 0),
       },
       blocked,
@@ -131,7 +131,7 @@ async function splitViews(db: Db, rows: SplitRow[]): Promise<ProductLotSplitView
     childLot: ref(row.child_lot_id, row.child_lot.lot_no),
     item: {
       itemId: Number(row.parent_lot.item.item_id), itemCode: row.parent_lot.item.item_code,
-      itemName: row.parent_lot.item.item_name, uomCode: row.parent_lot.uom.uom_code,
+      itemName: row.parent_lot.item.item_name, itemSpec: row.parent_lot.item.erp_spec, uomCode: row.parent_lot.uom.uom_code,
     },
     location: { locationId: Number(row.location_id), locationCode: row.location.location_code },
     splitAt: row.split_at.toISOString(),
