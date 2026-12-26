@@ -1,4 +1,4 @@
-/** 라벨 발행 대상 목록 — POP 금형/설비 라벨(P-05-03) · 사용자 승인 2026-12-26. */
+/** 라벨 발행 대상 목록 — POP 금형/설비 라벨(P-05-03) · 위치 라벨(P-06-01) · 사용자 승인 2026-12-26. */
 import { INestApplication } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
@@ -14,6 +14,7 @@ import { contractValidator } from './support/wip-lot-fixture';
 const PREFIX = `LBT${randomUUID().slice(0, 6).toUpperCase()}`;
 
 interface ToolRow { code: string; labelState: string }
+interface LocationRow { location: { locationCode: string; isActive: boolean }; issueCount: number; lastPrintOutcome: string | null }
 
 describe('라벨 발행 대상 목록 (e2e)', () => {
   let app: INestApplication;
@@ -136,11 +137,86 @@ describe('라벨 발행 대상 목록 (e2e)', () => {
     });
   });
 
+  describe('위치', () => {
+    let [warehouse, foreignWarehouse] = [0n, 0n];
+    const at: Record<string, bigint> = {};
+    const list = async (query: object = {}): Promise<{ items: LocationRow[]; page: { total: number } }> => {
+      const { body } = await get('location-label-targets', { warehouseId: Number(warehouse), ...query }).expect(200);
+      if (!('page' in query)) expect(body.page.total).toBe(body.items.length);
+      return body;
+    };
+    const short = (row: { locationCode: string }): string => row.locationCode.slice(`${PREFIX}-A-`.length);
+    const codes = (body: { items: LocationRow[] }): string[] => body.items.map((row) => short(row.location));
+
+    beforeAll(async () => {
+      const main = await fx.warehouse(plant, 'A', 'MATERIAL');
+      warehouse = main.warehouseId;
+      at['01'] = main.locationId;
+      foreignWarehouse = (await fx.warehouse(foreignPlant, 'F', 'MATERIAL')).warehouseId;
+      await prisma.location.deleteMany({ where: { warehouse_id: warehouse, NOT: { system_role_code: null } } });
+      const add = async (key: string, level: string, parent: string | null, extra: object = {}): Promise<void> => {
+        at[key] = (await prisma.location.create({ data: {
+          warehouse_id: warehouse, location_code: `${PREFIX}-A-${key}`, location_name: key, location_level_code: level,
+          parent_location_id: parent === null ? null : at[parent], ...extra,
+        } })).location_id;
+      };
+      await add('Z2', 'ZONE', null);
+      await add('Z2-R1', 'RACK', 'Z2', { is_active: false }); // 사용 중인 것만 보면 Z2 가 맨 아래다
+      await add('Z1', 'ZONE', null);
+      await add('Z1-R1', 'RACK', 'Z1');
+      for (const [key, extra] of [['L10', {}], ['L02', {}], ['L03', { is_active: false }], ['L04', { is_deleted: true }]] as const) await add(`Z1-R1-${key}`, 'LEVEL', 'Z1-R1', extra);
+      // 공장은 UTC+7 — 12-10 17:00Z 가 12-11 0시다.
+      await issue('LOCATION_LABEL', 'LOCATION', at['Z1-R1-L02'], 1, '2026-12-10T16:59:59Z', 'SUCCEEDED');
+      await issue('LOCATION_LABEL', 'LOCATION', at['Z1-R1-L10'], 1, '2026-12-01T00:00:00Z', 'SUCCEEDED');
+      await issue('LOCATION_LABEL', 'LOCATION', at['Z1-R1-L10'], 2, '2026-12-10T17:00:00Z', 'FAILED');
+    });
+
+    it('사용 중 · 사용 중지 · 전체의 맨 아래 위치를 자리 순서로 준다', async () => {
+      const body = await list();
+      matchesContract('location-label-targets', body);
+      expect(codes(body)).toEqual(['01', 'Z2', 'Z1-R1-L02', 'Z1-R1-L10']);
+      expect(body.items[3]).toMatchObject({ zone: { locationCode: `${PREFIX}-A-Z1` }, rack: { locationCode: `${PREFIX}-A-Z1-R1` }, level: '10', issueCount: 2, lastPrintOutcome: 'FAILED' });
+      expect(codes(await list({ usage: 'INACTIVE' }))).toEqual(['Z1-R1-L03', 'Z2-R1']);
+      const all = await list({ usage: 'ALL' });
+      expect(all.items.map((row) => [short(row.location), row.location.isActive])).toEqual(
+        [['01', true], ['Z1-R1-L02', true], ['Z1-R1-L03', false], ['Z1-R1-L10', true], ['Z2-R1', false]],
+      );
+    });
+
+    it('미발행은 한 번도 안 찍은 위치만 — 인쇄가 실패한 위치는 발행함이다', async () => {
+      expect(codes(await list({ labelState: 'UNPRINTED' }))).toEqual(['01', 'Z2']);
+      expect(codes(await list({ labelState: 'PRINTED' }))).toEqual(['Z1-R1-L02', 'Z1-R1-L10']);
+    });
+
+    it('마지막 발행일은 공장 현지 날짜로 양 끝을 넣어 거른다', async () => {
+      expect(codes(await list({ lastIssuedDateTo: '2026-12-10' }))).toEqual(['Z1-R1-L02']);
+      expect(codes(await list({ lastIssuedDateFrom: '2026-12-11' }))).toEqual(['Z1-R1-L10']);
+      expect(codes(await list({ lastIssuedDateFrom: '2026-12-10', lastIssuedDateTo: '2026-12-11' }))).toEqual(['Z1-R1-L02', 'Z1-R1-L10']);
+      expect(codes(await list({ lastIssuedDateFrom: '2026-12-01', lastIssuedDateTo: '2026-12-01' }))).toEqual([]);
+    });
+
+    it('범위 · 검색 · 쪽이 함께 걸린다', async () => {
+      expect(codes(await list({ unzoned: true }))).toEqual(['01', 'Z2']);
+      expect(codes(await list({ q: 'l10', scopeLocationId: Number(at.Z1) }))).toEqual(['Z1-R1-L10']);
+      const second = await list({ page: 2, size: 3 });
+      expect([codes(second), second.page.total]).toEqual([['Z1-R1-L10'], 4]);
+      await get('location-label-targets', { warehouseId: Number(warehouse), scopeLocationId: Number(at.Z1), unzoned: true }).expect(400);
+    });
+
+    it('다른 공장의 창고와 위치는 401 이다', async () => {
+      const foreign = await prisma.location.findFirstOrThrow({ where: { warehouse_id: foreignWarehouse } });
+      await get('location-label-targets', { warehouseId: Number(foreignWarehouse) }).expect(401);
+      await get('location-label-targets', { warehouseId: Number(warehouse), scopeLocationId: Number(foreign.location_id) }).expect(401);
+    });
+  });
+
   it('POP 단말만 읽는다 — PDA 는 401, 계정은 403 이다', async () => {
+    const { warehouse_id: warehouseId } = await prisma.warehouse.findFirstOrThrow({ where: { plant_id: plant } });
     const role = await prisma.role.findUniqueOrThrow({ where: { role_code: `${PREFIX}-R` } });
-    await prisma.role_permission.create({ data: { role_id: role.role_id, permission_code: 'P-05-03' } });
-    const query = { targetTypeCode: 'MOLD' };
-    await get('tool-label-targets', query, 'PDA').expect(401);
-    await request(app.getHttpServer()).get('/api/app/tool-label-targets').query(query).set('Cookie', fx.cookie).expect(403);
+    await prisma.role_permission.createMany({ data: ['P-05-03', 'P-06-01'].map((code) => ({ role_id: role.role_id, permission_code: code })) });
+    for (const [path, query] of [['tool-label-targets', { targetTypeCode: 'MOLD' }], ['location-label-targets', { warehouseId: Number(warehouseId) }]] as const) {
+      await get(path, query, 'PDA').expect(401);
+      await request(app.getHttpServer()).get(`/api/app/${path}`).query(query).set('Cookie', fx.cookie).expect(403);
+    }
   });
 });
