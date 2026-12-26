@@ -5,6 +5,7 @@
  * `InventoryPostingService` 로 직접 넣고 계약 경로로 읽어 대조한다.
  */
 import { INestApplication } from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
 import Ajv2020, { ValidateFunction } from 'ajv/dist/2020';
 import addFormats from 'ajv-formats';
@@ -236,6 +237,7 @@ describe('수불 이력 (e2e)', () => {
     let mine: number;
     let splitLotId: number;
     let otherPlantId: number;
+    let otherPlantLotId: number;
 
     beforeAll(async () => {
       const first = await prisma.item.findUniqueOrThrow({ where: { item_id: BigInt(itemId) } });
@@ -257,7 +259,7 @@ describe('수불 이력 (e2e)', () => {
       })).lot_id);
       const mainLotId = await lot('2', BigInt(plantId));
       splitLotId = await lot('3', BigInt(plantId));
-      const otherPlantLotId = await lot('4', plant.plant_id);
+      otherPlantLotId = await lot('4', plant.plant_id);
 
       const inTransit = { ...hereB, inventoryStatusCode: 'IN_TRANSIT' };
       const line = { itemId: mine, lotId: mainLotId, uomId, ownershipTypeCode: 'OWNED' };
@@ -329,6 +331,37 @@ describe('수불 이력 (e2e)', () => {
       expect(split.items).toMatchObject([{ transactionNo: `${PREFIX}-L-SPLIT`, lineNo: 2, lotNo: `${PREFIX}-LOT3`, from: null }]);
       expect(numbers(await lines(`itemId=${mine}&plantId=${otherPlantId}`))).toEqual(['P2']);
       expect(numbers(await lines(`itemId=${mine}&plantId=${plantId}`))).not.toContain('P2');
+    });
+
+    describe('창고 POP 단말 — 재고 조회(P-06-02)', () => {
+      const tokens: Record<string, string> = {};
+      const asTerminal = (key: string, query: string) =>
+        request(app.getHttpServer()).get(`/api/inventory/transaction-lines?${range}&${query}`).set('Authorization', `Bearer ${tokens[key]}`);
+
+      beforeAll(async () => {
+        for (const [key, type, warehouseId] of [['POP-WH', 'POP', hereA.warehouseId], ['POP-LINE', 'POP', null], ['PDA', 'MOBILE', hereA.warehouseId]] as const) {
+          const terminal = await prisma.terminal.create({
+            data: { terminal_code: `${PREFIX}-${key}`, plant_id: BigInt(plantId), terminal_type_code: type, status_code: 'RUNNING', warehouse_id: warehouseId },
+          });
+          tokens[key] = app.get(JwtService).sign({
+            sub: Number(terminal.terminal_id), typ: 'terminal', tv: terminal.token_version, terminalCode: terminal.terminal_code, plantId,
+          });
+        }
+      });
+
+      it('창고 POP 은 보낸 공장과 상관없이 단말 공장의 창고를 거친 줄만 읽고, 같은 공장의 다른 창고도 읽는다', async () => {
+        // 다른 공장을 보내도 단말 공장의 줄이다 — 다른 공장 창고에만 있는 P2 는 없다.
+        expect(numbers((await asTerminal('POP-WH', `itemId=${mine}&plantId=${otherPlantId}`).expect(200)).body)).toEqual([
+          'SPLIT', 'SPLIT', 'RECV', 'SEND', 'GI', 'TR', 'GR',
+        ]);
+        expect(numbers((await asTerminal('POP-WH', `itemId=${mine}&warehouseId=${hereB.warehouseId}`).expect(200)).body)).toEqual(['RECV', 'SEND', 'GI', 'TR']);
+      });
+
+      it('다른 공장의 LOT · 창고 없는 POP · PDA 는 401 이다', async () => {
+        await asTerminal('POP-WH', `lotId=${otherPlantLotId}`).expect(401);
+        await asTerminal('POP-LINE', `itemId=${mine}`).expect(401);
+        await asTerminal('PDA', `itemId=${mine}`).expect(401);
+      });
     });
 
     it('⛔ 품목 · LOT 이 둘 다 없으면 400 이다 — 원장 전체를 줄로 펼치지 않는다', async () => {
@@ -533,6 +566,7 @@ describe('수불 이력 (e2e)', () => {
       DELETE FROM inventory.inventory_balance
        WHERE item_id IN (SELECT item_id FROM mdm.item WHERE item_code LIKE '${PREFIX}%')`);
     await prisma.$executeRawUnsafe(`DELETE FROM trace.lot WHERE lot_no LIKE '${PREFIX}%'`);
+    await prisma.terminal.deleteMany({ where: { terminal_code: { startsWith: PREFIX } } });
     await prisma.$executeRawUnsafe(`DELETE FROM mdm.location WHERE location_code LIKE '${PREFIX}%'`);
     await prisma.$executeRawUnsafe(
       `DELETE FROM mdm.warehouse WHERE warehouse_code LIKE '${PREFIX}%'`,

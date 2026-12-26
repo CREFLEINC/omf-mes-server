@@ -13,6 +13,8 @@ export const TERMINAL_INVENTORY_OPERATIONS: Readonly<Record<string, readonly Ter
   'GET /inventory/balances': ['POP', 'MOBILE'],
   // 창고가 지정된 POP 만 — 재고 조회 화면이 완제품별 자재 재고를 본다(omf-mes-client#2758 · 사용자 결정 2026-12-25).
   'GET /inventory/material-stocks': ['POP'],
+  // 창고가 지정된 POP 만 — 재고 조회 화면이 LOT 줄에서 최근 입출고를 펼쳐 본다(재고 조회 화면 개선 · 사용자 승인 2026-12-26).
+  'GET /inventory/transaction-lines': ['POP'],
   'GET /inventory/counts': ['MOBILE'],
   // PDA 재고실사 화면이 실사 전체의 진행 건수(`summary`)를 읽는다(omf-mes-client#2815).
   'GET /inventory/counts/{inventoryCountId}': ['MOBILE'],
@@ -69,6 +71,11 @@ export async function assertTerminalInventoryScope(
       // 재고 잔액과 같은 범위다 — 창고 없는 POP 은 못 읽고, 같은 공장의 다른 창고는 본다. 공장은 서비스가 단말 공장으로 고정한다.
       if ((terminal.warehouseId ?? null) === null) throw denied();
       await optional(ownWarehouse, query.warehouseId);
+      break;
+    case 'GET /inventory/transaction-lines':
+      // 재고 잔액과 같은 범위다. 품목은 공장에 묶이지 않아 여기서 못 가른다 — 서비스가 단말 공장의 창고를 거친 줄로 좁힌다.
+      if ((terminal.warehouseId ?? null) === null) throw denied();
+      await Promise.all([optional(ownWarehouse, query.warehouseId), optional(ownLocation, query.locationId), optional(ownLot, query.lotId)]);
       break;
     case 'GET /inventory/counts':
       await optional(ownWarehouse, query.warehouseId);
