@@ -30643,6 +30643,12 @@
       "minimum": 0,
       "description": "지금 예정이 가용을 넘어 이 줄에 배분된 부족(파생 · FR-018). 레진 신재 줄은 출발 창고의 재생재 여유를 shortageQty 와 같은 상한(요청 수량 90% − 이미 집은 재생재)까지 가용에 더한다. 생산 창고에서 나가는 활성 요청 줄은 0 이다 — 소요 전량 요청이라 shortageQty 가 부족을 맡는다. 근거: 피처 003 계획 기반 출고 요청 · W/O 배포 자재 부족 개편"
      },
+     "noStockQty": {
+      "type": "number",
+      "minimum": 0,
+      "description": "품목 단위 지시서로 나가는 줄만 — 남은 양 가운데 자재 창고 재고로 채울 수 없는 양. 재고는 긴급 → 도착 기한이 빠른 요청 순으로 나눈다. 그 밖 줄은 0 이고, 품목 단위 줄은 dynamicShortageQty 도 이 값이다. 근거: 재고 없는 자재 요청(사용자 결정 2026-12-26)",
+      "example": 70
+     },
      "itemCode": {
       "type": "string",
       "description": "품목 코드. 근거: 피처 003 계획 기반 출고 요청 · omf-all-around#66"
@@ -43095,6 +43101,7 @@
      "inTransitQty",
      "pendingIssueQty",
      "shortageQty",
+     "requestedNoStockQty",
      "materialWarehouseQty",
      "carryUnit",
      "statusCode"
@@ -43144,6 +43151,12 @@
      "shortageQty": {
       "type": "number",
       "description": "부족 = 필요량 − 재고 − 이동 중 − 출고 대기(0 미만은 0)"
+     },
+     "requestedNoStockQty": {
+      "type": "number",
+      "minimum": 0,
+      "description": "부족(shortageQty) 가운데 이미 요청했지만 자재 창고에 재고가 없는 양 — 화면은 「요청했지만 재고 없음」으로 보인다. 출고 대기(pendingIssueQty)에는 들어가지 않는다. 더 요청할 양은 shortageQty − 이 값이다. 근거: 재고 없는 자재 요청(사용자 결정 2026-12-26)",
+      "example": 70
      },
      "materialWarehouseQty": {
       "type": "number",

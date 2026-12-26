@@ -13,7 +13,7 @@ import { replenishmentStock } from './replenishment-stock';
  * 생산 창고에서 나가는 요청 줄의 준비 상태(W/O 배포 자재 부족 개편 · 사용자 결정 2026-12-09). 저장하지 않는다.
  *
  * 요청은 소요 전량이라 「예정 > 가용」은 부족이 아니라 아직 안 온 양이다. 출고 작업일이 이른 줄부터 차례로
- * 생산 창고 가용 → 그 창고의 재생재(신재 줄 · 요청 수량 90% 까지 · `regrind-cover`) → 들어오는 중(창고 보충) → 자재창고 여유(그 생산 창고가 요청할 수 있는 자재창고만 · `materialStocks`) 순으로 덮고,
+ * 생산 창고 가용 → 그 창고의 재생재(신재 줄 · 요청 수량 90% 까지 · `regrind-cover`) → 들어오는 중(창고 보충 · 요청했지만 자재창고에 재고가 없는 양은 뺀다) → 자재창고 여유(그 생산 창고가 요청할 수 있는 자재창고만 · `materialStocks`) 순으로 덮고,
  * 남은 양은 자재창고에도 없는 양이다. 부족 = 자재창고에도 없는 양 + 채울 날(출고 작업일 직전 근무일 = 생산일 D-2)이
  * 지났으면 아직 안 온 양(들어오는 중 + 자재창고 몫).
  */
@@ -109,7 +109,7 @@ export async function lineReadiness(db: Prisma.TransactionClient, scope: { plant
   const [stock, material, regrind] = await Promise.all([replenishmentStock(db, pairs), materialStocks(db, pairs), regrindCover(db, lines)]);
   return allocateReadiness(lines, {
     available: new Map([...stock].map(([key, s]) => [key, s.availableQty])),
-    incoming: new Map([...stock].map(([key, s]) => [key, s.inProgressQty])),
+    incoming: new Map([...stock].map(([key, s]) => [key, s.inProgressQty.minus(s.noStockQty)])),
     material,
   }, regrind);
 }

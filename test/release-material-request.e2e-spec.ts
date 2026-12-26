@@ -6,6 +6,7 @@
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { randomUUID } from 'node:crypto';
+import request from 'supertest';
 
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
@@ -14,12 +15,14 @@ import { issueWorkDate, workDateAfter } from '../src/core/calendar/issue-work-da
 import { pairKey } from '../src/core/material-issue/planned-stock';
 import { materialStocks } from '../src/core/material-issue/replenishment-source';
 import { ReleaseMaterialRequest } from '../src/integration/tracking-system/release-material-request';
+import { itemShortages } from '../src/logistics/material-readiness/item-shortage';
 import { readinessLines } from '../src/logistics/material-readiness/readiness-allocation';
 import { PickingQueryService } from '../src/logistics/picking/picking-query.service';
 import { localDate, zonedToUtc } from '../src/planning/production-plan/plan-window';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { WorkOrderCancelService } from '../src/production/work-order/work-order-cancel.service';
 import { WorkOrderCloseService } from '../src/production/work-order/work-order-close.service';
+import { contractValidator } from './support/wip-lot-fixture';
 import { Place, ReplenishmentFixture } from './support/replenishment-fixture';
 
 const PREFIX = `RMR${randomUUID().slice(0, 6)}`;
@@ -189,6 +192,43 @@ describe('추적 W/O 배포 뒤 자재창고 요청 (e2e)', () => {
 
     expect((await demandRequests(wo)).map(linesOf)).toEqual([[[fx.items.X, 8, 12]]]);
   });
+
+  it('요청했지만 자재창고에 재고가 없는 양은 오는 중이 아니라 부족으로 남고, 다시 요청하지 않는다', async () => {
+    const s = await site('N');
+    await fx.stock(s.mat, 'X', 8);
+    const wo = await trackingWorkOrder(s, d1, 10);
+    await materials.requestFor(wo);
+    const [made] = await demandRequests(wo);
+    await askInFull(made.material_issue_request_id, 20);
+
+    const x = (await readinessLines(prisma, { plantId: s.plantId, timezone: HANOI, days })).find((line) => line.itemId === fx.items.X);
+    expect([x?.pendingIssueQty, x?.shortageQty, x?.requestedNoStockQty].map(Number)).toEqual([8, 12, 12]);
+    expect((await itemShortages(prisma, s.plantId, [fx.items.X])).get(fx.items.X)?.shortageQty.toNumber()).toBe(12);
+    expect(await materials.requestFor(wo)).toEqual([]);
+
+    const range = { plantId: Number(s.plantId), productionDateFrom: d1, productionDateTo: d1 };
+    for (const [path, lineOf] of [
+      ['work-orders', (body: { items: { lines: { itemId: number }[] }[] }) => body.items[0].lines.find((line) => line.itemId === Number(fx.items.X))],
+      ['items', (body: { items: { itemId: number }[] }) => body.items.find((line) => line.itemId === Number(fx.items.X))],
+    ] as const) {
+      const { body } = await request(app.getHttpServer()).get(`/api/logistics/material-readiness/${path}`).query(range).set('Cookie', fx.replenishmentCookie).expect(200);
+      const validate = contractValidator('logistics-01자재창고.json', `GET /logistics/material-readiness/${path}`);
+      expect(validate(body) ? [] : validate.errors).toEqual([]);
+      expect(lineOf(body)).toMatchObject({ pendingIssueQty: 8, shortageQty: 12, requestedNoStockQty: 12 });
+    }
+
+    // 12 가 들어오면 같은 요청으로 온다 — 부족이 사라지고 새 요청은 없다.
+    await fx.stock(s.mat, 'X', 12);
+    const after = (await readinessLines(prisma, { plantId: s.plantId, timezone: HANOI, days })).find((line) => line.itemId === fx.items.X);
+    expect([after?.pendingIssueQty, after?.shortageQty, after?.requestedNoStockQty].map(Number)).toEqual([20, 0, 0]);
+  });
+
+  /** 요청을 품목 단위 지시서로 바꾸고 X 를 재고와 상관없이 `qty` 만큼 요청한 것으로 만든다. */
+  async function askInFull(requestId: bigint, qty: number): Promise<void> {
+    await prisma.picking_line.deleteMany({ where: { picking_order: { source_document_id: requestId, source_document_type_code: 'MATERIAL_ISSUE_REQUEST' } } });
+    await prisma.picking_order.updateMany({ where: { source_document_id: requestId, source_document_type_code: 'MATERIAL_ISSUE_REQUEST' }, data: { item_level: true } });
+    await prisma.material_issue_request_line.updateMany({ where: { material_issue_request_id: requestId, item_id: fx.items.X }, data: { requested_qty: qty, shortage_qty: 0 } });
+  }
 
   it('차감 창고 정책이 없는 공장 · 사람이 세운 계획의 W/O 는 요청하지 않는다', async () => {
     const pl11 = await site('E', false);

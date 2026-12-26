@@ -38,6 +38,7 @@ export interface ReadinessLineView {
   inTransitQty: number;
   pendingIssueQty: number;
   shortageQty: number;
+  requestedNoStockQty: number;
   materialWarehouseQty: number;
   carryUnit: null;
   statusCode: ReadinessStatus;
@@ -209,6 +210,7 @@ function lineView(line: ReadinessLine, names: Names): ReadinessLineView {
     inTransitQty: n(line.inTransitQty),
     pendingIssueQty: n(line.pendingIssueQty),
     shortageQty: n(line.shortageQty),
+    requestedNoStockQty: n(line.requestedNoStockQty),
     materialWarehouseQty: n(line.materialStocks.reduce((total, stock) => total.plus(stock.qty), ZERO)),
     carryUnit: null,
     statusCode: line.statusCode,
@@ -225,6 +227,7 @@ function itemView(group: ReadinessLine[], workOrders: Map<bigint, WorkOrderRow>,
     inTransitQty: sum((l) => l.inTransitQty),
     pendingIssueQty: sum((l) => l.pendingIssueQty),
     shortageQty: sum((l) => l.shortageQty),
+    requestedNoStockQty: sum((l) => l.requestedNoStockQty),
     statusCode: worst(group.map((l) => l.statusCode)),
   };
   // 재고로 다 덮이지 않은 W/O 가운데 가장 이른 도착 기한 — 오는 중이어도 기한이 지났는지 보인다(client#2727).
