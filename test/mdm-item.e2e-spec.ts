@@ -110,6 +110,23 @@ describe('품목 마스터 (e2e)', () => {
     expect(validate.errors ?? []).toEqual([]);
   });
 
+  it('품목명·규격 묶음 조회 — 번호와 코드로 물은 품목을 겹치지 않게 한 줄씩 내고, 없는 품목은 뺀다', async () => {
+    const stopped = await createItem(`${PREFIX}-TEXT`);
+    await prisma.item.update({ where: { item_id: stopped }, data: { erp_spec: '0.5T', is_active: false } });
+    const texts = (query: string) => request(app.getHttpServer()).get(`/api/mdm/item-texts${query}`).set('Cookie', cookie).expect(200);
+
+    const { body } = await texts(`?itemIds=${stopped},${plainItemId},999999999&itemCodes=${PREFIX}-TEXT,${PREFIX}-A,${PREFIX}-TEX`);
+
+    expect(validator('GET /mdm/item-texts')(body)).toBe(true);
+    expect(body.items).toHaveLength(2);
+    expect(body.items).toEqual(expect.arrayContaining([
+      { itemId: stopped, itemCode: `${PREFIX}-TEXT`, itemName: expect.any(String), itemSpec: '0.5T' },
+      { itemId: plainItemId, itemCode: `${PREFIX}-A`, itemName: expect.any(String), itemSpec: null },
+    ]));
+    expect((await texts(`?itemCodes=${PREFIX}-A`)).body.items.map((row: { itemId: number }) => row.itemId)).toEqual([plainItemId]);
+    expect((await texts('')).body.items).toEqual([]);
+  });
+
   it('⭐ itemTypeCode 는 여러 값을 받는다 — 쉼표로 잇거나 같은 키를 되풀이한다(위치 보관 품목 칸 · 2026-10-29)', async () => {
     const raw = await createItem(`${PREFIX}-TYPE-RAW`, 'RAW_MATERIAL');
     const sub = await createItem(`${PREFIX}-TYPE-SUB`, 'SUBSIDIARY_MATERIAL');

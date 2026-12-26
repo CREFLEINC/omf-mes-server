@@ -62,6 +62,7 @@ export const TERMINAL_READ_OPERATIONS: Readonly<Record<string, readonly Terminal
   'GET /mdm/uoms': ['POP', 'MOBILE'],
   'GET /logistics/purchase-orders': ['MOBILE'],
   'GET /mdm/items': ['POP', 'MOBILE'],
+  'GET /mdm/item-texts': ['POP', 'MOBILE'],
   'GET /logistics/putaway-tasks': ['MOBILE'],
   // ⭐ POP 도 읽는다 — P-06-01(창고 적재 위치 라벨 발행)이 창고를 고르고 그 위치를 뽑는다(장부
   //    P-28). 범위 판정은 채널을 가리지 않는다: 창고 목록은 컨트롤러가 단말 공장으로 좁히고,
@@ -390,6 +391,7 @@ export async function assertTerminalReadScope(
       break;
     }
     case 'GET /mdm/items':
+    case 'GET /mdm/item-texts':
     case 'GET /mdm/items/{itemId}':
     case 'GET /mdm/partners':
     case 'GET /mdm/code-values':
