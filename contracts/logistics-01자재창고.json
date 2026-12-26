@@ -765,6 +765,15 @@
       }
      },
      {
+      "name": "lotNo",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "maxLength": 100
+      },
+      "description": "LOT 번호 정확 일치 — 그 번호의 LOT 잔액만 싣는다. 생산해서 들어온 완제품처럼 입하 LOT 번호가 없는 LOT 을 번호로 찾는다(제품 재고 관리). 앞뒤 공백은 떼고 본다. ⚠ 범위 조건으로 세지 않는다 — plantId · warehouseId 같은 범위 조건과 함께 보낸다. 목록 · page.total · 요약이 같은 조건이고, 재고 없는 줄(includeUnstocked)은 싣지 않는다. 근거: 재고 조회 화면 개선(사용자 승인 2026-12-26)"
+     },
+     {
       "name": "locationId",
       "in": "query",
       "schema": {

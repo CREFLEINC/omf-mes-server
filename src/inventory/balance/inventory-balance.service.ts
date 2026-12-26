@@ -30,7 +30,7 @@ import { unpickedRequestQty } from './unpicked-request';
 
 export interface BalanceQuery {
   plantId?: number; warehouseId?: number; itemId?: number; lotId?: number; locationId?: number;
-  inboundLotId?: number; inboundLotNo?: string;
+  inboundLotId?: number; inboundLotNo?: string; lotNo?: string;
   groupBy?: string;
   qualityStatusCode?: string; inventoryStatusCode?: string;
   ownershipTypeCode?: string; mesCategoryCode?: string;
@@ -213,6 +213,7 @@ export class InventoryBalanceService {
     const today = await this.today(scope.warehouseId, plantId);
     const itemIds = await this.materialsOf(plantId, finishedItemId, today);
     const q = query.q?.trim();
+    const lotNo = query.lotNo?.trim();
     return {
       ...pick(query, 'qualityStatusCode', 'inventoryStatusCode', 'ownershipTypeCode', 'mesCategoryCode'),
       ...scope,
@@ -227,6 +228,7 @@ export class InventoryBalanceService {
       expiryWithinDays: assertId('expiryWithinDays', query.expiryWithinDays),
       ...(itemIds === undefined ? {} : { itemIds }),
       ...(q === undefined || q === '' ? {} : { q }),
+      ...(lotNo === undefined || lotNo === '' ? {} : { lotNo }),
       today,
     };
   }

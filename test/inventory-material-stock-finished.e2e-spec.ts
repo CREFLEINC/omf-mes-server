@@ -278,6 +278,7 @@ describe('자재별 재고 목록 — 완제품 기준 (e2e)', () => {
 
       expect(blank(await read(`${scope}&qualityStatusCode=NORMAL`))).toEqual([]);
       expect(blank(await read(`${scope}&heldOnly=true`))).toEqual([]);
+      expect(blank(await read(`${scope}&lotNo=NO-SUCH-LOT`))).toEqual([]);
       expect(named((await read(`${scope}&itemTypeCode=MERCHANDISE,SEMI_FINISHED`)).items)).toEqual(['BX', 'SF0', 'SFO'].map(code));
       // 검색어는 품목코드 · 품목명 · 규격을 대소문자 없이 본다. % 는 글자 그대로다.
       const searched = await read(`${scope}&q=${code('z0').toLowerCase()}`);

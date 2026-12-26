@@ -217,6 +217,15 @@ describe('재고 잔액 (e2e)', () => {
     expect(mine.summary).toMatchObject({ itemCount: 1, lotCount: 3, onHandQty: 20 });
   });
 
+  it('⭐ LOT 번호로 거르면 그 LOT 의 잔액만 남고 요약도 같이 줄어든다 — 번호만으로는 범위가 아니라 400 이다', async () => {
+    const body = await list(`plantId=${plantId}&groupBy=LOT&lotNo=%20${PREFIX}-LOT-B%20`);
+    expect(body.items).toMatchObject([{ lotId: lotB, lotNo: `${PREFIX}-LOT-B`, onHandQty: 6 }]);
+    expect(body.page.total).toBe(1);
+    expect(body.summary).toMatchObject({ itemCount: 1, lotCount: 1, onHandQty: 6 });
+    expect((await list(`plantId=${plantId}&lotNo=${PREFIX}-LOT`)).items).toEqual([]);
+    await request(app.getHttpServer()).get(`/api/inventory/balances?lotNo=${PREFIX}-LOT-B`).set('Cookie', cookie).expect(400);
+  });
+
   it('⭐ 창고로 좁히면 그 창고 것만 나온다', async () => {
     const body = await list(`warehouseId=${hereB.warehouseId}&groupBy=LOCATION`);
     expect(body.items.every((r) => r.warehouseId === hereB.warehouseId)).toBe(true);
