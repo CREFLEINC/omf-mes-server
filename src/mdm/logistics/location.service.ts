@@ -96,6 +96,9 @@ export interface LocationQuery extends ReferenceQuery {
   locationLevelCode?: string;
   /** 그 품목을 지정 품목으로 둔 위치만 — 창고 없이 받는다(재고 직접 등록 자동 채움 · omf-all-around#376). */
   itemId?: number;
+  /** 번호로 집은 위치들 — `byIds`. */
+  locationIds?: number[];
+  withAncestors?: boolean;
 }
 
 type LocationRow = Prisma.locationGetPayload<object>;
@@ -117,6 +120,7 @@ export class LocationService {
   constructor(private readonly prisma: PrismaService) {}
 
   async list(query: LocationQuery, terminalPlantId?: bigint): Promise<PagedResponse<LocationView>> {
+    if (query.locationIds !== undefined) return this.byIds(query.locationIds, query.withAncestors === true, terminalPlantId);
     // 「Location 은 창고를 고른 뒤에 본다」(G-8) — 코드 스캔 한 건만 창고 없이 받는다(#292).
     if (query.warehouseId === undefined && query.locationCode === undefined && query.itemId === undefined) {
       throw new ContractException(HttpStatus.BAD_REQUEST, [
@@ -148,6 +152,30 @@ export class LocationService {
       this.prisma.location.count({ where }),
     ]);
     return pagedResponse(rows.map((row) => view(row, row._count.child_locations, row._count.location_item)), total, page);
+  }
+
+  /** 화면이 보이는 위치들의 이름을 한 번에(사용자 결정 2026-12-26). 단건처럼 중지·삭제된 위치도 낸다 — 지난 기록이 가리킨다. */
+  private async byIds(locationIds: number[], withAncestors: boolean, terminalPlantId?: bigint): Promise<PagedResponse<LocationView>> {
+    const ids = withAncestors ? await this.withAncestorIds(locationIds) : locationIds;
+    const rows = await this.prisma.location.findMany({
+      where: { location_id: { in: ids }, ...(terminalPlantId === undefined ? {} : { warehouse: { plant_id: terminalPlantId } }) },
+      include: WITH_CHILDREN,
+      orderBy: { location_code: 'asc' },
+    });
+    const items = rows.map((row) => view(row, row._count.child_locations, row._count.location_item));
+    return { items, page: { page: 1, size: Math.max(items.length, 1), total: items.length } };
+  }
+
+  private async withAncestorIds(locationIds: number[]): Promise<bigint[]> {
+    // UNION(ALL 아님) — 같은 상위를 한 번만 담고, 상위가 돌아도 끝난다.
+    const rows = await this.prisma.$queryRaw<{ location_id: bigint }[]>`
+      WITH RECURSIVE up AS (
+        SELECT location_id, parent_location_id FROM mdm.location WHERE location_id = ANY(${locationIds.map(BigInt)}::bigint[])
+        UNION
+        SELECT p.location_id, p.parent_location_id FROM mdm.location p JOIN up ON p.location_id = up.parent_location_id
+      )
+      SELECT location_id FROM up`;
+    return rows.map((row) => row.location_id);
   }
 
   async get(locationId: number): Promise<LocationResult> {

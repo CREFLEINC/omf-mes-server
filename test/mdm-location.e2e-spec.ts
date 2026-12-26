@@ -18,7 +18,7 @@ import { configureApp } from '../src/app.setup';
 import { hashPassword } from '../src/auth/password';
 import { ContractException } from '../src/common/errors';
 import { resolveDestinationLocation } from '../src/logistics/destination-location';
-import { LOCATION_REFERRERS } from '../src/mdm/logistics/location.service';
+import { LOCATION_REFERRERS, LocationService } from '../src/mdm/logistics/location.service';
 import { PrismaService } from '../src/prisma/prisma.service';
 
 const LOGIN_ID = 'e2e-mdmloc-probe';
@@ -164,6 +164,30 @@ describe('위치 마스터 (e2e)', () => {
       .expect(200);
 
     expect(detail.body.editability).toMatchObject({ reason: 'AUTO_ISSUED', referenceCount: 1 });
+  });
+
+  it('⭐ locationIds 로 여러 창고의 위치를 한 번에 — 중지된 것도, withAncestors 면 상위까지, 단말은 자기 공장만', async () => {
+    const zone = await createLocation(`${PREFIX}-BZ`);
+    const rack = await createLocation(`${PREFIX}-BR`, { parentLocationId: zone.id });
+    const other = await createLocation(`${PREFIX}-BO`, {}, otherWarehouseId);
+    await prisma.location.update({ where: { location_id: other.id }, data: { is_active: false } });
+    const read = (extra = '') =>
+      request(app.getHttpServer()).get(`/api/mdm/locations?locationIds=${rack.id},${other.id}${extra}`).set('Cookie', cookie).expect(200);
+    const idsOf = (items: { locationId: number }[]) => items.map((item) => item.locationId).sort((a, b) => a - b);
+
+    const plain = await read();
+    const validate = validator('GET /mdm/locations');
+    expect([validate(plain.body), validate.errors ?? []]).toEqual([true, []]);
+    expect(idsOf(plain.body.items)).toEqual([rack.id, other.id]);
+    const single = await request(app.getHttpServer()).get(`/api/mdm/locations/${rack.id}`).set('Cookie', cookie).expect(200);
+    expect(plain.body.items).toContainEqual(single.body.location);
+
+    expect(idsOf((await read('&withAncestors=true')).body.items)).toEqual([zone.id, rack.id, other.id]);
+
+    const plant = await prisma.warehouse.findUniqueOrThrow({ where: { warehouse_id: warehouseId }, select: { plant_id: true } });
+    const asTerminal = (plantId: bigint) => app.get(LocationService).list({ locationIds: [rack.id], withAncestors: true }, plantId);
+    expect(idsOf((await asTerminal(plant.plant_id)).items)).toEqual([zone.id, rack.id]);
+    expect((await asTerminal(plant.plant_id + 1_000_000n)).items).toEqual([]);
   });
 
   it('⛔ 다른 창고의 위치를 상위로 둘 수 없다 — 목록이 창고 단위로만 열린다', async () => {

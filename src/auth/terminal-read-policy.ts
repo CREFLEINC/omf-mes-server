@@ -315,7 +315,7 @@ export async function assertTerminalReadScope(
       if (query.lotId !== undefined) await ownLot(query.lotId);
       break;
     case 'GET /trace/lots':
-      if (!nonempty(query.lotNo) && !nonempty(query.q) && positiveId(query.itemId) === null
+      if (!nonempty(query.lotNo) && !nonempty(query.q) && !nonempty(query.lotIds) && positiveId(query.itemId) === null
         && positiveId(query.workOrderId) === null) throw denied();
       if (query.workOrderId !== undefined) await (workHistory ? historyWorkOrder(query.workOrderId) : ownWorkOrder(query.workOrderId));
       requirePlantQuery(request, plantId);
@@ -342,7 +342,8 @@ export async function assertTerminalReadScope(
     }
     case 'GET /mdm/locations': {
       // 라벨 스캔은 창고 없이 코드 한 건으로 찾는다(#292 · omf-all-around#468) — 공장 좁힘은 목록 서비스가 단말 공장으로 한다.
-      if (query.warehouseId === undefined && nonempty(query.locationCode)) break;
+      // 번호로 집는 조회(`locationIds`)도 같다 — 서비스가 단말 공장 위치만 낸다.
+      if (query.warehouseId === undefined && (nonempty(query.locationCode) || nonempty(query.locationIds))) break;
       const warehouseId = positiveId(query.warehouseId);
       const warehouse = warehouseId === null ? null : await prisma.warehouse.findFirst({
         where: { warehouse_id: warehouseId, plant_id: plantId },

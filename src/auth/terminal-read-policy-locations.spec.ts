@@ -26,6 +26,12 @@ describe('단말 위치 목록 — 창고 없이 위치 코드로 찾기(omf-all
     await expect(read({ locationCode: 'WH40-A01' })).resolves.toBeUndefined();
   });
 
+  it('⭐ 번호로 집는 묶음 조회도 창고 없이 받는다 — 다른 공장 창고를 함께 주면 막는다', async () => {
+    await expect(read({ locationIds: '71,72' })).resolves.toBeUndefined();
+    await expect(read({ locationIds: '' })).rejects.toMatchObject({ status: 401 });
+    await expect(read({ warehouseId: '30', locationIds: '71' })).rejects.toMatchObject({ status: 401 });
+  });
+
   it('⛔ 창고도 위치 코드도 없으면 막는다', async () => {
     await expect(read({})).rejects.toMatchObject({ status: 401 });
     await expect(read({ locationCode: '  ' })).rejects.toMatchObject({ status: 401 });
@@ -34,5 +40,19 @@ describe('단말 위치 목록 — 창고 없이 위치 코드로 찾기(omf-all
   it('창고를 주면 지금처럼 단말 공장 창고만 받는다 — 위치 코드가 같이 와도 창고로 판정한다', async () => {
     await expect(read({ warehouseId: '29' })).resolves.toBeUndefined();
     await expect(read({ warehouseId: '30', locationCode: 'WH29-A01' })).rejects.toMatchObject({ status: 401 });
+  });
+});
+
+describe('단말 LOT 목록 — 번호로 집는 묶음 조회', () => {
+  const readLots = async (query: Record<string, unknown>) => {
+    const request = { query, params: {} } as unknown as Request;
+    await assertTerminalReadScope(prisma, request, 'GET /trace/lots', mobile);
+    return request.query;
+  };
+
+  it('⭐ 단말 공장이 언제나 걸리고, 다른 공장을 적거나 조건이 없으면 막는다', async () => {
+    await expect(readLots({ lotIds: '7,8' })).resolves.toMatchObject({ lotIds: '7,8', plantId: 3 });
+    await expect(readLots({ lotIds: '7', plantId: '4' })).rejects.toMatchObject({ status: 401 });
+    await expect(readLots({})).rejects.toMatchObject({ status: 401 });
   });
 });

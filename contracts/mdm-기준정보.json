@@ -631,6 +631,37 @@
        "type": "integer",
        "default": 50
       }
+     },
+     {
+      "name": "locationIds",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "array",
+       "minItems": 1,
+       "maxItems": 100,
+       "items": {
+        "type": "integer",
+        "format": "int64",
+        "minimum": 1
+       }
+      },
+      "style": "form",
+      "explode": false,
+      "example": [
+       1001,
+       1002
+      ],
+      "description": "번호로 집은 위치들 — 쉼표로 이어 보낸다. 창고 없이 부르고, 사용 중지·삭제된 위치도 낸다(지난 기록의 위치 이름을 보이려고). 쪽을 나누지 않고 전부 낸다. 다른 조건과 함께 쓰지 않는다(사용자 결정 2026-12-26)"
+     },
+     {
+      "name": "withAncestors",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean"
+      },
+      "description": "locationIds 와 함께 — 그 위치들의 상위 위치(구역까지)도 같은 목록에 싣는다. 화면이 「구역 › 랙 › 층 › 셀」 이름을 한 번에 만든다"
      }
     ],
     "security": [
