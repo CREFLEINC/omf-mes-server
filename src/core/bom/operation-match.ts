@@ -14,16 +14,21 @@ export async function operationComponentWhere(
 ): Promise<Prisma.bom_componentWhereInput | null> {
   const operation = await db.routing_operation.findUnique({
     where: { routing_operation_id: routingOperationId },
-    select: { operation_seq: true, process_id: true, routing: { select: { item_id: true } } },
+    select: OPERATION_MATCH_SELECT,
   });
-  if (operation === null) return null;
-  return {
-    routing_operation: {
-      is: {
-        operation_seq: operation.operation_seq,
-        process_id: operation.process_id,
-        routing: { is: { item_id: operation.routing.item_id } },
-      },
-    },
-  };
+  return operation === null ? null : { routing_operation: { is: sameOperationWhere(operation) } };
 }
+
+/** 공정 맞추기에 쓰는 세 칸. */
+export const OPERATION_MATCH_SELECT = { operation_seq: true, process_id: true, routing: { select: { item_id: true } } } satisfies Prisma.routing_operationSelect;
+type OperationMatch = Prisma.routing_operationGetPayload<{ select: typeof OPERATION_MATCH_SELECT }>;
+
+export const sameOperationWhere = (operation: OperationMatch): Prisma.routing_operationWhereInput => ({
+  operation_seq: operation.operation_seq,
+  process_id: operation.process_id,
+  routing: { is: { item_id: operation.routing.item_id } },
+});
+
+/** 두 줄이 같은 공정인가 — `sameOperationWhere` 를 메모리에서 본다(여러 W/O 를 한 번에 맞출 때). */
+export const isSameOperation = (a: OperationMatch, b: OperationMatch): boolean =>
+  a.operation_seq === b.operation_seq && a.process_id === b.process_id && a.routing.item_id === b.routing.item_id;

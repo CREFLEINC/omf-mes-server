@@ -51,6 +51,7 @@ import { WorkOrderReleaseService } from './work-order/work-order-release.service
 import { WorkOrderResourcePlanService } from './work-order/work-order-resource-plan.service';
 import { WorkOrderTransitionService } from './work-order/work-order-transition.service';
 import { WorkOrderWriteService } from './work-order/work-order-write.service';
+import { WorkOrderMaterialRequirementController } from './work-order/work-order-material-requirement.controller';
 import { WorkOrderController } from './work-order/work-order.controller';
 import { CloseAdjustmentController } from './work-order/close-adjustment/close-adjustment.controller';
 import { WipInputConfirmController } from './work-order/wip-input-confirm/wip-input-confirm.controller';
@@ -98,6 +99,7 @@ import { WorkSessionService } from './work-session/work-session.service';
   ],
   controllers: [
     WorkOrderController,
+    WorkOrderMaterialRequirementController,
     CloseAdjustmentController,
     WipInputConfirmController,
     ProductionResultController,

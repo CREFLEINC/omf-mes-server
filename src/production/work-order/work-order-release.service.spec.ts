@@ -92,8 +92,9 @@ function stub(options: {
     $queryRaw: () => Promise.resolve([{ status_code: 'PLANNED', released_at: null, version_no: 1 }]),
     routing_operation: {
       aggregate: () => Promise.resolve({ _max: { operation_seq: options.lastSeq ?? options.operationSeq ?? 10 } }),
-      // 구성품을 고르는 공정 맞추기(`operationComponentWhere`)가 W/O 공정 줄의 순번·공정·품목을 읽는다.
-      findUnique: () => Promise.resolve({ operation_seq: options.operationSeq ?? 10, process_id: 66n, routing: { item_id: 11n } }),
+      // 구성품을 고르는 공정 맞추기(`isSameOperation`)가 W/O 공정 줄의 순번·공정·품목을 읽는다.
+      findMany: ({ where }: { where: { routing_operation_id: { in: bigint[] } } }) =>
+        Promise.resolve(where.routing_operation_id.in.map((id) => ({ routing_operation_id: id, operation_seq: options.operationSeq ?? 10, process_id: 66n, routing: { item_id: 11n } }))),
     },
     work_order: {
       findUniqueOrThrow: () => Promise.resolve({work_order_id: 700n, status_code: 'PLANNED', planned_equipment_id: null, planned_start_at: null, planned_end_at: null, work_order_resource_assignment: []}),
@@ -160,7 +161,8 @@ function stub(options: {
     bom_component: {
       findMany: ({ where }: { where: Row }) => {
         componentWheres.push(where);
-        return Promise.resolve(options.components ?? []);
+        const operation = { operation_seq: options.operationSeq ?? 10, process_id: 66n, routing: { item_id: 11n } };
+        return Promise.resolve((options.components ?? []).map((component) => ({ ...component, bom_id: BOM, routing_operation: operation })));
       },
     },
     $transaction: (work: (client: typeof tx) => Promise<unknown>) => {
@@ -457,8 +459,8 @@ describe('W/O 확정·배포 (I-6 PR ⑤b)', () => {
     // 소요량 0 인 라인(ERP BOM 에 있다)은 꺼낼 것이 없어 조회에서 뺀다.
     expect(harness.componentWheres).toEqual([
       {
-        bom_id: BOM,
-        routing_operation: { is: { operation_seq: 10, process_id: 66n, routing: { is: { item_id: 11n } } } },
+        bom_id: { in: [BOM] },
+        routing_operation: { is: { OR: [{ operation_seq: 10, process_id: 66n, routing: { is: { item_id: 11n } } }] } },
         required_qty: { gt: 0 },
       },
     ]);

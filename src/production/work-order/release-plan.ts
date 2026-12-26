@@ -15,7 +15,7 @@ import { readItemDefaultLines } from '../../planning/production-plan/item-defaul
 import { localDate } from '../../planning/production-plan/plan-window';
 import { pairKey } from '../../planning/production-plan/resource-assign';
 import { PrismaService } from '../../prisma/prisma.service';
-import { operationComponentWhere } from '../../core/bom';
+import { OPERATION_MATCH_SELECT, isSameOperation, sameOperationWhere } from '../../core/bom';
 import { BOM_COMPONENT_SELECT, BomComponentRow, MaterialIssueLine, REWORK_TYPE, skipsMaterialIssue } from './material-issue';
 import { MaterialUomConfirmation, ReleaseMaterials, releaseMaterials } from './release-materials';
 import { keepsReworkSourceLot } from './rework-source-lot';
@@ -296,28 +296,44 @@ function lineErrors(row: ReleaseRow, plan: NonNullable<ReleaseRow['production_pl
 /**
  * 담을 BOM 라인 — **이 공정의 것만**이다. ⛔ `routing_operation_id IS NULL` 은 담지
  * 않는다(「공정 미지정 = 전 공정 공통」은 우리가 지어내는 뜻이다). 전건을 담으면 같은
- * 계획의 공정 W/O 여럿이 같은 자재를 겹쳐 요청한다. 「이 공정」은 Rev 와 상관없이 맞춘다(`operationComponentWhere`).
+ * 계획의 공정 W/O 여럿이 같은 자재를 겹쳐 요청한다. 「이 공정」은 Rev 와 상관없이 맞춘다(`isSameOperation`).
  */
 export async function bomComponents(
   prisma: Pick<Prisma.TransactionClient, 'bom_component' | 'routing_operation'>,
   row: Pick<ReleaseRow, 'work_order_type_code' | 'routing_operation_id'>,
   bomId: bigint,
 ): Promise<BomComponentRow[]> {
-  if (skipsMaterialIssue(row.work_order_type_code)) {
-    return [];
-  }
-  const sameOperation = await operationComponentWhere(prisma, row.routing_operation_id);
-  if (sameOperation === null) return [];
-  return prisma.bom_component.findMany({
-    // 소요량 0 인 구성품은 꺼낼 것이 없다 — ERP BOM 에 720행 있다. 담으면 출고요청 라인의
-    // `requested_qty > 0` 에 걸리고, 전부 0 이면 라인 없는 헤더가 선다.
+  return (await bomComponentsMany(prisma, [{ ...row, bom_id: bomId }]))[0];
+}
+
+/** `bomComponents` 를 여러 W/O 에 한 번에 — 보낸 순서대로 W/O 마다의 구성품을 낸다. */
+export async function bomComponentsMany(
+  prisma: Pick<Prisma.TransactionClient, 'bom_component' | 'routing_operation'>,
+  rows: readonly (Pick<ReleaseRow, 'work_order_type_code' | 'routing_operation_id'> & { bom_id: bigint })[],
+): Promise<BomComponentRow[][]> {
+  const issuing = rows.filter((row) => !skipsMaterialIssue(row.work_order_type_code));
+  if (issuing.length === 0) return rows.map(() => []);
+  const operations = await prisma.routing_operation.findMany({
+    where: { routing_operation_id: { in: issuing.map((row) => row.routing_operation_id) } },
+    select: { routing_operation_id: true, ...OPERATION_MATCH_SELECT },
+  });
+  const components = await prisma.bom_component.findMany({
     where: {
-      bom_id: bomId,
-      ...sameOperation,
+      bom_id: { in: issuing.map((row) => row.bom_id) },
+      routing_operation: { is: { OR: operations.map(sameOperationWhere) } },
+      // 소요량 0 인 구성품은 꺼낼 것이 없다 — ERP BOM 에 720행 있다. 담으면 출고요청 라인의
+      // `requested_qty > 0` 에 걸리고, 전부 0 이면 라인 없는 헤더가 선다.
       required_qty: { gt: 0 },
     },
-    select: BOM_COMPONENT_SELECT,
+    select: { ...BOM_COMPONENT_SELECT, bom_id: true, routing_operation: { select: OPERATION_MATCH_SELECT } },
     orderBy: { sequence_no: 'asc' },
+  });
+  const operationOf = new Map(operations.map((operation) => [operation.routing_operation_id, operation]));
+  return rows.map((row) => {
+    const own = operationOf.get(row.routing_operation_id);
+    if (own === undefined || skipsMaterialIssue(row.work_order_type_code)) return [];
+    return components.filter((component) =>
+      component.bom_id === row.bom_id && component.routing_operation !== null && isSameOperation(component.routing_operation, own));
   });
 }
 
