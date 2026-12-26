@@ -57,9 +57,10 @@ export class MaterialReturnController {
   @Get('work-orders/:workOrderId/lots')
   @Contract('GET /production/material-returns/work-orders/{workOrderId}/lots')
   workOrderLots(
-    @Req() request: Request, @Param('workOrderId', ParseIntPipe) workOrderId: number, @Query('scope') scope?: 'fieldReturn',
+    @Req() request: Request, @Param('workOrderId', ParseIntPipe) workOrderId: number,
+    @Query() query: Pick<MaterialReturnWorkOrderQuery, 'scope' | 'issueWarehouseId'>,
   ): Promise<{ items: MaterialReturnWorkOrderLot[] }> {
-    return this.queries.workOrderLots(terminalPlant(request), workOrderId, scope);
+    return this.queries.workOrderLots(terminalPlant(request), workOrderId, query.scope, query.issueWarehouseId);
   }
 
   @Get(':materialReturnId')

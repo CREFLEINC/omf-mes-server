@@ -23,7 +23,11 @@ import { OpenReturnLot, WorkOrderRow, returnWorkOrderLots, returnWorkOrders } fr
 
 export interface MaterialReturnWorkOrderQuery {
   q?: string; plantId?: number; page?: number; size?: number; scope?: 'fieldReturn';
+  /** 그 창고에서 나간 LOT 만 — PDA 가 자기 창고를 보낸다. */
+  issueWarehouseId?: number;
 }
+
+const warehouseOf = (issueWarehouseId: number | undefined): bigint | undefined => (issueWarehouseId === undefined ? undefined : BigInt(issueWarehouseId));
 
 interface ItemRef { itemId: number; itemCode: string; itemName: string }
 
@@ -107,7 +111,7 @@ export class MaterialReturnQueryService {
   async workOrders(plantId: bigint | null, query: MaterialReturnWorkOrderQuery): Promise<PagedResponse<MaterialReturnWorkOrder>> {
     const page = pageRequest(query);
     // 후보 W/O·그 LOT·미발행·LOT 정보는 한 번에 읽고, 품목 여지(실적으로 쓴 양)만 W/O 마다 센다(#489).
-    const { rows, lots, unprinted } = await returnWorkOrders(this.prisma, plantId, query.q?.trim());
+    const { rows, lots, unprinted } = await returnWorkOrders(this.prisma, plantId, query.q?.trim(), warehouseOf(query.issueWarehouseId));
     const facts = await this.lotFacts(lots.map((lot) => lot.lot_id));
     const issues = query.scope === 'fieldReturn' ? await this.issuesByLine(lots) : undefined;
     const byWorkOrder = new Map<bigint, OpenReturnLot[]>();
@@ -141,14 +145,16 @@ export class MaterialReturnQueryService {
   }
 
   /** W/O 의 자재 LOT(§3) — 없는 W/O(단말이면 단말 공장 밖 라인의 W/O 도)는 404. */
-  async workOrderLots(plantId: bigint | null, workOrderId: number, scope?: 'fieldReturn'): Promise<{ items: MaterialReturnWorkOrderLot[] }> {
+  async workOrderLots(
+    plantId: bigint | null, workOrderId: number, scope?: 'fieldReturn', issueWarehouseId?: number,
+  ): Promise<{ items: MaterialReturnWorkOrderLot[] }> {
     const workOrder = await this.prisma.work_order.findUnique({
       where: { work_order_id: BigInt(workOrderId) }, select: { production_line: { select: { plant_id: true } } },
     });
     if (workOrder === null || (plantId !== null && workOrder.production_line !== null && workOrder.production_line.plant_id !== plantId)) {
       throw new NotFoundException('W/O 를 찾을 수 없습니다.');
     }
-    const { lots, unprinted } = await returnWorkOrderLots(this.prisma, plantId, BigInt(workOrderId));
+    const { lots, unprinted } = await returnWorkOrderLots(this.prisma, plantId, BigInt(workOrderId), warehouseOf(issueWarehouseId));
     const facts = await this.lotFacts(lots.map((lot) => lot.lot_id));
     const issues = await this.issuesByLine(lots);
     return { items: await this.returnableLots(BigInt(workOrderId), lots, facts, unprinted, issues, scope) };

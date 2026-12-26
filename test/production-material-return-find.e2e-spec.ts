@@ -86,6 +86,31 @@ describe('반납 입고 — W/O 로 찾기 (e2e)', () => {
     expect(finalized.body.items).toEqual([expect.objectContaining({ workOrderId: Number(old.workOrderId), finalized: true })]);
   });
 
+  it('⭐ 출고 창고 조건 — 그 창고에서 나간 LOT 의 W/O 만 나오고, 두 창고 자재를 받은 W/O 는 양쪽에 나오되 LOT 은 창고별로 갈린다', async () => {
+    const [here, there, both] = [await fx.workOrder(), await fx.workOrder(), await fx.workOrder()];
+    const [hereLot, thereLot, bothHere, bothThere] = [await fx.lot('A'), await fx.lot('A'), await fx.lot('A'), await fx.lot('C')];
+    await fx.issue(hereLot.lotId, 10, here.workOrderId);
+    await fx.issue(thereLot.lotId, 10, there.workOrderId, { warehouseId: fx.ids.g2 });
+    await fx.issue(bothHere.lotId, 10, both.workOrderId);
+    await fx.issue(bothThere.lotId, 10, both.workOrderId, { warehouseId: fx.ids.g2 });
+    const listed = async (issueWarehouseId?: bigint, session = fx.pda) => {
+      const query = { q: `${fx.run}-WO`, size: 200, ...(issueWarehouseId === undefined ? {} : { issueWarehouseId: Number(issueWarehouseId) }) };
+      const response = await fx.as(fx.http().get(`${RETURNS}/work-orders`).query(query), session).expect(200);
+      const mine = (response.body.items as WorkOrderItem[]).filter((row) => [here, there, both].some((wo) => Number(wo.workOrderId) === row.workOrderId));
+      return Object.fromEntries(mine.map((row) => [row.workOrderId, row.returnableLotCount]));
+    };
+    const [h, t, b] = [here, there, both].map((wo) => Number(wo.workOrderId));
+
+    expect(await listed(fx.ids.g)).toEqual({ [h]: 1, [b]: 1 });
+    expect(await listed(fx.ids.g2)).toEqual({ [t]: 1, [b]: 1 });
+    expect(await listed()).toEqual({ [h]: 1, [t]: 1, [b]: 2 });
+    // 다른 공장 창고 — 단말은 단말 공장의 LOT 만 보므로 아무것도 없다.
+    expect(await listed(fx.ids.foreignG)).toEqual({});
+
+    const lots = await fx.as(fx.http().get(`${RETURNS}/work-orders/${both.workOrderId}/lots`).query({ issueWarehouseId: Number(fx.ids.g2) }), fx.pda).expect(200);
+    expect((lots.body.items as LotItem[]).map((lot) => lot.lotId)).toEqual([Number(bothThere.lotId)]);
+  });
+
   it('베트남어 이름 — 목록 줄이 공정 · 라인의 베트남어 이름을 함께 싣는다', async () => {
     const wo = await fx.workOrder();
     await fx.issue((await fx.lot('A')).lotId, 5, wo.workOrderId, { at: '2026-11-27T07:00:00.000Z' });
