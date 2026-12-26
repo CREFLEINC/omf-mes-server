@@ -108,6 +108,9 @@ export async function assertOwnedTarget(
     case 'MOLD':
       owned = !!await prisma.mold.findFirst({ where: { mold_id: id, plant_id: plantId }, select: { mold_id: true } });
       break;
+    case 'EQUIPMENT':
+      owned = !!await prisma.equipment.findFirst({ where: { equipment_id: id, plant_id: plantId }, select: { equipment_id: true } });
+      break;
     case 'LOCATION':
       owned = !!await prisma.location.findFirst({ where: { location_id: id, warehouse: { plant_id: plantId } }, select: { location_id: true } });
       break;
