@@ -22,13 +22,17 @@ export interface OpenReturnLot {
   material_item_id: bigint; material_item_code: string; material_item_name: string;
 }
 
+/** 「그 창고에서 나간 LOT 만」 — 넘긴 LOT 도 나온 창고는 귀속 출고의 것 그대로다(사용자 승인 2026-12-26). */
+const fromWarehouse = (issueWarehouseId: bigint | undefined): Prisma.Sql =>
+  (issueWarehouseId === undefined ? Prisma.sql`true` : Prisma.sql`o.issue_warehouse_id = ${issueWarehouseId}`);
+
 /** 반납 가능 양 > 0 인 LOT 과 그 귀속 출고 — `where` 는 `o`(이 CTE 의 줄)에 거는 조건. */
 function openLotsSql(plantId: bigint | null, where: Prisma.Sql): Prisma.Sql {
   // 그 출고 «등록» 뒤의 살아 있는 넘김(`issueCandidates` 와 같은 조건).
   const transferred = Prisma.sql`t.lot_id = latest.lot_id AND t.kind_code = 'TRANSFER' AND t.cancelled_at IS NULL AND t.created_at > latest.issue_created_at`;
   return Prisma.sql`
     WITH latest AS (
-      SELECT DISTINCT ON (gil.lot_id) gil.lot_id, gil.goods_issue_line_id, gil.issue_qty, gi.issued_at, gi.created_at AS issue_created_at, mir.work_order_id,
+      SELECT DISTINCT ON (gil.lot_id) gil.lot_id, gil.goods_issue_line_id, gil.issue_qty, gi.issued_at, gi.created_at AS issue_created_at, mir.work_order_id, gi.source_warehouse_id AS issue_warehouse_id,
              mi.item_id AS material_item_id, mi.item_code AS material_item_code, mi.item_name AS material_item_name
         FROM logistics.goods_issue_line gil ${ISSUE_REQUEST_PATH}
         JOIN trace.lot l ON l.lot_id = gil.lot_id
@@ -38,7 +42,7 @@ function openLotsSql(plantId: bigint | null, where: Prisma.Sql): Prisma.Sql {
          ${plantId === null ? Prisma.empty : Prisma.sql`AND l.plant_id = ${plantId}`}
        ORDER BY gil.lot_id, gi.issued_at DESC, gil.goods_issue_line_id DESC
     ), held AS (
-      SELECT latest.lot_id, latest.goods_issue_line_id, latest.issue_qty AS line_qty, h.work_order_id, h.issued_at, h.issue_qty,
+      SELECT latest.lot_id, latest.goods_issue_line_id, latest.issue_qty AS line_qty, h.work_order_id, h.issued_at, h.issue_qty, latest.issue_warehouse_id,
              latest.material_item_id, latest.material_item_code, latest.material_item_name,
              (h.work_order_id = latest.work_order_id) AS issuer,
              EXISTS (SELECT 1 FROM production.work_order_final_close f WHERE f.work_order_id = h.work_order_id) AS finalized,
@@ -66,7 +70,7 @@ function openLotsSql(plantId: bigint | null, where: Prisma.Sql): Prisma.Sql {
                OVER (PARTITION BY lot_id ORDER BY issuer, issued_at DESC, work_order_id DESC ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0) AS absorbed_before
         FROM held
     ), open AS (
-      SELECT shared.lot_id, shared.goods_issue_line_id, shared.work_order_id, shared.issued_at, shared.issue_qty,
+      SELECT shared.lot_id, shared.goods_issue_line_id, shared.work_order_id, shared.issued_at, shared.issue_qty, shared.issue_warehouse_id,
              shared.material_item_id, shared.material_item_code, shared.material_item_name,
              -- 줄마다 LOT 라인 남은 양으로만 자른다 — 가진 W/O 들의 합을 순서대로 자르는 것(holdingCaps 의 left)은 등록이 한다.
              LEAST(
@@ -89,12 +93,12 @@ export interface WorkOrderRow {
  * LOT 상한만 본 후보다 — 실적으로 다 쓴 W/O·LOT 은 서비스가 품목 여지로 한 번 더 거르고, 그 뒤에 줄 세우고 자른다(#489).
  */
 export async function returnWorkOrders(
-  db: Db, plantId: bigint | null, q: string | undefined,
+  db: Db, plantId: bigint | null, q: string | undefined, issueWarehouseId?: bigint,
 ): Promise<{ rows: WorkOrderRow[]; lots: OpenReturnLot[]; unprinted: Set<bigint> }> {
   // W/O 번호 일부는 LOT 을 읽을 때 건다 — 품목 여지(W/O 마다 센다)를 셀 후보를 줄인다.
   const byNo = q === undefined || q === '' ? Prisma.sql`true` : Prisma.sql`EXISTS (SELECT 1 FROM production.work_order qw
       WHERE qw.work_order_id = o.work_order_id AND qw.work_order_no ILIKE ${`%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`})`;
-  const lots = await db.$queryRaw<OpenReturnLot[]>`${openLotsSql(plantId, byNo)}`;
+  const lots = await db.$queryRaw<OpenReturnLot[]>`${openLotsSql(plantId, Prisma.sql`${byNo} AND ${fromWarehouse(issueWarehouseId)}`)}`;
   const ids = [...new Set(lots.map((lot) => lot.work_order_id))];
   const rows = ids.length === 0 ? [] : await db.$queryRaw<WorkOrderRow[]>`
     SELECT w.work_order_id, w.work_order_no, i.item_id, i.item_code, i.item_name, p.process_name, ln.line_name,
@@ -109,8 +113,10 @@ export async function returnWorkOrders(
 }
 
 /** §3 — 그 W/O 가 지금 가진(가장 최근 출고 · 넘겼으면 보낸 W/O 와 받은 W/O 모두) 반납 가능 LOT. 미발행 먼저, 그 안에서 출고(넘김) 시각·LOT id 순. */
-export async function returnWorkOrderLots(db: Db, plantId: bigint | null, workOrderId: bigint): Promise<{ lots: OpenReturnLot[]; unprinted: Set<bigint> }> {
-  const lots = await db.$queryRaw<OpenReturnLot[]>`${openLotsSql(plantId, Prisma.sql`o.work_order_id = ${workOrderId}`)}`;
+export async function returnWorkOrderLots(
+  db: Db, plantId: bigint | null, workOrderId: bigint, issueWarehouseId?: bigint,
+): Promise<{ lots: OpenReturnLot[]; unprinted: Set<bigint> }> {
+  const lots = await db.$queryRaw<OpenReturnLot[]>`${openLotsSql(plantId, Prisma.sql`o.work_order_id = ${workOrderId} AND ${fromWarehouse(issueWarehouseId)}`)}`;
   const unprinted = await unprintedSplitLotIds(db, lots.map((lot) => lot.lot_id));
   const rank = (lot: OpenReturnLot) => (unprinted.has(lot.lot_id) ? 0 : 1);
   lots.sort((a, b) => rank(a) - rank(b) || a.issued_at.getTime() - b.issued_at.getTime() || (a.lot_id < b.lot_id ? -1 : 1));
