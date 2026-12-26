@@ -1,6 +1,8 @@
 import { Prisma } from '@prisma/client';
 
 import { omitEmpty } from '../../common/http/omit-empty';
+import { toDateString } from '../../common/master';
+import { shiftTimeOf } from '../../core/calendar/shift-crossing';
 import { WipSourceOperation, wipSourceOperationView } from './wip-source-operation';
 import { PreIssuedLotSummaryView, WorkOrderProgressView } from './work-order-progress';
 
@@ -16,7 +18,7 @@ import { PreIssuedLotSummaryView, WorkOrderProgressView } from './work-order-pro
 /** 표시용 파생 칸의 조인 — 물리에 칸이 없다. 공정 셋은 Routing 공정의 공정이다(POP 이 단말 공정 매핑과 견준다). ERP W/O 는 계획을 경유해 잇는다(계약이 그렇게 적었다). */
 export const DISPLAY_JOIN = {
   production_plan: { select: {
-    production_order_id: true, production_order: { select: { production_order_no: true, erp_storage_location_code: true } },
+    production_order_id: true, plan_date: true, production_order: { select: { production_order_no: true, erp_storage_location_code: true } },
   } },
   // 「자재 투입 스캔」(피처 017 · 018 FR-014 이름) — POP 투입 화면이 자재 LOT 을 미리 막고 안내한다. 반제품은 대조 대상 W/O 면 받는다.
   routing_operation: { select: { operation_name: true, material_input_managed: true, process: { select: { material_ready_required: true, process_id: true, process_code: true, process_name: true, name_vi: true } } } },
@@ -25,6 +27,9 @@ export const DISPLAY_JOIN = {
   location_work_order_default_fg_location_idTolocation: { select: { warehouse: { select: { warehouse_code: true } } } },
   // 설비 없는 단말이 W/O 의 계획 설비로 작업 전 점검을 할 때 화면이 그 설비를 보인다.
   equipment: { select: { equipment_code: true, equipment_name: true, name_vi: true } },
+  // PDA 자재 투입의 W/O 고르기(client#2917 · 사용자 결정 2026-12-26) — PDA 는 교대·생산라인 마스터를 읽지 못해 이름을 응답이 싣는다.
+  shift: { select: { shift_id: true, shift_code: true, shift_name: true, start_time: true, end_time: true } },
+  production_line: { select: { production_line_id: true, line_code: true, line_name: true, name_vi: true } },
   // POP 마감의 주체 — 관리웹 마감은 비어 있다.
   closed_worker: { select: { worker_no: true, worker_name: true } },
   // 최종 마감(피처 017) — 줄이 없으면 최종 마감 전이다.
@@ -117,6 +122,16 @@ export function workOrderView(
     plannedEquipmentCode: row.equipment?.equipment_code,
     plannedEquipmentName: row.equipment?.equipment_name,
     plannedEquipmentNameVi: row.equipment?.name_vi ?? null,
+    // 피킹 지시(`PickingOrder`)와 같은 모양 — 화면이 같은 코드로 그린다. 값이 없으면 이 표의 다른 칸처럼 키를 뺀다.
+    planDate: toDateString(row.production_plan?.plan_date ?? null) ?? undefined,
+    plannedShift: row.shift === null ? undefined : {
+      shiftId: Number(row.shift.shift_id), shiftCode: row.shift.shift_code, shiftName: row.shift.shift_name,
+      startTime: shiftTimeOf(row.shift.start_time), endTime: shiftTimeOf(row.shift.end_time),
+    },
+    productionLine: row.production_line === null ? undefined : {
+      productionLineId: Number(row.production_line.production_line_id), lineCode: row.production_line.line_code,
+      lineName: row.production_line.line_name, nameVi: row.production_line.name_vi,
+    },
     itemCode: row.item.item_code,
     itemName: row.item.item_name,
     poMismatch: row.po_mismatch,
