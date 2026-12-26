@@ -6250,6 +6250,128 @@
      }
     }
    }
+  },
+  "/app/tool-label-targets": {
+   "get": {
+    "tags": [
+     "document-issue"
+    ],
+    "operationId": "listToolLabelTargets",
+    "summary": "금형 · 설비 라벨 발행 대상 목록",
+    "description": "금형 또는 설비를 라벨 발행 기록과 함께 준다. 대상은 단말 공장의 사용 중인 것 — 금형은 폐기(DISPOSED)가 아닌 것, 설비는 가동 중(IN_SERVICE)인 것이다. 발행 기록은 금형 TOOL_LABEL · 설비 EQUIPMENT_LABEL 만 센다. 순서는 코드순이다. ⭐ POP 단말만 읽는다(P-05-03). 근거: 창고 POP PC 모드 쪽 나눔(사용자 승인 2026-12-26)",
+    "parameters": [
+     {
+      "name": "targetTypeCode",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "enum": [
+        "MOLD",
+        "EQUIPMENT"
+       ]
+      },
+      "description": "MOLD 금형 · EQUIPMENT 설비",
+      "x-code-key": "CD-DOCUMENT-ISSUE-TARGET-TYPE"
+     },
+     {
+      "name": "labelState",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "UNPRINTED",
+        "PRINTED"
+       ]
+      },
+      "description": "UNPRINTED 미발행 — 발행한 적이 없거나 마지막 인쇄가 실패(FAILED) · PRINTED 나머지. 생략하면 전체",
+      "x-no-code-key": "코드 그룹이 아니다 — 발행 기록에서 서버가 계산하는 구분이다"
+     },
+     {
+      "name": "q",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "maxLength": 100
+      },
+      "description": "코드 또는 이름에 들어 있는 글자로 찾는다. 대소문자를 가리지 않고 앞뒤 공백은 뗀다. 비면 거르지 않는다"
+     },
+     {
+      "name": "code",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "maxLength": 100
+      },
+      "description": "코드가 정확히 같은 것(대소문자 무시) — 스캔용이라 0건 또는 1건이다. 비면 거르지 않는다",
+      "x-no-code-key": "코드 그룹이 아니다 — 금형 · 설비 마스터의 코드다"
+     },
+     {
+      "name": "page",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "default": 1
+      }
+     },
+     {
+      "name": "size",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "default": 50
+      },
+      "description": "한 쪽의 줄 수. 최대 200"
+     }
+    ],
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "목록",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ToolLabelTargetPage"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패. 고쳐야 풀린다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "단말 인증이 필요하다 — PDA 도 401 이다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음 — POP 단말만 읽는다. 계정으로는 읽지 못한다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
   }
  },
  "components": {
@@ -11610,6 +11732,118 @@
      }
     },
     "additionalProperties": false
+   },
+   "ToolLabelTarget": {
+    "type": "object",
+    "required": [
+     "targetId",
+     "code",
+     "name",
+     "typeCode",
+     "cavityCount",
+     "labelState",
+     "issueCount",
+     "lastIssuedAt",
+     "lastPrintOutcome"
+    ],
+    "description": "라벨을 찍을 금형 · 설비 한 건",
+    "properties": {
+     "targetId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001,
+      "description": "금형이면 moldId, 설비면 equipmentId"
+     },
+     "code": {
+      "type": "string",
+      "maxLength": 50,
+      "example": "MD-0001",
+      "x-no-code-key": "코드 그룹이 아니다 — 금형 · 설비 마스터의 코드다"
+     },
+     "name": {
+      "type": "string",
+      "maxLength": 200,
+      "example": "HOUSING UPPER"
+     },
+     "typeCode": {
+      "type": "string",
+      "maxLength": 50,
+      "example": "MOLD",
+      "description": "유형 — 금형은 TOOL_TYPE, 설비는 EQUIPMENT_TYPE 그룹의 값이다",
+      "x-no-code-key": "대상에 따라 코드 그룹이 다르다 — 금형 TOOL_TYPE · 설비 EQUIPMENT_TYPE"
+     },
+     "cavityCount": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "example": 2,
+      "description": "캐비티 수. 설비면 null"
+     },
+     "labelState": {
+      "type": "string",
+      "enum": [
+       "UNPRINTED",
+       "PRINTED"
+      ],
+      "example": "UNPRINTED",
+      "x-no-code-key": "코드 그룹이 아니다 — 발행 기록에서 서버가 계산하는 구분이다"
+     },
+     "issueCount": {
+      "type": "integer",
+      "minimum": 0,
+      "example": 2,
+      "description": "발행 횟수. 0 이면 재발행 사유가 필요 없다"
+     },
+     "lastIssuedAt": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time",
+      "example": "2026-08-07T09:12:30Z",
+      "description": "마지막 발행 시각. 발행한 적이 없으면 null"
+     },
+     "lastPrintOutcome": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "enum": [
+       "PENDING",
+       "SUCCEEDED",
+       "FAILED",
+       null
+      ],
+      "example": "FAILED",
+      "description": "마지막 인쇄 결과. 발행한 적이 없거나 결과를 받지 못했으면 null"
+     }
+    }
+   },
+   "ToolLabelTargetPage": {
+    "type": "object",
+    "required": [
+     "items",
+     "page",
+     "unprintedCount"
+    ],
+    "properties": {
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/ToolLabelTarget"
+      }
+     },
+     "page": {
+      "$ref": "#/components/schemas/PageMeta"
+     },
+     "unprintedCount": {
+      "type": "integer",
+      "minimum": 0,
+      "example": 120,
+      "description": "미발행 건수 — labelState · q · code 와 상관없이 그 대상 전체에서 센다"
+     }
+    }
    }
   },
   "securitySchemes": {
