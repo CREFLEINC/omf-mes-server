@@ -6,7 +6,7 @@ jest.mock('./wip-reconcile-load', () => ({ wipReconcileOf: () => null }));
 jest.mock('../../core/material-issue/work-order-issues', () => ({ workOrderIssueLines: () => [], cancelPendingLotNos: () => [] }));
 jest.mock('./in-process-inputs', () => ({ inProcessInputLines: () => [] }));
 jest.mock('./release-plan', () => ({
-  bomComponents: () => [1n, 3n].map((id) => ({ component_item_id: id, required_qty: new Prisma.Decimal(1), uom_id: id === 1n ? 4n : 5n })),
+  bomComponentsMany: () => [[1n, 3n].map((id) => ({ component_item_id: id, required_qty: new Prisma.Decimal(1), uom_id: id === 1n ? 4n : 5n }))],
 }));
 jest.mock('./issued-lots', () => ({
   receivedTransfers: () => [],

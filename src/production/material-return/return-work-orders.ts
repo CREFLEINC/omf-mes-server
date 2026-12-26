@@ -93,12 +93,15 @@ export interface WorkOrderRow {
  * LOT 상한만 본 후보다 — 실적으로 다 쓴 W/O·LOT 은 서비스가 품목 여지로 한 번 더 거르고, 그 뒤에 줄 세우고 자른다(#489).
  */
 export async function returnWorkOrders(
-  db: Db, plantId: bigint | null, q: string | undefined, issueWarehouseId?: bigint,
+  db: Db, plantId: bigint | null, q: string | undefined, issueWarehouseId?: bigint, scope?: 'fieldReturn',
 ): Promise<{ rows: WorkOrderRow[]; lots: OpenReturnLot[]; unprinted: Set<bigint> }> {
   // W/O 번호 일부는 LOT 을 읽을 때 건다 — 품목 여지(W/O 마다 센다)를 셀 후보를 줄인다.
   const byNo = q === undefined || q === '' ? Prisma.sql`true` : Prisma.sql`EXISTS (SELECT 1 FROM production.work_order qw
       WHERE qw.work_order_id = o.work_order_id AND qw.work_order_no ILIKE ${`%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`})`;
-  const lots = await db.$queryRaw<OpenReturnLot[]>`${openLotsSql(plantId, Prisma.sql`${byNo} AND ${fromWarehouse(issueWarehouseId)}`)}`;
+  // 현장 반납을 기다리는 LOT 만 볼 때는 그 기록이 있는 LOT 만 읽는다 — 이미 받은 것은 서비스(`fieldReturnPending`)가 뺀다.
+  const fieldReturned = scope !== 'fieldReturn' ? Prisma.sql`true` : Prisma.sql`EXISTS (SELECT 1 FROM production.work_order_close_adjustment f
+      WHERE f.work_order_id = o.work_order_id AND f.lot_id = o.lot_id AND f.kind_code = 'FIELD_RETURN' AND f.cancelled_at IS NULL)`;
+  const lots = await db.$queryRaw<OpenReturnLot[]>`${openLotsSql(plantId, Prisma.sql`${byNo} AND ${fromWarehouse(issueWarehouseId)} AND ${fieldReturned}`)}`;
   const ids = [...new Set(lots.map((lot) => lot.work_order_id))];
   const rows = ids.length === 0 ? [] : await db.$queryRaw<WorkOrderRow[]>`
     SELECT w.work_order_id, w.work_order_no, i.item_id, i.item_code, i.item_name, p.process_name, ln.line_name,
