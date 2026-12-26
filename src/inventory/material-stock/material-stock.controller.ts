@@ -3,6 +3,7 @@ import type { Request } from 'express';
 
 import { currentTerminalInventoryScope } from '../../auth/terminal-inventory-scope';
 import { Contract } from '../../common/contract';
+import { HeavyRead } from '../../common/http/heavy-read';
 import { MaterialStockResponse } from './material-stock-list';
 import { MaterialStockQuery, MaterialStockService } from './material-stock.service';
 
@@ -13,6 +14,7 @@ export class MaterialStockController {
 
   @Get()
   @Contract('GET /inventory/material-stocks')
+  @HeavyRead()
   list(@Req() request: Request, @Query() query: MaterialStockQuery): Promise<MaterialStockResponse> {
     return this.stocks.list(query, currentTerminalInventoryScope(request)?.plantId);
   }
