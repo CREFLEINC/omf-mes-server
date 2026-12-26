@@ -11,7 +11,7 @@ import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { workDateAfter } from '../src/core/calendar/issue-work-date';
 import { formatEventTime } from '../src/core/notification';
-import { ReleaseMaterialRequest } from '../src/integration/tracking-system/release-material-request';
+import { ReleaseMaterialRequest } from '../src/production/work-order/release-material-request';
 import { ReplenishmentExecution } from '../src/logistics/replenishment/replenishment-execution';
 import { localDate, zonedToUtc } from '../src/planning/production-plan/plan-window';
 import { PrismaService } from '../src/prisma/prisma.service';
@@ -105,11 +105,14 @@ describe('자재 요청의 도착 기한과 긴급 (e2e)', () => {
     async function replenish(key: string, workOrders: { productionDate: string; releasedAt?: Date }[], minimum = false) {
       const prod = await fx.warehouse(plantId, `A-${key}`);
       const line = await fx.line('A', `A-L${key}`, await fx.department(`A-D${key}`, [prod.warehouseId]));
+      // 배포가 바로 요청하면 자동 보충이 채울 부족이 없다 — 배포 때 요청을 못 만든 W/O 로 둔다.
+      const afterRelease = jest.spyOn(app.get(ReleaseMaterialRequest), 'afterRelease').mockResolvedValue();
       for (const { productionDate, releasedAt } of workOrders) {
         const wo = await fx.workOrder({ plantKey: 'A', lineId: await fx.lineBeside(line), operation: 'XYZ', productionDate });
         await fx.release(wo).expect(200);
         if (releasedAt !== undefined) await prisma.work_order.update({ where: { work_order_id: wo }, data: { released_at: releasedAt } });
       }
+      afterRelease.mockRestore();
       if (minimum) {
         await prisma.replenishment_item.create({
           data: { warehouse_id: prod.warehouseId, item_id: fx.items.X, reorder_point_qty: 5, target_qty: 50, source_warehouse_id: mat.warehouseId },

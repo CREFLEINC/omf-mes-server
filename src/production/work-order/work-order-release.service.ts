@@ -14,6 +14,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { ISSUE_REGISTERED, MaterialIssueLine, REWORK_TYPE } from './material-issue';
 import { PqcRequestPlan, preparePqcRequest, writePqcRequest } from './work-order-pqc-request';
 import { MaterialUomConfirmation, saveEnteredConversions } from './release-materials';
+import { ReleaseMaterialRequest } from './release-material-request';
 import { ReleasePlan, operationSettings, releasePlan } from './release-plan';
 import { WaitingResult, writeWaitingRequests } from './release-waiting';
 import { WorkOrderHandoverNotifier } from './work-order-handover';
@@ -52,6 +53,7 @@ export class WorkOrderReleaseService {
     private readonly lots: LotRegistryService,
     private readonly pickingNotices: PickingHandoverNotifier,
     private readonly workOrderNotices: WorkOrderHandoverNotifier,
+    private readonly materialRequests: ReleaseMaterialRequest,
   ) {
     this.issueReleaser = new MaterialIssueReleaser(documentState, pickingNotices);
   }
@@ -83,9 +85,11 @@ export class WorkOrderReleaseService {
       orderQty: plan.row.order_qty,
       businessDate: plan.businessDate,
     });
-    return this.prisma.$transaction((tx) =>
+    const waiting = await this.prisma.$transaction((tx) =>
       this.commit(tx, workOrderId, version, plan, issue, pqc, appUserId, correlationId),
     );
+    await this.materialRequests.afterRelease(BigInt(workOrderId), appUserId);
+    return waiting;
   }
 
   private async issuePlan(plan: ReleasePlan, issueRequestNo: string): Promise<IssuePlan> {

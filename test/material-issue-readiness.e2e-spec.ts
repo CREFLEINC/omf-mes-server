@@ -56,9 +56,12 @@ describe('출고 요청 줄 준비 상태 (e2e)', () => {
     const production = await fx.warehouse(plantId, `${plantKey}PROD`);
     const source = await fx.warehouse(plantId, `${plantKey}MAT`, 'MATERIAL');
     warehouseIds.push(production.warehouseId, source.warehouseId);
-    for (const [item, qty] of material) await fx.stock(source, item, qty);
     const lineId = await fx.line(plantKey, 'L', await fx.department(`${plantKey}D`, [production.warehouseId]));
-    return { production, lineId };
+    // 자재창고 재고는 배포 뒤에 넣는다 — 배포 때 있으면 배포가 바로 요청해 「보충이 나가기 전」이 없다.
+    const arrive = async () => {
+      for (const [item, qty] of material) await fx.stock(source, item, qty);
+    };
+    return { production, lineId, arrive };
   }
 
   async function linesOf(workOrderId: bigint) {
@@ -69,11 +72,12 @@ describe('출고 요청 줄 준비 상태 (e2e)', () => {
   }
 
   it('채울 날 전 — 자재창고에 있으면 부족이 아니고, 없는 만큼만 부족 · 보충이 나가면 그 양이 들어오는 중', async () => {
-    const { production, lineId } = await plantWith('P1', [['X', 30], ['Z', 4]]);
+    const { production, lineId, arrive } = await plantWith('P1', [['X', 30], ['Z', 4]]);
     const today = localDate(new Date(), HANOI);
     // 생산일 3근무일 뒤 — 채울 날(D-2)이 내일 이후라 아직 늦지 않았다.
     const workOrder = await fx.workOrder({ plantKey: 'P1', lineId, operation: 'XYZ', productionDate: workDateAfter(today, 5, 3) });
     await fx.release(workOrder).expect(200);
+    await arrive();
 
     let lines = await linesOf(workOrder);
     expect(lines.X).toMatchObject({ requestedQty: 20, incomingQty: 0, shortageQty: 0, dynamicShortageQty: 0 });
@@ -91,10 +95,11 @@ describe('출고 요청 줄 준비 상태 (e2e)', () => {
   });
 
   it('채울 날이 지났으면 자재창고에 있어도 생산 창고에 없는 양 전부가 부족', async () => {
-    const { lineId } = await plantWith('P2', [['X', 100]]);
+    const { lineId, arrive } = await plantWith('P2', [['X', 100]]);
     const today = localDate(new Date(), HANOI);
     const workOrder = await fx.workOrder({ plantKey: 'P2', lineId, operation: 'XYZ', productionDate: workDateAfter(today, 5, 1) });
     await fx.release(workOrder).expect(200);
+    await arrive();
 
     const lines = await linesOf(workOrder);
     expect(lines.X).toMatchObject({ incomingQty: 0, shortageQty: 20 });
