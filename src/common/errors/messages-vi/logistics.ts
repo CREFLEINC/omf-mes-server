@@ -166,6 +166,12 @@ export const LOGISTICS_VI: Readonly<Record<string, string>> = {
 
   // 품목 단위 피킹(M-01-08 · 사용자 결정 2026-12-26)
   '품목 단위 피킹 지시는 자재 LOT 을 스캔해서 집으세요.': 'Với lệnh lấy hàng theo mặt hàng, hãy quét LOT vật tư để lấy.',
+  'LOT 스캔으로 집는 품목 단위 피킹 지시가 아닙니다.': 'Đây không phải lệnh lấy hàng theo mặt hàng bằng cách quét LOT.',
+  '이 피킹 지시에 필요한 자재가 아닙니다.': 'Vật tư này không cần cho lệnh lấy hàng này.',
+  '이 창고의 LOT 이 아닙니다.': 'LOT này không thuộc kho này.',
+  '남은 수량({0})보다 많이 집을 수 없습니다.': 'Không thể lấy nhiều hơn số lượng còn lại ({0}).',
+  '이 LOT 은 여러 위치에 있습니다. 집는 위치를 고르세요.': 'LOT này nằm ở nhiều vị trí. Hãy chọn vị trí lấy hàng.',
+  '이 위치에는 집을 수 있는 이 LOT 의 재고가 없습니다.': 'Vị trí này không có tồn kho lấy được của LOT này.',
 
   // 생산 창고 W/O 출고 지시서(M-01-16) — 단추 이름은 화면의 것이다
   '생산 창고 W/O 출고 지시서는 LOT 스캔으로 집으세요.': 'Với phiếu xuất kho W/O của kho sản xuất, hãy lấy hàng bằng cách quét LOT.',
