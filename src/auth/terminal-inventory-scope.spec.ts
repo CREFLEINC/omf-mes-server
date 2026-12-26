@@ -16,6 +16,8 @@ describe('TERMINAL_INVENTORY_OPERATIONS', () => {
       'GET /inventory/balances',
       'GET /inventory/material-stocks',
       'GET /inventory/transaction-lines',
+      'GET /inventory/location-stocks',
+      'GET /inventory/location-stock-zones',
       'GET /inventory/counts',
       'GET /inventory/counts/{inventoryCountId}',
       'GET /inventory/counts/{inventoryCountId}/lines',

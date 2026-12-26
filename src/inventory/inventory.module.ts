@@ -31,6 +31,8 @@ import { InventoryReservationController } from './balance/inventory-reservation.
 import { InventoryReservationService } from './balance/inventory-reservation.service';
 import { InTransitController } from './in-transit/in-transit.controller';
 import { InTransitService } from './in-transit/in-transit.service';
+import { LocationStockController } from './location-stock/location-stock.controller';
+import { LocationStockService } from './location-stock/location-stock.service';
 import { MaterialStockController } from './material-stock/material-stock.controller';
 import { MaterialStockService } from './material-stock/material-stock.service';
 import { InventoryTransactionController } from './transaction/inventory-transaction.controller';
@@ -63,6 +65,7 @@ import { TransactionLineListService } from './transaction/transaction-line-list.
     InventoryTransactionController,
     TransactionLineListController,
     InTransitController,
+    LocationStockController,
     MaterialStockController,
     InventoryBalanceController,
     InventoryReservationController,
@@ -76,6 +79,7 @@ import { TransactionLineListService } from './transaction/transaction-line-list.
     InventoryTransactionService,
     TransactionLineListService,
     InTransitService,
+    LocationStockService,
     MaterialStockService,
     InventoryBalanceService,
     InventoryReservationService,
