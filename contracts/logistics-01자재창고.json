@@ -21228,6 +21228,218 @@
     }
    }
   },
+  "/inventory/location-stocks": {
+   "get": {
+    "tags": [
+     "inventory"
+    ],
+    "summary": "위치별 재고 목록 — 빈 위치도 싣는다",
+    "description": "위치와 재고를 합쳐 한 줄씩 준다. 재고가 여러 건인 위치는 여러 줄, 빈 위치는 stock 이 null 인 한 줄이다. 쪽은 «줄»로 나누므로 한 위치가 두 쪽에 걸칠 수 있다. 대상 위치는 그 창고의 «사용 중인 맨 아래» 위치다 — 삭제 · 사용 중지한 위치와 사용 중인 하위 위치가 있는 위치는 빠진다. ⭐ «창고가 지정된» POP 단말만 읽는다(P-06-02). 단말 공장의 창고면 단말에 지정된 창고가 아니어도 본다. 빈 위치는 도착한 재고가 하나도 없는 위치다 — 품질 조건과 상관없이 본다. 이동 중이라 아직 도착하지 않은 재고(보유 0)는 싣지 않는다. 순서: 구역에 속하지 않은 위치 → 구역 코드 → 구역 바로 밑 위치 → 랙 코드 → 단(낮은 단부터) → 위치 코드 → 품목 코드 → LOT 번호. 근거: 창고 POP PC 모드 쪽 나눔(사용자 승인 2026-12-26)",
+    "parameters": [
+     {
+      "name": "warehouseId",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "창고"
+     },
+     {
+      "name": "stock",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "ALL",
+        "STOCKED",
+        "EMPTY"
+       ],
+       "default": "ALL"
+      },
+      "description": "ALL 전체 · STOCKED 재고 있는 위치 · EMPTY 빈 위치. qualityStatusCode 와 함께 보내면 STOCKED 는 그 품질의 재고 줄만이고, ALL 은 그 품질의 재고 줄과 빈 위치다 — 다른 품질의 재고만 있는 위치는 어느 쪽에도 나오지 않는다"
+     },
+     {
+      "name": "scopeLocationId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "이 위치와 그 밑의 위치만 — 구역이나 랙의 locationId. 그 창고의 위치가 아니면 400"
+     },
+     {
+      "name": "unzoned",
+      "in": "query",
+      "schema": {
+       "type": "boolean",
+       "default": false
+      },
+      "description": "true 면 구역에 속하지 않은 위치만(사용 중인 하위 위치가 없는 구역 자신 포함). scopeLocationId 와 함께 보내면 400"
+     },
+     {
+      "name": "qualityStatusCode",
+      "in": "query",
+      "schema": {
+       "type": "string"
+      },
+      "description": "품질 상태로 거른다 — GET /inventory/balances 의 같은 조건과 같은 기준이다",
+      "x-code-key": "CD-LOT-STATUS"
+     },
+     {
+      "name": "q",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "maxLength": 100
+      },
+      "description": "위치 검색. 위치 코드가 정확히 같은(대소문자 무시) 위치가 있으면 그 위치만이다. 없으면 띄어 쓴 낱말이 모두 별칭(없으면 이름) 또는 위치 코드에 들어 있는 위치다 — 대소문자 · 성조 · 공백은 가리지 않는다. 앞뒤 공백은 떼고, 비면 거르지 않는다"
+     },
+     {
+      "name": "page",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "default": 1
+      }
+     },
+     {
+      "name": "size",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "default": 50
+      },
+      "description": "한 쪽의 줄 수. 최대 200"
+     }
+    ],
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "목록",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/LocationStockPage"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패. 고쳐야 풀린다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "단말 인증이 필요하다 — 창고 없는 POP · PDA · 다른 공장의 창고나 위치도 401 이다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음 — 창고 POP 단말만 읽는다. 계정으로는 읽지 못한다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/inventory/location-stock-zones": {
+   "get": {
+    "tags": [
+     "inventory"
+    ],
+    "summary": "위치별 재고 화면의 구역 · 랙 목록",
+    "description": "구역과 랙마다 위치 수를 준다 — GET /inventory/location-stocks 의 범위(scopeLocationId · unzoned)를 고르는 목록이다. 재고 유무 · 품질과 상관없이 위치 수를 세고, 위치가 없는 구역 · 랙은 싣지 않는다. 순서는 구역 코드 → 랙 코드다. 대상 위치는 그 창고의 «사용 중인 맨 아래» 위치다 — 삭제 · 사용 중지한 위치와 사용 중인 하위 위치가 있는 위치는 빠진다. ⭐ «창고가 지정된» POP 단말만 읽는다(P-06-02). 단말 공장의 창고면 단말에 지정된 창고가 아니어도 본다. 근거: 창고 POP PC 모드 쪽 나눔(사용자 승인 2026-12-26)",
+    "parameters": [
+     {
+      "name": "warehouseId",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "창고"
+     },
+     {
+      "name": "q",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "maxLength": 100
+      },
+      "description": "위치 검색. 위치 코드가 정확히 같은(대소문자 무시) 위치가 있으면 그 위치만이다. 없으면 띄어 쓴 낱말이 모두 별칭(없으면 이름) 또는 위치 코드에 들어 있는 위치다 — 대소문자 · 성조 · 공백은 가리지 않는다. 앞뒤 공백은 떼고, 비면 거르지 않는다"
+     }
+    ],
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "목록",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/LocationStockZoneList"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패. 고쳐야 풀린다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "단말 인증이 필요하다 — 창고 없는 POP · PDA · 다른 공장의 창고나 위치도 401 이다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음 — 창고 POP 단말만 읽는다. 계정으로는 읽지 못한다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/inventory/material-stocks": {
    "get": {
     "tags": [
@@ -27483,6 +27695,212 @@
      }
     },
     "x-internal-note": "inventory_adjustment_line 은 물리 모델에 아직 없다. #88 회신으로 신설이 확정됐고 이 계약은 다른 전표의 라인과 같은 형태로 먼저 정의한 것이다 — 조정 대상."
+   },
+   "LocationStockPlace": {
+    "type": "object",
+    "required": [
+     "locationId",
+     "locationCode",
+     "locationName",
+     "aliasName"
+    ],
+    "description": "위치 · 구역 · 랙의 이름",
+    "properties": {
+     "locationId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "locationCode": {
+      "type": "string",
+      "maxLength": 50,
+      "example": "HQZJ-Z01-R01",
+      "x-no-code-key": "코드 그룹이 아니다 — 위치 마스터의 행을 가리키는 식별자다"
+     },
+     "locationName": {
+      "type": "string",
+      "maxLength": 200,
+      "example": "HQZJ-Z01-R01"
+     },
+     "aliasName": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 200,
+      "example": "A-01",
+      "description": "현장이 부르는 이름. 없으면 null"
+     }
+    }
+   },
+   "LocationStock": {
+    "type": "object",
+    "required": [
+     "location",
+     "zone",
+     "rack",
+     "level",
+     "stock"
+    ],
+    "description": "위치별 재고 한 줄",
+    "properties": {
+     "location": {
+      "$ref": "#/components/schemas/LocationStockPlace"
+     },
+     "zone": {
+      "oneOf": [
+       {
+        "$ref": "#/components/schemas/LocationStockPlace"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "구역. 구역에 속하지 않은 위치면 null"
+     },
+     "rack": {
+      "oneOf": [
+       {
+        "$ref": "#/components/schemas/LocationStockPlace"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "랙. 구역 바로 밑 위치면 null"
+     },
+     "level": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "단 — 위치 코드의 단 번호(-L03 이면 3), 번호가 없으면 단의 별칭이나 이름. 단이 없는 위치면 null",
+      "example": "3"
+     },
+     "stock": {
+      "oneOf": [
+       {
+        "$ref": "#/components/schemas/InventoryBalance"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "그 위치의 재고 — GET /inventory/balances 를 groupBy=LOCATION 으로 부른 줄과 같다. 빈 위치면 null"
+     }
+    }
+   },
+   "LocationStockPage": {
+    "type": "object",
+    "required": [
+     "items",
+     "page",
+     "summary"
+    ],
+    "properties": {
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/LocationStock"
+      }
+     },
+     "page": {
+      "$ref": "#/components/schemas/PageMeta"
+     },
+     "summary": {
+      "type": "object",
+      "required": [
+       "locationCount",
+       "lotCount"
+      ],
+      "description": "쪽이 아니라 조건 전체 기준이다",
+      "properties": {
+       "locationCount": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "위치 수",
+        "example": 1538
+       },
+       "lotCount": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "LOT 수",
+        "example": 240
+       }
+      }
+     }
+    }
+   },
+   "LocationStockRack": {
+    "type": "object",
+    "required": [
+     "rack",
+     "locationCount"
+    ],
+    "properties": {
+     "rack": {
+      "$ref": "#/components/schemas/LocationStockPlace"
+     },
+     "locationCount": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "그 랙의 위치 수",
+      "example": 3
+     }
+    }
+   },
+   "LocationStockZone": {
+    "type": "object",
+    "required": [
+     "zone",
+     "locationCount",
+     "racks"
+    ],
+    "properties": {
+     "zone": {
+      "$ref": "#/components/schemas/LocationStockPlace"
+     },
+     "locationCount": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "그 구역의 위치 수 — 랙 안과 구역 바로 밑을 합친다",
+      "example": 120
+     },
+     "racks": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/LocationStockRack"
+      }
+     }
+    }
+   },
+   "LocationStockZoneList": {
+    "type": "object",
+    "required": [
+     "locationCount",
+     "unzonedCount",
+     "items"
+    ],
+    "properties": {
+     "locationCount": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "창고 전체의 위치 수(검색 조건 적용)",
+      "example": 1538
+     },
+     "unzonedCount": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "구역에 속하지 않은 위치 수",
+      "example": 2
+     },
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/LocationStockZone"
+      }
+     }
+    }
    },
    "InventoryBalance": {
     "x-source-table": "inventory.inventory_balance",
