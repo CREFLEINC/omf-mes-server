@@ -35,6 +35,23 @@ export async function countReferences(
   return Number(rows[0]?.total ?? 0);
 }
 
+/** 여러 행을 한 번에 센다 — 가리키는 표마다 한 번만 훑는다. 아무도 안 가리키는 id 는 결과에 없다. */
+export async function countReferencesMany(
+  prisma: Pick<PrismaService, '$queryRawUnsafe'>,
+  referrers: readonly Referrer[],
+  ids: readonly bigint[],
+): Promise<Map<bigint, number>> {
+  if (ids.length === 0) return new Map();
+  const parts = referrers.map(
+    ([table, column]) => `SELECT ${column} AS id FROM ${table} WHERE ${column} = ANY($1::bigint[])`,
+  );
+  const rows = await prisma.$queryRawUnsafe<{ id: bigint; total: bigint }[]>(
+    `SELECT id, count(*) AS total FROM (${parts.join(' UNION ALL ')}) refs GROUP BY id`,
+    ids,
+  );
+  return new Map(rows.map((row) => [row.id, Number(row.total)]));
+}
+
 /** 위 SQL 이 식별자를 어떻게 짜는지 검사가 그대로 쓴다. */
 export function referenceCountSql(referrers: readonly Referrer[]): Prisma.Sql {
   return Prisma.raw(

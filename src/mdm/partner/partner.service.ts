@@ -14,6 +14,8 @@ interface PartnerView {
   countryCode: string | null;
   erpPartnerCode: string | null;
   isActive: boolean;
+  /** 목록에만 싣는다 — 화면이 거래처마다 역할을 따로 묻지 않게(사용자 결정 2026-12-26). */
+  roleTypeCodes?: string[];
 }
 
 export interface PartnerQuery extends ReferenceQuery {
@@ -37,13 +39,18 @@ export class PartnerService {
     const [rows, total] = await Promise.all([
       this.prisma.partner.findMany({
         where,
+        include: { partner_role: { select: { role_type_code: true }, orderBy: { role_type_code: 'asc' } } },
         orderBy: { partner_code: 'asc' },
         skip: page.skip,
         take: page.take,
       }),
       this.prisma.partner.count({ where }),
     ]);
-    return pagedResponse(rows.map(view), total, page);
+    return pagedResponse(
+      rows.map((row) => ({ ...view(row), roleTypeCodes: row.partner_role.map((role) => role.role_type_code) })),
+      total,
+      page,
+    );
   }
 
   /**

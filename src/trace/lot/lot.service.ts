@@ -88,6 +88,8 @@ export interface LotUpdate {
 }
 
 export interface LotQuery {
+  /** 화면이 보이는 LOT 들을 한 번에 읽는다(사용자 결정 2026-12-26). */
+  lotIds?: number[];
   itemId?: number;
   plantId?: number;
   lotTypeCode?: string;
@@ -128,6 +130,7 @@ export class LotService {
     }
     const workOrderId = assertId('workOrderId', query.workOrderId);
     const base: Prisma.lotWhereInput = {
+      ...(query.lotIds === undefined ? {} : { lot_id: { in: query.lotIds } }),
       ...optional('item_id', assertId('itemId', query.itemId)),
       ...optional('plant_id', assertId('plantId', query.plantId)),
       ...optional('lot_type_code', query.lotTypeCode),

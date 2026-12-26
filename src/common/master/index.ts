@@ -9,7 +9,7 @@ export { idempotencyContextOf, runIdempotent, runVersioned } from './master-writ
 export { assertNotBlank } from './not-blank';
 export { filter, referencePage, referenceWhere } from './query';
 export type { ReferenceQuery } from './query';
-export { countReferences, referenceCountSql } from './reference-count';
+export { countReferences, countReferencesMany, referenceCountSql } from './reference-count';
 export { SEQ_PARKING_OFFSET } from './sequence';
 export { PUTAWAY_STAGING, WAREHOUSE_WHOLE } from './system-location';
 export { assertWorkerNoExists, assertWorkerNoPresent, resolveWorkerId } from './worker-no';

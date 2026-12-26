@@ -61,7 +61,9 @@ export interface RoutingUpdate {
 }
 
 export interface RoutingQuery {
-  itemId: number;
+  itemId?: number;
+  /** 품목 목록 화면이 품목마다 따로 묻지 않게(사용자 결정 2026-12-26). */
+  itemIds?: number[];
   usableOnly?: boolean;
 }
 
@@ -79,9 +81,12 @@ export class RoutingService {
 
   /** 「Rev 목록은 품목당 소수라 페이지네이션을 두지 않는다」(계약). 최신이 위다. */
   async list(query: RoutingQuery): Promise<RoutingView[]> {
+    if (query.itemId === undefined && query.itemIds === undefined) {
+      throw one(field('itemId', ERROR_CODE.REQUIRED, '품목을 고르세요.'));
+    }
     const rows = await this.prisma.routing.findMany({
-      where: { item_id: query.itemId, ...(query.usableOnly ? usableWhere() : {}) },
-      orderBy: { routing_version: 'desc' },
+      where: { item_id: { in: query.itemIds ?? [query.itemId as number] }, ...(query.usableOnly ? usableWhere() : {}) },
+      orderBy: [{ item_id: 'asc' }, { routing_version: 'desc' }],
     });
     return rows.map(view);
   }

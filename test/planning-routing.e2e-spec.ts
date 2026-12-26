@@ -261,6 +261,15 @@ describe('Routing 헤더 (e2e)', () => {
     expect(defaults[0].routingId).toBe(Number(second.routing_id));
   });
 
+  it('⭐ itemIds 로 여러 품목의 Rev 를 한 번에 받는다 — 품목마다 물은 것과 같다', async () => {
+    const get = (query: string) => request(app.getHttpServer()).get(`/api/planning/routings${query}`).set('Cookie', cookie);
+    const [four, five] = await Promise.all([get(`?itemId=${itemIds[4]}`).expect(200), get(`?itemId=${itemIds[5]}`).expect(200)]);
+    const both = await get(`?itemIds=${itemIds[4]},${itemIds[5]}`).expect(200);
+    expect(both.body.items).toEqual([...four.body.items, ...five.body.items]);
+    expect(both.body.items.length).toBeGreaterThan(3);
+    await get('').expect(400);
+  });
+
   it('⛔ 품목에 Rev 가 이미 있으면 등록이 400 이다 — 신규 Rev 는 다른 경로다', async () => {
     const rejected = await request(app.getHttpServer())
       .post('/api/planning/routings')

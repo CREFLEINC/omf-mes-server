@@ -203,6 +203,15 @@ describe('LOT (e2e)', () => {
     expect(exact.items.map((l) => l.lotNo)).toEqual([`${PREFIX}-EXACT-1`]);
   });
 
+  it('⭐ lotIds 로 고른 LOT 만 한 번에 준다 — 남의 공장 LOT 은 plantId 로 빠진다', async () => {
+    const [first, second] = [await newLot(), await newLot()];
+    await newLot();
+
+    const picked = await list(`lotIds=${first.lotId},${second.lotId}&size=2`);
+    expect(picked.items.map((l) => l.lotId).sort()).toEqual([first.lotId, second.lotId].sort());
+    expect((await list(`lotIds=${first.lotId}&plantId=${plantId + 1_000_000}`)).items).toEqual([]);
+  });
+
   it('⭐ q 는 번호와 외부 식별자를 함께 본다', async () => {
     const lot = await newLot(`${PREFIX}-QNO`, [
       { identifierTypeCode: 'ERP_LOT', externalIdentifier: `${PREFIX}-찾을값` },

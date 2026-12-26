@@ -11678,6 +11678,28 @@
        "type": "boolean"
       },
       "description": "POP 「작업 이력」(P-02-17 · 사용자 결정 2026-12-09)의 읽기다 — true 면 POP 단말이 workOrderId 가 마감된 W/O 여도 그 LOT 목록을 읽는다. 이력 범위 = 단말 공장 · 이 단말에 배정된 공정 · 배포됨 · 마감됐거나 지금 진행·중단 중(배포만 되고 시작하지 않은 W/O 와 취소는 아니다). 붙이지 않으면 지금 범위 그대로다(마감된 W/O 는 「이 W/O 는 마감됐습니다」 401). 관리웹 계정에는 뜻이 없다"
+     },
+     {
+      "name": "lotIds",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "array",
+       "minItems": 1,
+       "maxItems": 100,
+       "items": {
+        "type": "integer",
+        "format": "int64",
+        "minimum": 1
+       }
+      },
+      "style": "form",
+      "explode": false,
+      "example": [
+       1001,
+       1002
+      ],
+      "description": "번호로 집은 LOT 들 — 쉼표로 이어 보낸다. size 를 보낸 개수만큼 주면 한 쪽에 다 온다. 단말은 자기 공장 LOT 만(사용자 결정 2026-12-26)"
      }
     ],
     "security": [
