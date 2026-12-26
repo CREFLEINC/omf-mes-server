@@ -96,7 +96,7 @@ describe('이미 배포한 W/O 의 자재 요청 정리 (e2e)', () => {
     expect(await requestsOf(wo)).toEqual(moved);
     // V 는 자재창고에 재고가 없어도 요청한다.
     const asked = [
-      [s.matA.warehouseId, s.A.warehouseId, fx.items.V, 10], [s.matA.warehouseId, s.A.warehouseId, fx.items.X, 30], [s.matB.warehouseId, s.B.warehouseId, fx.items.W, 20],
+      [s.matA.warehouseId, s.A.warehouseId, fx.items.X, 30], [s.matA.warehouseId, s.A.warehouseId, fx.items.V, 10], [s.matB.warehouseId, s.B.warehouseId, fx.items.W, 20],
     ];
     expect(await demandOf(wo)).toEqual(asked);
 
