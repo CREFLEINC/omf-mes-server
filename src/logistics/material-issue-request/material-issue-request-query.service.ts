@@ -25,6 +25,7 @@ import {
 } from './material-issue-request-view';
 import { replenishmentFields, replenishmentGoodsIssues, replenishmentStatusWhere } from './replenishment-view';
 import { idsByIssueCompletedDate, idsCompletedOn, issueCompletedDates } from './issue-completed-date';
+import { requestsWithUnreceivedIssue } from '../shopfloor-receipt/issue-remaining';
 import { wholeLotDetail } from './whole-lot-lots';
 
 export interface MaterialIssueRequestQuery {
@@ -45,6 +46,7 @@ export interface MaterialIssueRequestQuery {
   sourceWarehouseId?: unknown;
   productionPlanId?: unknown;
   hasShortage?: unknown;
+  hasUnreceivedIssue?: unknown;
   releaseFailed?: unknown;
   // 피처 004 — 창고 보충 요청은 W-02-12 에서만 본다. 유형을 주지 않으면 W/O 요청만(W-02-11 은 지금과 같은 목록).
   requestTypeCode?: string;
@@ -175,6 +177,8 @@ export class MaterialIssueRequestQueryService {
     if (bool(query.hasShortage)) {
       and.push(await this.shortageWhere(plantId === undefined ? {} : { plantId: BigInt(plantId) }));
     }
+    const unreceived = bool(query.hasUnreceivedIssue);
+    if (unreceived) and.push({ material_issue_request_id: { in: await requestsWithUnreceivedIssue(this.prisma) } });
     if (query.issueCompletedDate !== undefined) {
       and.push({ material_issue_request_id: { in: await idsCompletedOn(this.prisma, query.issueCompletedDate) } });
     }
@@ -183,8 +187,8 @@ export class MaterialIssueRequestQueryService {
       ...(await this.productionDateWhere(query, plantId)),
     };
     return {
-      // 보충 상태 조건만 주면 보충 요청을 찾는 것이다 — W/O 기본값을 걸면 언제나 빈 목록이 된다.
-      request_type_code: query.requestTypeCode ?? (replenishmentStatus === undefined ? 'WORK_ORDER' : 'REPLENISHMENT'),
+      // 보충 상태나 안 받은 출고 조건만 주면 보충 요청을 찾는 것이다 — W/O 기본값을 걸면 언제나 빈 목록이 된다.
+      request_type_code: query.requestTypeCode ?? (replenishmentStatus === undefined && !unreceived ? 'WORK_ORDER' : 'REPLENISHMENT'),
       ...(query.replenishmentOriginCode === undefined ? {} : { replenishment_origin_code: query.replenishmentOriginCode }),
       ...(destinationWarehouseId === undefined ? {} : { location: { warehouse_id: destinationWarehouseId } }),
       ...(itemId === undefined ? {} : { material_issue_request_line: { some: { item_id: itemId } } }),
