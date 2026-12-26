@@ -47,6 +47,8 @@ import { AsnQueryService } from './asn/asn-query.service';
 import { DocumentProgressModule } from './document-progress/document-progress.module';
 import { ProductLotSplitModule } from './product-lot-split/product-lot-split.module';
 import { GoodsIssueController } from './goods-issue/goods-issue.controller';
+import { PrintLabelController } from './print-label/print-label.controller';
+import { PrintLabelQueryService } from './print-label/print-label-query.service';
 import { GoodsIssueBundleController } from './goods-issue-bundle/goods-issue-bundle.controller';
 import { GoodsIssueBundleQueryService } from './goods-issue-bundle/goods-issue-bundle-query.service';
 import { SplitMaterialLotController } from './split-material-lot/split-material-lot.controller';
@@ -206,6 +208,7 @@ import { TransferDispatchCancelService } from './stock-transfer/transfer-dispatc
     GoodsIssueController,
     SplitMaterialLotController,
     GoodsIssueBundleController,
+    PrintLabelController,
     ReplenishmentItemController,
     ReplenishmentRunController,
     ReplenishmentArrivalController,
@@ -336,6 +339,7 @@ import { TransferDispatchCancelService } from './stock-transfer/transfer-dispatc
     GoodsIssueQueryService,
     SplitMaterialLotQueryService,
     GoodsIssueBundleQueryService,
+    PrintLabelQueryService,
     GoodsIssueService,
     GoodsIssueUpdateService,
     GoodsReceiptService,
