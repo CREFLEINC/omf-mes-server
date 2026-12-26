@@ -9,7 +9,7 @@ import { ReplenishmentCreator, ReplenishmentLine, sourceGroups } from '../../cor
 import { NumberingService } from '../../core/numbering';
 import { PickingHandoverNotifier } from '../../core/picking';
 import { ReadinessLine, readinessLines } from '../../logistics/material-readiness/readiness-allocation';
-import { freestMaterialWarehouses } from '../../logistics/replenishment/replenishment-decide';
+import { requestSources } from '../../core/material-issue/replenishment-source';
 import { localDate } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
 
@@ -20,8 +20,8 @@ const ZERO = new Prisma.Decimal(0);
  * 빠진다 — 생산일 2근무일 전까지 차감 창고에 와 있게 배포할 때 자재창고에 요청한다. 차감 창고 정책이 없는 공장(PL11)은 수요가 없어 요청도 없다.
  *
  * 양은 자재마다 min(자재 준비의 공장 전체 부족, 이 W/O 필요량)이다 — 자재 준비는 생산일 순으로 배정해, 생산일이 빠른 W/O 를 나중에 배포하면
- * 앞서 낸 요청을 그 W/O 가 가져가 이 W/O 의 부족은 0 인데 뒤 W/O 가 모자라다. 출고 자재창고는 관리 품목이면 그 값, 아니면 쓸 수 있는 양이
- * 가장 많은 자재창고(자재 준비 화면 요청과 같다). 도착 기한과 긴급은 `arrivalDeadline` 이 정한다.
+ * 앞서 낸 요청을 그 W/O 가 가져가 이 W/O 의 부족은 0 인데 뒤 W/O 가 모자라다. 출고 자재창고는 자재 준비 화면 요청과
+ * 같이 `requestSources` 가 고른다. 도착 기한과 긴급은 `arrivalDeadline` 이 정한다.
  */
 @Injectable()
 export class ReleaseMaterialRequest {
@@ -36,7 +36,7 @@ export class ReleaseMaterialRequest {
     this.creator = new ReplenishmentCreator(documentState, pickingNotices);
   }
 
-  /** 만든 요청 번호. 모자란 자재가 없거나 어느 자재창고에도 보낼 재고가 없으면 빈 배열이다. */
+  /** 만든 요청 번호. 모자란 자재가 없거나 자재창고에 보낼 재고가 없으면 빈 배열이다. */
   async requestFor(workOrderId: bigint, now: Date = new Date()): Promise<string[]> {
     const workOrder = await this.prisma.work_order.findUniqueOrThrow({
       where: { work_order_id: workOrderId },
@@ -83,23 +83,18 @@ export class ReleaseMaterialRequest {
     });
   }
 
-  /** 생산 창고마다 요청 줄. 어느 자재창고에도 쓸 수 있는 양이 없는 자재는 빼고 자재 준비에 부족으로 남긴다 — 자동 보충 러너가 다시 본다. */
+  /** 생산 창고마다 요청 줄. 출고 자재창고에 쓸 수 있는 양이 없는 자재는 빼고 자재 준비에 부족으로 남긴다 — 자동 보충 러너가 다시 본다. */
   private async linesByWarehouse(plantId: bigint, short: { warehouseId: bigint; itemId: bigint; qty: Prisma.Decimal }[]): Promise<Map<bigint, ReplenishmentLine[]>> {
     const groups = new Map<bigint, ReplenishmentLine[]>();
     if (short.length === 0) return groups;
     const itemIds = [...new Set(short.map((line) => line.itemId))];
-    const [items, managed, freest] = await Promise.all([
+    const [items, sourceFor] = await Promise.all([
       this.prisma.item.findMany({ where: { item_id: { in: itemIds } }, select: { item_id: true, base_uom_id: true } }),
-      this.prisma.replenishment_item.findMany({
-        where: { warehouse_id: { in: [...new Set(short.map((line) => line.warehouseId))] }, item_id: { in: itemIds } },
-        select: { warehouse_id: true, item_id: true, source_warehouse_id: true },
-      }),
-      freestMaterialWarehouses(this.prisma, plantId, itemIds),
+      requestSources(this.prisma, plantId, [...new Set(short.map((line) => line.warehouseId))], itemIds),
     ]);
     const uomOf = new Map(items.map((item) => [item.item_id, item.base_uom_id]));
-    const managedSource = new Map(managed.map((row) => [pairKey(row.warehouse_id, row.item_id), row.source_warehouse_id]));
     for (const line of short) {
-      const source = managedSource.get(pairKey(line.warehouseId, line.itemId)) ?? freest.get(line.itemId);
+      const { warehouseId: source } = sourceFor(line.warehouseId, line.itemId);
       const uomId = uomOf.get(line.itemId);
       if (source === undefined || uomId === undefined) continue;
       const lines = groups.get(line.warehouseId) ?? [];

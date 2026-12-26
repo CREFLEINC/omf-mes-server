@@ -10,7 +10,7 @@ import { NumberingService } from '../../core/numbering';
 import { PickingHandoverNotifier } from '../../core/picking';
 import { localDate } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
-import { freestMaterialWarehouses } from '../replenishment/replenishment-decide';
+import { requestSources } from '../../core/material-issue/replenishment-source';
 import { throwIfAny } from '../replenishment/replenishment-rules';
 import { assertRange } from './material-readiness-query.service';
 import { ReadinessLine, readinessLines } from './readiness-allocation';
@@ -93,22 +93,20 @@ export class MaterialReadinessRequestService {
     return { issueRequestNos: created.map((r) => r.requestNo), requestedItemCount: created.reduce((sum, r) => sum + r.lineCount, 0) };
   }
 
-  /** 줄 검사 · 출고 자재 창고(관리 품목은 그 값, 아니면 쓸 수 있는 양이 가장 많은 자재창고) · 필요 시각. 틀린 줄을 모아 한 번에 400. */
+  /** 줄 검사 · 출고 자재 창고(`requestSources`) · 필요 시각. 틀린 줄을 모아 한 번에 400. */
   private async groups(body: ReadinessRequestBody, plantId: bigint, demand: ReadinessLine[]): Promise<Group[]> {
     const itemIds = [...new Set(body.lines.map((l) => BigInt(l.itemId)))];
     const warehouseIds = [...new Set(body.lines.map((l) => BigInt(l.productionWarehouseId)))];
-    const [items, warehouses, managed] = await Promise.all([
+    const [items, warehouses, sourceFor] = await Promise.all([
       this.prisma.item.findMany({ where: { item_id: { in: itemIds }, is_active: true }, select: { item_id: true, base_uom_id: true } }),
       this.prisma.warehouse.findMany({
         where: { warehouse_id: { in: warehouseIds }, plant_id: plantId, warehouse_type_code: 'PRODUCTION', is_active: true },
         select: { warehouse_id: true },
       }),
-      this.prisma.replenishment_item.findMany({ where: { warehouse_id: { in: warehouseIds }, item_id: { in: itemIds } }, select: { warehouse_id: true, item_id: true, source_warehouse_id: true } }),
+      requestSources(this.prisma, plantId, warehouseIds, itemIds),
     ]);
     const uomOf = new Map(items.map((i) => [i.item_id, i.base_uom_id]));
     const production = new Set(warehouses.map((w) => w.warehouse_id));
-    const managedSource = new Map(managed.map((m) => [`${m.warehouse_id}:${m.item_id}`, m.source_warehouse_id]));
-    const freest = await freestMaterialWarehouses(this.prisma, plantId, itemIds);
     const errors: ErrorItem[] = [];
     const seen = new Set<string>();
     const groups = new Map<string, Group>();
@@ -129,8 +127,8 @@ export class MaterialReadinessRequestService {
       if (workOrderId !== null && own.length === 0) {
         return errors.push(field(at('workOrderId'), ERROR_CODE.INVALID, '이 생산 창고에서 이 자재를 아직 받아야 하는 배포된 W/O 가 아닙니다.'));
       }
-      const source = managedSource.get(`${warehouseId}:${itemId}`) ?? freest.get(itemId);
-      if (source === undefined) return errors.push(field(at('itemId'), ERROR_CODE.INVALID, '어느 자재 창고에도 보낼 수 있는 재고가 없습니다.'));
+      const { warehouseId: source, message } = sourceFor(warehouseId, itemId);
+      if (source === undefined) return errors.push(field(at('itemId'), ERROR_CODE.INVALID, message));
       // 필요 시각 — 지정한 W/O 의 도착 기한, 아니면 조회 기간 안에서 이 자재를 쓰는 W/O 의 가장 이른 도착 기한.
       const inRange = uses.filter((d) => d.productionDate >= body.productionDateFrom && d.productionDate <= body.productionDateTo);
       const groupKey = `${warehouseId}:${source}`;
