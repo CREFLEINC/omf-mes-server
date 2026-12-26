@@ -226,6 +226,118 @@ describe('수불 이력 (e2e)', () => {
     });
   });
 
+  /**
+   * 수불 줄 목록(재고 조회 화면 개선 · 사용자 승인 2026-12-26). 위 검사들과 얽히지 않게 품목 · LOT · 날짜를 따로 쓴다 —
+   * 위 검사들의 줄(다른 품목 · D2~D0)은 품목 조건이 걸러 내는지 보는 데 쓴다.
+   */
+  describe('수불 줄 목록', () => {
+    const D3 = '2026-03-04';
+    const range = `businessDateFrom=${D2}&businessDateTo=${D3}`;
+    let mine: number;
+    let splitLotId: number;
+    let otherPlantId: number;
+
+    beforeAll(async () => {
+      const first = await prisma.item.findUniqueOrThrow({ where: { item_id: BigInt(itemId) } });
+      mine = Number((await prisma.item.create({
+        data: { item_code: `${PREFIX}-IT2`, item_name: '줄검사품목', item_type_code: 'RAW_MATERIAL', base_uom_id: first.base_uom_id, lot_controlled: true },
+      })).item_id);
+      const entity = await prisma.legal_entity.findUniqueOrThrow({ where: { legal_entity_code: `${PREFIX}-LE` } });
+      const unit = await prisma.business_unit.findFirstOrThrow({ where: { business_unit_code: `${PREFIX}-BU` } });
+      const plant = await prisma.plant.create({
+        data: { legal_entity_id: entity.legal_entity_id, plant_code: `${PREFIX}-P2`, plant_name: '다른공장', timezone_code: 'Asia/Ho_Chi_Minh' },
+      });
+      otherPlantId = Number(plant.plant_id);
+      const hereC = await makeEndpoint(unit.business_unit_id, plant.plant_id, 'C');
+      const lot = async (suffix: string, plantIdValue: bigint): Promise<number> => Number((await prisma.lot.create({
+        data: {
+          lot_no: `${PREFIX}-LOT${suffix}`, item_id: BigInt(mine), lot_type_code: 'MATERIAL', plant_id: plantIdValue, initial_qty: 1,
+          uom_id: BigInt(uomId), source_type_code: 'INBOUND_RECEIPT', source_id: 1, status_code: 'NORMAL',
+        },
+      })).lot_id);
+      const mainLotId = await lot('2', BigInt(plantId));
+      splitLotId = await lot('3', BigInt(plantId));
+      const otherPlantLotId = await lot('4', plant.plant_id);
+
+      const inTransit = { ...hereB, inventoryStatusCode: 'IN_TRANSIT' };
+      const line = { itemId: mine, lotId: mainLotId, uomId, ownershipTypeCode: 'OWNED' };
+      const rows: [string, PostingInput['lines'], Partial<PostingInput>?][] = [
+        ['GR', [{ ...line, qty: 10, to: hereA }]],
+        ['TR', [{ ...line, qty: 4, from: hereA, to: hereB }], { transactionTypeCode: 'STOCK_TRANSFER' }],
+        ['GI', [{ ...line, qty: 2, from: hereB }], { transactionTypeCode: 'GOODS_ISSUE' }],
+        ['SEND', [{ ...line, qty: 3, from: hereA, to: inTransit }], { transactionTypeCode: 'GOODS_ISSUE' }],
+        ['RECV', [{ ...line, qty: 3, from: inTransit, to: hereB }], { transactionTypeCode: 'SHOPFLOOR_RECEIPT' }],
+        ['SPLIT', [{ ...line, qty: 2, from: hereA }, { ...line, lotId: splitLotId, qty: 2, to: hereA }], { transactionTypeCode: 'LOT_SPLIT' }],
+        ['P2', [{ ...line, lotId: otherPlantLotId, qty: 7, to: hereC }], { plantId: otherPlantId }],
+      ];
+      for (const [index, [no, lines, over]] of rows.entries()) {
+        const occurredAt = new Date(`${D3}T0${index + 1}:00:00.000Z`);
+        const input = ledgerInput({ businessDate: D3, transactionNo: `${PREFIX}-L-${no}`, lines, ...over, occurredAt });
+        await prisma.$transaction((tx) => posting.post(tx, input));
+      }
+    });
+
+    interface Line { transactionNo: string; directionCode: string; [field: string]: unknown }
+    const lines = async (query: string, period = range): Promise<{ items: Line[]; page: { total: number } }> => {
+      const response = await request(app.getHttpServer()).get(`/api/inventory/transaction-lines?${period}&${query}`).set('Cookie', cookie).expect(200);
+      const validate = validator('GET /inventory/transaction-lines');
+      expect(validate(response.body) ? [] : validate.errors).toEqual([]);
+      return response.body;
+    };
+    const no = (line: Line): string => line.transactionNo.replace(`${PREFIX}-L-`, '');
+    const numbers = (body: { items: Line[] }): string[] => body.items.map(no);
+    const directions = (body: { items: Line[] }): string[] => body.items.map((line) => `${no(line)} ${line.directionCode}`);
+
+    it('품목으로 조회하면 그 품목의 줄만 최신 먼저 나오고, 한 줄에 수량 · 창고 · 위치 · LOT 이 함께 실린다', async () => {
+      const body = await lines(`itemId=${mine}`);
+
+      // LOT 분할은 한 거래에 두 줄이다. 위 검사들이 남긴 다른 품목의 줄은 같은 기간이어도 없다.
+      expect(numbers(body)).toEqual(['P2', 'SPLIT', 'SPLIT', 'RECV', 'SEND', 'GI', 'TR', 'GR']);
+      expect(body.page.total).toBe(8);
+      expect(body.items[4]).toMatchObject({
+        businessDate: D3, lineNo: 1, transactionTypeCode: 'GOODS_ISSUE', itemCode: `${PREFIX}-IT2`, lotNo: `${PREFIX}-LOT2`, qty: 3,
+        from: { warehouseCode: `${PREFIX}-WHA`, locationCode: `${PREFIX}-LOCA`, inventoryStatusCode: 'AVAILABLE', qtyAfterTransaction: 3 },
+        to: { warehouseCode: `${PREFIX}-WHB`, warehouseName: '수불검사창고B', inventoryStatusCode: 'IN_TRANSIT', qtyAfterTransaction: 3 },
+      });
+      expect(body.items[7]).toMatchObject({ from: null, to: { warehouseId: hereA.warehouseId } });
+      expect(numbers(await lines(`itemId=${mine}&sort=occurredAt,asc`))).toEqual(['GR', 'TR', 'GI', 'SEND', 'RECV', 'SPLIT', 'SPLIT', 'P2']);
+      expect((await lines(`itemId=${mine}`, `businessDateFrom=${D2}&businessDateTo=${D0}`)).page.total).toBe(0);
+    });
+
+    it('창고 조건이 없으면 입고 IN · 출고 OUT · 이동 MOVE 이고, 이동 중으로 보낸 줄은 OUT · 받은 줄이 IN 이다', async () => {
+      expect(directions(await lines(`itemId=${mine}&excludeLotRestructure=true`))).toEqual([
+        'P2 IN', 'RECV IN', 'SEND OUT', 'GI OUT', 'TR MOVE', 'GR IN',
+      ]);
+    });
+
+    it('⭐ 창고 조건이 있으면 방향이 그 창고 기준이다 — 받을 창고에서 이동 중은 아직 IN 이 아니다', async () => {
+      expect(directions(await lines(`itemId=${mine}&warehouseId=${hereB.warehouseId}`))).toEqual(['RECV IN', 'SEND MOVE', 'GI OUT', 'TR IN']);
+      expect(directions(await lines(`itemId=${mine}&warehouseId=${hereA.warehouseId}`))).toEqual([
+        'SPLIT OUT', 'SPLIT IN', 'SEND OUT', 'TR OUT', 'GR IN',
+      ]);
+      expect(numbers(await lines(`itemId=${mine}&locationId=${hereB.locationId}`))).toEqual(['RECV', 'SEND', 'GI', 'TR']);
+    });
+
+    it('excludeLotRestructure 면 LOT 분할 줄이 빠지고 건수도 줄어든다', async () => {
+      const body = await lines(`itemId=${mine}&excludeLotRestructure=true`);
+      expect(numbers(body)).not.toContain('SPLIT');
+      expect(body.page.total).toBe(6);
+    });
+
+    it('LOT 으로 조회하면 그 LOT 의 줄만, 공장으로 거르면 그 공장 창고를 거친 줄만 나온다', async () => {
+      const split = await lines(`lotId=${splitLotId}`);
+      expect(split.items).toMatchObject([{ transactionNo: `${PREFIX}-L-SPLIT`, lineNo: 2, lotNo: `${PREFIX}-LOT3`, from: null }]);
+      expect(numbers(await lines(`itemId=${mine}&plantId=${otherPlantId}`))).toEqual(['P2']);
+      expect(numbers(await lines(`itemId=${mine}&plantId=${plantId}`))).not.toContain('P2');
+    });
+
+    it('⛔ 품목 · LOT 이 둘 다 없으면 400 이다 — 원장 전체를 줄로 펼치지 않는다', async () => {
+      const rejected = await request(app.getHttpServer()).get(`/api/inventory/transaction-lines?${range}`).set('Cookie', cookie).expect(400);
+      expect(rejected.body.errors).toMatchObject([{ field: 'itemId', code: 'REQUIRED' }, { field: 'lotId', code: 'REQUIRED' }]);
+      await request(app.getHttpServer()).get(`/api/inventory/transaction-lines?itemId=${mine}`).set('Cookie', cookie).expect(400);
+    });
+  });
+
   // ── 도우미 ──────────────────────────────────────────────────────────────
 
   async function list(
