@@ -260,6 +260,10 @@ export const LOGISTICS_VI: Readonly<Record<string, string>> = {
   '작업지시 직접 출고에는 도착 위치가 없습니다.': 'Xuất kho trực tiếp cho lệnh sản xuất thì không có vị trí đến.',
   '도착 위치를 확인하세요.': 'Hãy kiểm tra vị trí đến.',
   '출고의 도착 위치가 아닙니다.': 'Không phải vị trí đến của phiếu xuất kho.',
+  'W/O 로 바로 받는 자재는 위치를 지정할 수 없습니다.': 'Vật tư nhận thẳng cho W/O không thể chỉ định vị trí.',
+  '받은 수량이 없는 줄에는 위치를 지정할 수 없습니다.': 'Không thể chỉ định vị trí cho dòng chưa nhận số lượng nào.',
+  '이 출고는 받으면서 위치를 지정할 수 없습니다. 받은 뒤 적치 메뉴에서 옮기세요.': 'Phiếu xuất này không thể chỉ định vị trí khi nhận. Hãy nhận xong rồi chuyển trong menu Cất hàng.',
+  '이 출고가 도착한 창고의 위치가 아닙니다.': 'Vị trí này không thuộc kho mà phiếu xuất được chuyển đến.',
   '어느 자재 창고에도 보낼 수 있는 재고가 없습니다.': 'Không kho vật tư nào còn hàng để gửi.',
   '기본 자재 창고 {0} 에 보낼 수 있는 재고가 없습니다. 다른 창고에서 보내려면 직접 요청에서 출고 자재 창고를 고르세요.':
     'Kho vật tư mặc định {0} không còn hàng để gửi. Muốn gửi từ kho khác, hãy chọn kho vật tư xuất ở phần yêu cầu trực tiếp.',

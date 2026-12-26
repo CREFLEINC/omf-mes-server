@@ -11,7 +11,7 @@ const IN_TRANSIT = 'IN_TRANSIT';
 export interface InTransitReceipt {
   shopfloorReceiptId: bigint;
   shopfloorReceiptNo: string;
-  /** 수령 도착 위치. 없으면(W/O 직접 수령) 출고 도착 위치에 그대로 둔다. */
+  /** 수령 도착 위치. 없으면(W/O 직접 수령) 출고 도착 위치에 그대로 둔다. 줄이 바로 둘 위치를 가졌으면 그 줄은 그 위치다. */
   destinationLocationId: bigint | null;
   businessDate: string;
   occurredAt: Date;
@@ -33,7 +33,7 @@ export async function postInTransitReceipt(
     where: { shopfloor_receipt_id: receipt.shopfloorReceiptId },
     orderBy: { shopfloor_receipt_line_id: 'asc' },
     select: {
-      shopfloor_receipt_line_id: true, item_id: true, lot_id: true, uom_id: true, received_qty: true,
+      shopfloor_receipt_line_id: true, item_id: true, lot_id: true, uom_id: true, received_qty: true, putaway_location_id: true,
       goods_issue_line: { select: { inventory_transaction_line: true } },
     },
   });
@@ -59,9 +59,9 @@ export async function postInTransitReceipt(
     warehouseId: origin.to_warehouse_id, locationId: origin.to_location_id, itemId: row.item_id, lotKey: row.lot_id,
     quality: origin.to_quality_status_code, ownership: origin.ownership_type_code, owner: origin.owner_partner_id,
   });
-  const toLocationId = (origin: (typeof lines)[number]['origin']) => receipt.destinationLocationId ?? origin.to_location_id;
+  const toLocationId = ({ row, origin }: Pick<(typeof lines)[number], 'row' | 'origin'>) => row.putaway_location_id ?? receipt.destinationLocationId ?? origin.to_location_id;
 
-  const locked = await lockBalancesInOrder(tx, lines.flatMap(({ row, origin }) => [origin.to_location_id, toLocationId(origin)].map((locationId) => ({
+  const locked = await lockBalancesInOrder(tx, lines.flatMap(({ row, origin }) => [origin.to_location_id, toLocationId({ row, origin })].map((locationId) => ({
     ...axis, warehouseId: origin.to_warehouse_id, locationId, itemId: row.item_id, lotKey: row.lot_id,
   }))));
   const moving = new Map(locked.filter((b) => b.inventory_status_code === IN_TRANSIT).map((b) => [dimOf({
@@ -96,7 +96,7 @@ export async function postInTransitReceipt(
         qualityStatusCode: origin.to_quality_status_code as string, inventoryStatusCode: IN_TRANSIT,
       },
       to: {
-        warehouseId: Number(origin.to_warehouse_id), locationId: Number(toLocationId(origin)),
+        warehouseId: Number(origin.to_warehouse_id), locationId: Number(toLocationId({ row, origin })),
         // 품질은 그대로, 재고 상태는 출고 전으로 되돌린다(재고 이동 도착과 같다).
         qualityStatusCode: origin.to_quality_status_code as string, inventoryStatusCode: origin.from_inventory_status_code as string,
       },
