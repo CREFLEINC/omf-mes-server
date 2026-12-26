@@ -10,7 +10,7 @@ import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { workDateAfter } from '../src/core/calendar/issue-work-date';
-import { ReleaseMaterialRequest } from '../src/integration/tracking-system/release-material-request';
+import { ReleaseMaterialRequest } from '../src/production/work-order/release-material-request';
 import { itemShortages } from '../src/logistics/material-readiness/item-shortage';
 import { ReplenishmentRunService } from '../src/logistics/replenishment/replenishment-run.service';
 import { localDate } from '../src/planning/production-plan/plan-window';

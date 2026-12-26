@@ -127,14 +127,15 @@ describe('자재를 쓸 W/O (e2e)', () => {
 
     beforeAll(async () => {
       s = await site('S3');
-      await fx.stock(s.mat, 'X', 100);
-      await fx.stock(s.mat, 'Y', 100);
       // 늦은 W/O 를 먼저 만든다 — 번호 순이 아니라 생산일 순으로 나오는지 본다.
       const from = fx.nextWeekday(s.key, 2);
       const to = fx.nextWeekday(s.key, 4);
       const [first, last] = [from, to].sort();
       late = await released(s, 'XYZ', last);
       early = await released(s, 'X20', first);
+      // 자재창고 재고는 배포 뒤에 들어온다 — 배포 때 있으면 배포가 바로 요청해 화면에서 요청할 부족이 없다.
+      await fx.stock(s.mat, 'X', 100);
+      await fx.stock(s.mat, 'Y', 100);
       const res = await request(app.getHttpServer()).post('/api/logistics/material-readiness/requests')
         .set('Cookie', fx.replenishmentCookie).set('Idempotency-Key', randomUUID())
         .send({

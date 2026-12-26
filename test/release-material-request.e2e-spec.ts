@@ -1,5 +1,5 @@
 /**
- * 추적 W/O 배포 뒤 자재창고 요청(사용자 결정 2026-12-21 · PL13 D3·D4·D7). 자재마다 min(자재 준비의 공장 전체 부족, 이 W/O 필요량)을
+ * W/O 배포 뒤 자재창고 요청(사용자 결정 2026-12-21 · PL13 D3·D4·D7 — 사람이 배포한 W/O 도 2026-12-26). 자재마다 min(자재 준비의 공장 전체 부족, 이 W/O 필요량)을
  * 차감 창고(생산창고)로 요청한다. 필요 시각은 생산일 2근무일 전 0시(공장 현지)다. W/O 를 취소하면 아직 안 집은 요청을 취소하고,
  * 마감하면 집은 양은 두고 나머지를 닫는다(사용자 결정 2026-12-26).
  */
@@ -14,7 +14,7 @@ import { weeklyWorkingDays } from '../src/app/policy/working-days';
 import { issueWorkDate, workDateAfter } from '../src/core/calendar/issue-work-date';
 import { pairKey } from '../src/core/material-issue/planned-stock';
 import { materialStocks } from '../src/core/material-issue/replenishment-source';
-import { ReleaseMaterialRequest } from '../src/integration/tracking-system/release-material-request';
+import { ReleaseMaterialRequest } from '../src/production/work-order/release-material-request';
 import { itemShortages } from '../src/logistics/material-readiness/item-shortage';
 import { readinessLines } from '../src/logistics/material-readiness/readiness-allocation';
 import { PickingQueryService } from '../src/logistics/picking/picking-query.service';
@@ -22,6 +22,7 @@ import { localDate, zonedToUtc } from '../src/planning/production-plan/plan-wind
 import { PrismaService } from '../src/prisma/prisma.service';
 import { WorkOrderCancelService } from '../src/production/work-order/work-order-cancel.service';
 import { WorkOrderCloseService } from '../src/production/work-order/work-order-close.service';
+import { untilLockWaits, whileLocked } from './support/lock-wait';
 import { contractValidator } from './support/wip-lot-fixture';
 import { Place, ReplenishmentFixture } from './support/replenishment-fixture';
 
@@ -30,7 +31,7 @@ const HANOI = 'Asia/Ho_Chi_Minh';
 
 interface Site { key: string; plantId: bigint; prod: Place; mat: Place; lineId: bigint; planId: bigint }
 
-describe('추적 W/O 배포 뒤 자재창고 요청 (e2e)', () => {
+describe('W/O 배포 뒤 자재창고 요청 (e2e)', () => {
   let app: INestApplication;
   let prisma: PrismaService;
   let fx: ReplenishmentFixture;
@@ -221,17 +222,77 @@ describe('추적 W/O 배포 뒤 자재창고 요청 (e2e)', () => {
     expect([after?.pendingIssueQty, after?.shortageQty, after?.requestedNoStockQty].map(Number)).toEqual([20, 0, 0]);
   });
 
-  it('차감 창고 정책이 없는 공장 · 사람이 세운 계획의 W/O 는 요청하지 않는다', async () => {
-    const pl11 = await site('E', false);
-    await fx.stock(pl11.mat, 'X', 100);
-    const plain = await trackingWorkOrder(pl11, d1, 10);
-    const manualPlan = await fx.plan(sites.A.plantId, 'A-MAN', fx.ids.unit);
-    await prisma.production_plan.update({ where: { production_plan_id: manualPlan }, data: { bom_id: trackingBom } });
-    const manual = await trackingWorkOrder(sites.A, d1, 10, manualPlan);
+  it('추적 W/O 는 차감 창고 정책이 없는 공장이면 요청하지 않는다', async () => {
+    const s = await site('E', false);
+    await fx.stock(s.mat, 'X', 100);
+    const wo = await trackingWorkOrder(s, d1, 10);
 
-    expect(await materials.requestFor(plain)).toEqual([]);
-    expect(await materials.requestFor(manual)).toEqual([]);
-    expect(await prisma.material_issue_request.count({ where: { demand_work_order_id: { in: [plain, manual] } } })).toBe(0);
+    expect(await materials.requestFor(wo)).toEqual([]);
+    expect(await demandRequests(wo)).toEqual([]);
+  });
+
+  describe('사람이 배포한 W/O (사용자 결정 2026-12-26)', () => {
+    const planned = (s: Site, operation = 'XYZ') => fx.workOrder({ plantKey: s.key, lineId: s.lineId, operation, productionDate: d1 });
+
+    it('배포하면 생산창고에 모자란 양을 자재창고에 바로 요청한다 — W/O 를 취소하면 그 요청도 취소한다', async () => {
+      const s = await site('M', false);
+      await fx.stock(s.prod, 'X', 5);
+      await fx.stock(s.mat, 'X', 100);
+      await fx.stock(s.mat, 'Y', 4);
+      const wo = await planned(s);
+
+      await fx.release(wo).expect(200);
+
+      const [made, ...rest] = await demandRequests(wo);
+      expect(rest).toEqual([]);
+      expect(made).toMatchObject({
+        request_type_code: 'REPLENISHMENT', replenishment_origin_code: 'AUTO', source_warehouse_id: s.mat.warehouseId, requested_by: expect.any(BigInt),
+        remarks: `W/O 배포 — ${await workOrderNo(wo)}`, required_at: zonedToUtc(issueWorkDate(d1, days, 2), '00:00:00', HANOI),
+      });
+      // X 20 − 생산창고 5 · Y 는 자재창고에 4 뿐이어도 10 모두 · Z 는 기본 자재 창고도 재고도 없어 요청하지 않는다.
+      expect(linesOf(made)).toEqual([[fx.items.X, 15, 0], [fx.items.Y, 10, 0]]);
+
+      const { version_no: version } = await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: wo } });
+      await app.get(WorkOrderCancelService).cancel(Number(wo), version, { reasonCode: 'PLAN_CHANGE' });
+      expect((await demandRequests(wo)).map((row) => row.status_code)).toEqual(['CANCELLED']);
+    });
+
+    it('두 W/O 의 요청이 겹쳐도 합계는 모자란 양이다', async () => {
+      const s = await site('S', false);
+      await fx.stock(s.prod, 'X', 15);
+      await fx.stock(s.mat, 'X', 100);
+      const orders = [await planned(s, 'X20'), await planned(s, 'X20')];
+      const afterRelease = jest.spyOn(materials, 'afterRelease').mockResolvedValue();
+      for (const wo of orders) await fx.release(wo).expect(200);
+      afterRelease.mockRestore();
+
+      // 둘 다 두 W/O 의 부족(25)을 센 뒤 자재창고 잠금 앞에 세운다 — 다시 세지 않으면 20 씩 40 을 요청한다.
+      await whileLocked(
+        prisma,
+        (tx) => tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`mir:${s.mat.warehouseId}:${fx.items.X}`}, 0))::text`,
+        async (release) => {
+          const running = Promise.all(orders.map((wo) => materials.requestFor(wo)));
+          await untilLockWaits(prisma, 2);
+          release();
+          await running;
+        },
+      );
+
+      const requested = (await Promise.all(orders.map(demandRequests))).flat().flatMap(linesOf).map(([, qty]) => Number(qty));
+      expect(requested.sort((a, b) => a - b)).toEqual([5, 20]);
+    });
+
+    it('요청을 못 만들어도 배포는 된다', async () => {
+      const s = await site('T', false);
+      const spy = jest.spyOn(materials, 'requestFor').mockRejectedValueOnce(new Error('시험 — 요청 실패'));
+      const wo = await planned(s, 'X20');
+
+      await fx.release(wo).expect(200);
+
+      expect(spy).toHaveBeenCalledTimes(1);
+      spy.mockRestore();
+      expect((await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: wo } })).status_code).toBe('RELEASED');
+    });
   });
 
   it('W/O 를 취소하면 아직 안 집은 요청을 취소하고, 집기 시작한 요청은 그대로 둔다', async () => {

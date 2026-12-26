@@ -291,6 +291,45 @@ describe('창고 마스터 (e2e)', () => {
       expect(changed.status).toBe(200);
       expect(changed.body.replenishSourceWarehouseId).toBeNull();
     });
+
+    describe('담는 자재 유형(handledItemTypeCodes · 사용자 결정 2026-12-26)', () => {
+      const made: number[] = [];
+      const production = async (codes: string[], status = 201) => {
+        const response = await post('HT', 'PRODUCTION', { handledItemTypeCodes: codes }).expect(status);
+        if (status === 201) made.push(response.body.warehouseId);
+        return response.body;
+      };
+      // 한 유형은 공장에 하나다 — 앞 시험의 창고가 다음 시험을 막지 않게 비운다.
+      afterEach(() => prisma.warehouse.updateMany({ where: { warehouse_id: { in: made } }, data: { handled_item_type_codes: [] } }));
+
+      it('생산창고에 두고 돌려준다 — 수정에서 빼면 그대로, 빈 배열이거나 생산창고가 아니게 바꾸면 비운다', async () => {
+        const created = await production(['RAW_MATERIAL', 'MERCHANDISE']);
+        expect(created.handledItemTypeCodes).toEqual(['RAW_MATERIAL', 'MERCHANDISE']);
+        const id = created.warehouseId;
+        const kept = await put(id, await etagOf(id), 'PRODUCTION', {});
+        expect(kept.body.handledItemTypeCodes).toEqual(['RAW_MATERIAL', 'MERCHANDISE']);
+        const cleared = await put(id, kept.headers.etag, 'PRODUCTION', { handledItemTypeCodes: [] });
+        expect(cleared.body.handledItemTypeCodes).toEqual([]);
+        const again = await put(id, cleared.headers.etag, 'PRODUCTION', { handledItemTypeCodes: ['RAW_MATERIAL'] });
+        const changed = await put(id, again.headers.etag, 'MATERIAL', {});
+        expect(changed.body.handledItemTypeCodes).toEqual([]);
+      });
+
+      it('같은 공장의 다른 생산창고가 이미 담는 유형은 400 UNIQUE_VIOLATION — 사용 중지한 창고도 센다', async () => {
+        const first = await production(['RAW_MATERIAL']);
+        await prisma.warehouse.update({ where: { warehouse_id: first.warehouseId }, data: { is_active: false } });
+        const taken = await production(['SUBSIDIARY_MATERIAL', 'RAW_MATERIAL'], 400);
+        expect(taken.errors).toEqual([expect.objectContaining({ field: 'handledItemTypeCodes', code: 'UNIQUE_VIOLATION', uniqueScope: ['plantId', 'handledItemTypeCodes'] })]);
+        await production(['SUBSIDIARY_MATERIAL']);
+      });
+
+      it('생산창고가 아니거나, 반제품 · 제품 · 없는 코드면 400 INVALID', async () => {
+        for (const [typeCode, codes] of [['MATERIAL', ['RAW_MATERIAL']], ['PRODUCTION', ['SEMI_FINISHED']], ['PRODUCTION', ['RAW_MATERIAL', 'NOPE']]] as const) {
+          const rejected = await post('HX', typeCode, { handledItemTypeCodes: codes }).expect(400);
+          expect(rejected.body.errors).toEqual([expect.objectContaining({ field: 'handledItemTypeCodes', code: 'INVALID' })]);
+        }
+      });
+    });
   });
 
   it('⛔ 창고코드가 공백만이면 400 이다 — 계약이 「공백만 불가」로 적었다', async () => {

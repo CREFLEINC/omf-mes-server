@@ -306,12 +306,7 @@ export const LOGISTICS_VI: Readonly<Record<string, string>> = {
   '보낸 창고가 취소한 이동입니다. 받을 수 없습니다.': 'Kho gửi đã hủy phiếu chuyển kho này. Không nhận được.',
   '보낸 창고가 취소한 이동입니다.': 'Kho gửi đã hủy phiếu chuyển kho này.',
   // 생산 창고 PDA 자재 요청(사용자 결정 2026-12-25)
-  '생산 창고가 지정된 기기에서만 자재를 요청할 수 있습니다.': 'Chỉ máy đã gán kho sản xuất mới yêu cầu được vật tư.',
-  '지금 작업 창고로 받을 자재만 요청할 수 있습니다.': 'Chỉ yêu cầu được vật tư nhận về kho làm việc hiện tại.',
-  '보내는 창고는 기기에서 고를 수 없습니다.': 'Không thể chọn kho xuất trên máy này.',
-  '창고가 지정된 기기에서만 자재 요청을 볼 수 있습니다.': 'Chỉ máy đã gán kho mới xem được yêu cầu vật tư.',
-  '지금 작업 창고로 오는 자재 요청만 볼 수 있습니다.': 'Chỉ xem được yêu cầu vật tư gửi về kho làm việc hiện tại.',
-  '지금 작업 창고에서 직접 낸 자재 요청만 취소할 수 있습니다.': 'Chỉ hủy được yêu cầu vật tư do chính kho làm việc hiện tại tạo.',
+  '자재 요청은 관리웹에서 해 주세요.': 'Vui lòng yêu cầu vật tư trên Web quản trị.',
   '자재 창고가 피킹을 시작한 요청은 취소할 수 없습니다.': 'Không thể hủy yêu cầu mà kho vật tư đã bắt đầu soạn hàng.',
   '끝났거나 닫힌 요청은 고칠 수 없습니다.': 'Không thể sửa yêu cầu đã kết thúc hoặc đã đóng.',
   // 생산 창고 PDA 수령 취소(사용자 결정 2026-12-25)
@@ -323,6 +318,7 @@ export const LOGISTICS_VI: Readonly<Record<string, string>> = {
   '투입한 LOT 이 있어 수령을 취소할 수 없습니다. 투입을 먼저 취소하세요. LOT: {0}':
     'Có LOT đã đưa vào sản xuất nên không thể hủy phiếu nhận hàng. Hãy hủy đưa vào sản xuất trước. LOT: {0}',
   '수령 뒤 옮기거나 쓴 LOT 이 있어 취소할 수 없습니다. LOT: {0}': 'Có LOT đã được chuyển hoặc sử dụng sau khi nhận nên không thể hủy. LOT: {0}',
+  '이미 요청해서 오고 있는 자재가 있습니다. 오는 수량을 확인하고 다시 요청하세요.': 'Có vật tư đã được yêu cầu và đang trên đường về. Vui lòng kiểm tra số lượng đang về rồi yêu cầu lại.',
   '자재 창고에 보낼 수 있는 남은 수량이 없습니다.': 'Kho vật tư không còn số lượng có thể xuất.',
   '자재 피킹 출고만 PDA 에서 취소할 수 있습니다.': 'Trên PDA chỉ hủy được phiếu xuất kho lấy hàng vật tư.',
   '이미 취소된 출고입니다.': 'Phiếu xuất kho này đã hủy rồi.',

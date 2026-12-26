@@ -1,9 +1,9 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { weeklyWorkingDays } from '../../app/policy/working-days';
 import { DocumentStateService } from '../../core/document-state';
-import { pairKey } from '../../core/material-issue/planned-stock';
+import { lockPairs, pairKey } from '../../core/material-issue/planned-stock';
 import { arrivalLocationId } from '../../core/material-issue/production-warehouse';
 import { ReplenishmentCreator, ReplenishmentLine, sourceGroups } from '../../core/material-issue/replenishment-create';
 import { NumberingService } from '../../core/numbering';
@@ -16,8 +16,8 @@ import { PrismaService } from '../../prisma/prisma.service';
 const ZERO = new Prisma.Decimal(0);
 
 /**
- * 추적 W/O 배포 뒤 자재창고 요청(사용자 결정 2026-12-21 · D3·D4·D6). 추적 W/O 는 생산창고 출고 요청이 없고 실적 때 차감 창고에서 바로
- * 빠진다 — 생산일 2근무일 전까지 차감 창고에 와 있게 배포할 때 자재창고에 요청한다. 차감 창고 정책이 없는 공장(PL11)은 수요가 없어 요청도 없다.
+ * W/O 배포 뒤 자재창고 요청 — 생산일 2근무일 전까지 생산 창고에 와 있게 배포할 때 바로 요청한다. 추적 W/O 에만 하던 것(2026-12-21)을 사람이
+ * 배포한 W/O 에도 한다(사용자 결정 2026-12-26). 생산 창고가 없는 공장은 채울 창고가 없어 요청도 없다.
  *
  * 양은 자재마다 min(자재 준비의 공장 전체 부족, 이 W/O 필요량)이다 — 자재 준비는 생산일 순으로 배정해, 생산일이 빠른 W/O 를 나중에 배포하면
  * 앞서 낸 요청을 그 W/O 가 가져가 이 W/O 의 부족은 0 인데 뒤 W/O 가 모자라다. 출고 자재창고는 자재 준비 화면 요청과
@@ -36,13 +36,27 @@ export class ReleaseMaterialRequest {
     this.creator = new ReplenishmentCreator(documentState, pickingNotices);
   }
 
+  private readonly logger = new Logger(ReleaseMaterialRequest.name);
+
+  /**
+   * 배포를 저장한 «뒤»에 부른다 — 못 만들어도 배포는 그대로고, 자재 준비에 부족으로 남아 자재 준비 화면이나 자동 보충이 다시 요청한다.
+   * 배포 트랜잭션에 넣지 않는다 — 공장 전체 자재 준비 계산이 W/O 잠금을 오래 쥔다.
+   */
+  async afterRelease(workOrderId: bigint, actorId: number | null): Promise<void> {
+    try {
+      await this.requestFor(workOrderId, new Date(), actorId);
+    } catch (error) {
+      this.logger.warn(`W/O ${workOrderId} 배포 뒤 자재창고 요청을 만들지 못함 — ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
   /** 만든 요청 번호. 모자란 자재가 없으면 빈 배열이다. 자재창고에 재고가 없어도 모자란 양을 모두 요청한다(사용자 결정 2026-12-26). */
-  async requestFor(workOrderId: bigint, now: Date = new Date()): Promise<string[]> {
+  async requestFor(workOrderId: bigint, now: Date = new Date(), actorId: number | null = null): Promise<string[]> {
     const workOrder = await this.prisma.work_order.findUniqueOrThrow({
       where: { work_order_id: workOrderId },
-      select: { work_order_no: true, production_plan: { select: { created_automatically: true, production_order: { select: { plant_id: true } } } } },
+      select: { work_order_no: true, production_plan: { select: { production_order: { select: { plant_id: true } } } } },
     });
-    if (workOrder.production_plan?.created_automatically !== true) return [];
+    if (workOrder.production_plan === null) return [];
     const plantId = workOrder.production_plan.production_order.plant_id;
     const { timezone_code: timezone } = await this.prisma.plant.findUniqueOrThrow({ where: { plant_id: plantId }, select: { timezone_code: true } });
     const today = localDate(now, timezone);
@@ -53,19 +67,20 @@ export class ReleaseMaterialRequest {
     const groups = await this.linesByWarehouse(plantId, shortages(readiness, own));
     if (groups.size === 0) return [];
 
-    const numbered: { warehouseId: bigint; lines: ReplenishmentLine[]; sources: bigint[]; requestNos: string[]; pickingNos: string[] }[] = [];
+    const numbered: { warehouseId: bigint; lines: ReplenishmentLine[]; requestNos: string[]; pickingNos: string[] }[] = [];
     for (const [warehouseId, lines] of groups) {
-      const sources = sourceGroups(lines);
+      const count = sourceGroups(lines).length;
       numbered.push({
-        warehouseId, lines, sources,
+        warehouseId, lines,
         // ⛔ 번호는 트랜잭션 «밖»에서 — 못 쓴 번호는 결번이다.
-        requestNos: await this.numbering.nextMany('MATERIAL_ISSUE_REQUEST', plantId, today, sources.length),
-        pickingNos: await this.numbering.nextMany('PICKING_ORDER', plantId, today, sources.length),
+        requestNos: await this.numbering.nextMany('MATERIAL_ISSUE_REQUEST', plantId, today, count),
+        pickingNos: await this.numbering.nextMany('PICKING_ORDER', plantId, today, count),
       });
     }
     return this.prisma.$transaction(async (tx) => {
       const made: string[] = [];
-      for (const group of numbered) {
+      for (const group of await this.stillShort(tx, { plantId, timezone, days }, own, numbered)) {
+        const sources = sourceGroups(group.lines);
         const result = await this.creator.write(tx, {
           productionWarehouseId: group.warehouseId,
           destinationLocationId: await arrivalLocationId(tx, group.warehouseId),
@@ -74,17 +89,36 @@ export class ReleaseMaterialRequest {
           lines: group.lines,
           remarks: `W/O 배포 — ${workOrder.work_order_no}`,
           demandWorkOrderId: workOrderId,
-          actorId: null,
+          actorId,
           now,
-          openDemand: async (db) => {
-            const open = await readinessLines(db, { plantId, timezone, days }, { itemIds: group.lines.map((line) => line.itemId) });
-            return new Map(shortages(open, own).filter((row) => row.warehouseId === group.warehouseId).map((row) => [row.itemId, row.qty]));
-          },
         }, { requestNos: group.requestNos, pickingNos: group.pickingNos });
-        for (const request of result.requests) made.push(group.requestNos[group.sources.indexOf(request.sourceWarehouseId)]);
+        for (const request of result.requests) made.push(group.requestNos[sources.indexOf(request.sourceWarehouseId)]);
       }
       return made;
     });
+  }
+
+  /**
+   * (창고, 자재)를 잠근 뒤 부족을 다시 세어 줄인 묶음 — 여러 W/O 를 한꺼번에 배포하면 서로의 요청을 못 본 채 같은 부족을 두 번 요청한다.
+   * 도착 · 출고 창고를 한 번에 잠근다 — 나눠 잠그면 두 창고를 거꾸로 잡은 요청과 서로 기다린다.
+   */
+  private async stillShort<T extends { warehouseId: bigint; lines: ReplenishmentLine[] }>(
+    tx: Prisma.TransactionClient, plant: { plantId: bigint; timezone: string; days: 5 | 6 }, own: ReadinessLine[], groups: T[],
+  ): Promise<T[]> {
+    await lockPairs(tx, groups.flatMap(({ warehouseId, lines }) => lines.flatMap(({ itemId, sourceWarehouseId }) => [
+      { warehouseId, itemId }, { warehouseId: sourceWarehouseId, itemId },
+    ])));
+    const itemIds = [...new Set(groups.flatMap((group) => group.lines.map((line) => line.itemId)))];
+    const open = new Map(shortages(await readinessLines(tx, plant, { itemIds }), own).map((row) => [pairKey(row.warehouseId, row.itemId), row.qty]));
+    return groups
+      .map((group) => ({
+        ...group,
+        lines: group.lines
+          .map((line) => ({ line, qty: Prisma.Decimal.min(line.requestedQty, open.get(pairKey(group.warehouseId, line.itemId)) ?? ZERO) }))
+          .map(({ line, qty }) => ({ ...line, requestedQty: qty, demandQty: qty }))
+          .filter((line) => line.requestedQty.gt(0)),
+      }))
+      .filter((group) => group.lines.length > 0);
   }
 
   /** 생산 창고마다 요청 줄. 기본 자재 창고가 없고 어느 자재창고에도 재고가 없는 자재는 빼고 자재 준비에 부족으로 남긴다. */

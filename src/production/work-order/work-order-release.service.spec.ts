@@ -7,6 +7,7 @@ import { NumberingService } from '../../core/numbering';
 import { PrismaService } from '../../prisma/prisma.service';
 import { materialRequirements } from './material-issue';
 import { operationSettings } from './release-plan';
+import { ReleaseMaterialRequest } from './release-material-request';
 import { WorkOrderReleaseService } from './work-order-release.service';
 import { PickingHandoverNotifier } from '../../core/picking';
 import { WorkOrderHandoverNotifier } from './work-order-handover';
@@ -186,6 +187,7 @@ function stub(options: {
     new LotRegistryService(new LotHoldService()),
     { notify: async () => undefined } as unknown as PickingHandoverNotifier,
     { released: async () => undefined } as unknown as WorkOrderHandoverNotifier,
+    { afterRelease: async () => undefined } as unknown as ReleaseMaterialRequest,
   );
   return { service, calls, updated, lots, requests, lines, componentWheres, inspectionRequests, periods };
 }

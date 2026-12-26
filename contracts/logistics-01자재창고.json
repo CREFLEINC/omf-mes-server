@@ -5805,7 +5805,7 @@
      "logistics"
     ],
     "summary": "자재 출고 요청 목록",
-    "description": "01 화면은 읽기만 한다. 근거: M-01-08 §3 생산 창고 PDA 는 자기 창고로 오는 창고 보충 요청만 본다(사용자 결정 2026-12-25) — requestTypeCode=REPLENISHMENT 와 destinationWarehouseId=그 PDA 의 창고를 반드시 보내고, 그 밖의 조건은 itemId · replenishmentStatus · page · size · sort 만 쓴다. 어기면 401.",
+    "description": "01 화면은 읽기만 한다. 근거: M-01-08 §3 PDA 에서는 부를 수 없다 — 자재 요청은 관리웹에서만 한다(사용자 결정 2026-12-26). 단말이 부르면 401.",
     "parameters": [
      {
       "name": "workOrderId",
@@ -5957,6 +5957,14 @@
        "type": "boolean"
       },
       "description": "참이면 부족이 있는 요청만 — 저장 부족, 생산 창고에서 나가는 활성 줄의 준비 상태 부족(줄 shortageQty), 그 밖 줄의 동적 부족(예정 > 가용). 근거: 피처 003 계획 기반 출고 요청 · W/O 배포 자재 부족 개편"
+     },
+     {
+      "name": "hasUnreceivedIssue",
+      "in": "query",
+      "schema": {
+       "type": "boolean"
+      },
+      "description": "참이면 자재 창고에서 나갔지만 생산 창고가 아직 다 받지 않은 출고가 있는 창고 보충 요청만 — 출고 확정됐고 수령이 없거나 일부만 받은 것(이동 중 처리로 남은 양이 없는 것은 뺀다). 이 조건만 주면 requestTypeCode 는 REPLENISHMENT 다. 근거: 사용자 결정 2026-12-26"
      },
      {
       "name": "releaseFailed",
@@ -6368,7 +6376,7 @@
      "logistics"
     ],
     "summary": "창고·품목별 쓸 수 있는 양",
-    "description": "창고·품목마다 집을 수 있는 가용 · 다른 요청의 출고 예정 · 쓸 수 있는 양(가용 − 예정, 0 미만은 0). 출발 창고 선택과 새 요청 상한이 쓰는 식과 같다. 출고 예정이 없는 품목도 가용이 있으면 싣고, 가용도 예정도 없는 쌍은 싣지 않는다. W-02-10 품목 줄의 남은 수량용 — 출고 예정 재고(…/planned-stock)는 예정이 잡힌 쌍만 다루므로 남은 수량에 쓰지 않는다. 근거: omf-all-around#232 생산 창고 PDA 도 부른다(자재 요청 전에 자재 창고에서 보낼 수 있는 양을 본다 · 사용자 결정 2026-12-25) — 창고가 지정된 PDA 만, warehouseIds 는 모두 단말 공장의 창고여야 한다. 어기면 401.",
+    "description": "창고·품목마다 집을 수 있는 가용 · 다른 요청의 출고 예정 · 쓸 수 있는 양(가용 − 예정, 0 미만은 0). 출발 창고 선택과 새 요청 상한이 쓰는 식과 같다. 출고 예정이 없는 품목도 가용이 있으면 싣고, 가용도 예정도 없는 쌍은 싣지 않는다. W-02-10 품목 줄의 남은 수량용 — 출고 예정 재고(…/planned-stock)는 예정이 잡힌 쌍만 다루므로 남은 수량에 쓰지 않는다. 근거: omf-all-around#232 PDA 에서는 부를 수 없다 — 자재 요청은 관리웹에서만 한다(사용자 결정 2026-12-26). 단말이 부르면 401.",
     "parameters": [
      {
       "name": "warehouseIds",
@@ -6636,7 +6644,7 @@
      "logistics"
     ],
     "summary": "출고 요청 취소",
-    "description": "진행(줄 집은 양 또는 기출고 > 0) 없는 생산 창고 규칙 요청만 취소한다 — 피킹 지시도 닫고 출고 예정이 풀린다. 진행 있음·지금 방식 요청·이미 끝난 요청은 409 STATE_LOCKED. versionNo 가 다르면 409 저장 충돌. 이력을 남긴다. 근거: 피처 003 계획 기반 출고 요청 · omf-all-around#66 창고 보충 요청도 같은 규칙으로 취소한다. 권한: W/O 요청은 W-02-11, 창고 보충 요청은 W-02-12 — 경로는 둘 중 하나로 들어오고 요청 유형이 맞지 않으면 403. 근거: 피처 004 생산 창고 보충 · omf-all-around#230 생산 창고 PDA 도 부른다(사용자 결정 2026-12-25) — 그 PDA 의 창고로 오는 창고 보충 직접 요청(replenishmentOriginCode=DIRECT)만 취소한다. 요청한 작업자가 아니어도 되고 관리웹에서 만든 직접 요청도 된다. 자동 보충 요청 · W/O 요청 · 다른 창고로 오는 요청은 401. 피킹을 시작하면 취소할 수 없는 규칙과 versionNo 대조는 같다. PDA 취소는 계정이 아니라 X-Worker-No 의 작업자가 이력에 남는다.",
+    "description": "진행(줄 집은 양 또는 기출고 > 0) 없는 생산 창고 규칙 요청만 취소한다 — 피킹 지시도 닫고 출고 예정이 풀린다. 진행 있음·지금 방식 요청·이미 끝난 요청은 409 STATE_LOCKED. versionNo 가 다르면 409 저장 충돌. 이력을 남긴다. 근거: 피처 003 계획 기반 출고 요청 · omf-all-around#66 창고 보충 요청도 같은 규칙으로 취소한다. 권한: W/O 요청은 W-02-11, 창고 보충 요청은 W-02-12 — 경로는 둘 중 하나로 들어오고 요청 유형이 맞지 않으면 403. 근거: 피처 004 생산 창고 보충 · omf-all-around#230 PDA 에서는 부를 수 없다 — 자재 요청은 관리웹에서만 한다(사용자 결정 2026-12-26). 단말이 부르면 401.",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -13658,7 +13666,7 @@
      "logistics"
     ],
     "summary": "창고 보충 직접 요청",
-    "description": "생산 창고가 자재 창고에 W/O 없이 자재를 요청한다(유형 REPLENISHMENT · 구분 DIRECT). 줄을 출고 자재 창고별로 묶어 창고마다 요청 한 장을 만들고 같은 트랜잭션에서 배포한다(피킹 지시·인계 알림, 담당자 없음). 도착 위치 = 생산 창고가 나뉘었으면 적치 대기, 아니면 창고 전체. (출고 자재 창고, 품목)의 쓸 수 있는 양(가용 − 예정)까지만 요청하고 넘는 양은 shortageQty, 0 인 줄은 만들지 않고 skippedLines 로 알린다. 모든 줄이 0 이면 409 PLANNED_STOCK_CONFLICT(overridable=false — 다른 요청의 예정분을 가져가는 길은 없다). 근거: 피처 004 생산 창고 보충 · omf-all-around#230 생산 창고 PDA 도 부른다(사용자 결정 2026-12-25 · 재고 조회에서 바로 요청) — 유형이 생산창고인 창고가 지정된 PDA 만, productionWarehouseId 는 그 PDA 의 창고여야 하고 lines[].sourceWarehouseId 는 보내지 않는다(출고 자재 창고는 서버가 정한다). 어기면 401. PDA 요청은 계정이 아니라 X-Worker-No 의 작업자가 요청자로 남는다(requestedWorkerNo · requestedWorkerName). 배포 · 피킹 지시 · 인계 알림은 관리웹 요청과 같다.",
+    "description": "생산 창고가 자재 창고에 W/O 없이 자재를 요청한다(유형 REPLENISHMENT · 구분 DIRECT). 줄을 출고 자재 창고별로 묶어 창고마다 요청 한 장을 만들고 같은 트랜잭션에서 배포한다(피킹 지시·인계 알림, 담당자 없음). 도착 위치 = 생산 창고가 나뉘었으면 적치 대기, 아니면 창고 전체. (출고 자재 창고, 품목)의 쓸 수 있는 양(가용 − 예정)까지만 요청하고 넘는 양은 shortageQty, 0 인 줄은 만들지 않고 skippedLines 로 알린다. 모든 줄이 0 이면 409 PLANNED_STOCK_CONFLICT(overridable=false — 다른 요청의 예정분을 가져가는 길은 없다). 근거: 피처 004 생산 창고 보충 · omf-all-around#230 줄에 confirmedInProgressQty 를 실으면 그사이 다른 사람이나 자동 요청이 같은 자재를 요청했는지 본다 — 두 사람이 동시에 눌러도 늦은 쪽이 409 ALREADY_REQUESTED 를 받는다(사용자 결정 2026-12-26). PDA 에서는 부를 수 없다 — 자재 요청은 관리웹에서만 한다(사용자 결정 2026-12-26). 단말이 부르면 401.",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -13724,11 +13732,18 @@
       }
      },
      "409": {
-      "description": "PLANNED_STOCK_CONFLICT — 모든 줄의 쓸 수 있는 양이 0",
+      "description": "PLANNED_STOCK_CONFLICT — 모든 줄의 쓸 수 있는 양이 0 · ALREADY_REQUESTED — 화면에서 본 것보다 많은 양이 이미 오고 있다",
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/PlannedStockConflictResponse"
+         "oneOf": [
+          {
+           "$ref": "#/components/schemas/PlannedStockConflictResponse"
+          },
+          {
+           "$ref": "#/components/schemas/AlreadyRequestedResponse"
+          }
+         ]
         }
        }
       }
@@ -30104,7 +30119,7 @@
        "AUTO",
        null
       ],
-      "description": "창고 보충 요청의 구분 — DIRECT(직접) · AUTO(자동 — 자동 보충 실행, 또는 추적 시스템 W/O 배포 때 모자란 자재를 자재창고에 낸 요청(비고 「W/O 배포 — W/O 번호」 · 사용자 결정 2026-12-21)). W/O 요청은 null. 근거: 피처 004 생산 창고 보충 · omf-all-around#230"
+      "description": "창고 보충 요청의 구분 — DIRECT(직접) · AUTO(자동 — 자동 보충 실행, 또는 W/O 배포 때 모자란 자재를 자재창고에 낸 요청(비고 「W/O 배포 — W/O 번호」 · 사용자 결정 2026-12-26)). W/O 요청은 null. 근거: 피처 004 생산 창고 보충 · omf-all-around#230"
      },
      "closeReasonDetailCode": {
       "x-source-column": "close_reason_detail_code",
@@ -30371,7 +30386,7 @@
       "items": {
        "$ref": "#/components/schemas/DemandWorkOrder"
       },
-      "description": "이 요청의 자재를 쓸 W/O — 줄들의 W/O 를 합친 것이다. 목록 · 상세에 싣는다. 생산일이 이른 순이고 취소한 W/O 는 뺀다. W/O 출고 요청은 그 W/O, 추적 시스템 W/O 배포 요청은 배포한 W/O, 자재 준비 화면에서 만든 요청은 고른 W/O(고르지 않았으면 조회 기간에 그 자재가 모자랐던 W/O), 자동 보충은 3근무일 안 W/O 가운데 그 자재가 모자랐던 W/O 다. 요청을 만들 때 정해져 그 뒤 재고가 바뀌어도 그대로다. 최소 재고만 채운 자동 보충 · 직접 만든 보충 요청은 빈 목록이다(사용자 결정 2026-12-25)."
+      "description": "이 요청의 자재를 쓸 W/O — 줄들의 W/O 를 합친 것이다. 목록 · 상세에 싣는다. 생산일이 이른 순이고 취소한 W/O 는 뺀다. W/O 출고 요청은 그 W/O, W/O 배포 때 낸 요청은 배포한 W/O, 자재 준비 화면에서 만든 요청은 고른 W/O(고르지 않았으면 조회 기간에 그 자재가 모자랐던 W/O), 자동 보충은 3근무일 안 W/O 가운데 그 자재가 모자랐던 W/O 다. 요청을 만들 때 정해져 그 뒤 재고가 바뀌어도 그대로다. 최소 재고만 채운 자동 보충 · 직접 만든 보충 요청은 빈 목록이다(사용자 결정 2026-12-25)."
      }
     }
    },
@@ -31430,7 +31445,7 @@
         ]
        }
       },
-      "description": "W/O 생산라인. nameVi 는 베트남어 이름(없으면 null). 원천 출고 요청의 W/O 에서 읽는다. W/O 가 없는 보충 요청이면 그 요청을 일으킨 W/O(추적 시스템 W/O 배포가 자재창고에 낸 보충 요청)의 라인을 싣는다 — PL13 PDA 보충 피킹이 어느 라인 몫인지 보인다(사용자 결정 2026-12-21). 출하 피킹이거나 그런 W/O 도 없으면 null. 라인이 비어도 null. 근거: 클라이언트 요청 omf-mes-client#2414 (사용자 승인 2026-12-18)"
+      "description": "W/O 생산라인. nameVi 는 베트남어 이름(없으면 null). 원천 출고 요청의 W/O 에서 읽는다. W/O 가 없는 보충 요청이면 그 요청을 일으킨 W/O(W/O 배포가 자재창고에 낸 보충 요청)의 라인을 싣는다 — PL13 PDA 보충 피킹이 어느 라인 몫인지 보인다(사용자 결정 2026-12-21). 출하 피킹이거나 그런 W/O 도 없으면 null. 라인이 비어도 null. 근거: 클라이언트 요청 omf-mes-client#2414 (사용자 승인 2026-12-18)"
      },
      "workOrderItem": {
       "type": [
@@ -31498,7 +31513,7 @@
       "items": {
        "$ref": "#/components/schemas/DemandWorkOrder"
       },
-      "description": "이 지시서의 자재를 쓸 W/O — 줄들의 W/O 를 합친 것이다. 생산일이 이른 순이고 취소한 W/O 는 뺀다. W/O 출고 요청은 그 W/O, 추적 시스템 W/O 배포 요청은 배포한 W/O, 자재 준비 화면에서 만든 요청은 고른 W/O(고르지 않았으면 조회 기간에 그 자재가 모자랐던 W/O), 자동 보충은 3근무일 안 W/O 가운데 그 자재가 모자랐던 W/O 다. 요청을 만들 때 정해져 그 뒤 재고가 바뀌어도 그대로다. 최소 재고만 채운 자동 보충 · 직접 만든 보충 요청은 빈 목록이다(사용자 결정 2026-12-25). 출하 피킹도 빈 목록."
+      "description": "이 지시서의 자재를 쓸 W/O — 줄들의 W/O 를 합친 것이다. 생산일이 이른 순이고 취소한 W/O 는 뺀다. W/O 출고 요청은 그 W/O, W/O 배포 때 낸 요청은 배포한 W/O, 자재 준비 화면에서 만든 요청은 고른 W/O(고르지 않았으면 조회 기간에 그 자재가 모자랐던 W/O), 자동 보충은 3근무일 안 W/O 가운데 그 자재가 모자랐던 W/O 다. 요청을 만들 때 정해져 그 뒤 재고가 바뀌어도 그대로다. 최소 재고만 채운 자동 보충 · 직접 만든 보충 요청은 빈 목록이다(사용자 결정 2026-12-25). 출하 피킹도 빈 목록."
      }
     }
    },
@@ -35253,6 +35268,11 @@
          ],
          "format": "int64",
          "description": "출고 자재 창고. 비우면 관리 품목은 그 값, 아니면 생산 창고의 기본 자재 창고(replenishSourceWarehouseId · 사용자 결정 2026-12-26), 기본이 비었거나 사용 중지면 같은 공장 자재창고(불량 아님) 가운데 쓸 수 있는 양(가용 − 예정)이 가장 많은 곳(같으면 창고 코드순 앞). 같은 공장 활성·생산 창고 자신 아님·불량창고 아님(아니면 400 INVALID). 같은 품목·같은 출고 자재 창고 줄이 둘이면 400 INVALID"
+        },
+        "confirmedInProgressQty": {
+         "type": "number",
+         "minimum": 0,
+         "description": "요청하는 사람이 화면에서 본, 이 생산 창고로 이미 오고 있는 그 품목의 양(요청했지만 아직 안 나간 양 + 이동 중 · 품목 기본 단위). 지금 양이 이보다 많으면 409 ALREADY_REQUESTED 로 다시 확인받는다 — 응답의 inProgressQty 를 보여 주고, 그래도 요청하면 그 값을 실어 다시 보낸다. 없다고 본 화면은 0 을 보낸다. 빼면 확인하지 않는다. 근거: 사용자 결정 2026-12-26"
         }
        }
       }
@@ -43762,6 +43782,58 @@
        }
       },
       "description": "만들 품목."
+     }
+    }
+   },
+   "AlreadyRequestedResponse": {
+    "type": "object",
+    "required": [
+     "errors",
+     "alreadyRequested"
+    ],
+    "description": "이미 오고 있는 자재를 또 요청했다. 아무것도 만들지 않았다. 근거: 사용자 결정 2026-12-26",
+    "properties": {
+     "errors": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/ErrorItem"
+      }
+     },
+     "alreadyRequested": {
+      "type": "array",
+      "description": "확인한 양보다 많이 오고 있는 품목만",
+      "items": {
+       "type": "object",
+       "required": [
+        "itemId",
+        "confirmedInProgressQty",
+        "inProgressQty",
+        "pendingIssueQty",
+        "inTransitQty"
+       ],
+       "properties": {
+        "itemId": {
+         "type": "integer",
+         "format": "int64"
+        },
+        "confirmedInProgressQty": {
+         "type": "number",
+         "description": "요청이 실은 값"
+        },
+        "inProgressQty": {
+         "type": "number",
+         "description": "지금 오고 있는 양 = pendingIssueQty + inTransitQty"
+        },
+        "pendingIssueQty": {
+         "type": "number",
+         "description": "요청했지만 자재 창고에서 아직 안 나간 양"
+        },
+        "inTransitQty": {
+         "type": "number",
+         "description": "자재 창고에서 나갔지만 아직 받지 않은 양"
+        }
+       }
+      }
      }
     }
    }

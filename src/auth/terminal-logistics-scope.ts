@@ -3,7 +3,6 @@ import { Prisma } from '@prisma/client';
 import type { Request } from 'express';
 
 import { ContractException, ERROR_CODE } from '../common/errors';
-import { isProductionWarehouse } from '../core/material-issue/production-warehouse';
 import {
   lineInTerminalScopeWhere,
   plantBusinessUnit,
@@ -42,9 +41,11 @@ export const TERMINAL_LOGISTICS_OPERATIONS: Readonly<Record<string, readonly Ter
   'PATCH /logistics/inbound-lots/{inboundLotId}/lots/supplier-lot-no': ['MOBILE'],
   'GET /logistics/inbound-receipts': ['POP', 'MOBILE'],
   'GET /logistics/inbound-receipts/{inboundReceiptId}/lines': ['POP', 'MOBILE'],
-  // 생산 창고 PDA 자재 요청(사용자 결정 2026-12-25) — 요청하기 전에 자기 창고로 오는 요청과 자재 창고에서 보낼 수 있는 양을 본다.
+  // 자재 요청은 관리웹에서만 한다(사용자 결정 2026-12-26) — 아래에서 모두 거절한다. 목록에 남겨 두는 것은 옛 PDA 앱에 까닭을 알려 주기 위해서다.
   'GET /logistics/material-issue-requests': ['MOBILE'],
   'GET /logistics/material-issue-requests/free-stock': ['MOBILE'],
+  'POST /logistics/replenishment-requests': ['MOBILE'],
+  'POST /logistics/material-issue-requests/{materialIssueRequestId}:cancel': ['MOBILE'],
   'GET /logistics/material-issue-requests/{materialIssueRequestId}': ['MOBILE'],
   // POP 은 창고가 지정된 단말만 — 창고 POP 홈이 그 창고의 열린 출고 요청을 보인다(omf-mes-client#2758 · 사용자 결정 2026-12-25).
   'GET /logistics/picking-orders': ['POP', 'MOBILE'],
@@ -99,9 +100,6 @@ export const TERMINAL_LOGISTICS_OPERATIONS: Readonly<Record<string, readonly Ter
   'POST /logistics/putaway-tasks/{putawayTaskId}:complete': ['MOBILE'],
   'POST /logistics/putaway-tasks/{putawayTaskId}:complete-temporary': ['MOBILE'],
   'POST /logistics/recycle-entries': ['MOBILE'],
-  // 생산 창고 PDA 의 자재 요청(사용자 결정 2026-12-25) — 재고 조회에서 모자란 자재를 자재 창고에 바로 요청한다.
-  'POST /logistics/replenishment-requests': ['MOBILE'],
-  'POST /logistics/material-issue-requests/{materialIssueRequestId}:cancel': ['MOBILE'],
   'POST /logistics/shipment-requests/{shipmentRequestId}/lines/{shipmentRequestLineId}:pick': ['MOBILE'],
   // 출하 공정 단순화(피처 010) — PDA LOT 통째 피킹. 소유는 지시서 이행 공장 = 단말 공장.
   'POST /logistics/shipment-requests/{shipmentRequestId}/lines/{shipmentRequestLineId}:pick-lot': ['MOBILE'],
@@ -264,23 +262,11 @@ export async function assertTerminalLogisticsScope(
     case 'PATCH /logistics/inbound-lots/{inboundLotId}/lots/supplier-lot-no': await inboundLot(p.inboundLotId); break;
     // 본문에 공장이 없다(단말 공장) — `lots[].lotId` 는 아래 본문 자원 검사가 공장을 본다.
     case 'POST /logistics/inbound-lots:receive': break;
-    // W/O 요청과 다른 창고로 오는 요청은 생산 창고 PDA 가 볼 일이 없다 — 유형과 도착 창고를 빼고 부르면 공장 전체 요청이 나온다.
-    case 'GET /logistics/material-issue-requests': {
-      const own = terminal.warehouseId ?? null;
-      if (own === null) throw denied('창고가 지정된 기기에서만 자재 요청을 볼 수 있습니다.');
-      if (q.requestTypeCode !== 'REPLENISHMENT' || id(q.destinationWarehouseId) !== own) throw denied('지금 작업 창고로 오는 자재 요청만 볼 수 있습니다.');
-      if (Object.keys(q).some((name) => !PDA_REQUEST_LIST_QUERY.has(name))) throw denied();
-      break;
-    }
-    // 공통 검사는 `warehouseId` 하나만 본다 — 여기는 쉼표 목록(`warehouseIds`)이라 따로 센다.
-    case 'GET /logistics/material-issue-requests/free-stock': {
-      if (terminal.warehouseId == null) throw denied('창고가 지정된 기기에서만 자재 요청을 볼 수 있습니다.');
-      const raw = Array.isArray(q.warehouseIds) ? q.warehouseIds : String(q.warehouseIds ?? '').split(',');
-      const asked = [...new Set(raw.map((v) => String(v).trim()).filter((v) => v !== ''))].map(id);
-      const inPlant = await prisma.warehouse.count({ where: { warehouse_id: { in: asked }, plant_id: plant } });
-      if (asked.length === 0 || inPlant !== asked.length) throw denied();
-      break;
-    }
+    case 'GET /logistics/material-issue-requests':
+    case 'GET /logistics/material-issue-requests/free-stock':
+    case 'POST /logistics/replenishment-requests':
+    case 'POST /logistics/material-issue-requests/{materialIssueRequestId}:cancel':
+      throw denied('자재 요청은 관리웹에서 해 주세요.');
     case 'GET /logistics/material-issue-requests/{materialIssueRequestId}':
       // 창고 보충 요청(피처 004)은 W/O 가 없다 — 출발 창고의 공장으로 본다.
       await check(await prisma.material_issue_request.findFirst({ where: { material_issue_request_id: id(p.materialIssueRequestId), OR: [
@@ -330,17 +316,6 @@ export async function assertTerminalLogisticsScope(
       if (terminal.warehouseId == null || own?.source_warehouse_id !== terminal.warehouseId) throw denied('지금 작업 창고에서 나갈 출고만 내보낼 수 있습니다.');
       break;
     }
-    // 자기 창고로 오는 직접 요청만 — 요청한 작업자가 아니어도 되고 관리웹에서 만든 것도 된다(사용자 결정 2026-12-25).
-    // 자동 보충 요청은 창고 설정이 낸 것이라 PDA 에서 없애지 않는다.
-    case 'POST /logistics/material-issue-requests/{materialIssueRequestId}:cancel': {
-      const own = terminal.warehouseId ?? null;
-      const mine = own === null ? null : await prisma.material_issue_request.findFirst({
-        where: { material_issue_request_id: id(p.materialIssueRequestId), request_type_code: 'REPLENISHMENT', replenishment_origin_code: 'DIRECT', location: { warehouse_id: own, warehouse: { plant_id: plant } } },
-        select: { material_issue_request_id: true },
-      });
-      if (mine === null) throw denied('지금 작업 창고에서 직접 낸 자재 요청만 취소할 수 있습니다.');
-      break;
-    }
     case 'POST /logistics/goods-receipts':
       await Promise.all([plantBody(b, plant), warehouse(b.warehouseId)]); break;
     case 'POST /logistics/inbound-receipts':
@@ -365,14 +340,6 @@ export async function assertTerminalLogisticsScope(
     case 'POST /logistics/recycle-entries':
       // 재생재 본문에는 plantId가 없다. 실제 창고/위치 소유 공장으로 검증한다.
       await warehouse(b.warehouseId); break;
-    // 자기 창고로 받을 자재만 요청한다. 보내는 자재 창고는 서버가 정한다 — PDA 가 고르면 다른 창고 재고를 끌어올 수 있다.
-    case 'POST /logistics/replenishment-requests': {
-      const own = terminal.warehouseId ?? null;
-      if (own === null || !(await isProductionWarehouse(prisma, own))) throw denied('생산 창고가 지정된 기기에서만 자재를 요청할 수 있습니다.');
-      if (id(b.productionWarehouseId) !== own) throw denied('지금 작업 창고로 받을 자재만 요청할 수 있습니다.');
-      if (Array.isArray(b.lines) && b.lines.some((line) => object(line).sourceWarehouseId != null)) throw denied('보내는 창고는 기기에서 고를 수 없습니다.');
-      break;
-    }
     case 'POST /logistics/shipment-requests/{shipmentRequestId}/lines/{shipmentRequestLineId}:pick':
     case 'POST /logistics/shipment-requests/{shipmentRequestId}/lines/{shipmentRequestLineId}:pick-lot': {
       await pickableLine(p.shipmentRequestId, p.shipmentRequestLineId);
@@ -438,7 +405,6 @@ export async function assertTerminalLogisticsScope(
 }
 
 const NO_KEYS: ReadonlySet<string> = new Set();
-const PDA_REQUEST_LIST_QUERY: ReadonlySet<string> = new Set(['requestTypeCode', 'destinationWarehouseId', 'itemId', 'replenishmentStatus', 'page', 'size', 'sort']);
 const TRANSFER_DESTINATION_KEYS: ReadonlySet<string> = new Set(['toWarehouseId', 'toLocationId']);
 
 async function checkBodyResources(
