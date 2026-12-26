@@ -887,6 +887,7 @@ model inventory_transaction_line {
   @@index([to_warehouse_id], map: "ix_inventory_line_to_warehouse")
   @@index([from_location_id], map: "ix_inventory_line_from_location")
   @@index([to_location_id], map: "ix_inventory_line_to_location")
+  @@index([business_date], map: "ix_inventory_line_business_date")
   @@schema("inventory")
 }
 
@@ -1048,6 +1049,7 @@ model goods_receipt {
 
   @@index([warehouse_id], map: "ix_goods_receipt_warehouse")
   @@index([receipt_datetime, receipt_type_code], map: "ix_goods_receipt_datetime_type")
+  @@index([source_document_type_code, source_document_id], map: "ix_goods_receipt_source")
   @@schema("logistics")
 }
 
@@ -1413,6 +1415,7 @@ model picking_order {
   warehouse                 warehouse      @relation(fields: [warehouse_id], references: [warehouse_id], onDelete: NoAction, onUpdate: NoAction)
 
   @@index([warehouse_id], map: "ix_picking_order_warehouse")
+  @@index([source_document_type_code, source_document_id], map: "ix_picking_order_source")
   @@schema("logistics")
 }
 
@@ -1661,6 +1664,7 @@ model shipment {
 
   @@index([warehouse_id], map: "ix_shipment_warehouse")
   @@index([shipped_at], map: "ix_shipment_shipped_at")
+  @@index([shipment_request_id], map: "ix_shipment_request")
   @@schema("logistics")
 }
 
@@ -3203,7 +3207,6 @@ model worker_qualification {
   process                 process?  @relation(fields: [process_id], references: [process_id], onDelete: NoAction, onUpdate: NoAction)
   worker                  worker    @relation(fields: [worker_id], references: [worker_id], onDelete: NoAction, onUpdate: NoAction)
 
-  @@index([worker_id], map: "ix_worker_qualification_worker")
   @@schema("mdm")
 }
 
@@ -3516,6 +3519,7 @@ model material_consumption {
   @@index([work_order_id, occurred_at(sort: Desc)], map: "ix_material_consumption_work_order")
   @@index([occurred_at], map: "ix_material_consumption_occurred_at")
   @@index([corrects_consumption_id], map: "ix_material_consumption_corrects")
+  @@index([work_session_id], map: "ix_material_consumption_session")
   @@schema("production")
 }
 
@@ -3730,6 +3734,8 @@ model production_result {
   @@index([work_order_id, occurred_at(sort: Desc)], map: "ix_production_result_work_order")
   @@index([corrects_production_result_id], map: "ix_production_result_corrects")
   @@index([occurred_at], map: "ix_production_result_occurred_at")
+  @@index([equipment_id, occurred_at], map: "ix_production_result_equipment")
+  @@index([work_session_id], map: "ix_production_result_session")
   @@schema("production")
 }
 
@@ -3952,6 +3958,7 @@ model work_session_event {
   terminal              terminal?    @relation(fields: [terminal_id], references: [terminal_id], onDelete: NoAction, onUpdate: NoAction)
   work_session          work_session @relation(fields: [work_session_id], references: [work_session_id], onDelete: NoAction, onUpdate: NoAction)
 
+  @@index([work_session_id], map: "ix_work_session_event_session")
   @@schema("production")
 }
 
@@ -3968,6 +3975,7 @@ model work_session_worker {
   work_session           work_session @relation(fields: [work_session_id], references: [work_session_id], onDelete: NoAction, onUpdate: NoAction)
   worker                 worker       @relation(fields: [worker_id], references: [worker_id], onDelete: NoAction, onUpdate: NoAction)
 
+  @@index([work_session_id], map: "ix_work_session_worker_session")
   @@schema("production")
 }
 
@@ -4396,6 +4404,7 @@ model inspection_request {
   stock_transfer_id                BigInt?
   stock_transfer                   stock_transfer?     @relation(fields: [stock_transfer_id], references: [stock_transfer_id], onDelete: NoAction, onUpdate: NoAction)
   inspection_request_lot           inspection_request_lot[]
+  @@index([work_order_id], map: "ix_inspection_request_work_order")
   @@schema("quality")
 }
 
@@ -5041,6 +5050,7 @@ model lot {
   @@index([bom_id], map: "ix_lot_bom")
   @@index([source_type_code, source_id], map: "ix_lot_source")
   @@index([inbound_lot_id], map: "ix_lot_inbound_lot")
+  @@index([lot_no(ops: raw("varchar_pattern_ops"))], map: "ix_lot_no")
   @@schema("trace")
   shipment_request_lot shipment_request_lot[]
   product_lot_split_parent product_lot_split[] @relation("product_lot_split_parent_lot")
@@ -5772,7 +5782,6 @@ model inventory_adjustment_line {
 
   @@unique([inventory_adjustment_id, line_no], map: "uq_inventory_adjustment_line")
   @@index([inventory_count_line_id], map: "ix_inventory_adjustment_line_count_line")
-  @@index([inventory_adjustment_id], map: "ix_inventory_adjustment_line_header")
   @@index([lot_id], map: "ix_inventory_adjustment_line_lot")
   @@schema("inventory")
 }
@@ -6376,7 +6385,6 @@ model work_order_resource_assignment {
   work_order                        work_order @relation(fields: [work_order_id], references: [work_order_id], onDelete: NoAction, onUpdate: NoAction)
   worker                            worker?    @relation(fields: [worker_id], references: [worker_id], onDelete: NoAction, onUpdate: NoAction)
 
-  @@index([work_order_id, resource_type_code], map: "ix_work_order_resource_assignment")
   @@schema("production")
 }
 
@@ -6500,7 +6508,6 @@ model maintenance_order_item {
 
   @@unique([maintenance_order_id, sequence_no], map: "uq_maintenance_order_item_seq")
   @@index([inspection_item_id], map: "ix_maintenance_order_item_inspection")
-  @@index([maintenance_order_id, sequence_no], map: "ix_maintenance_order_item_order")
   @@schema("maintenance")
 }
 
@@ -6599,7 +6606,6 @@ model goods_issue_spare_line {
   uom                       uom         @relation(fields: [uom_id], references: [uom_id], onDelete: NoAction, onUpdate: NoAction)
 
   @@unique([goods_issue_id, line_no], map: "uq_goods_issue_spare_line")
-  @@index([goods_issue_id, line_no], map: "ix_goods_issue_spare_line_issue")
   @@index([spare_part_id], map: "ix_goods_issue_spare_line_part")
   @@schema("logistics")
 }
