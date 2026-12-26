@@ -172,6 +172,102 @@ describe('재작업 W/O 발행 (e2e)', () => {
     expect(response.body).toMatchObject({ routingOperationId: Number(ids.repairOperation) });
   });
 
+  describe('발행 전 조회 — GET …/rework-work-orders (사용자 승인 2026-12-26)', () => {
+    const summary = (nonconformanceId: number) =>
+      request(app.getHttpServer()).get(`/api/quality/nonconformances/${nonconformanceId}/rework-work-orders`).set('Cookie', cookie);
+    const defaults = (operations: { routingOperationId: number; isDefault: boolean }[]) =>
+      operations.filter((row) => row.isDefault).map((row) => row.routingOperationId);
+
+    it('⭐ 9개 중 5개를 발행하면 남은 4개와 그 W/O 가 보이고, 받은 ETag 로 4개까지만 발행된다', async () => {
+      const before = await summary(ncIds.lookup).expect(200);
+      expect(before.body).toMatchObject({ decidedQty: 9, issuedQty: 0, remainingQty: 9, uomId: Number(ids.uom), blockedCode: null, workOrders: [] });
+      const first = await issue(ncIds.lookup, before.headers.etag).send(body({ orderQty: 5 })).expect(201);
+
+      const after = await summary(ncIds.lookup).expect(200);
+      expect(after.body).toMatchObject({ decidedQty: 9, issuedQty: 5, remainingQty: 4, blockedCode: null });
+      expect(after.body.workOrders).toEqual([{
+        workOrderId: first.body.workOrderId, workOrderNo: first.body.workOrderNo, statusCode: 'PLANNED', orderQty: 5, createdAt: expect.any(String),
+      }]);
+
+      const over = await issue(ncIds.lookup, after.headers.etag).send(body({ orderQty: 5 })).expect(409);
+      expect(over.body).toMatchObject({ code: 'DISPOSITION_QTY_EXCEEDED' });
+      await issue(ncIds.lookup, after.headers.etag).send(body({ orderQty: 4 })).expect(201);
+      const full = await summary(ncIds.lookup).expect(200);
+      expect(full.body).toMatchObject({ issuedQty: 9, remainingQty: 0, blockedCode: 'FULLY_ISSUED' });
+      expect(full.body.workOrders).toHaveLength(2);
+    });
+
+    it('취소한 재작업 W/O 는 실적을 남긴 만큼만 발행한 수량으로 센다', async () => {
+      const issued = await issue(ncIds.cancelled, 1).send(body({ orderQty: 5 })).expect(201);
+      const workOrderId = BigInt(issued.body.workOrderId);
+      await prisma.production_result.create({ data: {
+        production_result_no: `${PREFIX}-PR`, work_order_id: workOrderId, result_sequence: 1, good_qty: 2, uom_id: ids.uom,
+        result_source_code: 'MANUAL', occurred_at: new Date(), worker_id: ids.worker, status_code: 'CONFIRMED', idempotency_key: randomUUID(),
+      } });
+      await prisma.work_order.update({ where: { work_order_id: workOrderId }, data: { status_code: 'CANCELLED' } });
+
+      const response = await summary(ncIds.cancelled).expect(200);
+      expect(response.body).toMatchObject({ decidedQty: 9, issuedQty: 2, remainingQty: 7, workOrders: [{ statusCode: 'CANCELLED', orderQty: 5 }] });
+    });
+
+    it('고를 공정은 그 품목의 확정 · 유효 Routing 공정뿐이고, 나온 공정은 모두 발행된다', async () => {
+      const { body: view } = await summary(ncIds.operations).expect(200);
+      const listed = (view.operations as { routingOperationId: number }[]).map((row) => row.routingOperationId);
+      expect(listed).toEqual([Number(ids.operation), Number(ids.repairOperation)]);
+      expect(view.operations[0]).toEqual({
+        routingOperationId: Number(ids.operation), operationSeq: 10, operationName: '재작업', nameKo: null, nameVi: null,
+        routingCode: `${PREFIX}-RT`, routingVersion: 1, isDefault: true,
+      });
+      for (const routingOperationId of listed) {
+        const { headers } = await summary(ncIds.operations).expect(200);
+        await issue(ncIds.operations, headers.etag).send(body({ routingOperationId, orderQty: 1 })).expect(201);
+      }
+    });
+
+    it('불량이 난 W/O 의 공정이 기본값이고, Rev 가 바뀌면 새 Rev 의 같은 공정이 기본값이다', async () => {
+      const source = await prisma.routing_operation.findUniqueOrThrow({ where: { routing_operation_id: ids.operation }, include: { routing: true } });
+      const { routing_id: routingId, item_id: itemId, routing_code: routingCode } = source.routing;
+      await prisma.routing.update({ where: { routing_id: routingId }, data: { status_code: 'OBSOLETE' } });
+      try {
+        // 남은 수리용 Routing 공정은 순번 · 공정이 같아도 다른 Routing 이라 기본값이 되지 않는다.
+        const gone = await summary(ncIds.stale).expect(200);
+        expect(gone.body.operations).toHaveLength(1);
+        expect(defaults(gone.body.operations)).toEqual([]);
+
+        const revised = await prisma.routing.create({ data: {
+          item_id: itemId, routing_code: routingCode, routing_version: 2, status_code: 'CONFIRMED',
+          routing_operation: { create: [
+            { operation_seq: 10, process_id: source.process_id, operation_name: '재작업 Rev 2' },
+            { operation_seq: 20, process_id: source.process_id, operation_name: '다음 순번' },
+          ] },
+        }, include: { routing_operation: { orderBy: { operation_seq: 'asc' } } } });
+        const next = await summary(ncIds.stale).expect(200);
+        expect(defaults(next.body.operations)).toEqual([Number(revised.routing_operation[0].routing_operation_id)]);
+      } finally {
+        await prisma.routing_operation.deleteMany({ where: { routing: { routing_code: routingCode, routing_version: 2 } } });
+        await prisma.routing.deleteMany({ where: { routing_code: routingCode, routing_version: 2 } });
+        await prisma.routing.update({ where: { routing_id: routingId }, data: { status_code: 'CONFIRMED' } });
+      }
+    });
+
+    it('발행할 수 없는 까닭을 낸다 — 재작업 처분 없음 · W/O 에서 난 불량 아님 · 쓸 공정 없음', async () => {
+      expect((await summary(ncIds.scrapOnly).expect(200)).body.blockedCode).toBe('NO_REWORK_DECISION');
+      expect((await summary(ncIds.noWorkOrder).expect(200)).body.blockedCode).toBe('NOT_FROM_WORK_ORDER');
+
+      const usable = { routing_operation_id: { in: [ids.operation, ids.repairOperation] } };
+      await prisma.routing_operation.updateMany({ where: usable, data: { mes_managed: false } });
+      try {
+        expect((await summary(ncIds.stale).expect(200)).body).toMatchObject({ blockedCode: 'NO_USABLE_OPERATION', operations: [] });
+      } finally {
+        await prisma.routing_operation.updateMany({ where: usable, data: { mes_managed: true } });
+      }
+    });
+
+    it('없는 부적합이면 404 다', async () => {
+      await summary(999_999_999).expect(404);
+    });
+  });
+
   // ─────────────────────────────── 픽스처 ───────────────────────────────
 
   async function login(loginId: string): Promise<string[]> {
@@ -310,6 +406,9 @@ describe('재작업 W/O 발행 (e2e)', () => {
     });
     ids.workOrder = workOrder.work_order_id;
     ids.plant = plant.plant_id;
+    ids.worker = (await prisma.worker.create({ data: {
+      worker_no: `${PREFIX}-W`, worker_name: '재작업자', business_unit_id: unit.business_unit_id, plant_id: plant.plant_id, status_code: 'EMPLOYED',
+    } })).worker_id;
   }
 
   /** 부적합 하나 — 대상 LOT 한 줄과 재작업 판정들을 함께 세운다. */
@@ -391,6 +490,9 @@ describe('재작업 W/O 발행 (e2e)', () => {
     /* 원천 W/O 가 없다 — 승계할 생산계획이 없다. */
     await makeNc('noWorkOrder', { affectedQty: 50, rework: [50], withWorkOrder: false });
     await makeNc('stale', { affectedQty: 50, rework: [50] });
+    await makeNc('lookup', { affectedQty: 9, rework: [9] });
+    await makeNc('cancelled', { affectedQty: 9, rework: [9] });
+    await makeNc('operations', { affectedQty: 9, rework: [9] });
   }
 
   /** FK 역순으로 지운다. `beforeAll`·`afterAll` 둘 다 부른다(자가 치유). */
@@ -403,6 +505,7 @@ describe('재작업 W/O 발행 (e2e)', () => {
      *    `afterAll` 이 죽어 잔재가 남고, 다음 실행의 `beforeAll` 까지 계속 빨개진다.
      */
     await prisma.nonconformance.updateMany({ where: byItem, data: { work_order_id: null } });
+    await prisma.production_result.deleteMany({ where: { work_order: byItem } });
     /* 발행된 재작업 W/O 와 원천 W/O 를 함께 — 품목으로 건다(발행분은 번호를 채번이 짓는다). */
     await prisma.work_order.deleteMany({ where: { item: { item_code: { startsWith: `${PREFIX}-IT` } } } });
     await prisma.disposition_decision.deleteMany({ where: { nonconformance: byItem } });
@@ -416,6 +519,7 @@ describe('재작업 W/O 발행 (e2e)', () => {
     await prisma.routing.deleteMany({ where: { routing_code: { startsWith: `${PREFIX}-` } } });
     await prisma.process.deleteMany({ where: { process_code: { startsWith: `${PREFIX}-` } } });
     await prisma.item.deleteMany({ where: { item_code: { startsWith: `${PREFIX}-IT` } } });
+    await prisma.worker.deleteMany({ where: { worker_no: `${PREFIX}-W` } });
     await prisma.plant.deleteMany({ where: { plant_code: `${PREFIX}-P` } });
     await prisma.business_unit.deleteMany({ where: { business_unit_code: `${PREFIX}-BU` } });
     await prisma.legal_entity.deleteMany({ where: { legal_entity_code: `${PREFIX}-LE` } });

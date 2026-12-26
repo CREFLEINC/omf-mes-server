@@ -218,8 +218,8 @@ async function lockNonconformance(tx: Tx, id: bigint): Promise<{ version_no: num
   return row;
 }
 
-/** 재작업 판정 합·발행 합·승계할 계획을 **잠금 안에서 한 번에** 읽는다. */
-async function readReworkScope(tx: Tx, id: bigint): Promise<ReworkScope> {
+/** 재작업 판정 합·발행 합·승계할 계획. 발행은 **잠금 안에서** 읽고, 발행 전 조회(`rework-work-order-summary.ts`)도 같은 셈을 쓴다. */
+export async function readReworkScope(tx: Tx, id: bigint): Promise<ReworkScope> {
   const nc = await tx.nonconformance.findUniqueOrThrow({
     where: { nonconformance_id: id },
     select: {

@@ -14,6 +14,7 @@ import { DispositionsByNonconformance, dispositionsByNonconformance } from './di
 import { DispositionFilters, dispositionByIdQuery, dispositionCountQuery, dispositionRowsQuery } from './disposition-query';
 import { DispositionDecisionCreate, DispositionWriteService } from './disposition-write.service';
 import { ReworkWorkOrderIssue, ReworkWorkOrderService, ReworkWorkOrderView } from './rework-work-order.service';
+import { ReworkWorkOrderSummaryView, reworkWorkOrderSummary } from './rework-work-order-summary';
 import { DispositionDecisionRow, DispositionDecisionView, assertFollowUpInvariant, dispositionDecisionView } from './disposition-view';
 
 export interface DispositionListQuery extends DispositionFilters {
@@ -116,6 +117,17 @@ export class DispositionController {
     );
     setEtag(response, result.versionNo);
     return result.view;
+  }
+
+  @Get('nonconformances/:nonconformanceId/rework-work-orders')
+  @Contract('GET /quality/nonconformances/{nonconformanceId}/rework-work-orders')
+  async reworkSummary(
+    @Param('nonconformanceId', ParseIntPipe) nonconformanceId: number,
+    @Res({ passthrough: true }) response: Response,
+  ): Promise<ReworkWorkOrderSummaryView> {
+    const { view, versionNo } = await reworkWorkOrderSummary(this.prisma, nonconformanceId);
+    setEtag(response, versionNo);
+    return view;
   }
 
   /**
