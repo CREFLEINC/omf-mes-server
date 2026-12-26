@@ -13,6 +13,7 @@ export const INVENTORY_VI: Readonly<Record<string, string>> = {
   '소진할 피킹분이 모자랍니다.': 'Không đủ số lượng đã lấy hàng để trừ.',
   '되돌릴 소진 수량이 모자랍니다.': 'Không đủ số lượng đã trừ để hoàn lại.',
   '이 위치에 그 LOT 의 재고가 없습니다.': 'LOT này không có tồn kho ở vị trí này.',
+  '구역과 「구역 없음」을 함께 고를 수 없습니다.': 'Không thể chọn đồng thời khu vực và “Không có khu vực”.',
 
   // 재고조정
   '없는 재고 조정입니다.': 'Phiếu điều chỉnh tồn kho không tồn tại.',
