@@ -1,5 +1,5 @@
 /**
- * OQC 가 뺀 불량의 폐기 전 과정 — W/O 별로 모은 불량 LOT 을 폐기 처분 → 폐기 출고 요청 → 결재 → 확정까지 API 로 이어 돌리고,
+ * OQC 가 뺀 불량과 통째로 불합격한 LOT 의 폐기 전 과정 — W/O 별로 모은 불량 LOT 을 폐기 처분 → 폐기 출고 요청 → 결재 → 확정까지 API 로 이어 돌리고,
  * 재고와 ERP 하루 묶음에 같은 수량이 나가는지 본다. OQC 불량은 재작업하지 않고 폐기한다(사용자 결정 2026-12-26).
  */
 import { INestApplication } from '@nestjs/common';
@@ -135,7 +135,7 @@ describe('OQC 가 뺀 불량의 폐기 전 과정 (e2e)', () => {
   });
 
   it('⭐ 검사 대기 재고와 정상 재고에서 뺀 불량을 모은 상자도 한 번에 옮기고 한 번에 폐기한다', async () => {
-    const { lotIds: [first, second] } = await made(true);
+    const { lotIds: [first, second] } = await made(100);
     const box = await remove(first, 4);
     expect(await remove(second, 5)).toBe(box);
 
@@ -147,20 +147,45 @@ describe('OQC 가 뺀 불량의 폐기 전 과정 (e2e)', () => {
     expect(await onHand(box, first, second)).toEqual([[inProcess.warehouseId, 96], [inProcess.warehouseId, 95]]);
   });
 
-  /** 100개짜리 LOT 둘을 만들어 완료 스캔까지 — 제품은 재공창고에 있다. `firstPending` 이면 첫 LOT 은 PQC 의뢰가 열린 동안 만들어 검사 대기 재고다. */
-  async function made(firstPending = false): Promise<{ workOrderId: bigint; lotIds: bigint[] }> {
+  it('⭐ 통째로 불합격한 LOT 의 재고가 검사 대기 60 · 정상 40 이어도 전부를 한 번에 옮기고 한 번에 폐기한다', async () => {
+    const { lotIds: [lot] } = await made(60);
+    await fx.asPop(fx.http().post('/api/quality/lot-oqc-inspections').set('Idempotency-Key', randomUUID()), pop).send({
+      lotId: Number(lot), overallJudgmentCode: 'REJECTED', inspectedAt: AT(5), defects: [{ defectCodeId, defectQty: 3 }],
+    }).expect(201);
+
+    expect((await send(inProcess, lot, 60)).body.errors).toMatchObject([{ field: 'lines[0].lotId', code: 'INVALID' }]);
+    // 보내기를 취소하면 저마다 제 상태로 돌아간다.
+    const { body } = await send(inProcess, lot, 100);
+    expect((body.lines as { lineNo: number; shippedQty: number }[]).map((line) => [line.lineNo, line.shippedQty])).toEqual([[1, 60], [2, 40]]);
+    await fx.asPop(fx.http().post(`/api/logistics/stock-transfers/${body.stockTransfer.stockTransferId as number}:cancel`).set('Idempotency-Key', randomUUID()), await pda(inProcess))
+      .send({ versionNo: 1, cancelReason: '잘못 보냄' }).expect(200);
+    const states = [['INSPECTION_PENDING', 'AVAILABLE', 60], ['NORMAL', 'AVAILABLE', 40]];
+    expect(await stateOf(lot, inProcess)).toEqual(states);
+
+    await toDefectWarehouse(inProcess, lot, 100);
+    expect(await stateOf(lot, defect)).toEqual(states);
+    const issue = await disposalOf(lot, 100, defect);
+    await approve(await requestApproval(issue));
+    expect((await post(issue)).status).toBe(200);
+    expect(await onHand(lot)).toEqual([]);
+  });
+
+  /** 100개짜리 LOT 둘을 만들어 완료 스캔까지 — 제품은 재공창고에 있다. 첫 LOT 의 `firstPending` 개는 PQC 의뢰가 열린 동안 만들어 검사 대기 재고다. */
+  async function made(firstPending = 0): Promise<{ workOrderId: bigint; lotIds: bigint[] }> {
     const { workOrderId, slots } = await fx.released('x_10', 100, 2);
     await fx.consume(workOrderId, await fx.issuedLot(workOrderId, 200, AT(1)), 200, AT(2)).expect(201);
     for (const [index, { lot_id: lotId }] of slots.entries()) {
-      const pqc = firstPending && index === 0 ? await prisma.inspection_request.create({ data: {
+      const pending = index === 0 ? firstPending : 0;
+      const pqc = pending > 0 ? await prisma.inspection_request.create({ data: {
         inspection_request_no: `IRQ-${randomUUID()}`, inspection_type_code: 'PQC', target_type_code: 'WORK_ORDER', target_id: workOrderId, work_order_id: workOrderId,
         item_id: fx.wip.ids.itemX, target_qty: 200, uom_id: fx.uom, status_code: 'REQUESTED', requested_at: new Date(),
       } }) : null;
-      await fx.result(workOrderId, lotId, 100, AT(3)).expect(201);
       if (pqc !== null) {
+        await fx.result(workOrderId, lotId, pending, AT(3)).expect(201);
         await prisma.inspection_request.update({ where: { inspection_request_id: pqc.inspection_request_id }, data: { status_code: 'CANCELLED' } });
         await prisma.lot.update({ where: { lot_id: lotId }, data: { status_code: 'NORMAL' } });
       }
+      if (pending < 100) await fx.result(workOrderId, lotId, 100 - pending, AT(3)).expect(201);
       await fx.wip.complete(lotId, AT(4)).expect(200);
     }
     return { workOrderId, lotIds: slots.map((slot) => slot.lot_id) };
@@ -218,20 +243,27 @@ describe('OQC 가 뺀 불량의 폐기 전 과정 (e2e)', () => {
     return ledgerWhere('GOODS_RECEIPT', body.goodsReceipt.goodsReceiptId as number);
   }
 
-  /** 나가는 창고 PDA 가 보내고 불량창고 PDA 가 도착 처리한다. */
-  async function toDefectWarehouse(from: InProcessPlace, box: bigint, qty: number): Promise<bigint> {
+  /** 나가는 창고 PDA 가 불량창고로 보낸다. */
+  async function send(from: InProcessPlace, box: bigint, qty: number): Promise<request.Response> {
     const unit = Number(fx.wip.ids.unit);
-    const { body } = await fx.asPop(fx.http().post('/api/logistics/stock-transfers').set('Idempotency-Key', randomUUID()), await pda(from)).send({
+    return fx.asPop(fx.http().post('/api/logistics/stock-transfers').set('Idempotency-Key', randomUUID()), await pda(from)).send({
       transferTypeCode: 'NORMAL', fromBusinessUnitId: unit, toBusinessUnitId: unit, fromWarehouseId: Number(from.warehouseId), toWarehouseId: Number(defect.warehouseId),
       businessDate: DAY, occurredAt: AT(6),
       lines: [{
         itemId: Number(fx.wip.ids.itemX), lotId: Number(box), requestedQty: qty, uomId: Number(fx.uom),
         fromLocationId: Number(from.locationId), toLocationId: Number(defect.locationId),
       }],
-    }).expect(201);
+    });
+  }
+
+  /** 보내고 불량창고 PDA 가 도착 처리한다. */
+  async function toDefectWarehouse(from: InProcessPlace, box: bigint, qty: number): Promise<bigint> {
+    const { body, status } = await send(from, box, qty);
+    expect(status).toBe(201);
     const stockTransferId = body.stockTransfer.stockTransferId as number;
     await fx.asPop(fx.http().post(`/api/logistics/stock-transfers/${stockTransferId}:arrive`).set('Idempotency-Key', randomUUID()), await pda(defect)).send({
-      businessDate: DAY, occurredAt: AT(6), lines: [{ stockTransferLineId: body.lines[0].stockTransferLineId, receivedQty: qty }],
+      businessDate: DAY, occurredAt: AT(6),
+      lines: (body.lines as { stockTransferLineId: number; shippedQty: number }[]).map((line) => ({ stockTransferLineId: line.stockTransferLineId, receivedQty: line.shippedQty })),
     }).expect(200);
     return ledgerWhere('STOCK_TRANSFER', stockTransferId);
   }
@@ -247,6 +279,11 @@ describe('OQC 가 뺀 불량의 폐기 전 과정 (e2e)', () => {
     const rows = await prisma.inventory_balance.findMany({ where: { lot_id: { in: lotIds }, on_hand_qty: { gt: 0 } }, orderBy: { lot_id: 'asc' } });
     return rows.map((row) => [row.warehouse_id, row.on_hand_qty.toNumber()]);
   }
+
+  /** 그 자리에 남은 재고 — [품질, 재고 상태, 양]. */
+  const stateOf = async (lotId: bigint, at: InProcessPlace) => (await prisma.inventory_balance.findMany({
+    where: { lot_id: lotId, location_id: at.locationId, on_hand_qty: { gt: 0 } }, orderBy: { quality_status_code: 'asc' },
+  })).map((row) => [row.quality_status_code, row.inventory_status_code, row.on_hand_qty.toNumber()]);
 
   const ledgerOf = (issue: Issue) => ledgerWhere('GOODS_ISSUE', issue.goodsIssueId);
   const ledgerWhere = async (type: string, id: number) => (await prisma.inventory_transaction.findFirstOrThrow({

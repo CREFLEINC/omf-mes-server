@@ -132,7 +132,7 @@ describe('재고 이동 전기', () => {
       balances: [balance(), balance({ warehouseId: TO_WH, locationId: TO_LOC })],
     });
 
-    const ledgerLineIds = await postTransferIssue(tx, posting, input(), 1);
+    const pieces = await postTransferIssue(tx, posting, input(), 1);
 
     const written = posted[0].lines[0];
     expect(written.from).toEqual({
@@ -155,7 +155,42 @@ describe('재고 이동 전기', () => {
     // 원장 번호는 전표 번호 그대로고 멱등키는 «결정적»이다(도착은 `:ARRIVE` 를 쓴다).
     expect(posted[0].transactionNo).toBe(NO);
     expect(posted[0].idempotencyKey).toBe(`STOCK_TRANSFER:${NO}:ISSUE`);
-    expect(ledgerLineIds).toEqual([5000n]);
+    expect(pieces).toEqual([{ lineIndex: 0, qty: new Prisma.Decimal(10), ledgerLineId: 5000n }]);
+  });
+
+  describe('반출 — 한 LOT 의 재고가 상태가 다른 두 행일 때', () => {
+    const d = (n: number) => new Prisma.Decimal(n);
+    const rows = (available = 40) => [
+      balance({ on_hand_qty: d(60), available_qty: d(60) }),
+      balance({ quality_status_code: 'NORMAL', inventory_status_code: 'AVAILABLE', on_hand_qty: d(40), available_qty: d(available) }),
+    ];
+    const denied = async (lines: TransferLineWriteInput[], over: Partial<PostTransferIssueInput> = {}) => {
+      const { tx, posting, posted } = fake({ balances: rows() });
+      await expect(postTransferIssue(tx, posting, input({ lines, ...over }), 1)).rejects.toMatchObject({ response: { errors: [{ field: 'lines[0].lotId', code: 'INVALID' }] } });
+      expect(posted).toEqual([]);
+    };
+
+    it('전부 보내면 행마다 그 상태에서 나눠 낸다', async () => {
+      const { tx, posting, posted } = fake({ balances: rows() });
+      const pieces = await postTransferIssue(tx, posting, input({ lines: [line({ qty: d(100) })] }), 1);
+      expect(posted[0].lines.map((l) => [l.from?.qualityStatusCode, l.from?.inventoryStatusCode, l.to?.qualityStatusCode, l.qty])).toEqual([
+        ['INSPECTION_PENDING', 'ON_HOLD', 'INSPECTION_PENDING', 60], ['NORMAL', 'AVAILABLE', 'NORMAL', 40],
+      ]);
+      expect(pieces.map((piece) => [piece.lineIndex, Number(piece.qty), String(piece.ledgerLineId)])).toEqual([[0, 60, '5000'], [0, 40, '5001']]);
+    });
+
+    it('예약된 양을 뺀 나머지 전부를 보내면 받는다', async () => {
+      const { tx, posting, posted } = fake({ balances: rows(30) });
+      await postTransferIssue(tx, posting, input({ lines: [line({ qty: d(90) })] }), 1);
+      expect(posted[0].lines.map((l) => l.qty)).toEqual([60, 30]);
+    });
+
+    it('일부만 · 가진 것보다 많이 · 두 줄로 나눠 · 공장간 반송이면 400 이다', async () => {
+      await denied([line({ qty: d(60) })]);
+      await denied([line({ qty: d(101) })]);
+      await denied([line({ qty: d(60) }), line({ qty: d(40), stockTransferLineId: 901n })]);
+      await denied([line({ qty: d(100) })], { interPlantReturn: true });
+    });
   });
 
   it('반출 — 앞선 이동이 남긴 보유 0 IN_TRANSIT 행은 빼고 고른다(#233)', async () => {

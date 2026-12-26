@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 
 import { ACTIVE_REQUEST_STATUSES, availableQty, pairKey, plannedLines, sumPlanned } from './planned-stock';
+import { itemLevelShares } from './stock-cover';
 
 /**
  * 생산 창고의 보충 판단 값(피처 004 · data-model 「계산 값」). 관리 품목 목록과 자동 보충이 같은 식을 쓴다 — 저장하지 않는다.
@@ -21,11 +22,13 @@ export interface ReplenishmentStock {
   /** 진행 중 보충 가운데 아직 출고하지 않은 양 · 이동 중 — 합이 inProgressQty 다. */
   pendingIssueQty: Prisma.Decimal;
   inTransitQty: Prisma.Decimal;
+  /** 아직 출고하지 않은 양 가운데 자재 창고 재고로 못 채우는 양 — 요청했지만 오지 않는다(사용자 결정 2026-12-26). */
+  noStockQty: Prisma.Decimal;
   /** 진행 중 보충 요청 수(요청 단위) — 관리 품목을 지울 때 안내용. */
   inProgressRequestCount: number;
 }
 
-/** (생산 창고, 품목) 쌍마다. 질의 수는 쌍 수와 상관없이 넷이다. */
+/** (생산 창고, 품목) 쌍마다. 질의 수는 쌍 수와 상관없다. */
 export async function replenishmentStock(
   db: Prisma.TransactionClient,
   pairs: readonly { warehouseId: bigint; itemId: bigint }[],
@@ -48,11 +51,12 @@ export async function replenishmentStock(
         },
       },
       select: {
+        material_issue_request_line_id: true,
         item_id: true,
         requested_qty: true,
         issued_qty: true,
         material_issue_request_id: true,
-        material_issue_request: { select: { location: { select: { warehouse_id: true } } } },
+        material_issue_request: { select: { source_warehouse_id: true, location: { select: { warehouse_id: true } } } },
       },
     }),
     db.inventory_balance.groupBy({
@@ -61,14 +65,19 @@ export async function replenishmentStock(
       _sum: { on_hand_qty: true },
     }),
   ]);
-  const inProgress = new Map<string, { qty: Prisma.Decimal; requests: Set<bigint> }>();
+  const shares = await itemLevelShares(db, [...new Set(incoming.flatMap((line) => line.material_issue_request.source_warehouse_id ?? []))]);
+  const inProgress = new Map<string, { qty: Prisma.Decimal; noStock: Prisma.Decimal; requests: Set<bigint> }>();
   for (const line of incoming) {
     const location = line.material_issue_request.location;
     if (location === null) continue;
     const key = pairKey(location.warehouse_id, line.item_id);
-    const cur = inProgress.get(key) ?? { qty: ZERO, requests: new Set<bigint>() };
+    const cur = inProgress.get(key) ?? { qty: ZERO, noStock: ZERO, requests: new Set<bigint>() };
     cur.requests.add(line.material_issue_request_id);
-    inProgress.set(key, { qty: cur.qty.plus(Prisma.Decimal.max(line.requested_qty.minus(line.issued_qty), ZERO)), requests: cur.requests });
+    inProgress.set(key, {
+      qty: cur.qty.plus(Prisma.Decimal.max(line.requested_qty.minus(line.issued_qty), ZERO)),
+      noStock: cur.noStock.plus(shares.get(line.material_issue_request_line_id)?.noStockQty ?? ZERO),
+      requests: cur.requests,
+    });
   }
   const onTheWay = new Map(inTransit.map((row) => [pairKey(row.warehouse_id, row.item_id), row._sum.on_hand_qty ?? ZERO]));
   for (const { warehouseId, itemId } of pairs) {
@@ -83,6 +92,7 @@ export async function replenishmentStock(
       inProgressQty: (incomingPair?.qty ?? ZERO).plus(onTheWay.get(key) ?? ZERO),
       pendingIssueQty: incomingPair?.qty ?? ZERO,
       inTransitQty: onTheWay.get(key) ?? ZERO,
+      noStockQty: incomingPair?.noStock ?? ZERO,
       inProgressRequestCount: incomingPair?.requests.size ?? 0,
     });
   }

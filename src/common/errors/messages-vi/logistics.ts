@@ -98,6 +98,10 @@ export const LOGISTICS_VI: Readonly<Record<string, string>> = {
   '출발 위치와 도착 위치가 같을 수 없습니다.': 'Vị trí đi và vị trí đến phải khác nhau.',
   '출발 창고와 도착 창고가 같을 수 없습니다.': 'Kho đi và kho đến phải khác nhau.',
   '없는 재고 이동입니다.': 'Phiếu chuyển kho không tồn tại.',
+  '이 LOT 은 재고가 두 가지 상태로 나뉘어 있어 일부만 옮길 수 없습니다. 옮길 수 있는 수량 전부를 한 줄로 옮기세요.':
+    'Tồn kho của LOT này đang chia thành hai trạng thái nên không chuyển được một phần. Hãy chuyển toàn bộ số lượng chuyển được trong một dòng.',
+  '이 LOT 은 재고가 두 가지 상태로 나뉘어 있어 일부만 낼 수 없습니다. 낼 수 있는 수량 전부를 한 줄로 내세요.':
+    'Tồn kho của LOT này đang chia thành hai trạng thái nên không xuất được một phần. Hãy xuất toàn bộ số lượng xuất được trong một dòng.',
   '이동 라인이 1건 이상이어야 합니다.': 'Cần ít nhất 1 dòng chuyển kho.',
   '도착 라인이 1건 이상이어야 합니다.': 'Cần ít nhất 1 dòng đến nơi.',
   '이미 도착 확정한 이동입니다.': 'Phiếu chuyển kho này đã được xác nhận đến nơi rồi.',
@@ -159,6 +163,15 @@ export const LOGISTICS_VI: Readonly<Record<string, string>> = {
   '0 보다 커야 합니다.': 'Phải lớn hơn 0.',
   '계획 수량 이하여야 합니다.': 'Không được vượt số lượng kế hoạch.',
   '이미 출고된 라인은 다시 피킹할 수 없습니다.': 'Dòng đã xuất kho thì không lấy hàng lại được.',
+
+  // 품목 단위 피킹(M-01-08 · 사용자 결정 2026-12-26)
+  '품목 단위 피킹 지시는 자재 LOT 을 스캔해서 집으세요.': 'Với lệnh lấy hàng theo mặt hàng, hãy quét LOT vật tư để lấy.',
+  'LOT 스캔으로 집는 품목 단위 피킹 지시가 아닙니다.': 'Đây không phải lệnh lấy hàng theo mặt hàng bằng cách quét LOT.',
+  '이 피킹 지시에 필요한 자재가 아닙니다.': 'Vật tư này không cần cho lệnh lấy hàng này.',
+  '이 창고의 LOT 이 아닙니다.': 'LOT này không thuộc kho này.',
+  '남은 수량({0})보다 많이 집을 수 없습니다.': 'Không thể lấy nhiều hơn số lượng còn lại ({0}).',
+  '이 LOT 은 여러 위치에 있습니다. 집는 위치를 고르세요.': 'LOT này nằm ở nhiều vị trí. Hãy chọn vị trí lấy hàng.',
+  '이 위치에는 집을 수 있는 이 LOT 의 재고가 없습니다.': 'Vị trí này không có tồn kho lấy được của LOT này.',
 
   // 생산 창고 W/O 출고 지시서(M-01-16) — 단추 이름은 화면의 것이다
   '생산 창고 W/O 출고 지시서는 LOT 스캔으로 집으세요.': 'Với phiếu xuất kho W/O của kho sản xuất, hãy lấy hàng bằng cách quét LOT.',

@@ -216,7 +216,8 @@ describe('계약 커버리지', () => {
     // 반품 · 폐기 PDA 반출 확정 `:scan-post` · 확정 전 공급사 반품 취소 `:cancel-registered`(사용자 결정 2026-12-25): 758 → 760.
     // 받기 전 재고 이동 반출 취소 POST /logistics/stock-transfers/{stockTransferId}:cancel(사용자 결정 2026-12-25): 760 → 761.
     // 금형 확인 POST /production/work-sessions/{workSessionId}:confirm-mold(사용자 결정 2026-12-26): 761 → 762.
-    expect(registry.size).toBe(762);
+    // 품목 단위 피킹 POST /logistics/picking-orders/{pickingOrderId}:pick-item(사용자 결정 2026-12-26): 762 → 763.
+    expect(registry.size).toBe(763);
     expect(implemented).toBeLessThanOrEqual(registry.size);
   });
 });

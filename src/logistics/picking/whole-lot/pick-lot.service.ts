@@ -261,6 +261,6 @@ export function conflict(
   return new ConflictException('user', message, { code, ...(meta === undefined ? {} : { meta }), ...(extra as object) });
 }
 
-function notPickable(reason: string): ConflictException {
+export function notPickable(reason: string): ConflictException {
   return conflict('LOT_NOT_PICKABLE', `피킹할 수 없는 LOT 입니다(${BLOCK_LABEL[reason] ?? reason}).`, { reasonCode: reason });
 }

@@ -100,6 +100,7 @@ import { MaterialIssueReleaseSettingController } from './material-issue-request/
 import { MaterialIssueReleaseSettingService } from './material-issue-request/material-issue-release-setting.service';
 import { ReplenishmentSettingController } from './replenishment/replenishment-setting.controller';
 import { ReplenishmentSettingService } from './replenishment/replenishment-setting.service';
+import { PickItemService } from './picking/pick-item.service';
 import { PickingPickService } from './picking/picking-pick.service';
 import { PickingUnpickLotsService } from './picking/picking-unpick-lots.service';
 import { PickingQueryService } from './picking/picking-query.service';
@@ -340,6 +341,7 @@ import { TransferDispatchCancelService } from './stock-transfer/transfer-dispatc
     GoodsReceiptService,
     GoodsReceiptLineListService,
     ReceiptDefaultsService,
+    PickItemService,
     PickingPickService,
     PickingUnpickLotsService,
     PickingQueryService,

@@ -20,6 +20,7 @@ import { ifMatchVersion } from '../../common/optimistic-lock';
 import { PagedResponse } from '../../common/pagination';
 import { terminalListScope } from '../terminal-list-scope';
 import { PICK_IDEMPOTENCY_OPTIONS, PickingLinePick, PickingPickService } from './picking-pick.service';
+import { PickItemService, PickingItemPick } from './pick-item.service';
 import { PickingOrderQuery, PickingQueryService } from './picking-query.service';
 import { PickingLineLotUnpick, PickingUnpickLotsService } from './picking-unpick-lots.service';
 import { PickingLineView, PickingOrderDetail, PickingOrderView } from './picking-view';
@@ -39,6 +40,7 @@ export class PickingController {
     private readonly queries: PickingQueryService,
     private readonly picks: PickingPickService,
     private readonly unpicks: PickingUnpickLotsService,
+    private readonly items: PickItemService,
     private readonly lots: PickLotService,
     private readonly completions: PickingCompletionService,
     private readonly idempotency: IdempotencyService,
@@ -106,6 +108,19 @@ export class PickingController {
     return runIdempotent(this.idempotency, request, HttpStatus.OK, () =>
       this.unpicks.unpickLots(pickingOrderId, pickingLineId, body, context),
     );
+  }
+
+  /** 품목 단위 지시서의 LOT 집기(사용자 결정 2026-12-26) — 줄을 고르지 않는다. 나중에 들어온 LOT 도 집는다. */
+  @Post(':pickingOrderId\\:pick-item')
+  @Contract('POST /logistics/picking-orders/{pickingOrderId}:pick-item')
+  @HttpCode(HttpStatus.OK)
+  pickItem(
+    @Req() request: Request,
+    @Param('pickingOrderId', ParseIntPipe) pickingOrderId: number,
+    @Body() body: PickingItemPick,
+  ): Promise<PickingOrderDetail> {
+    const actor = logisticsWriteActorOf(request, 'POST /logistics/picking-orders/{pickingOrderId}:pick-item');
+    return runIdempotent(this.idempotency, request, HttpStatus.OK, () => this.items.pickItem(pickingOrderId, body, actor), undefined, undefined, PICK_IDEMPOTENCY_OPTIONS);
   }
 
   /** 통째 지시서 LOT 통째 집기(피처 021 · PDA M-01-16). 온라인 전용 — 화면이 오프라인 대기열에 넣지 않는다(FR-018). */

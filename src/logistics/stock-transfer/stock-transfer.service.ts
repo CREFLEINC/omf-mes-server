@@ -15,6 +15,7 @@ import { assertInterPlantIssue } from './interplant-transfer';
 import { assertLotOqcPassedWithin, assertNoDefectiveLotWithin } from './lot-oqc-transfer-gate';
 import { StockTransferQueryService } from './stock-transfer-query.service';
 import { StockTransferDetail } from './stock-transfer-view';
+import { linkIssuedPieces } from './transfer-issue-lines';
 import { TransferLineWriteInput, postTransferIssue } from './transfer-posting';
 
 /**
@@ -164,7 +165,7 @@ export class StockTransferService {
       toLocationId: BigInt(line.toLocationId),
     }));
 
-    const ledgerLineIds = await postTransferIssue(
+    const pieces = await postTransferIssue(
       tx,
       this.posting,
       {
@@ -179,12 +180,7 @@ export class StockTransferService {
       },
       actor.appUserId,
     );
-    for (const [index, line] of lines.entries()) {
-      await tx.stock_transfer_line.update({
-        where: { stock_transfer_line_id: line.stockTransferLineId },
-        data: { issue_transaction_line_id: ledgerLineIds[index] },
-      });
-    }
+    await linkIssuedPieces(tx, { stockTransferId: header.stock_transfer_id, lines, pieces, createdBy: actor.appUserId });
     if (actor.terminalAudit !== undefined) await recordTerminalWorkerAudit(tx, {
       actor: actor.terminalAudit, targetTypeCode: 'STOCK_TRANSFER', targetId: header.stock_transfer_id,
       eventTypeCode: 'CREATE',

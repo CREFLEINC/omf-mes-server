@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client';
 
 import { dynamicShortages, keptTransferQty, transferCoverage, transferKey } from '../../core/material-issue/planned-stock';
 import { LineReadiness, lineReadiness } from '../../core/material-issue/readiness';
+import { type StockShare, itemLevelShares } from '../../core/material-issue/stock-cover';
 import { localDate } from '../../planning/production-plan/plan-window';
 
 /**
@@ -84,6 +85,8 @@ export interface LineDerived {
   /** 그 생산 창고로 들어오는 중인 보충 가운데 이 줄 몫(출고 작업일 이른 줄부터). 그 밖 줄은 0. */
   incomingQty: number;
   dynamicShortageQty: number;
+  /** 품목 단위 지시서로 나가는 줄의 남은 양 가운데 자재 창고 재고로 못 채우는 양(사용자 결정 2026-12-26). 그 밖 줄은 0. */
+  noStockQty: number;
   /** 그 W/O 가 이 품목으로 넘겨받은 양(취소 안 된 넘김 합 · W/O 자재 넘김) — 예정(요청 − 집은 양)에서 이만큼 빠진다. */
   transferredInQty: number;
   /** 통째 줄(피처 021 FR-021)만 — 출고 예정(출고 뒤에는 출고)·초과. 그 밖 줄은 null. */
@@ -124,6 +127,8 @@ export interface LineShortages {
   received: Map<string, Prisma.Decimal>;
   /** 통째 요청 줄마다 받은 넘김·이관 예정으로 채워진 양(`transferCoverage`) — 집기 전 출고 예정에서 뺀다. */
   covered: Map<bigint, Prisma.Decimal>;
+  /** 품목 단위 줄마다 나눈 재고. */
+  shares: Map<bigint, StockShare>;
 }
 
 /** 동적 부족과 준비 상태를 줄마다. 출발 창고가 있는 활성 요청만 해당한다 — 쓸 일이 없으면 읽지 않는다. */
@@ -133,16 +138,18 @@ export async function lineShortages(db: Prisma.TransactionClient, rows: readonly
   const wholeLotOrders = rows.flatMap((row) => (row.whole_lot && row.work_order_id !== null ? [row.work_order_id] : []));
   const covered = wholeLotOrders.length === 0 ? new Map<bigint, Prisma.Decimal>() : await transferCoverage(db, wholeLotOrders);
   if (!rows.some((row) => row.source_warehouse_id !== null && ['WAITING', 'REGISTERED'].includes(row.status_code) && row.closed_at === null)) {
-    return { dynamic, readiness: new Map(), received, covered };
+    return { dynamic, readiness: new Map(), received, covered, shares: new Map() };
   }
-  const [shortages, readiness] = await Promise.all([dynamicShortages(db, {}), lineReadiness(db, {})]);
+  const [shortages, readiness, shares] = await Promise.all([
+    dynamicShortages(db, {}), lineReadiness(db, {}), itemLevelShares(db, [...new Set(rows.flatMap((row) => row.source_warehouse_id ?? []))]),
+  ]);
   for (const shortage of shortages) {
     for (const line of shortage.lines) {
       if (readiness.has(line.requestLineId)) continue;
       dynamic.set(line.requestLineId, (dynamic.get(line.requestLineId) ?? ZERO).plus(line.shortageQty));
     }
   }
-  return { dynamic, readiness, received, covered };
+  return { dynamic, readiness, received, covered, shares };
 }
 
 export function derive(row: DerivedRow, shortages: LineShortages): RequestDerived {
@@ -168,6 +175,7 @@ export function derive(row: DerivedRow, shortages: LineShortages): RequestDerive
       shortageQty: shortage.toNumber(),
       incomingQty: (ready?.incomingQty ?? ZERO).toNumber(),
       dynamicShortageQty: dyn.toNumber(),
+      noStockQty: (shortages.shares.get(line.material_issue_request_line_id)?.noStockQty ?? ZERO).toNumber(),
       transferredInQty: (row.work_order_id === null ? ZERO : shortages.received.get(transferKey(row.work_order_id, line.item_id, line.uom_id)) ?? ZERO).toNumber(),
       ...plannedIssue(row.whole_lot, line, picking, shortages.covered.get(line.material_issue_request_line_id) ?? ZERO),
     });

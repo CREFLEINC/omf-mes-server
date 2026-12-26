@@ -38,6 +38,8 @@ export interface PickingOrderView {
   assignedWorkerId: number | null;
   /** 통째 지시서(피처 021) — 생산 창고 W/O 출고. PDA M-01-16 만 다룬다. */
   wholeLot: boolean;
+  /** 품목 단위 지시서(사용자 결정 2026-12-26) — LOT 을 찍어 집는다(`:pick-item`). 줄은 집은 LOT 뿐이다. */
+  itemLevel: boolean;
   /** 출발 창고 이름 — M-01-16 목록이 창고별로 묶는다(FR-020a). */
   warehouseName: string;
   /** 목록 카드(M-01-16) — W/O 번호 · 출고 작업일 · 자재 수 · 집은 LOT 수. 출고 요청이 원천이 아니면 null·0. */
@@ -128,6 +130,8 @@ export interface PickingItemView {
   fullyPicked: boolean;
   /** 집을 LOT 없음 — 요청보다 덜 집었는데 이 창고에 더 집을 LOT 이 없다(omf-all-around#469). */
   noLotLeft: boolean;
+  /** 품목 단위 지시서만 — 남은 수량 가운데 순서대로 나눈 재고로 못 채우는 양(사용자 결정 2026-12-26). */
+  noStockQty?: number;
   /** 위치 안내 — 열린 지시서의 남은 양만큼 지금 나갈 LOT 의 위치(오래된 순 · 같은 위치 합침 · LOT 번호 없음). */
   locations: GuideLocation[];
 }
