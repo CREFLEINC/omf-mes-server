@@ -7,6 +7,7 @@ export const DOCUMENT_TARGET_TYPES = [
   'MOLD',
   'LOCATION',
   'INSPECTION_RESULT',
+  'EQUIPMENT',
 ] as const;
 
 export type DocumentTargetType = (typeof DOCUMENT_TARGET_TYPES)[number];
@@ -35,7 +36,7 @@ export async function loadDocumentIssueTargets(
         .map((row) => row.target_id),
     ),
   ];
-  const [lots, serials, issueLines, molds, locations, inspections] =
+  const [lots, serials, issueLines, molds, locations, inspections, equipments] =
     await Promise.all([
       tx.lot.findMany({
         where: { lot_id: { in: ids('LOT') } },
@@ -65,6 +66,10 @@ export async function loadDocumentIssueTargets(
         where: { inspection_result_id: { in: ids('INSPECTION_RESULT') } },
         select: { inspection_result_id: true, inspection_result_no: true },
       }),
+      tx.equipment.findMany({
+        where: { equipment_id: { in: ids('EQUIPMENT') } },
+        select: { equipment_id: true, equipment_name: true },
+      }),
     ]);
 
   const targets: TargetLookup = new Map();
@@ -89,6 +94,7 @@ export async function loadDocumentIssueTargets(
     ),
   );
   molds.forEach((row) => add('MOLD', row.mold_id, row.mold_name, 'W-05-13'));
+  equipments.forEach((row) => add('EQUIPMENT', row.equipment_id, row.equipment_name, 'W-05-12'));
   locations.forEach((row) =>
     add('LOCATION', row.location_id, row.location_name, 'W-06-07'),
   );

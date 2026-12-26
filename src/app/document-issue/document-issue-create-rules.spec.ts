@@ -22,11 +22,12 @@ const PAIRS: ReadonlyArray<[DocumentType, readonly DocumentTargetType[]]> = [
   ["IDENTIFICATION_TAG", ["SERIAL_NUMBER"]],
   ["CERTIFICATE_OF_ANALYSIS", ["INSPECTION_RESULT"]],
   ["TOOL_LABEL", ["MOLD"]],
+  ["EQUIPMENT_LABEL", ["EQUIPMENT"]],
   ["LOCATION_LABEL", ["LOCATION"]],
 ];
 
 describe("발행 요청 규칙 (I-27 C1)", () => {
-  it("7개 문서와 7개 대상의 짝을 정확히 닫는다", () => {
+  it("8개 문서와 7개 대상의 짝을 정확히 닫는다", () => {
     for (const [documentTypeCode, allowed] of PAIRS) {
       for (const targetTypeCode of DOCUMENT_TARGET_TYPES) {
         const run = () =>
