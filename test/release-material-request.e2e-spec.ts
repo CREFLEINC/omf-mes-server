@@ -12,7 +12,7 @@ import { configureApp } from '../src/app.setup';
 import { weeklyWorkingDays } from '../src/app/policy/working-days';
 import { issueWorkDate, workDateAfter } from '../src/core/calendar/issue-work-date';
 import { pairKey } from '../src/core/material-issue/planned-stock';
-import { materialFree } from '../src/core/material-issue/readiness';
+import { materialStocks } from '../src/core/material-issue/replenishment-source';
 import { ReleaseMaterialRequest } from '../src/integration/tracking-system/release-material-request';
 import { readinessLines } from '../src/logistics/material-readiness/readiness-allocation';
 import { PickingQueryService } from '../src/logistics/picking/picking-query.service';
@@ -269,7 +269,7 @@ describe('추적 W/O 배포 뒤 자재창고 요청 (e2e)', () => {
     expect(order.status_code).toBe('REGISTERED');
     expect(order.picking_line.map((line) => [line.planned_qty.toNumber(), line.picked_qty.toNumber()])).toEqual([[6, 6]]);
     // 닫은 14 는 자재창고 출고 예정에서 빠진다 — 재고 100 − 집은 6.
-    expect((await materialFree(prisma, [s.plantId], [fx.items.X])).get(pairKey(s.plantId, fx.items.X))?.toNumber()).toBe(94);
+    expect((await materialStocks(prisma, [{ plantId: s.plantId, warehouseId: s.prod.warehouseId, itemId: fx.items.X }])).get(pairKey(s.prod.warehouseId, fx.items.X))?.map((m) => m.qty.toNumber())).toEqual([94]);
 
     await fx.issue(requestId, 6);
 

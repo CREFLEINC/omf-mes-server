@@ -8,7 +8,8 @@ import { ReplenishmentCreator, sourceGroups } from '../../core/material-issue/re
 import { NumberingService } from '../../core/numbering';
 import { PrismaService } from '../../prisma/prisma.service';
 import { holdZaloUntil } from '../material-issue-request/material-issue-release.runner';
-import { LineMeta, decideItems, plantMaterialWarehouses } from './replenishment-decide';
+import { LineMeta, decideItems } from './replenishment-decide';
+import { plantMaterialWarehouses } from '../../core/material-issue/replenishment-source';
 import { createdResult } from './replenishment-plan';
 
 /** 실행 방식 — 정해진 시각(러너) 또는 지금 실행(관리웹 · 실행한 계정). */
