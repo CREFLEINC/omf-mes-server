@@ -52,12 +52,13 @@ describe('terminal logistics scope', () => {
     // PDA 입하의 발주 품목 조회(사용자 결정 2026-12-25): 73 → 74.
     // 반품 · 폐기 출고 스캔 확정(사용자 결정 2026-12-25): 74 → 75.
     // 받기 전 재고 이동 반출 취소(사용자 결정 2026-12-25): 75 → 76.
-    expect(Object.keys(TERMINAL_LOGISTICS_OPERATIONS)).toHaveLength(76);
+    // 품목 단위 피킹(사용자 결정 2026-12-26): 76 → 77.
+    expect(Object.keys(TERMINAL_LOGISTICS_OPERATIONS)).toHaveLength(77);
     // ⛔ 쓰기는 `DELETE` 도 센다. 작업자 사번을 요구하는 집합이 곧 이 집합이라, 동사 목록이
     //    어긋나면 그 자리가 401 로 막힌다.
     expect(Object.keys(TERMINAL_LOGISTICS_OPERATIONS).filter(
       (key) => key.startsWith('POST ') || key.startsWith('PUT ') || key.startsWith('DELETE '),
-    )).toHaveLength(38); // 위치 이동(M-01-10): 30 → 31. 소포장 빼기(사용자 결정 2026-12-21): 31 → 32. 출고 취소(2026-12-25): 32 → 33. 자재 요청 등록(2026-12-25): 33 → 34. 자재 요청 취소(2026-12-25): 34 → 35. 수령 취소(2026-12-25): 35 → 36. 스캔 확정(2026-12-25): 36 → 37. 재고 이동 반출 취소(2026-12-25): 37 → 38.
+    )).toHaveLength(39); // 위치 이동(M-01-10): 30 → 31. 소포장 빼기(사용자 결정 2026-12-21): 31 → 32. 출고 취소(2026-12-25): 32 → 33. 자재 요청 등록(2026-12-25): 33 → 34. 자재 요청 취소(2026-12-25): 34 → 35. 수령 취소(2026-12-25): 35 → 36. 스캔 확정(2026-12-25): 36 → 37. 재고 이동 반출 취소(2026-12-25): 37 → 38. 품목 단위 피킹(2026-12-26): 38 → 39.
     await expect(assertTerminalLogisticsScope(prisma(), request(), 'POST /logistics/shipments', mobile)).rejects.toBeDefined();
     await expect(assertTerminalLogisticsScope(prisma(), request(), 'POST /logistics/goods-issues', pop)).rejects.toBeDefined();
   });

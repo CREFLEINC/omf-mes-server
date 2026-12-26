@@ -38,6 +38,8 @@ export interface PickingOrderView {
   assignedWorkerId: number | null;
   /** 통째 지시서(피처 021) — 생산 창고 W/O 출고. PDA M-01-16 만 다룬다. */
   wholeLot: boolean;
+  /** 품목 단위 지시서(사용자 결정 2026-12-26) — LOT 을 찍어 집는다(`:pick-item`). 줄은 집은 LOT 뿐이다. */
+  itemLevel: boolean;
   /** 출발 창고 이름 — M-01-16 목록이 창고별로 묶는다(FR-020a). */
   warehouseName: string;
   /** 목록 카드(M-01-16) — W/O 번호 · 출고 작업일 · 자재 수 · 집은 LOT 수. 출고 요청이 원천이 아니면 null·0. */

@@ -13,7 +13,7 @@ import { recordTerminalWorkerAudit } from '../../audit/terminal-worker-audit';
 import { LogisticsWriteActor } from '../logistics-write-actor';
 import { lockMaterialPick } from '../../core/material-issue/picking-lock';
 import { PickingQueryService } from './picking-query.service';
-import { isWholeLotOrder, stateLocked } from './whole-lot/whole-lot-order';
+import { stateLocked } from './whole-lot/whole-lot-order';
 import { PickingLineView } from './picking-view';
 import { pickIntoBags } from './picking-split';
 import { pickShortage } from './pick-shortage';
@@ -35,7 +35,7 @@ export type PickContext = {
 } & ({ actor: LogisticsWriteActor; appUserId?: never } | { appUserId: number; actor?: never });
 
 /** ①의 `FOR UPDATE` 가 내리는 것 — 라인 축 + 지시의 창고(잔액 차원의 조직 3칸이 거기서 난다). */
-interface LineRow {
+export interface LineRow {
   picking_line_id: bigint;
   picking_order_no: string;
   line_no: number;
@@ -88,9 +88,10 @@ export class PickingPickService {
     await this.prisma.$transaction(async (tx) => {
       await lockMaterialPick(tx, pickingOrderId);
       // 출고와 같은 라인 잠금으로 누적 수량과 LOT 변경을 보호한다.
-      const [line] = await tx.$queryRaw<LineRow[]>`
+      const [line] = await tx.$queryRaw<(LineRow & { whole_lot: boolean; item_level: boolean })[]>`
         SELECT l.picking_line_id, o.picking_order_no, l.line_no, l.uom_id, l.item_id, l.lot_id, l.location_id, l.planned_qty,
-               l.picked_qty, l.inventory_reservation_id, l.version_no, o.warehouse_id, o.status_code AS order_status_code
+               l.picked_qty, l.inventory_reservation_id, l.version_no, o.warehouse_id, o.status_code AS order_status_code,
+               o.whole_lot, o.item_level
           FROM logistics.picking_line l
           JOIN logistics.picking_order o ON o.picking_order_id = l.picking_order_id
          WHERE l.picking_line_id = ${pickingLineId}
@@ -99,7 +100,9 @@ export class PickingPickService {
       // 두 id 가 안 맞아도 404 다 — 남의 지시의 라인을 열지 않는다(§6-1 ①).
       if (line === undefined) throw new NotFoundException('없는 피킹 라인입니다.');
       // 통째 지시서는 LOT 스캔(`:pick-lot`)으로만 집는다(피처 021 D-2).
-      if (await isWholeLotOrder(tx, BigInt(pickingOrderId))) throw stateLocked('생산 창고 W/O 출고 지시서는 LOT 스캔으로 집으세요.');
+      if (line.whole_lot) throw stateLocked('생산 창고 W/O 출고 지시서는 LOT 스캔으로 집으세요.');
+      // 품목 단위 지시서는 `:pick-item` 이 남은 수량을 센다 — 줄 단위로 집으면 그 셈을 건너뛴다.
+      if (line.item_level) throw stateLocked('품목 단위 피킹 지시는 자재 LOT 을 스캔해서 집으세요.');
       // ② 업무 검사보다 «먼저» 본다(`document-cancel.service.ts:75-78` 선례).
       if (context.version !== undefined && line.version_no !== context.version) assertUpdated(0);
 
@@ -152,8 +155,9 @@ export class PickingPickService {
    * 차원 = 지시의 창고 + 라인의 위치·품목·LOT. 품질·재고·소유 3칸은 계약이 안 실어 잠근
    * 행에서 되읽는다 — 2행이면 어느 것을 낼지 정할 수 없다(문의 031 과 같은 자리).
    */
-  private async move(
-    tx: Prisma.TransactionClient, line: LineRow, delta: Prisma.Decimal, body: PickingLinePick, appUserId?: number,
+  async move(
+    tx: Prisma.TransactionClient, line: Omit<LineRow, 'planned_qty' | 'picked_qty' | 'version_no' | 'order_status_code'>, delta: Prisma.Decimal,
+    body: Pick<PickingLinePick, 'businessDate' | 'occurredAt'>, appUserId?: number,
   ): Promise<void> {
     const warehouse = await tx.warehouse.findUniqueOrThrow({
       where: { warehouse_id: line.warehouse_id },
