@@ -91,6 +91,7 @@ function fixture(
     mold: { findMany },
     location: { findMany },
     inspection_result: { findMany },
+    equipment: { findMany },
   } as unknown as Prisma.TransactionClient;
   return { service: new DocumentIssueReportService(), tx, raw, update, worker };
 }

@@ -177,6 +177,20 @@ describe("I-27 프린터·단말 매핑 물리 계약 (e2e)", () => {
     );
   });
 
+  it("설비 QR 라벨을 단말 프린터의 지원 출력물로 저장한다", async () => {
+    const where = { terminal_id_printer_id: { terminal_id: terminalId, printer_id: printerIds[0] } };
+    const before = await prisma.terminal_printer.findUniqueOrThrow({ where });
+
+    const saved = await prisma.terminal_printer.update({
+      where, data: { supported_document_type_codes: ["TOOL_LABEL", "EQUIPMENT_LABEL"] },
+    });
+    expect(saved.supported_document_type_codes).toEqual(["TOOL_LABEL", "EQUIPMENT_LABEL"]);
+
+    await prisma.terminal_printer.update({
+      where, data: { supported_document_type_codes: before.supported_document_type_codes },
+    });
+  });
+
   it("알 수 없는 상태와 문서 종류는 저장 단계에서 거부한다", async () => {
     await expect(
       prisma.printer.update({

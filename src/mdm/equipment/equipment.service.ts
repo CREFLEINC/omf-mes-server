@@ -102,6 +102,10 @@ export interface EquipmentQuery extends ReferenceQuery {
   statusCode?: string;
 }
 
+/** 라벨 발행 이력을 세는 축 — `app.document_issue_log` 의 다형 대상 쌍. */
+const LABEL_TARGET_TYPE = 'EQUIPMENT';
+const LABEL_DOCUMENT_TYPE = 'EQUIPMENT_LABEL';
+
 type EquipmentRow = Prisma.equipmentGetPayload<object>;
 
 export type EquipmentResult = {
@@ -145,17 +149,21 @@ export class EquipmentService {
     const row = await this.prisma.equipment.findUnique({ where: { equipment_id: equipmentId } });
     if (!row) throw new NotFoundException('없는 설비입니다.');
 
-    const [referenceCount, hierarchy] = await Promise.all([
+    const [referenceCount, labelIssueCount, hierarchy] = await Promise.all([
       countReferences(this.prisma, EQUIPMENT_REFERRERS, row.equipment_id),
+      this.labelIssueCount(row.equipment_id),
       this.hierarchy(row),
     ]);
     return {
       equipment: view(row),
-      editability: {
-        codeEditable: referenceCount === 0,
-        reason: referenceCount === 0 ? 'EDITABLE' : 'REFERENCED',
-        referenceCount,
-      },
+      // 라벨이 먼저다 — QR 에 든 코드가 현장에 붙어 있으면 참조가 0이어도 잠근다(사용자 결정 2026-12-26 · 금형과 같다).
+      editability: labelIssueCount > 0
+        ? { codeEditable: false, reason: 'LABEL_ISSUED', referenceCount }
+        : {
+          codeEditable: referenceCount === 0,
+          reason: referenceCount === 0 ? 'EDITABLE' : 'REFERENCED',
+          referenceCount,
+        },
       hierarchy,
       versionNo: row.version_no,
     };
@@ -197,23 +205,26 @@ export class EquipmentService {
     const plantId = await this.assertNotDisposed(equipmentId);
     await assertProcessInPlant(this.prisma, input.processId, plantId);
 
-    const updated = await this.prisma.equipment.updateMany({
-      // ⛔ version_no 를 조건에 건다. 0행이면 그 사이 누가 먼저 저장했다.
-      where: { equipment_id: equipmentId, version_no: version },
-      data: {
-        equipment_name: input.equipmentName,
-        equipment_type_code: input.equipmentTypeCode,
-        calibration_required: input.calibrationRequired,
-        ...optional('equipment_code', input.equipmentCode),
-        ...optionalText('name_vi', input.nameVi),
-        ...optional('production_line_id', input.productionLineId),
-        ...optional('process_id', input.processId),
-        ...optional('calibration_cycle_type_code', input.calibrationCycleTypeCode),
-        ...optional('calibration_cycle_interval', input.calibrationCycleInterval),
-        ...optional('precision_value', input.precisionValue),
-        ...optional('precision_uom_id', input.precisionUomId),
-        version_no: { increment: 1 },
-      },
+    const updated = await this.prisma.$transaction(async (tx) => {
+      await this.assertCodeNotOnLabel(tx, equipmentId, input.equipmentCode);
+      return tx.equipment.updateMany({
+        // ⛔ version_no 를 조건에 건다. 0행이면 그 사이 누가 먼저 저장했다.
+        where: { equipment_id: equipmentId, version_no: version },
+        data: {
+          equipment_name: input.equipmentName,
+          equipment_type_code: input.equipmentTypeCode,
+          calibration_required: input.calibrationRequired,
+          ...optional('equipment_code', input.equipmentCode),
+          ...optionalText('name_vi', input.nameVi),
+          ...optional('production_line_id', input.productionLineId),
+          ...optional('process_id', input.processId),
+          ...optional('calibration_cycle_type_code', input.calibrationCycleTypeCode),
+          ...optional('calibration_cycle_interval', input.calibrationCycleInterval),
+          ...optional('precision_value', input.precisionValue),
+          ...optional('precision_uom_id', input.precisionUomId),
+          version_no: { increment: 1 },
+        },
+      });
     });
     await this.assertExists(equipmentId, updated.count);
     return this.get(equipmentId);
@@ -340,6 +351,34 @@ export class EquipmentService {
       where: { code: typeCode, code_group: { group_code: 'INSTRUMENT_TYPE' } },
     });
     return instrument > 0 ? 'INSTRUMENT_TYPE' : 'EQUIPMENT_TYPE';
+  }
+
+  /** 설비 QR 라벨이 나간 횟수 — 1 이상이면 참조가 0이어도 코드를 잠근다. */
+  private labelIssueCount(equipmentId: bigint, prisma: PrismaService | Prisma.TransactionClient = this.prisma): Promise<number> {
+    return prisma.document_issue_log.count({
+      where: { target_type_code: LABEL_TARGET_TYPE, document_type_code: LABEL_DOCUMENT_TYPE, target_id: equipmentId },
+    });
+  }
+
+  /**
+   * 라벨이 나간 설비는 코드를 바꾸지 못한다 — 붙여 둔 QR 이 읽히지 않게 된다(사용자 결정 2026-12-26).
+   * 라벨 발행도 이 행을 먼저 잠근다. 잠근 뒤에 발행 이력을 세야 「센 뒤 발행」이 끼어들지 못한다.
+   */
+  private async assertCodeNotOnLabel(tx: Prisma.TransactionClient, equipmentId: number, equipmentCode: string | undefined): Promise<void> {
+    if (equipmentCode === undefined) return;
+    const [current] = await tx.$queryRaw<{ equipment_code: string }[]>(Prisma.sql`
+      SELECT equipment_code FROM mdm.equipment WHERE equipment_id=${BigInt(equipmentId)} FOR NO KEY UPDATE`);
+    if (current === undefined || current.equipment_code === equipmentCode) return;
+    const issued = await this.labelIssueCount(BigInt(equipmentId), tx);
+    if (issued === 0) return;
+    throw new ContractException(HttpStatus.BAD_REQUEST, [
+      {
+        scope: 'field',
+        field: 'equipmentCode',
+        code: ERROR_CODE.STATE_LOCKED,
+        message: `라벨이 ${issued}회 발행돼 현장에 나가 있어 코드를 바꿀 수 없습니다.`,
+      },
+    ]);
   }
 
   /** 「폐기된 뒤에는 다시 불러와도 편집이 풀리지 않는다」(계약 · B-16). */

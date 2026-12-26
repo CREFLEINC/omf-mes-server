@@ -42,6 +42,7 @@ export async function lockSimpleDocumentIssueTargets(
   await lockSerials(tx, idsOf(targets, "SERIAL_NUMBER"), facts);
   await lockMolds(tx, idsOf(targets, "MOLD"), facts);
   await lockLocations(tx, idsOf(targets, "LOCATION"), facts);
+  await lockEquipments(tx, idsOf(targets, "EQUIPMENT"), facts);
   return facts;
 }
 
@@ -124,6 +125,26 @@ async function lockLocations(
   rows.forEach((row) =>
     facts.set(targetKey("LOCATION", row.target_id), {
       targetTypeCode: "LOCATION",
+      targetId: row.target_id,
+    }),
+  );
+}
+
+/** 설비 행을 잡아 같은 설비의 발행 차수가 한 줄로 서게 한다 — 금형·위치와 같다. */
+async function lockEquipments(
+  tx: Tx,
+  ids: bigint[],
+  facts: FactsByTarget,
+): Promise<void> {
+  if (ids.length === 0) return;
+  const rows = await tx.$queryRaw<IdRow[]>(Prisma.sql`
+    SELECT equipment_id AS target_id
+    FROM mdm.equipment
+    WHERE equipment_id IN (${joinedIds(ids)})
+    ORDER BY equipment_id FOR NO KEY UPDATE`);
+  rows.forEach((row) =>
+    facts.set(targetKey("EQUIPMENT", row.target_id), {
+      targetTypeCode: "EQUIPMENT",
       targetId: row.target_id,
     }),
   );
