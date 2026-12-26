@@ -29,7 +29,11 @@ export interface WorkerAllocationView {
  */
 export async function allocateBySession(tx: Tx, row: ResultRow, appUserId: number | undefined): Promise<void> {
   if (row.work_session_id === null) return;
-  const sameSession = { work_session_id: row.work_session_id, corrects_production_result_id: null, production_result_id: { not: row.production_result_id } };
+  // 세션은 W/O 하나의 것이다(등록이 검사한다). W/O 를 함께 걸어야 ix_production_result_work_order 를 탄다 — 세션만 걸면 첫 실적마다 표를 끝까지 읽는다.
+  const sameSession = {
+    work_order_id: row.work_order_id, work_session_id: row.work_session_id, corrects_production_result_id: null,
+    production_result_id: { not: row.production_result_id },
+  };
   const sameTime = await tx.production_result.findFirst({
     where: { ...sameSession, occurred_at: row.occurred_at },
     orderBy: { production_result_id: 'asc' },
