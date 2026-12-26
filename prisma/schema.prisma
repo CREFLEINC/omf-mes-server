@@ -2247,6 +2247,25 @@ model equipment {
   @@schema("mdm")
 }
 
+/// 품목의 생산 창고 — 공장 · 품목마다 하나(사용자 결정 2026-12-26). 행이 없으면 미지정이다.
+model item_production_warehouse {
+  plant_id     BigInt
+  item_id      BigInt
+  warehouse_id BigInt
+  created_at   DateTime  @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+  created_by   BigInt?
+  updated_at   DateTime  @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+  updated_by   BigInt?
+  plant        plant     @relation(fields: [plant_id], references: [plant_id], onDelete: NoAction, onUpdate: NoAction)
+  item         item      @relation(fields: [item_id], references: [item_id], onDelete: NoAction, onUpdate: NoAction)
+  warehouse    warehouse @relation(fields: [warehouse_id], references: [warehouse_id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@id([plant_id, item_id])
+  @@index([item_id], map: "ix_item_production_warehouse_item")
+  @@index([warehouse_id], map: "ix_item_production_warehouse_warehouse")
+  @@schema("mdm")
+}
+
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 /// 품목-생산라인 연결 — 라인 자동 지정과 라인별 생산 품목(사용자 결정 2026-12-21). 기본은 공장·품목마다 하나(uq_item_production_line_default · 부분 유일).
 model item_production_line {
@@ -2310,6 +2329,7 @@ model item {
   item_id                                              BigInt                               @id @default(autoincrement())
   item_oqc_setting                                     item_oqc_setting[]
   item_production_line                                 item_production_line[]
+  item_production_warehouse                            item_production_warehouse[]
   item_code                                            String                               @unique @db.VarChar(50)
   item_name                                            String                               @db.VarChar(200)
   item_type_code                                       String                               @db.VarChar(50)
@@ -2699,6 +2719,7 @@ model plant {
   erp_plant_setting         erp_plant_setting?
   item_oqc_setting          item_oqc_setting[]
   item_production_line      item_production_line[]
+  item_production_warehouse item_production_warehouse[]
   business_unit             business_unit?              @relation(fields: [business_unit_id], references: [business_unit_id], onDelete: NoAction, onUpdate: NoAction)
   legal_entity              legal_entity                @relation(fields: [legal_entity_id], references: [legal_entity_id], onDelete: NoAction, onUpdate: NoAction)
   production_line           production_line[]
@@ -3049,6 +3070,7 @@ model warehouse {
   replenished_warehouse           warehouse? @relation("warehouse_replenish_source")
   /// 생산창고가 담는 자재 유형(ITEM_TYPE) — 재고로 출발 생산 창고를 정할 수 없을 때 쓴다(사용자 결정 2026-12-26)
   handled_item_type_codes         String[]   @default([]) @db.VarChar(50)
+  item_production_warehouse item_production_warehouse[]
   inventory_balance                                                                  inventory_balance[]
   inventory_count                                                                    inventory_count[]
   inventory_reservation                                                              inventory_reservation[]
