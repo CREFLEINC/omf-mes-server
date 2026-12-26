@@ -52,6 +52,7 @@ describe('품목 단위 피킹 (e2e)', () => {
   });
 
   afterAll(async () => {
+    await prisma.document_cancellation.deleteMany({ where: { worker: { worker_no: WORKER_NO } } });
     await fx.cleanup();
     await prisma.worker.deleteMany({ where: { worker_no: WORKER_NO } });
     await app.close();
@@ -134,11 +135,37 @@ describe('품목 단위 피킹 (e2e)', () => {
     expect((await pick(order, lot, 400, { locationId: Number(prod.locationId) })).body.errors).toEqual([expect.objectContaining({ field: 'locationId' })]);
   });
 
+  it('잘못 집은 LOT 을 빼면 남은 수량이 돌아오고, 줄은 상세에서 사라진다', async () => {
+    const lot = await fx.stock(mat, 'X', 50);
+    const order = await itemLevelOrder([{ item: 'X', qty: 20 }]);
+    const [line] = (await pick(order, lot, 200)).body.lines;
+
+    const unpicked = await post(`${order}/lines/${line.pickingLineId}:unpick-lots`, { lotIds: [Number(lot)] }).expect(200);
+
+    expect(unpicked.body).toMatchObject({ pickingLineId: line.pickingLineId, pickedQty: 0 });
+    const detail = await detailOf(order);
+    expect(detail.lines).toEqual([]);
+    expect(detail.items).toEqual([expect.objectContaining({ remainingQty: 20 })]);
+    expect(await balance(lot)).toEqual({ onHand: 50, picked: 0, available: 50 });
+    expect((await pick(order, lot, 200)).body.lines).toEqual([expect.objectContaining({ pickingLineId: line.pickingLineId, plannedQty: 20, pickedQty: 20 })]);
+  });
+
+  it('소포장이 있는 자재는 소포장 LOT 으로 나누어 집고, 다시 찍으면 이어서 나눈다', async () => {
+    await prisma.item.update({ where: { item_id: fx.items.W }, data: { default_production_lot_size: 100, default_lot_storage_uom_id: fx.ids.uom, default_package_uom_id: fx.ids.uom, default_package_count: 10 } });
+    const lot = await fx.stock(mat, 'W', 100);
+    const order = await itemLevelOrder([{ item: 'W', qty: 50 }]);
+
+    await pick(order, lot, 200, { qty: 20 });
+    const [line] = (await pick(order, lot, 200)).body.lines;
+
+    expect(line).toMatchObject({ plannedQty: 50, pickedQty: 50, lotId: Number(lot) });
+    expect(line.pickedLots.map((bag: { qty: number }) => bag.qty)).toEqual([10, 10, 10, 10, 10]);
+    expect(await balance(lot)).toEqual({ onHand: 50, picked: 0, available: 50 });
+  });
+
   it('줄 피킹 지시서에는 쓸 수 없고, 품목 단위 지시서는 줄로 집을 수 없다', async () => {
     const lot = await fx.stock(mat, 'X', 50);
-    const made = (await fx.create({ productionWarehouseId: prod.warehouseId, lines: [{ item: 'X', qty: 10, source: mat.warehouseId }] }).expect(201)).body.requests[0];
-    const [byLine] = await fx.pickings(BigInt(made.materialIssueRequestId));
-    expect((await pick(byLine.picking_order_id, lot, 409)).body).toMatchObject({ code: 'STATE_LOCKED' });
+    expect((await pick(await byLineOrder(10), lot, 409)).body).toMatchObject({ code: 'STATE_LOCKED' });
 
     const order = await itemLevelOrder([{ item: 'X', qty: 10 }]);
     const [line] = (await pick(order, lot, 200, { qty: 3 })).body.lines;
@@ -154,12 +181,98 @@ describe('품목 단위 피킹 (e2e)', () => {
     expect((await linesOf(order)).map((line) => line.picked_qty.toNumber()).sort((a, b) => a - b)).toEqual([5, 10]);
   });
 
+  it('30개만 출고하면 지시서가 열려 있고, 100개가 다 나가면 요청과 함께 닫힌다', async () => {
+    const first = await fx.stock(mat, 'X', 30);
+    const order = await itemLevelOrder([{ item: 'X', qty: 100 }]);
+    await issue(await pick(order, first, 200));
+    expect(await statusOf(order)).toEqual(['REGISTERED', 'REGISTERED']);
+
+    const later = await fx.stock(mat, 'X', 200);
+    await issue(await pick(order, later, 200));
+
+    expect(await statusOf(order)).toEqual(['POSTED', 'POSTED']);
+    expect((await pick(order, later, 409)).body).toMatchObject({ code: 'STATE_LOCKED' });
+  });
+
+  it('출고를 취소하면 닫힌 지시서가 다시 열리고 남은 수량이 돌아와 같은 LOT 을 다시 집는다', async () => {
+    const lot = await fx.stock(mat, 'X', 50);
+    const order = await itemLevelOrder([{ item: 'X', qty: 20 }]);
+    const issued = await issue(await pick(order, lot, 200));
+    expect(await statusOf(order)).toEqual(['POSTED', 'POSTED']);
+
+    await send(`goods-issues/${issued.goodsIssueId}:cancel`, { cancelReason: '잘못 집음' }).expect(200);
+
+    expect(await statusOf(order)).toEqual(['REGISTERED', 'REGISTERED']);
+    const detail = await detailOf(order);
+    expect(detail.lines).toEqual([]);
+    expect(detail.items).toEqual([expect.objectContaining({ pickedQty: 0, remainingQty: 20, noStockQty: 0 })]);
+    expect((await pick(order, lot, 200)).body.items).toEqual([expect.objectContaining({ pickedQty: 20, remainingQty: 0 })]);
+  });
+
+  it('W/O 마감으로 요청이 닫히면 더 집지 못하고, 집은 것을 출고하면 지시서가 닫힌다', async () => {
+    const [kept, back] = [await fx.stock(mat, 'X', 10), await fx.stock(mat, 'X', 10)];
+    const order = await itemLevelOrder([{ item: 'X', qty: 50 }]);
+    const [undone] = (await pick(order, back, 200)).body.lines;
+    await post(`${order}/lines/${undone.pickingLineId}:unpick-lots`, { lotIds: [Number(back)] }).expect(200);
+    const picked = await pick(order, kept, 200);
+    await prisma.material_issue_request.update({ where: { material_issue_request_id: await requestOf(order) }, data: { closed_at: new Date(), close_reason_code: 'WO_CLOSED' } });
+
+    expect((await pick(order, back, 409)).body).toMatchObject({ code: 'STATE_LOCKED' });
+    await issue(picked);
+
+    expect(await statusOf(order)).toEqual(['POSTED', 'REGISTERED']);
+  });
+
+  it('재고가 모자라면 긴급 → 도착 기한 순으로 나눠 보이되, 뒤 순서도 LOT 을 찍으면 집는다', async () => {
+    const lot = await fx.stock(mat, 'X', 50);
+    const late = await itemLevelOrder([{ item: 'X', qty: 30 }], { required_at: new Date('2026-12-30T00:00:00Z') });
+    const soon = await itemLevelOrder([{ item: 'X', qty: 30 }], { required_at: new Date('2026-12-28T00:00:00Z') });
+    const urgent = await itemLevelOrder([{ item: 'X', qty: 30 }], { required_at: new Date('2026-12-31T00:00:00Z'), is_urgent: true });
+
+    const shown = await Promise.all([urgent, soon, late].map(detailOf));
+    expect(shown.map((detail) => detail.items[0].noStockQty)).toEqual([0, 10, 30]);
+    expect(shown.map((detail) => detail.items[0].locations.map((place: { qty: number }) => place.qty))).toEqual([[30], [20], []]);
+    expect(shown.map((detail) => detail.items[0].noLotLeft)).toEqual([false, false, false]);
+    expect(await listed()).toEqual([[urgent, true], [soon, true], [late, false]]);
+    expect(await badge()).toBe(2);
+
+    await pick(late, lot, 200);
+    expect((await Promise.all([urgent, soon, late].map(detailOf))).map((detail) => detail.items[0].noStockQty)).toEqual([10, 30, 0]);
+    expect(await listed()).toEqual([[urgent, true], [soon, false], [late, true]]);
+  });
+
+  it('줄 피킹 지시서는 LOT 을 이미 잡아 긴급보다 먼저 센다', async () => {
+    await fx.stock(mat, 'X', 50);
+    await byLineOrder(35);
+
+    const urgent = await itemLevelOrder([{ item: 'X', qty: 50 }], { is_urgent: true });
+
+    expect((await detailOf(urgent)).items[0]).toMatchObject({ remainingQty: 50, noStockQty: 35 });
+  });
+
+  it('도로 뺀 LOT 은 잡아 두지 않는다 — 다음 줄 피킹 지시서가 오래된 그 LOT 부터 받는다', async () => {
+    const [old, recent] = [await fx.stock(mat, 'X', 50), await fx.stock(mat, 'X', 35, '2026-11-01T00:00:00Z')];
+    const order = await itemLevelOrder([{ item: 'X', qty: 50 }]);
+    const [line] = (await pick(order, old, 200)).body.lines;
+    await post(`${order}/lines/${line.pickingLineId}:unpick-lots`, { lotIds: [Number(old)] }).expect(200);
+
+    const lines = await linesOf(await byLineOrder(35));
+
+    expect(lines.map((row) => [row.lot_id === recent, row.planned_qty.toNumber()])).toEqual([[false, 35]]);
+  });
+
+  /** 직접 요청의 줄 피킹 지시서. */
+  async function byLineOrder(qty: number): Promise<bigint> {
+    const made = await fx.create({ productionWarehouseId: prod.warehouseId, lines: [{ item: 'X', qty, source: mat.warehouseId }] }).expect(201);
+    return (await fx.pickings(BigInt(made.body.requests[0].materialIssueRequestId)))[0].picking_order_id;
+  }
+
   /** 보충 요청과 그 품목 단위 지시서 — 지시서에는 줄이 없다. */
-  async function itemLevelOrder(lines: { item: ItemKey; qty: number }[]): Promise<bigint> {
+  async function itemLevelOrder(lines: { item: ItemKey; qty: number }[], due: { required_at?: Date; is_urgent?: boolean } = {}): Promise<bigint> {
     const made = await prisma.material_issue_request.create({
       data: {
         issue_request_no: `${PREFIX}-MIR-${++seq}`, request_type_code: 'REPLENISHMENT', replenishment_origin_code: 'DIRECT', status_code: 'REGISTERED',
-        source_warehouse_id: mat.warehouseId, destination_location_id: prod.locationId, released_at: new Date(),
+        source_warehouse_id: mat.warehouseId, destination_location_id: prod.locationId, released_at: new Date(), ...due,
         material_issue_request_line: {
           create: lines.map((line, index) => ({ line_no: index + 1, item_id: fx.items[line.item], requested_qty: line.qty, uom_id: fx.ids.uom })),
         },
@@ -178,17 +291,61 @@ describe('품목 단위 피킹 (e2e)', () => {
     return (await prisma.lot.findUniqueOrThrow({ where: { lot_id: lotId }, select: { lot_no: true } })).lot_no;
   }
 
-  function post(path: string, body: object): request.Test {
+  function send(path: string, body: object): request.Test {
     return request(app.getHttpServer())
-      .post(`/api/logistics/picking-orders/${path}`)
+      .post(`/api/logistics/${path}`)
       .set('Authorization', `Bearer ${pda}`)
       .set('X-Worker-No', WORKER_NO)
       .set('Idempotency-Key', randomUUID())
-      .send({ businessDate: DAY, occurredAt: new Date().toISOString(), ...body });
+      .send(body);
   }
+
+  const moments = () => ({ businessDate: DAY, occurredAt: new Date().toISOString() });
+  const post = (path: string, body: object): request.Test => send(`picking-orders/${path}`, { ...moments(), ...body });
 
   const pick = async (order: bigint, lotId: bigint, status: number, extra: { qty?: number; locationId?: number } = {}): Promise<request.Response> =>
     post(`${order}:pick-item`, { lotNo: await lotNo(lotId), ...extra }).expect(status);
+
+  async function detailOf(order: bigint) {
+    return (await request(app.getHttpServer()).get(`/api/logistics/picking-orders/${order}`).set('Authorization', `Bearer ${pda}`).expect(200)).body;
+  }
+
+  /** PDA 목록 — [지시서, 집을 재고 있음]. */
+  async function listed(): Promise<[bigint, boolean][]> {
+    const res = await request(app.getHttpServer()).get('/api/logistics/picking-orders').query({ statusCode: 'REGISTERED', wholeLot: false })
+      .set('Authorization', `Bearer ${pda}`).expect(200);
+    return res.body.items.map((row: { pickingOrderId: number; stockAvailable: boolean }) => [BigInt(row.pickingOrderId), row.stockAvailable]);
+  }
+
+  async function badge(): Promise<number> {
+    return (await request(app.getHttpServer()).get('/api/app/terminal-work-counts').set('Authorization', `Bearer ${pda}`).expect(200)).body.materialPicking;
+  }
+
+  async function requestOf(order: bigint): Promise<bigint> {
+    return (await prisma.picking_order.findUniqueOrThrow({ where: { picking_order_id: order } })).source_document_id;
+  }
+
+  /** [지시서 상태, 요청 상태]. */
+  async function statusOf(order: bigint): Promise<string[]> {
+    const picking = await prisma.picking_order.findUniqueOrThrow({ where: { picking_order_id: order } });
+    const source = await prisma.material_issue_request.findUniqueOrThrow({ where: { material_issue_request_id: picking.source_document_id } });
+    return [picking.status_code, source.status_code];
+  }
+
+  /** 아직 나가지 않은 집은 LOT 을 모두 출고한다. */
+  async function issue(picked: request.Response): Promise<{ goodsIssueId: number }> {
+    type Line = { pickingLineId: number; itemId: number; uomId: number; locationId: number; pickedQty: number; issuedQty: number; lotId: number };
+    const lines = (picked.body.lines as Line[]).filter((line) => line.pickedQty > line.issuedQty);
+    const res = await send('goods-issues', {
+      ...moments(),
+      issueTypeCode: 'PRODUCTION', sourceDocumentTypeCode: 'PICKING_ORDER', sourceDocumentId: picked.body.pickingOrder.pickingOrderId,
+      sourceWarehouseId: Number(mat.warehouseId), issuedAt: new Date().toISOString(), postImmediately: true,
+      lines: lines.map((line) => ({
+        pickingLineId: line.pickingLineId, itemId: line.itemId, lotId: line.lotId, issueQty: line.pickedQty - line.issuedQty, uomId: line.uomId, sourceLocationId: line.locationId,
+      })),
+    }).expect(201);
+    return res.body.goodsIssue;
+  }
 
   function linesOf(order: bigint) {
     return prisma.picking_line.findMany({ where: { picking_order_id: order }, orderBy: { line_no: 'asc' } });
