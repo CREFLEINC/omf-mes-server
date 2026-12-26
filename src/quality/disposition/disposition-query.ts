@@ -16,6 +16,8 @@ export interface DispositionFilters {
   dispositionTypeCode?: string;
   nonconformanceId?: number;
   lotId?: number;
+  /** 여러 LOT 을 한 번에(사용자 결정 2026-12-26) — 걸린 LOT 은 `matchedLotIds` 로 낸다. */
+  lotIds?: number[];
   itemId?: number;
   decidedFrom?: string;
   decidedTo?: string;
@@ -142,6 +144,9 @@ function conditionsOf(filters: DispositionFilters): { where: string; params: unk
   // ⭐ nullable 관계를 «등치」가 아니라 EXISTS 로 건다(I-20 R-23 계열).
   if (filters.lotId !== undefined) {
     add('EXISTS (SELECT 1 FROM quality.nonconformance_lot fl WHERE fl.nonconformance_id = d.nonconformance_id AND fl.lot_id = ?::bigint)', filters.lotId);
+  }
+  if (filters.lotIds !== undefined) {
+    add('EXISTS (SELECT 1 FROM quality.nonconformance_lot fl WHERE fl.nonconformance_id = d.nonconformance_id AND fl.lot_id = ANY(?::bigint[]))', filters.lotIds);
   }
   if (filters.warehouseId !== undefined) {
     add(

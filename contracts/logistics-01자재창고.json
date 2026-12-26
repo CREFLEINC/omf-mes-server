@@ -166,6 +166,15 @@
        "type": "integer",
        "default": 50
       }
+     },
+     {
+      "name": "withLines",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean"
+      },
+      "description": "조정마다 라인(lines)을 함께 받는다. 켜지 않으면 채우지 않는다"
      }
     ],
     "security": [
@@ -2976,6 +2985,37 @@
        "type": "integer",
        "default": 50
       }
+     },
+     {
+      "name": "lotIds",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "array",
+       "minItems": 1,
+       "maxItems": 100,
+       "items": {
+        "type": "integer",
+        "format": "int64",
+        "minimum": 1
+       }
+      },
+      "style": "form",
+      "explode": false,
+      "example": [
+       1001,
+       1002
+      ],
+      "description": "그 LOT 들 중 하나라도 출고한 라인이 있는 전표 — 쉼표로 이어 보낸다. lotId 를 LOT 마다 부르지 않게(사용자 결정 2026-12-26)"
+     },
+     {
+      "name": "withLines",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean"
+      },
+      "description": "전표마다 라인(lines)을 함께 받는다. 켜지 않으면 채우지 않는다"
      }
     ],
     "security": [
@@ -24995,6 +25035,22 @@
       "type": "boolean",
       "description": "이동 중으로 나간 출고(자재 창고 → 생산 창고 위치). 생산창고 입고가 받은 양을 이동 중에서 생산 창고 재고로 옮기고, 줄마다 putawayLocationId 로 위치를 바로 정할 수 있다. false 면 확정 때 이미 도착 위치 재고가 됐다. 근거: 이동 중 재고(사용자 결정 2026-12-20) · 사용자 승인 2026-12-26",
       "example": true
+     },
+     "approvalStatusCode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 50,
+      "example": "PENDING",
+      "description": "결재 상태 — 결재 요청의 statusCode. 결재를 올린 적이 없으면 null. 목록에만 싣는다(사용자 결정 2026-12-26)"
+     },
+     "lines": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/GoodsIssueLine"
+      },
+      "description": "출고 라인(lineNo 순) — withLines=true 인 목록에만 싣는다. receivedQty·remainingQty 는 없다(상세·라인 조회에만)"
      }
     }
    },
@@ -27742,6 +27798,22 @@
       "type": "boolean",
       "description": "ERP 송신 대기열에 적재됐는지",
       "example": true
+     },
+     "approvalStatusCode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 50,
+      "example": "PENDING",
+      "description": "결재 상태 — 결재 요청의 statusCode. 결재를 올린 적이 없으면 null. 목록에만 싣는다(사용자 결정 2026-12-26)"
+     },
+     "lines": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/InventoryAdjustmentLine"
+      },
+      "description": "조정 라인(lineNo 순) — withLines=true 인 목록에만 싣는다"
      }
     }
    },

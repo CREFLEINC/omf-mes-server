@@ -25,6 +25,7 @@ export interface InventoryAdjustmentQuery {
   locationId?: unknown;
   itemId?: unknown;
   lotId?: unknown;
+  withLines?: boolean;
   sort?: string;
   page?: unknown;
   size?: unknown;
@@ -84,6 +85,10 @@ export class InventoryAdjustmentQueryService {
     const [rows, total] = await Promise.all([
       this.prisma.inventory_adjustment.findMany({
         where,
+        include: {
+          approval_request: { select: { status_code: true } },
+          ...(query.withLines === true ? { inventory_adjustment_line: { orderBy: { line_no: 'asc' } } } : {}),
+        },
         // 기본은 최근 등록이 위(I-14.md §1-2). `sort` 는 현황 관리 조정 이력의 열 정렬(omf-all-around#394).
         orderBy: adjustmentOrder(query.sort),
         skip: page.skip,
@@ -91,7 +96,15 @@ export class InventoryAdjustmentQueryService {
       }),
       this.prisma.inventory_adjustment.count({ where }),
     ]);
-    return pagedResponse(rows.map(inventoryAdjustmentView), total, page);
+    return pagedResponse(
+      rows.map((row) => ({
+        ...inventoryAdjustmentView(row),
+        approvalStatusCode: row.approval_request?.status_code ?? null,
+        ...(query.withLines === true ? { lines: row.inventory_adjustment_line.map(inventoryAdjustmentLineView) } : {}),
+      })),
+      total,
+      page,
+    );
   }
 
   /** 없으면 404 다(계약 선언). */

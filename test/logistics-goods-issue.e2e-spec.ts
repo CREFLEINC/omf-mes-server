@@ -657,6 +657,20 @@ describe('출고 7건 — 조회 3 · 전기 · 등록 · 라인 치환 · 상�
     const savedLines = await prisma.goods_issue_line.findMany({ where: { goods_issue_id: saved.goods_issue_id }, orderBy: { line_no: 'asc' } });
     expect(savedLines.map((line) => line.goods_issue_line_id.toString())).toEqual(response.body.lines.map((line: { goodsIssueLineId: number }) => String(line.goodsIssueLineId)));
     expect(savedLines.map((line) => line.created_by)).toEqual([saved.created_by, saved.created_by]);
+
+    // 목록이 LOT 여럿과 라인을 한 번에 — 상세의 라인과 같고(받은 양 두 칸만 없다) 결재를 안 올렸으면 null(사용자 결정 2026-12-26).
+    const listed = await request(app.getHttpServer())
+      .get(`/api/logistics/goods-issues?lotIds=${second},999999999&withLines=true`)
+      .set('Cookie', cookie)
+      .expect(200);
+    const validate = validator('GET /logistics/goods-issues');
+    expect([validate(listed.body), validate.errors ?? []]).toEqual([true, []]);
+    const detailLines = response.body.lines.map((line: Record<string, unknown>) => {
+      const { receivedQty: _received, remainingQty: _remaining, ...rest } = line;
+      return rest;
+    });
+    expect(listed.body.items).toHaveLength(1);
+    expect(listed.body.items[0]).toMatchObject({ goodsIssueId: response.body.goodsIssue.goodsIssueId, approvalStatusCode: null, lines: detailLines });
   });
 
   it('POST — postImmediately:true + destinationTypeCode=LOCATION 이면 도착 위치 잔액이 는다(M-01-08 갈래)', async () => {
@@ -783,6 +797,9 @@ describe('출고 7건 — 조회 3 · 전기 · 등록 · 라인 치환 · 상�
     expect(Number(header.approval_request_id)).toBe(response.body.approvalRequestId);
     // ⛔ 버전을 안 올린다 — 202 에 ETag 가 없어 화면이 새 토큰을 받을 길이 없다.
     expect(header.version_no).toBe(fixture.versionNo);
+    const listed = await request(app.getHttpServer()).get(`/api/logistics/goods-issues?q=${header.goods_issue_no}`).set('Cookie', cookie).expect(200);
+    expect(listed.body.items).toEqual([expect.objectContaining({ goodsIssueId: fixture.goodsIssueId, approvalStatusCode: 'PENDING' })]);
+    expect(listed.body.items[0]).not.toHaveProperty('lines');
     expect(response.headers.etag ?? '').not.toMatch(/^\d+$/);
   });
 

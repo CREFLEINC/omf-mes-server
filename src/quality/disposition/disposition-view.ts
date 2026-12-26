@@ -70,6 +70,8 @@ export interface DispositionDecisionView {
   returnPlanCode: string | null;
   /** 이 반품 처분의 교환품으로 다시 들어온 수량 — 반품이 아니면 0. */
   replacedQty: number;
+  /** `lotIds` 로 조회할 때만 — 그중 이 판정의 부적합에 걸린 LOT(여럿일 수 있다). */
+  matchedLotIds?: number[];
 }
 
 export interface DispositionDecisionRendered {

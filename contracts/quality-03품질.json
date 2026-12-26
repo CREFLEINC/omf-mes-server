@@ -1045,6 +1045,28 @@
        "example": 1
       },
       "description": "기본 50"
+     },
+     {
+      "name": "lotIds",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "array",
+       "minItems": 1,
+       "maxItems": 100,
+       "items": {
+        "type": "integer",
+        "format": "int64",
+        "minimum": 1
+       }
+      },
+      "style": "form",
+      "explode": false,
+      "example": [
+       1001,
+       1002
+      ],
+      "description": "그 LOT 들 중 하나라도 걸린 판정 — 쉼표로 이어 보낸다. 줄마다 matchedLotIds 에 걸린 LOT 을 싣는다(사용자 결정 2026-12-26)"
      }
     ],
     "security": [
@@ -8112,6 +8134,15 @@
      "replacedQty": {
       "type": "number",
       "description": "반품 처분만 — 이 처분으로 나간 것의 교환품으로 다시 들어온 수량(사용자 결정 2026-12-25). 공급사 반품이면 입하 LOT 의 교환품 표시 합이고, 공장간 반송(returnMethodCode = INTERPLANT_RETURN)이면 보낸 공장에서 다시 온 이동의 교환품 표시 합이다. 반품 수량과 같아지면 교환이 다 돌아온 것이다. 반품이 아니거나 돌아온 것이 없으면 0"
+     },
+     "matchedLotIds": {
+      "type": "array",
+      "items": {
+       "type": "integer",
+       "format": "int64",
+       "example": 1001
+      },
+      "description": "보낸 lotIds 중 이 판정의 부적합에 걸린 LOT — lotIds 로 조회할 때만 싣는다. lotId 와 달리 LOT 이 여럿이어도 낸다"
      }
     },
     "required": [

@@ -126,6 +126,23 @@ describe('처분 결정 목록·상세 (e2e)', () => {
       expect(returned).toEqual([decisionIds.D4]);
     });
 
+    it('⭐ lotIds 필터 — LOT 여럿의 판정을 한 번에 집고, 걸린 LOT 을 matchedLotIds 로 낸다(LOT 이 둘인 부적합도)', async () => {
+      const d5 = await prisma.disposition_decision.findUniqueOrThrow({ where: { disposition_decision_id: decisionIds.D5 } });
+      const pair = await prisma.nonconformance_lot.findMany({ where: { nonconformance_id: d5.nonconformance_id }, orderBy: { lot_id: 'asc' } });
+      const pairIds = pair.map((row) => Number(row.lot_id));
+      expect(pairIds).toHaveLength(2);
+
+      const response = await get(`${DECISIONS}?lotIds=${[Number(ids.lotB), ...pairIds].join(',')}&size=200`).expect(200);
+      const matchedOf = new Map(response.body.items.map((i: { dispositionDecisionId: number; matchedLotIds: number[] }) => [i.dispositionDecisionId, i.matchedLotIds]));
+      expect(matchedOf.get(Number(decisionIds.D4))).toEqual([Number(ids.lotB)]);
+      expect(matchedOf.get(Number(decisionIds.D5))).toEqual(pairIds);
+
+      const one = await get(`${DECISIONS}?lotIds=${pairIds[0]}&size=200`).expect(200);
+      const same = await get(`${DECISIONS}?lotId=${pairIds[0]}&size=200`).expect(200);
+      expect(one.body.items.map((i: { matchedLotIds: number[] }) => i.matchedLotIds)).toEqual(one.body.items.map(() => [pairIds[0]]));
+      expect(one.body.items.map((i: { dispositionDecisionId: number }) => i.dispositionDecisionId)).toEqual(same.body.items.map((i: { dispositionDecisionId: number }) => i.dispositionDecisionId));
+    });
+
     it('warehouseId 필터 — WH1(lotA 잔액)이 D1 을 집고, 다른 창고(lotB)의 D4 는 안 걸린다', async () => {
       // ⛔ ncAScope 를 안 준다 — D4(lotB·WH2)가 애초에 안 걸려야(EXISTS) 하는 것을 보이려면
       // ncA 로 미리 좁히지 않은 채로 걸러야 한다(안 걸리는 행이 실제로 「필터가」 뺀 것이다).

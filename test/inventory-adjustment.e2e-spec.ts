@@ -782,6 +782,17 @@ describe('재고 조정 7 오퍼레이션 (e2e)', () => {
     expect(header.status_code).toBe('REGISTERED');
     expect(header.version_no).toBe(fixture.versionNo);
     expect(response.headers.etag ?? '').not.toMatch(/^\d+$/);
+
+    // 목록이 결재 상태와 라인을 함께 낸다 — 조정마다 따로 묻지 않게(사용자 결정 2026-12-26).
+    const get = (path: string) => request(app.getHttpServer()).get(`/api/inventory/adjustments${path}`).set('Cookie', cookie).expect(200);
+    const listed = await get('?withLines=true&size=200');
+    const listValidate = validator('GET /inventory/adjustments');
+    expect([listValidate(listed.body), listValidate.errors ?? []]).toEqual([true, []]);
+    const rowOf = (id: number) => listed.body.items.find((row: { inventoryAdjustmentId: number }) => row.inventoryAdjustmentId === id);
+    expect(rowOf(fixture.inventoryAdjustmentId)).toMatchObject({
+      approvalStatusCode: 'PENDING', lines: (await get(`/${fixture.inventoryAdjustmentId}/lines`)).body.items,
+    });
+    expect(rowOf(postedId)).toMatchObject({ approvalStatusCode: null });
   });
 
   it('POST …:request-approval — 결재선이 없으면 400 ROUTE_NOT_FOUND', async () => {
