@@ -5,6 +5,7 @@ import { LOT_SPLIT_SOURCE } from '../../core/lot';
 import { PrismaService } from '../../prisma/prisma.service';
 import { receivableQtyOf } from '../goods-receipt/lot-receivable';
 import { MaterialPackageView, packageView } from '../material-lot-batch/material-lot-view';
+import { openInboundOrderChunks } from './inbound-open-orders';
 import { BlockedReason, InboundNextActionCode, InboundStageCode, labelStage, lotStage } from './inbound-stage';
 
 type InspectionView = {
@@ -110,6 +111,15 @@ export class InboundProgressService {
     });
     if (!order) throw new NotFoundException('없는 P/O 입니다.');
     return (await this.lotsOf([order.purchase_order_id])).map((row) => row.progress);
+  }
+
+  /** 단계 묶음 수를 셀 줄 — 할 일이 남은 발주의 `lotsOf`. 남은 일이 없는 발주는 줄이 빠진다(묶음 수가 모두 0 이다). */
+  async openLotsOf(purchaseOrderIds: readonly bigint[]): Promise<InboundLotRow[]> {
+    const rows: InboundLotRow[] = [];
+    for (const chunk of await openInboundOrderChunks(this.prisma, purchaseOrderIds)) {
+      for (const row of await this.lotsOf(chunk)) rows.push(row);
+    }
+    return rows;
   }
 
   async lotsOf(purchaseOrderIds: readonly bigint[]): Promise<InboundLotRow[]> {

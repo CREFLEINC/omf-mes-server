@@ -145,7 +145,7 @@ export class PurchaseOrderQueryService {
    * 발주 둘에 걸친 줄(입하 줄 · LOT)도 한 번 센다 — 행의 `inboundStageCounts` 는 발주마다라 그 합이 칩보다 클 수 있다.
    */
   async inboundStageCounts(query: PurchaseOrderQuery, now = new Date()): Promise<Record<InboundStageGroup, number>> {
-    const rows = await this.inboundProgress.lotsOf(await this.orderIds(await this.listWhere(query, now)));
+    const rows = await this.inboundProgress.openLotsOf(await this.orderIds(await this.listWhere(query, now)));
     const totals = Object.fromEntries(INBOUND_STAGE_GROUPS.map((group) => [group, 0])) as Record<InboundStageGroup, number>;
     const seen = new Set<string>();
     for (const { progress } of rows) {
@@ -166,7 +166,7 @@ export class PurchaseOrderQueryService {
   /** 발주마다 LOT 묶음별 수 — 판정은 LOT 줄(`inbound-progress.service.ts`)과 같다. */
   private async stageCountsByOrder(orderIds: bigint[]): Promise<Map<bigint, InboundStageCounts>> {
     const counts = new Map<bigint, InboundStageCounts>(orderIds.map((id) => [id, {}]));
-    for (const { purchaseOrderId, progress } of await this.inboundProgress.lotsOf(orderIds)) {
+    for (const { purchaseOrderId, progress } of await this.inboundProgress.openLotsOf(orderIds)) {
       const group = stageGroupOf(progress.stageCode);
       const count = counts.get(purchaseOrderId);
       if (group === null || count === undefined) continue;
