@@ -52,6 +52,16 @@ describe('창고 보충 요청 만들기 — 상한·분할 (피처 004)', () =>
 describe('창고 보충 요청 — 소포장 맞춤', () => {
   const packages = new Map([[10n, { size: d(100), stockUomId: 1n, packageUomId: null }]]);
 
+  it.each([
+    ['재고가 없어도 W/O 몫은 전부', 250, 250, 0, 300, 0],
+    ['최소 재고 몫은 있는 만큼 — 재고가 W/O 몫보다 적으면 W/O 몫만', 500, 250, 200, 300, 200],
+    ['재고가 W/O 몫보다 많으면 있는 만큼까지', 500, 250, 400, 400, 100],
+    ['재고가 넉넉하면 합쳐서', 450, 250, 1000, 500, 0],
+  ])('%s', (_, total, demand, stock, requested, shortage) => {
+    const { kept } = planLines([{ ...line(10n, total, 1n), demandQty: d(demand) }], new Map([[pairKey(1n, 10n), d(stock)]]), new Map(), packages);
+    expect(qty(kept)).toEqual([[10n, 1n, requested, shortage]]);
+  });
+
   it('가용이 넉넉하면 소포장 배수로 맞춰 요청하고 부족은 없다', () => {
     const { kept } = planLines([line(10n, 250, 1n)], new Map([[pairKey(1n, 10n), d(1000)]]), new Map(), packages);
     expect(qty(kept)).toEqual([[10n, 1n, 300, 0]]);

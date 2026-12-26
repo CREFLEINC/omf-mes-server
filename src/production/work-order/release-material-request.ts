@@ -50,7 +50,7 @@ export class ReleaseMaterialRequest {
     }
   }
 
-  /** 만든 요청 번호. 모자란 자재가 없거나 자재창고에 보낼 재고가 없으면 빈 배열이다. */
+  /** 만든 요청 번호. 모자란 자재가 없으면 빈 배열이다. 자재창고에 재고가 없어도 모자란 양을 모두 요청한다(사용자 결정 2026-12-26). */
   async requestFor(workOrderId: bigint, now: Date = new Date(), actorId: number | null = null): Promise<string[]> {
     const workOrder = await this.prisma.work_order.findUniqueOrThrow({
       where: { work_order_id: workOrderId },
@@ -114,13 +114,14 @@ export class ReleaseMaterialRequest {
       .map((group) => ({
         ...group,
         lines: group.lines
-          .map((line) => ({ ...line, requestedQty: Prisma.Decimal.min(line.requestedQty, open.get(pairKey(group.warehouseId, line.itemId)) ?? ZERO) }))
+          .map((line) => ({ line, qty: Prisma.Decimal.min(line.requestedQty, open.get(pairKey(group.warehouseId, line.itemId)) ?? ZERO) }))
+          .map(({ line, qty }) => ({ ...line, requestedQty: qty, demandQty: qty }))
           .filter((line) => line.requestedQty.gt(0)),
       }))
       .filter((group) => group.lines.length > 0);
   }
 
-  /** 생산 창고마다 요청 줄. 출고 자재창고에 쓸 수 있는 양이 없는 자재는 빼고 자재 준비에 부족으로 남긴다 — 자동 보충 러너가 다시 본다. */
+  /** 생산 창고마다 요청 줄. 기본 자재 창고가 없고 어느 자재창고에도 재고가 없는 자재는 빼고 자재 준비에 부족으로 남긴다. */
   private async linesByWarehouse(plantId: bigint, short: { warehouseId: bigint; itemId: bigint; qty: Prisma.Decimal }[]): Promise<Map<bigint, ReplenishmentLine[]>> {
     const groups = new Map<bigint, ReplenishmentLine[]>();
     if (short.length === 0) return groups;
@@ -131,11 +132,11 @@ export class ReleaseMaterialRequest {
     ]);
     const uomOf = new Map(items.map((item) => [item.item_id, item.base_uom_id]));
     for (const line of short) {
-      const { warehouseId: source } = sourceFor(line.warehouseId, line.itemId);
+      const { demandWarehouseId: source } = sourceFor(line.warehouseId, line.itemId);
       const uomId = uomOf.get(line.itemId);
       if (source === undefined || uomId === undefined) continue;
       const lines = groups.get(line.warehouseId) ?? [];
-      lines.push({ itemId: line.itemId, uomId, sourceWarehouseId: source, requestedQty: line.qty });
+      lines.push({ itemId: line.itemId, uomId, sourceWarehouseId: source, requestedQty: line.qty, demandQty: line.qty });
       groups.set(line.warehouseId, lines);
     }
     return groups;

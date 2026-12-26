@@ -13,6 +13,7 @@ import { recordRequestAudit, type RequestAuditWorker } from './request-lifecycle
  *
  * 줄을 출고 자재 창고별로 묶어(FR-007) 창고마다 요청 한 장. (출고 자재 창고, 품목) 쌍을 잠근 뒤 쓸 수 있는 양
  * (가용 − 예정)까지만 요청하고 넘는 양은 줄의 부족으로 남긴다. 쓸 수 있는 양이 0 인 줄은 만들지 않는다(건너뛴 줄).
+ * W/O 가 부른 몫(`demandQty`)은 재고와 상관없이 전부 요청한다 — 그 요청은 품목 단위 지시서로 내고, 자재가 들어오면 그때 찍는다(사용자 결정 2026-12-26).
  * 만든 요청은 같은 트랜잭션에서 배포한다(003 `MaterialIssueReleaser` — 피킹 지시·인계 알림, 담당자 없음).
  *
  * ⛔ 채번은 부르는 쪽이 트랜잭션 밖에서 `sourceGroups` 수만큼 한다 — 안에서 부르면 한 요청이 커넥션을 둘 쥔다. 못 쓴 번호는 결번이다.
@@ -26,6 +27,8 @@ export interface ReplenishmentLine {
   uomId: bigint;
   requestedQty: Prisma.Decimal;
   sourceWarehouseId: bigint;
+  /** `requestedQty` 가운데 W/O 부족분 — 자재 창고에 재고가 없어도 요청한다. 비우면 있는 만큼만이다. */
+  demandQty?: Prisma.Decimal;
   /** 이 줄을 부른 W/O — 자재창고 화면에 보이기만 한다. 자재를 그 W/O 몫으로 잡지 않는다(사용자 결정 2026-12-25). */
   demandWorkOrderIds?: readonly bigint[];
 }
@@ -47,6 +50,8 @@ export interface ReplenishmentCreateInput {
   /** 생산 창고 PDA 요청 — 계정(`actorId`)이 없고 작업자가 요청자다. */
   worker?: RequestAuditWorker;
   now: Date;
+  /** 품목 → 지금 모자란 W/O 부족분. 재고 쌍을 잠근 뒤 불러 `demandQty` 를 줄인다 — 동시에 두 번 요청해도 재고 없는 양이 두 번 쌓이지 않는다. */
+  openDemand?: (tx: Prisma.TransactionClient) => Promise<ReadonlyMap<bigint, Prisma.Decimal>>;
   /** 러너가 현장 새벽에 배포할 때만 — 인계 알림 Zalo 를 미룬다(003 FR-021a). */
   zaloNotBefore?: Date;
 }
@@ -78,7 +83,7 @@ export function sourceGroups(lines: readonly ReplenishmentLine[]): bigint[] {
 }
 
 /**
- * 줄마다 요청 = min(요청, 쓸 수 있는 양), 부족 = 나머지. 쓸 수 있는 양 = max(가용 − 예정, 0).
+ * 줄마다 요청 = max(W/O 부족분, min(요청, 쓸 수 있는 양)), 부족 = 나머지. 쓸 수 있는 양 = max(가용 − 예정, 0).
  * 같은 쌍이 두 줄이면 앞 줄이 먼저 쓴다(직접 요청은 막고, 러너는 만들지 않는다).
  */
 export function planLines(
@@ -95,7 +100,8 @@ export function planLines(
     const free = Prisma.Decimal.max((available.get(key) ?? ZERO).minus(planned.get(key) ?? ZERO).minus(used.get(key) ?? ZERO), ZERO);
     // 소포장 배수로 맞춘 양을 가용에서 자른다. 부족은 필요 수량 기준이다 — 맞춤 때문에 부족이 생기지 않는다.
     const fit = fitToPackage(line.requestedQty, line.uomId, packages.get(line.itemId));
-    const requested = Prisma.Decimal.min(fit.requestedQty, free);
+    const demand = fitToPackage(line.demandQty ?? ZERO, line.uomId, packages.get(line.itemId)).requestedQty;
+    const requested = Prisma.Decimal.max(demand, Prisma.Decimal.min(fit.requestedQty, free));
     const shortage = Prisma.Decimal.max(line.requestedQty.minus(requested), ZERO);
     const packageQty = fit.packageQty !== null && requested.greaterThan(line.requestedQty) ? fit.packageQty : null;
     const row = { line, requested, shortage, freeQty: free, packageQty };
@@ -125,7 +131,7 @@ export class ReplenishmentCreator {
       plannedLines(tx, { warehouseIds: sources, itemIds }).then(sumPlanned),
     ]);
     const packages = await itemPackages(tx, itemIds, input.issueWorkDate);
-    const { kept, skipped } = planLines(input.lines, available, planned, packages);
+    const { kept, skipped } = planLines(await openLines(tx, input), available, planned, packages);
     const deadlineOf = await requestDeadlines(tx, input, kept);
 
     const result: ReplenishmentCreated = { requests: [], skippedLines: skipped };
@@ -136,6 +142,7 @@ export class ReplenishmentCreator {
       await this.releaser.release(tx, requestId, numbers.pickingNos[index], input.actorId, {
         now: input.now,
         worker: input.worker,
+        itemLevel: rows.some((row) => row.line.demandQty?.gt(0)),
         ...(input.zaloNotBefore === undefined ? {} : { zaloNotBefore: input.zaloNotBefore }),
       });
       result.requests.push({ requestId, sourceWarehouseId, lines: rows });
@@ -197,6 +204,13 @@ export class ReplenishmentCreator {
     await recordRequestAudit(tx, { requestId: id, action: 'CREATED', actorId: input.actorId, worker: input.worker, detail: { reason: input.origin }, at: input.now });
     return id;
   }
+}
+
+/** W/O 부족분을 지금 모자란 양까지로 줄인 줄. */
+async function openLines(tx: Prisma.TransactionClient, input: ReplenishmentCreateInput): Promise<ReplenishmentLine[]> {
+  if (input.openDemand === undefined) return input.lines;
+  const open = await input.openDemand(tx);
+  return input.lines.map((line) => ({ ...line, demandQty: Prisma.Decimal.min(line.demandQty ?? ZERO, open.get(line.itemId) ?? ZERO) }));
 }
 
 /** 요청(출고 자재 창고) 한 장의 도착 기한 — 그 요청에 묶인 W/O 가운데 가장 이른 기한. W/O 없이 채우는 요청은 null 이다. */

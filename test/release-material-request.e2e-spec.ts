@@ -184,14 +184,14 @@ describe('W/O 배포 뒤 자재창고 요청 (e2e)', () => {
     expect(readiness.filter((line) => line.shortageQty.gt(0))).toEqual([]);
   });
 
-  it('자재창고 재고가 모자라면 있는 만큼 요청하고 부족을 남긴다 — 어느 자재창고에도 없는 자재는 요청하지 않는다', async () => {
+  it('자재창고 재고가 모자라도 모자란 양을 모두 요청한다 — 기본 자재 창고가 없고 어느 자재창고에도 없는 자재는 요청하지 않는다', async () => {
     const s = await site('D');
     await fx.stock(s.mat, 'X', 8);
     const wo = await trackingWorkOrder(s, d1, 10);
 
     await materials.requestFor(wo);
 
-    expect((await demandRequests(wo)).map(linesOf)).toEqual([[[fx.items.X, 8, 12]]]);
+    expect((await demandRequests(wo)).map(linesOf)).toEqual([[[fx.items.X, 20, 0]]]);
   });
 
   it('요청했지만 자재창고에 재고가 없는 양은 오는 중이 아니라 부족으로 남고, 다시 요청하지 않는다', async () => {
@@ -199,8 +199,6 @@ describe('W/O 배포 뒤 자재창고 요청 (e2e)', () => {
     await fx.stock(s.mat, 'X', 8);
     const wo = await trackingWorkOrder(s, d1, 10);
     await materials.requestFor(wo);
-    const [made] = await demandRequests(wo);
-    await askInFull(made.material_issue_request_id, 20);
 
     const x = (await readinessLines(prisma, { plantId: s.plantId, timezone: HANOI, days })).find((line) => line.itemId === fx.items.X);
     expect([x?.pendingIssueQty, x?.shortageQty, x?.requestedNoStockQty].map(Number)).toEqual([8, 12, 12]);
@@ -223,13 +221,6 @@ describe('W/O 배포 뒤 자재창고 요청 (e2e)', () => {
     const after = (await readinessLines(prisma, { plantId: s.plantId, timezone: HANOI, days })).find((line) => line.itemId === fx.items.X);
     expect([after?.pendingIssueQty, after?.shortageQty, after?.requestedNoStockQty].map(Number)).toEqual([20, 0, 0]);
   });
-
-  /** 요청을 품목 단위 지시서로 바꾸고 X 를 재고와 상관없이 `qty` 만큼 요청한 것으로 만든다. */
-  async function askInFull(requestId: bigint, qty: number): Promise<void> {
-    await prisma.picking_line.deleteMany({ where: { picking_order: { source_document_id: requestId, source_document_type_code: 'MATERIAL_ISSUE_REQUEST' } } });
-    await prisma.picking_order.updateMany({ where: { source_document_id: requestId, source_document_type_code: 'MATERIAL_ISSUE_REQUEST' }, data: { item_level: true } });
-    await prisma.material_issue_request_line.updateMany({ where: { material_issue_request_id: requestId, item_id: fx.items.X }, data: { requested_qty: qty, shortage_qty: 0 } });
-  }
 
   it('추적 W/O 는 차감 창고 정책이 없는 공장이면 요청하지 않는다', async () => {
     const s = await site('E', false);
@@ -258,8 +249,8 @@ describe('W/O 배포 뒤 자재창고 요청 (e2e)', () => {
         request_type_code: 'REPLENISHMENT', replenishment_origin_code: 'AUTO', source_warehouse_id: s.mat.warehouseId, requested_by: expect.any(BigInt),
         remarks: `W/O 배포 — ${await workOrderNo(wo)}`, required_at: zonedToUtc(issueWorkDate(d1, days, 2), '00:00:00', HANOI),
       });
-      // X 20 − 생산창고 5 · Y 는 자재창고에 있는 4 만 · Z 는 어디에도 없어 요청하지 않는다.
-      expect(linesOf(made)).toEqual([[fx.items.X, 15, 0], [fx.items.Y, 4, 6]]);
+      // X 20 − 생산창고 5 · Y 는 자재창고에 4 뿐이어도 10 모두 · Z 는 기본 자재 창고도 재고도 없어 요청하지 않는다.
+      expect(linesOf(made)).toEqual([[fx.items.X, 15, 0], [fx.items.Y, 10, 0]]);
 
       const { version_no: version } = await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: wo } });
       await app.get(WorkOrderCancelService).cancel(Number(wo), version, { reasonCode: 'PLAN_CHANGE' });

@@ -81,7 +81,7 @@ describe('자재를 쓸 W/O (e2e)', () => {
     expect(webList.items[0].demandWorkOrders).toEqual(web.materialIssueRequest.demandWorkOrders);
     expect(listed?.demandWorkOrders).toEqual(pda.pickingOrder.demandWorkOrders);
     expect(pda.pickingOrder.demandWorkOrders).toEqual(web.materialIssueRequest.demandWorkOrders);
-    return { header: ids(pda.pickingOrder), webLines: byItem(web.lines), pdaLines: byItem(pda.lines), first: pda.pickingOrder.demandWorkOrders[0], pickingId };
+    return { header: ids(pda.pickingOrder), webLines: byItem(web.lines), pdaLines: byItem(pda.pickingOrder.itemLevel ? pda.items : pda.lines), first: pda.pickingOrder.demandWorkOrders[0], pickingId };
   }
 
   it('W/O 출고 요청은 그 W/O — 번호 · 계획 날짜 · 라인 · 만들 품목을 함께 싣는다', async () => {
@@ -164,6 +164,9 @@ describe('자재를 쓸 W/O (e2e)', () => {
 
     it('봉지 라벨과 묶음 라벨은 그 자재를 쓸 W/O — 창고에 남은 원래 LOT 은 빈 목록', async () => {
       // 100 개짜리 LOT 에서 40 · 10 만 나가 봉지가 나뉜다. 원래 LOT 은 라벨이 이미 붙어 있다.
+      for (const line of await prisma.material_issue_request_line.findMany({ where: { material_issue_request_id: requestId } })) {
+        await fx.pickingLineFor(line.material_issue_request_line_id);
+      }
       const [order] = await fx.pickings(requestId);
       for (const line of order.picking_line) {
         await prisma.document_issue_log.create({ data: {

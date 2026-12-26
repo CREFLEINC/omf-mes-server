@@ -75,7 +75,7 @@ describe('이미 배포한 W/O 의 자재 요청 정리 (e2e)', () => {
     ]));
   }
   const demandOf = async (workOrderId: bigint) => (await prisma.material_issue_request.findMany({
-    where: { demand_work_order_id: workOrderId }, include: { material_issue_request_line: true, location: true }, orderBy: { source_warehouse_id: 'asc' },
+    where: { demand_work_order_id: workOrderId }, include: { material_issue_request_line: { orderBy: { item_id: 'asc' } }, location: true }, orderBy: { source_warehouse_id: 'asc' },
   })).flatMap((row) => row.material_issue_request_line.map((line) => [row.source_warehouse_id, row.location?.warehouse_id, line.item_id, line.requested_qty.toNumber()]));
 
   it('부자재 줄을 부자재 생산 창고의 새 요청으로 옮겨 배포하고, 모자란 자재를 짝 자재창고에 요청한다 — 다시 돌려도 그대로다', async () => {
@@ -94,7 +94,10 @@ describe('이미 배포한 W/O 의 자재 요청 정리 (e2e)', () => {
     expect(done).toMatchObject({ movedLines: 1, failures: [] });
     const moved = [[s.A.warehouseId, 'REGISTERED', 'V10 X30', 1], [s.B.warehouseId, 'REGISTERED', 'W20', 1]];
     expect(await requestsOf(wo)).toEqual(moved);
-    const asked = [[s.matA.warehouseId, s.A.warehouseId, fx.items.X, 30], [s.matB.warehouseId, s.B.warehouseId, fx.items.W, 20]];
+    // V 는 자재창고에 재고가 없어도 요청한다.
+    const asked = [
+      [s.matA.warehouseId, s.A.warehouseId, fx.items.X, 30], [s.matA.warehouseId, s.A.warehouseId, fx.items.V, 10], [s.matB.warehouseId, s.B.warehouseId, fx.items.W, 20],
+    ];
     expect(await demandOf(wo)).toEqual(asked);
 
     expect(await service.apply(s.plantId)).toEqual({ movedLines: 0, requestNos: [], failures: [] });

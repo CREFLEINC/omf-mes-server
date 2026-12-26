@@ -137,12 +137,12 @@ export class PickingQueryService {
       }),
       ...(meta.wholeLot
         ? {
-            items: await itemViews(db, order, lines, pickable),
+            items: await itemViews(db, order, lines, pickable, demand),
             completion: await completionOf(db, order),
           }
         : order.source_document_type_code === 'MATERIAL_ISSUE_REQUEST'
           // 줄 피킹 지시서도 요청 품목을 다 싣는다 — 재고가 없어 줄이 안 생긴 품목도 보인다(창고 POP P-06-05 · 사용자 결정 2026-12-25).
-          ? { items: await itemViews(db, order, lines, null) }
+          ? { items: await itemViews(db, order, lines, null, demand) }
           : {}),
     };
   }
@@ -255,6 +255,7 @@ async function itemViews(
   order: PickingOrderRow,
   lines: readonly PickingLineRow[],
   pickable: readonly PickableLot[] | null,
+  demand: DemandWorkOrders,
 ): Promise<PickingItemView[]> {
   const requestLines = forThisOrder(
     await db.material_issue_request_line.findMany({
@@ -291,7 +292,8 @@ async function itemViews(
     guide?.issueQty,
   );
   return needs.map((need) => {
-    const line = requestLines.find((row) => row.item_id === need.itemId);
+    const own = requestLines.filter((row) => row.item_id === need.itemId);
+    const line = own.at(0);
     return {
       itemId: Number(need.itemId),
       itemCode: line?.item.item_code ?? '',
@@ -305,8 +307,10 @@ async function itemViews(
       fullyPicked: need.fullyPicked,
       noLotLeft: need.noLotLeft,
       ...(order.item_level
-        ? { noStockQty: requestLines.filter((row) => row.item_id === need.itemId)
-            .reduce((sum, row) => sum.plus(shares?.get(row.material_issue_request_line_id)?.noStockQty ?? 0), new Prisma.Decimal(0)).toNumber() }
+        ? {
+            noStockQty: own.reduce((sum, row) => sum.plus(shares?.get(row.material_issue_request_line_id)?.noStockQty ?? 0), new Prisma.Decimal(0)).toNumber(),
+            demandWorkOrders: demand.ofLines(own.map((row) => ({ requestId: order.source_document_id, requestLineId: row.material_issue_request_line_id }))),
+          }
         : {}),
       locations: guide?.locations.get(need.itemId) ?? [],
     };

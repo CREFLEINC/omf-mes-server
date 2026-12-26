@@ -29,7 +29,8 @@ export type ItemDecision =
   /** 채울 것이 없다 — 실행 기록에 행을 남기지 않는다(머리의 검토 수로만 센다). */
   | { kind: 'ABOVE' }
   | { kind: 'SKIP'; result: 'SOURCE_INACTIVE' }
-  | { kind: 'REQUEST'; qty: Prisma.Decimal };
+  /** `demandQty` — `qty` 가운데 W/O 출고 예정이 부른 몫. 재고가 없어도 요청한다. */
+  | { kind: 'REQUEST'; qty: Prisma.Decimal; demandQty: Prisma.Decimal };
 
 /**
  * 채울 양(사용자 결정 2026-12-09) = 둘 중 큰 쪽.
@@ -45,7 +46,7 @@ export function decide(item: ItemState): ItemDecision {
   const qty = Prisma.Decimal.max(demandNeed, managedNeed);
   if (qty.lte(0)) return { kind: 'ABOVE' };
   if (item.managed !== null && !item.managed.sourceActive) return { kind: 'SKIP', result: 'SOURCE_INACTIVE' };
-  return { kind: 'REQUEST', qty };
+  return { kind: 'REQUEST', qty, demandQty: Prisma.Decimal.max(demandNeed, zero) };
 }
 
 /** 만든 줄의 결과 — 쓸 수 있는 양이 모자라 줄였으면 부족, 0 이라 못 만들었으면 재고 없음. */
