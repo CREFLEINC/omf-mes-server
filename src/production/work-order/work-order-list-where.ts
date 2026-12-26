@@ -10,6 +10,8 @@ import { itemMatchWhere } from './work-order-bom-items';
 export interface WorkOrderListQuery {
   /** W/O 의 공장 — `workOrderPlantWhere`(사용자 결정 2026-12-18). */
   plantId?: number;
+  /** 화면이 고른 W/O 들을 한 번에(사용자 결정 2026-12-26). */
+  workOrderIds?: number[];
   productionOrderId?: number;
   productionPlanId?: number;
   statusCode?: string;
@@ -167,6 +169,7 @@ export function buildWorkOrderWhere(
   const byNumber: Prisma.work_orderWhereInput | undefined = query.q === undefined ? undefined
     : { work_order_no: { contains: query.q, mode: Prisma.QueryMode.insensitive } };
   const clauses: Prisma.work_orderWhereInput[] = [
+    query.workOrderIds === undefined ? {} : { work_order_id: { in: query.workOrderIds } },
     eq('production_plan_id', query.productionPlanId),
     // ⚠ 직접 칸이 없다 — 계획을 경유해 잇는다(계약 ⌜서버가 계획을 경유해 잇는다⌝).
     query.productionOrderId === undefined ? {} : { production_plan: { production_order_id: query.productionOrderId } },

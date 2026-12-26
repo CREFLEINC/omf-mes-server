@@ -964,6 +964,10 @@ describe('추가 출고 요청 — 생산 창고 공장 (e2e)', () => {
       [Number(warehouses.A), 'REGISTERED'],
       [Number(warehouses.B), 'REGISTERED'],
     ]);
+    const other = await fx.workOrder({ plantKey: 'P1', lineId, operation: 'X20', productionDate: fx.nextWeekday('P1', 1) });
+    const byWorkOrders = (ids: bigint[]) => request(app.getHttpServer()).get(`/api/logistics/material-issue-requests?workOrderIds=${ids.join(',')}`).set('Cookie', fx.cookie).expect(200);
+    expect((await byWorkOrders([other, wo])).body.items.map((r: { workOrderId: number }) => r.workOrderId)).toEqual([Number(wo), Number(wo)]);
+    expect((await byWorkOrders([other])).body.items).toEqual([]);
     // a7df82d3(#1166, omf-all-around#362): W/O 출고 요청은 라인 생산 현장(WIP 위치) 없이 만든다 — 입고지 null.
     expect(made.body.materialIssueRequest.destinationLocationId).toBeNull();
   });
@@ -977,6 +981,11 @@ describe('추가 출고 요청 — 생산 창고 공장 (e2e)', () => {
       productionWarehouseMode: true,
       productionWarehouses: codes.map((w) => ({ warehouseId: Number(w.warehouse_id), warehouseCode: w.warehouse_code, warehouseName: w.warehouse_name })),
     });
+
+    // 배포 화면이 번호로 집은 목록도 같은 판정을 싣고, 그 밖의 목록에는 칸이 없다(사용자 결정 2026-12-26).
+    const listOf = (query: string) => request(app.getHttpServer()).get(`/api/production/work-orders?${query}`).set('Cookie', fx.cookie).expect(200);
+    expect((await listOf(`workOrderIds=${wo}`)).body.items).toEqual([expect.objectContaining({ workOrderId: Number(wo), productionWarehouseMode: true })]);
+    expect((await listOf(`q=${detail.body.workOrderNo}`)).body.items[0]).not.toHaveProperty('productionWarehouseMode');
 
     const outside = await fx.warehouse(fx.ids.p1, `S${++seq}-OUT`);
     const wrong = await post({ workOrderId: Number(wo), reasonCode: 'OTHER', sourceWarehouseId: Number(outside.warehouseId), lines: [lineOf('X', 1)] }).expect(400);

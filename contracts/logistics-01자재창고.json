@@ -6287,6 +6287,28 @@
        "format": "date"
       },
       "description": "출고 완료일(issueCompletedDate)이 이 날인 요청만 — 목록 칸 issueCompletedDate 와 같은 규칙. 없으면 거르지 않는다. 근거: 피처 021 FR-023b · omf-all-around#374"
+     },
+     {
+      "name": "workOrderIds",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "array",
+       "minItems": 1,
+       "maxItems": 100,
+       "items": {
+        "type": "integer",
+        "format": "int64",
+        "minimum": 1
+       }
+      },
+      "style": "form",
+      "explode": false,
+      "example": [
+       1001,
+       1002
+      ],
+      "description": "그 W/O 들의 출고 요청 — 쉼표로 이어 보낸다. workOrderId 를 W/O 마다 부르지 않게(사용자 결정 2026-12-26)"
      }
     ],
     "security": [

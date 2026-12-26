@@ -5999,6 +5999,28 @@
        "default": false
       },
       "description": "4M 배정 유효성 요약을 함께 받는다. 자원배정 화면의 목록이 쓴다 — 켜지 않으면 채우지 않는다(줄마다 세게 되므로 기본은 끈다)"
+     },
+     {
+      "name": "workOrderIds",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "array",
+       "minItems": 1,
+       "maxItems": 100,
+       "items": {
+        "type": "integer",
+        "format": "int64",
+        "minimum": 1
+       }
+      },
+      "style": "form",
+      "explode": false,
+      "example": [
+       1001,
+       1002
+      ],
+      "description": "번호로 집은 W/O 들 — 쉼표로 이어 보낸다. 다른 조건과 AND 다. size 를 보낸 개수만큼 주면 한 쪽에 다 온다. 줄마다 productionWarehouseMode 도 싣는다(사용자 결정 2026-12-26)"
      }
     ],
     "security": [
@@ -17618,7 +17640,7 @@
    },
    "ValidationSummary": {
     "type": "object",
-    "description": "4M 배정 유효성 점검의 요약. 상세 findings 는 GET /production/work-orders/{workOrderId}/validation 이 낸다.",
+    "description": "4M 배정 유효성 점검의 요약",
     "properties": {
      "passed": {
       "type": "boolean",
@@ -17631,6 +17653,13 @@
      "warnCount": {
       "type": "integer",
       "example": 2
+     },
+     "findings": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/ValidationFinding"
+      },
+      "description": "점검에서 걸린 내용 — GET /production/work-orders/{workOrderId}/validation 의 findings 와 같다. withValidation=true 인 목록에만 싣는다"
      }
     },
     "required": [
@@ -17815,7 +17844,7 @@
     "properties": {
      "productionWarehouseMode": {
       "type": "boolean",
-      "description": "상세(GET /production/work-orders/{id})에만 — 이 W/O 공장이 생산 창고 규칙(FR-009a 공장 모드 · 공장 기준)인가. W-02-10 출발 창고 칸이 쓴다. 근거: 피처 003 계획 기반 출고 요청 · omf-all-around#66"
+      "description": "상세(GET /production/work-orders/{id})와 workOrderIds 로 집은 목록에만 — 이 W/O 공장이 생산 창고 규칙(FR-009a 공장 모드 · 공장 기준)인가. W-02-10 출발 창고 칸이 쓴다. 근거: 피처 003 계획 기반 출고 요청 · omf-all-around#66"
      },
      "productionWarehouses": {
       "type": "array",

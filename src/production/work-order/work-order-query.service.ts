@@ -5,7 +5,7 @@ import { PagedResponse, pageRequest } from '../../common/pagination';
 import type { TerminalContext } from '../../auth/terminal-context';
 import { canReturnMaterial, isFieldReturnListQuery } from '../../auth/terminal-material-return-scope';
 import { ReconcileBlocker, WORK_ORDER_LOT_SOURCE, liveAllocatedQty } from '../../core/lot';
-import { productionWarehouseChoices } from '../../core/material-issue/source-warehouse';
+import { productionWarehouseChoices, productionWarehousePlants } from '../../core/material-issue/source-warehouse';
 import { PrismaService } from '../../prisma/prisma.service';
 import { previousMoldOf } from './previous-mold';
 import { unsettledCancelled } from './cancelled-settlement';
@@ -18,7 +18,7 @@ import { wipReconcileOf, wipReconcileView } from './wip-reconcile-load';
 import { wipSourceOperations } from './wip-source-operation';
 import { WORK_ORDER_CLOSE_TOLERANCE_PCT_SQL, closeTolerancePctOf } from './close-tolerance';
 import { completionJudgmentSql } from './completion';
-import { ValidationSummary, summarize, validateWorkOrders } from './validation';
+import { ValidationSummary, summarize, summaryWithFindings, validateWorkOrders } from './validation';
 import { bomChildItemIds } from './work-order-bom-items';
 import {
   RELEASABLE_ELIGIBLE_WHERE,
@@ -54,6 +54,8 @@ import {
 /** 목록 행 — 상세와 «같은» 매퍼(`workOrderView`)를 쓰고 `validation` 만 `withValidation` 일 때 얹는다. */
 export type WorkOrderListItem = Omit<WorkOrderView, 'validation'> & {
   validation?: ValidationSummary;
+  /** `workOrderIds` 로 집은 목록에만 — 상세의 같은 칸과 같은 판정이다. */
+  productionWarehouseMode?: boolean;
   /** 최종 마감 대기 W/O 가 막힌 까닭 하나(피처 020 FR-018 · 018 FR-005) — 출고 취소 대기 → 자재 불일치 → 투입 확인 안 됨 → 반납 미수령 → 반제품 투입 부족. 막힘이 없으면 키가 없다. */
   consumptionBlockCode?: ConsumptionBlockCode;
   /** 최종 마감 대기 W/O 의 자동 최종 마감 상태와 막힌 이유 전부(사용자 결정 2026-12-22). */
@@ -108,7 +110,7 @@ export class WorkOrderQueryService {
     });
     const ids = rows.map((row) => row.work_order_id);
 
-    const [progress, preIssuedLots, erpQueued, validation, closers, awaiting, sources] = await Promise.all([
+    const [progress, preIssuedLots, erpQueued, validation, closers, awaiting, sources, warehouseMode] = await Promise.all([
       query.withProgress === false ? undefined : this.progressMany(rows),
       query.withPreIssuedLots === true ? this.preIssuedLotsMany(ids) : undefined,
       this.erpQueuedMany(ids),
@@ -116,6 +118,7 @@ export class WorkOrderQueryService {
       this.closersOf(rows),
       this.awaitingFinalCloseOf(rows, now, auto.facts),
       wipSourceOperations(this.prisma, rows.map((row) => row.routing_operation_id)),
+      query.workOrderIds === undefined ? undefined : this.warehouseModeIds(ids),
     ]);
 
     const items: WorkOrderListItem[] = rows.map((row) => {
@@ -130,6 +133,7 @@ export class WorkOrderQueryService {
       const autoFinalize = awaiting.autoFinalize.get(row.work_order_id);
       const item = {
         ...view, ...(block === undefined ? {} : { consumptionBlockCode: block }), ...(autoFinalize === undefined ? {} : { autoFinalize }),
+        ...(warehouseMode === undefined ? {} : { productionWarehouseMode: warehouseMode.has(row.work_order_id) }),
       };
       return query.withValidation === true ? { ...item, validation: validation?.get(row.work_order_id) } : item;
     });
@@ -294,10 +298,21 @@ export class WorkOrderQueryService {
     return new Set(rows.map((row) => row.target_id));
   }
 
+  /** 생산 창고 규칙(FR-009a) 공장의 W/O — 상세(`productionWarehouseChoices`)와 같이 계획의 ERP W/O 공장으로 본다. */
+  private async warehouseModeIds(workOrderIds: bigint[]): Promise<Set<bigint>> {
+    const rows = await this.prisma.work_order.findMany({
+      where: { work_order_id: { in: workOrderIds } },
+      select: { work_order_id: true, production_plan: { select: { production_order: { select: { plant_id: true } } } } },
+    });
+    const plantOf = new Map(rows.flatMap((row) => (row.production_plan === null ? [] : [[row.work_order_id, row.production_plan.production_order.plant_id] as const])));
+    const plants = await productionWarehousePlants(this.prisma, [...new Set(plantOf.values())]);
+    return new Set([...plantOf].filter(([, plantId]) => plants.has(plantId)).map(([id]) => id));
+  }
+
   /** 목록 `withValidation` — 페이지 안 행만 한 번에 점검한다(`releasable` 후보 집합과는 별개). */
   private async validationMany(workOrderIds: bigint[]): Promise<Map<bigint, ValidationSummary>> {
     const reports = await validateWorkOrders(this.prisma, workOrderIds);
-    return new Map([...reports].map(([id, report]) => [id, summarize(report)]));
+    return new Map([...reports].map(([id, report]) => [id, summaryWithFindings(report)]));
   }
 
   /** 없으면 404 다(계약 선언). */

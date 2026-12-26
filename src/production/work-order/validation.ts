@@ -23,7 +23,7 @@ import { MOLD_DOUBLE_BOOKED, moldIdsOf, moldWhere, otherLineWhere } from './mold
 export type ValidationSeverity = 'BLOCK' | 'WARN';
 export interface ValidationFinding { severity: ValidationSeverity; field: string; code: string; message: string }
 export interface ValidationReport { passed: boolean; findings: ValidationFinding[] }
-export interface ValidationSummary { passed: boolean; blockCount: number; warnCount: number }
+export interface ValidationSummary { passed: boolean; blockCount: number; warnCount: number; findings?: ValidationFinding[] }
 
 export type Usable = UsableResource;
 export interface EquipmentFacts extends Usable { equipment_id: bigint; calibration_required: boolean; calibration_due_date: Date | null }
@@ -111,11 +111,14 @@ export function moldOverlaps(self: MoldSelf, rival: MoldRivalWindow, id: bigint)
 
 export const moldMessage = (id: bigint): string => `금형(${id})이 같은 시간대의 다른 라인 MES W/O 에 배정돼 있습니다.`;
 
-/** 목록 `withValidation`·상세가 쓰는 요약 — 같은 report 를 세고 `findings` 만 버린다(PR ② `releasable` ⓒ). */
+/** 같은 report 를 세고 `findings` 만 버린다(PR ② `releasable` ⓒ). */
 export function summarize(report: ValidationReport): ValidationSummary {
   const blockCount = report.findings.filter((item) => item.severity === 'BLOCK').length;
   return { passed: report.passed, blockCount, warnCount: report.findings.length - blockCount };
 }
+
+/** 목록 `withValidation` — 배포 화면이 W/O 마다 점검을 다시 묻지 않게 걸린 내용도 싣는다(사용자 결정 2026-12-26). */
+export const summaryWithFindings = (report: ValidationReport): ValidationSummary => ({ ...summarize(report), findings: report.findings });
 
 /** 없는 W/O 는 404 다(계약 선언). 403 은 권한 가드가 이미 본다. */
 export async function validateWorkOrder(prisma: PrismaService, workOrderId: number): Promise<ValidationReport> {
