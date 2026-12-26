@@ -6079,6 +6079,99 @@
     "x-internal-note": "공유계약 G-8(유효성 판정은 서버가 한다)"
    }
   },
+  "/mdm/item-texts": {
+   "get": {
+    "tags": [
+     "mdm"
+    ],
+    "summary": "품목명·규격 묶음 조회",
+    "description": "화면이 보이는 품목들의 품목명과 규격을 한 번에 받는다 — 품목마다 GET /mdm/items 를 부르지 않게 한다. itemIds 와 itemCodes 에 든 품목을 합쳐 한 줄씩 낸다(사용 중지 품목 포함). 없는 품목은 줄이 없다. 둘 다 없으면 빈 목록. 순서는 정하지 않는다. 근거: 사용자 결정 2026-12-26",
+    "parameters": [
+     {
+      "name": "itemIds",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "array",
+       "minItems": 1,
+       "maxItems": 200,
+       "items": {
+        "type": "integer",
+        "format": "int64",
+        "minimum": 1
+       }
+      },
+      "style": "form",
+      "explode": false,
+      "example": [
+       1001,
+       1002
+      ],
+      "description": "품목 번호 — 쉼표로 이어 보낸다"
+     },
+     {
+      "name": "itemCodes",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "array",
+       "minItems": 1,
+       "maxItems": 200,
+       "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 100
+       }
+      },
+      "style": "form",
+      "explode": false,
+      "example": [
+       "RM-1001",
+       "RM-1002"
+      ],
+      "description": "품목코드(완전 일치) — 쉼표로 이어 보낸다"
+     }
+    ],
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "품목명·규격",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "items"
+         ],
+         "properties": {
+          "items": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/ItemText"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/mdm/items/{itemId}": {
    "parameters": [
     {
@@ -23992,6 +24085,39 @@
       "items": {
        "$ref": "#/components/schemas/WorkerQualification"
       }
+     }
+    }
+   },
+   "ItemText": {
+    "type": "object",
+    "description": "품목명과 규격(ERP SPEC)",
+    "required": [
+     "itemId",
+     "itemCode",
+     "itemName",
+     "itemSpec"
+    ],
+    "properties": {
+     "itemId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "itemCode": {
+      "type": "string",
+      "example": "RM-1001"
+     },
+     "itemName": {
+      "type": "string",
+      "example": "원재료"
+     },
+     "itemSpec": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "품목 규격(ERP SPEC) — 없으면 null",
+      "example": "0.5Tx120x80"
      }
     }
    },

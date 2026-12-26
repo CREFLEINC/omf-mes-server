@@ -36,6 +36,7 @@ import { TerminalService } from './terminal/terminal.service';
 import { ItemDetailController } from './item/item-detail.controller';
 import { ItemDetailService } from './item/item-detail.service';
 import { ItemController } from './item/item.controller';
+import { ItemTextController } from './item/item-text.controller';
 import { ItemService } from './item/item.service';
 import { ItemProductionLineImportController } from './item/item-production-line-import.controller';
 import { ItemProductionLineImportService } from './item/item-production-line-import.service';
@@ -65,7 +66,7 @@ import { SupplierItemDefaultService } from './supplier-item-default/supplier-ite
 @Module({
   // AuthModule 이 JwtModule 을 내보낸다 — 단말 등록 토큰이 세션과 같은 비밀키로 서명된다.
   imports: [PrismaModule, IdempotencyModule, DocumentStateModule, AuthModule],
-  controllers: [ReferenceController, ProcessController, CodeController, DepartmentController, WorkerController, WarehouseController, WarehouseLayoutController, LocationController, LocationRackController, ItemController, ItemDetailController, ItemResourceMapController, ItemProductionLineController, ItemProductionWarehouseController, ItemProductionLineImportController, InspectionItemController, EquipmentGroupController, InspectionAssignmentController, EquipmentController, MoldController, MoldImportController, TerminalController, SparePartController, SparePartImportController, PartnerController, JudgmentTypeControlController, WorkCalendarController, WorkCalendarApplicationController, SupplierItemDefaultController, ShiftController],
+  controllers: [ReferenceController, ProcessController, CodeController, DepartmentController, WorkerController, WarehouseController, WarehouseLayoutController, LocationController, LocationRackController, ItemController, ItemTextController, ItemDetailController, ItemResourceMapController, ItemProductionLineController, ItemProductionWarehouseController, ItemProductionLineImportController, InspectionItemController, EquipmentGroupController, InspectionAssignmentController, EquipmentController, MoldController, MoldImportController, TerminalController, SparePartController, SparePartImportController, PartnerController, JudgmentTypeControlController, WorkCalendarController, WorkCalendarApplicationController, SupplierItemDefaultController, ShiftController],
   providers: [ReferenceService, ProcessService, CodeService, DepartmentService, WorkerService, WarehouseService, WarehouseLayoutService, LocationService, LocationStructureService, LocationItemService, ItemService, ItemDetailService, ItemResourceMapService, ItemProductionLineService, ItemProductionWarehouseService, ItemProductionLineImportService, InspectionItemService, EquipmentGroupService, InspectionAssignmentService, EquipmentService, MoldService, TerminalService, SparePartService, PartnerService, JudgmentTypeControlService, WorkCalendarService, SupplierItemDefaultService, ShiftService],
 })
 export class MdmModule {}
