@@ -6372,6 +6372,165 @@
      }
     }
    }
+  },
+  "/app/location-label-targets": {
+   "get": {
+    "tags": [
+     "document-issue"
+    ],
+    "operationId": "listLocationLabelTargets",
+    "summary": "위치 라벨 발행 대상 목록",
+    "description": "창고의 위치를 라벨 발행 기록(LOCATION_LABEL)과 함께 준다. 대상은 그 창고의 «맨 아래» 위치이고 삭제한 위치는 빠진다. usage 가 ACTIVE 면 사용 중인 하위 위치가 없는 위치, INACTIVE · ALL 이면 하위 위치가 아예 없는 위치다. 순서: 구역에 속하지 않은 위치 → 구역 코드 → 구역 바로 밑 위치 → 랙 코드 → 단(낮은 단부터) → 위치 코드. ⭐ POP 단말만 읽는다(P-06-01). 단말 공장의 창고면 단말에 지정된 창고가 아니어도 본다. 근거: 창고 POP PC 모드 쪽 나눔(사용자 승인 2026-12-26)",
+    "parameters": [
+     {
+      "name": "warehouseId",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "창고"
+     },
+     {
+      "name": "usage",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "ACTIVE",
+        "INACTIVE",
+        "ALL"
+       ],
+       "default": "ACTIVE"
+      },
+      "description": "ACTIVE 사용 중 · INACTIVE 사용 중지 · ALL 전체",
+      "x-no-code-key": "코드 그룹이 아니다 — 위치의 isActive 를 거르는 조건이다"
+     },
+     {
+      "name": "labelState",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "UNPRINTED",
+        "PRINTED"
+       ]
+      },
+      "description": "UNPRINTED 미발행 — 발행한 적이 없는 위치만 · PRINTED 한 번이라도 발행한 위치(인쇄가 실패한 것도 든다). 생략하면 전체. ⚠ 금형 · 설비 라벨은 실패를 미발행으로 본다",
+      "x-no-code-key": "코드 그룹이 아니다 — 발행 기록에서 서버가 계산하는 구분이다"
+     },
+     {
+      "name": "lastIssuedDateFrom",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "format": "date"
+      },
+      "description": "마지막 발행일(공장 현지 날짜) 시작 — 그날 포함. 발행한 적이 없는 위치는 빠진다"
+     },
+     {
+      "name": "lastIssuedDateTo",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "format": "date"
+      },
+      "description": "마지막 발행일(공장 현지 날짜) 끝 — 그날 포함. 발행한 적이 없는 위치는 빠진다"
+     },
+     {
+      "name": "scopeLocationId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "이 위치와 그 밑의 위치만 — 구역이나 랙의 locationId. 그 창고의 위치가 아니면 400"
+     },
+     {
+      "name": "unzoned",
+      "in": "query",
+      "schema": {
+       "type": "boolean",
+       "default": false
+      },
+      "description": "true 면 구역에 속하지 않은 위치만. scopeLocationId 와 함께 보내면 400"
+     },
+     {
+      "name": "q",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "maxLength": 100
+      },
+      "description": "위치 검색. 위치 코드가 정확히 같은(대소문자 무시) 위치가 있으면 그 위치만이다. 없으면 띄어 쓴 낱말이 모두 별칭(없으면 이름) 또는 위치 코드에 들어 있는 위치다 — 대소문자 · 성조 · 공백은 가리지 않는다. 앞뒤 공백은 떼고, 비면 거르지 않는다"
+     },
+     {
+      "name": "page",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "default": 1
+      }
+     },
+     {
+      "name": "size",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "default": 50
+      },
+      "description": "한 쪽의 줄 수. 최대 200"
+     }
+    ],
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "목록",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/LocationLabelTargetPage"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패. 고쳐야 풀린다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "단말 인증이 필요하다 — PDA · 다른 공장의 창고나 위치도 401 이다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음 — POP 단말만 읽는다. 계정으로는 읽지 못한다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
   }
  },
  "components": {
@@ -11842,6 +12001,181 @@
       "minimum": 0,
       "example": 120,
       "description": "미발행 건수 — labelState · q · code 와 상관없이 그 대상 전체에서 센다"
+     }
+    }
+   },
+   "LocationLabelPlace": {
+    "type": "object",
+    "required": [
+     "locationId",
+     "locationCode",
+     "locationName",
+     "aliasName"
+    ],
+    "description": "위치 · 구역 · 랙의 이름",
+    "properties": {
+     "locationId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "locationCode": {
+      "type": "string",
+      "maxLength": 50,
+      "example": "HQZJ-Z01-R01",
+      "x-no-code-key": "코드 그룹이 아니다 — 위치 마스터의 행을 가리키는 식별자다"
+     },
+     "locationName": {
+      "type": "string",
+      "maxLength": 200,
+      "example": "HQZJ-Z01-R01"
+     },
+     "aliasName": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 200,
+      "example": "A-01",
+      "description": "현장이 부르는 이름. 없으면 null"
+     }
+    }
+   },
+   "LocationLabelLocation": {
+    "type": "object",
+    "required": [
+     "locationId",
+     "locationCode",
+     "locationName",
+     "aliasName",
+     "isActive"
+    ],
+    "description": "라벨을 찍을 위치",
+    "properties": {
+     "locationId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "locationCode": {
+      "type": "string",
+      "maxLength": 50,
+      "example": "HQZJ-Z01-R01",
+      "x-no-code-key": "코드 그룹이 아니다 — 위치 마스터의 행을 가리키는 식별자다"
+     },
+     "locationName": {
+      "type": "string",
+      "maxLength": 200,
+      "example": "HQZJ-Z01-R01"
+     },
+     "aliasName": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 200,
+      "example": "A-01",
+      "description": "현장이 부르는 이름. 없으면 null"
+     },
+     "isActive": {
+      "type": "boolean",
+      "example": true,
+      "description": "사용 중인지"
+     }
+    }
+   },
+   "LocationLabelTarget": {
+    "type": "object",
+    "required": [
+     "location",
+     "zone",
+     "rack",
+     "level",
+     "issueCount",
+     "lastIssuedAt",
+     "lastPrintOutcome"
+    ],
+    "description": "라벨을 찍을 위치 한 건",
+    "properties": {
+     "location": {
+      "$ref": "#/components/schemas/LocationLabelLocation"
+     },
+     "zone": {
+      "oneOf": [
+       {
+        "$ref": "#/components/schemas/LocationLabelPlace"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "구역. 구역에 속하지 않은 위치면 null"
+     },
+     "rack": {
+      "oneOf": [
+       {
+        "$ref": "#/components/schemas/LocationLabelPlace"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "랙. 구역 바로 밑 위치면 null"
+     },
+     "level": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "단 — 위치 코드의 단 번호(-L03 이면 3), 번호가 없으면 단의 별칭이나 이름. 단이 없는 위치면 null",
+      "example": "3"
+     },
+     "issueCount": {
+      "type": "integer",
+      "minimum": 0,
+      "example": 2,
+      "description": "발행 횟수. 0 이면 재발행 사유가 필요 없다"
+     },
+     "lastIssuedAt": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time",
+      "example": "2026-08-07T09:12:30Z",
+      "description": "마지막 발행 시각. 발행한 적이 없으면 null"
+     },
+     "lastPrintOutcome": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "enum": [
+       "PENDING",
+       "SUCCEEDED",
+       "FAILED",
+       null
+      ],
+      "example": "FAILED",
+      "description": "마지막 인쇄 결과. 발행한 적이 없거나 결과를 받지 못했으면 null"
+     }
+    }
+   },
+   "LocationLabelTargetPage": {
+    "type": "object",
+    "required": [
+     "items",
+     "page"
+    ],
+    "properties": {
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/LocationLabelTarget"
+      }
+     },
+     "page": {
+      "$ref": "#/components/schemas/PageMeta"
      }
     }
    }

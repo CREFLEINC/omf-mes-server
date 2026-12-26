@@ -12,6 +12,7 @@ export const TERMINAL_APP_READ_OPERATIONS: Readonly<Record<string, readonly ('PO
   'GET /app/printers': ['POP'],
   // 라벨 발행 대상 목록(사용자 승인 2026-12-26) — 금형/설비는 서비스가 단말 공장으로 좁힌다.
   'GET /app/tool-label-targets': ['POP'],
+  'GET /app/location-label-targets': ['POP'],
   'GET /app/operation-policies/effective': ['POP'],
 };
 
@@ -69,6 +70,15 @@ export async function assertTerminalAppReadScope(
       break;
     case 'GET /app/tool-label-targets':
       break;
+    case 'GET /app/location-label-targets': {
+      const warehouseId = positiveId(query.warehouseId);
+      const warehouse = warehouseId === null ? null : await prisma.warehouse.findFirst({
+        where: { warehouse_id: warehouseId, plant_id: terminal.plantId }, select: { warehouse_id: true },
+      });
+      if (!warehouse) throw denied();
+      if (query.scopeLocationId !== undefined) await assertOwnedTarget(prisma, terminal, 'LOCATION', query.scopeLocationId);
+      break;
+    }
     case 'GET /app/operation-policies/effective':
       // ⭐ 범위 축을 «좁혀» 묻는 것을 받는다(D2 · 2026-09-15). 전에는 `policyCode` 하나만 오는
       // 공구 사용 화면만 상정해 축이 하나라도 오면 막았는데, 작업 전 점검 게이트(P-02-02)는
