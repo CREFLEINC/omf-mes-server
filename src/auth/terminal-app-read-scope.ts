@@ -13,6 +13,7 @@ export const TERMINAL_APP_READ_OPERATIONS: Readonly<Record<string, readonly ('PO
   // 라벨 발행 대상 목록(사용자 승인 2026-12-26) — 금형/설비는 서비스가 단말 공장으로 좁힌다.
   'GET /app/tool-label-targets': ['POP'],
   'GET /app/location-label-targets': ['POP'],
+  'GET /app/location-label-zones': ['POP'],
   'GET /app/operation-policies/effective': ['POP'],
 };
 
@@ -70,7 +71,8 @@ export async function assertTerminalAppReadScope(
       break;
     case 'GET /app/tool-label-targets':
       break;
-    case 'GET /app/location-label-targets': {
+    case 'GET /app/location-label-targets':
+    case 'GET /app/location-label-zones': {
       const warehouseId = positiveId(query.warehouseId);
       const warehouse = warehouseId === null ? null : await prisma.warehouse.findFirst({
         where: { warehouse_id: warehouseId, plant_id: terminal.plantId }, select: { warehouse_id: true },
