@@ -34,8 +34,8 @@ interface LineBody {
   lots: LotBody[];
 }
 
-function validator(path: string, method: string, status: string): ValidateFunction {
-  const contract = JSON.parse(readFileSync(join(__dirname, '../contracts/shipment-04제품출하.json'), 'utf8')) as object;
+function validator(path: string, method: string, status: string, file = 'shipment-04제품출하.json'): ValidateFunction {
+  const contract = JSON.parse(readFileSync(join(__dirname, '../contracts', file), 'utf8')) as object;
   const pointer = `/paths/${path.replace(/~/g, '~0').replace(/\//g, '~1')}/${method}/responses/${status}/content/application~1json/schema`;
   const ajv = new Ajv2020({ strict: false, allErrors: true });
   addFormats(ajv);
@@ -342,6 +342,49 @@ describe('출하 공정 단순화 (e2e)', () => {
       await f.asTerminal(f.http().get('/api/quality/inspection-requests').query({ inspectionTypeCode: 'OQC', inspectedFrom: DAY.inspectedFrom }), f.pop).expect(400);
       const iqc = await f.asSession(f.http().get('/api/quality/inspection-requests').query({ inspectionTypeCode: 'IQC', inspectionHistory: true, ...DAY })).expect(400);
       expect(iqc.body.errors[0]).toMatchObject({ field: 'inspectionTypeCode', code: 'INVALID' });
+    });
+
+    it('POP OQC 대기 · 완료 — 피킹 LOT 을 다 판정한 열린 의뢰는 완료로 가고, 판정할 수 없는 의뢰는 대기 맨 뒤이며, 쪽을 나눠도 순서와 건수가 맞다', async () => {
+      const prefix = `${f.run}-WS`;
+      const judge = (oqc: number, lotIds: number[], code: string) => f.oqcResult(oqc, { matchedLotIds: lotIds, overallJudgmentCode: code }).expect(201);
+      const noPick = (await f.request([{ allocated: 100 }])).oqcRequestIds.A;
+      const untouched = await pickedThree();
+      const partial = await pickedThree();
+      await judge(partial.oqc, partial.lotIds.slice(0, 2), 'ACCEPTED');
+      const judged = await pickedThree();
+      await judge(judged.oqc, judged.lotIds.slice(0, 2), 'ACCEPTED');
+      await judge(judged.oqc, judged.lotIds.slice(2), 'REJECTED');
+      const [doneOld, doneNew] = [(await pickedThree()).oqc, (await pickedThree()).oqc];
+      const cancelled = (await pickedThree()).oqc;
+      // 의뢰 시각 — 피킹 없는 의뢰와 확정된 의뢰를 가장 앞에 두어, 시각만으로 줄 세우면 틀리게 한다.
+      for (const [index, id] of [noPick, doneOld, doneNew, untouched.oqc, partial.oqc, judged.oqc, cancelled].entries()) {
+        const status = [doneOld, doneNew].includes(id) ? { status_code: 'COMPLETED' } : id === cancelled ? { status_code: 'CANCELLED' } : {};
+        await prisma.inspection_request.update({ where: { inspection_request_id: BigInt(id) }, data: {
+          inspection_request_no: `${prefix}${index}`, requested_at: new Date(Date.UTC(2026, 10, 1, index)), ...status,
+        } });
+      }
+      const call = (query: object, session = f.pop) => f.asTerminal(f.http().get('/api/quality/inspection-requests').query({ inspectionTypeCode: 'OQC', q: prefix, ...query }), session);
+      const found = async (query: object) => {
+        const { body } = await call(query).expect(200);
+        expect(body.workStateCounts).toEqual({ waiting: 3, done: 3 });
+        expect(body.page.total).toBe(3);
+        return (body.items as { inspectionRequestId: number }[]).map((row) => row.inspectionRequestId);
+      };
+
+      expect(await found({ oqcWorkState: 'WAITING' })).toEqual([untouched.oqc, partial.oqc, noPick]);
+      expect(await found({ oqcWorkState: 'DONE' })).toEqual([judged.oqc, doneOld, doneNew]);
+      expect(await found({ oqcWorkState: 'WAITING', size: 2, page: 2 })).toEqual([noPick]);
+      expect(await found({ oqcWorkState: 'DONE', size: 2, page: 1 })).toEqual([judged.oqc, doneOld]);
+      expect(await found({ oqcWorkState: 'DONE', size: 2, page: 2 })).toEqual([doneNew]);
+      expect(await found({ oqcWorkState: 'DONE', size: 1, page: 2 })).toEqual([doneOld]);
+
+      const body = (await call({ oqcWorkState: 'DONE' }).expect(200)).body;
+      expect(validator('/quality/inspection-requests', 'get', '200', 'quality-03품질.json')(body)).toBe(true);
+      expect((await call({ pendingOnly: true }).expect(200)).body).not.toHaveProperty('workStateCounts');
+      for (const [query, name] of [[{ inspectionTypeCode: 'IQC' }, 'inspectionTypeCode'], [{ pendingOnly: true }, 'pendingOnly'], [{ statusCode: 'COMPLETED' }, 'statusCode']] as const) {
+        const rejected = await f.asSession(f.http().get('/api/quality/inspection-requests').query(Object.assign({ inspectionTypeCode: 'OQC', oqcWorkState: 'DONE' }, query))).expect(400);
+        expect(rejected.body.errors[0]).toMatchObject({ field: name, code: 'INVALID' });
+      }
     });
 
     it('FR-011·Q7 다른 지시서에서 그 LOT 을 합격시킨 결과는 잇지 않는다 — 이 지시서에서는 미검사다', async () => {

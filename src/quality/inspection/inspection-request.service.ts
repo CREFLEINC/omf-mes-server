@@ -10,7 +10,7 @@ import { InspectionAqlPlanView, inspectionAqlPlan } from './inspection-aql-plan'
 import { InspectionGuideView, inspectionGuides } from './inspection-guide';
 import { inspectionHistoryPage, inspectionHistoryPeriod, inspectionHistorySearchWhere, lastJudgments } from './inspection-request-history';
 import { InspectionRequestDisplay, inspectionRequestDisplays } from './inspection-request-display';
-import { FOUR_M_CHANGE_INCLUDE, InspectionRequestView, inspectionRequestView } from './inspection-request-view';
+import { FOUR_M_CHANGE_INCLUDE, InspectionRequestRow, InspectionRequestView, inspectionRequestView } from './inspection-request-view';
 import { InboundLotRequestDetailView, inboundLotRequestDetail, inboundLotSummaries } from './iqc-request-detail';
 import { TransferArrivalSummary, transferArrivalRequestDetail, transferArrivalSummaries } from './transfer-arrival-request-view';
 import { lotOqcListJudgments, lotOqcRequestDetail } from './lot-oqc-request';
@@ -18,6 +18,7 @@ import { ManualLinkView, manualLinkViews, manualRequestDetail } from './manual-r
 import { oqcClearedRequestIds } from './oqc-cleared-requests';
 import type { LotOqcBlockedCode } from './lot-oqc-rules';
 import { OQC } from './oqc-lot-result';
+import { OqcWorkState, OqcWorkStateCounts, assertOqcWorkState, oqcWorkPage } from './oqc-work-state';
 import { OqcRequestDetailView, OqcRequestSummary, oqcListSummaries, oqcRequestDetail } from './oqc-request-detail';
 
 /** 조회 2건(I-19 PR ②). */
@@ -47,6 +48,8 @@ export interface InspectionRequestListQuery {
   inspectionHistory?: boolean;
   inspectedFrom?: string;
   inspectedTo?: string;
+  /** POP OQC 「대기」·「완료」(P-04-06 · 사용자 승인 2026-12-26). */
+  oqcWorkState?: OqcWorkState;
   q?: string;
   page?: number;
   size?: number;
@@ -73,14 +76,22 @@ export type InspectionRequestDetailView = InspectionRequestView & {
 export type InspectionRequestListRow = InspectionRequestView & Partial<OqcRequestSummary> & InspectionRequestDisplay & Partial<ManualLinkView> & Partial<TransferArrivalSummary>
   & { lastInspectedAt?: string; lastJudgmentCode?: string | null; lotOqcJudgmentCode?: string };
 
+interface RequestPage {
+  rows: InspectionRequestRow[];
+  total: number;
+  lastInspectedAt?: Map<bigint, Date | null>;
+  workStateCounts?: OqcWorkStateCounts;
+}
+
 @Injectable()
 export class InspectionRequestService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async list(query: InspectionRequestListQuery, scope?: TerminalQualityReadScope): Promise<PagedResponse<InspectionRequestListRow>> {
+  async list(query: InspectionRequestListQuery, scope?: TerminalQualityReadScope): Promise<PagedResponse<InspectionRequestListRow> & { workStateCounts?: OqcWorkStateCounts }> {
     const page = pageRequest(query);
+    assertOqcWorkState(query);
     const period = inspectionHistoryPeriod(query, instantOf('inspectedFrom', query.inspectedFrom), instantOf('inspectedTo', query.inspectedTo));
-    const { rows, total, lastInspectedAt } = period === null ? await this.queue(query, scope, page) : await inspectionHistoryPage(this.prisma, {
+    const { rows, total, lastInspectedAt, workStateCounts }: RequestPage = period === null ? await this.queue(query, scope, page) : await inspectionHistoryPage(this.prisma, {
       // 이력의 검색어는 지시서·LOT 번호까지 본다 — 의뢰 번호만 보는 큐의 `q` 조건은 뺀다.
       AND: [await inspectionRequestListWhere(this.prisma, { ...query, q: undefined }, scope), await inspectionHistorySearchWhere(this.prisma, query.q)],
     }, period, page);
@@ -91,7 +102,7 @@ export class InspectionRequestService {
     ]);
     const judgments = period === null ? undefined
       : await lastJudgments(this.prisma, rows.filter((_, index) => oqc[index] === undefined).map((row) => row.inspection_request_id));
-    return pagedResponse(rows.map((row, index) => ({
+    const response = pagedResponse(rows.map((row, index) => ({
       // 도착 검사의 공급사는 묶인 LOT 의 원래 공급사다 — 표시 칸(의뢰 행 기준 · 늘 null)을 덮는다.
       ...inspectionRequestView(row, levels[index], inboundLots[index] ?? arrivals[index]), ...oqc[index], ...lotOqc[index], ...displays[index], ...arrivals[index],
       // 수동 등록 — 연결은 수동 표에 있어 표시 칸을 덮는다(상세와 같다).
@@ -99,9 +110,17 @@ export class InspectionRequestService {
       ...(lastInspectedAt === undefined ? {} : { lastInspectedAt: lastInspectedAt.get(row.inspection_request_id)?.toISOString() }),
       ...(judgments === undefined || oqc[index] !== undefined ? {} : { lastJudgmentCode: judgments.get(row.inspection_request_id) ?? null }),
     })), total, page);
+    return workStateCounts === undefined ? response : { ...response, workStateCounts };
   }
 
-  private async queue(query: InspectionRequestListQuery, scope: TerminalQualityReadScope | undefined, page: { skip: number; take: number }) {
+  private async queue(query: InspectionRequestListQuery, scope: TerminalQualityReadScope | undefined, page: { skip: number; take: number }): Promise<RequestPage> {
+    if (query.oqcWorkState !== undefined) {
+      const [open, completed] = await Promise.all([
+        inspectionRequestListWhere(this.prisma, { ...query, pendingOnly: true }, scope),
+        inspectionRequestListWhere(this.prisma, { ...query, statusCode: 'COMPLETED' }, scope),
+      ]);
+      return oqcWorkPage(this.prisma, { open, completed }, query.oqcWorkState, page);
+    }
     const where = await inspectionRequestListWhere(this.prisma, query, scope);
     const [rows, total] = await Promise.all([
       this.prisma.inspection_request.findMany({
@@ -109,7 +128,7 @@ export class InspectionRequestService {
       }),
       this.prisma.inspection_request.count({ where }),
     ]);
-    return { rows, total, lastInspectedAt: undefined };
+    return { rows, total };
   }
 
   async detail(inspectionRequestId: number, scope?: TerminalQualityReadScope): Promise<InspectionRequestDetailView> {
