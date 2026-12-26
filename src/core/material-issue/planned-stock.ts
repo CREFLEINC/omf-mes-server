@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client';
 
 import { PICKABLE_BALANCE } from '../picking/picking-generation';
 import { RegrindCover, regrindCover, takeRegrind } from './regrind-cover';
+import { type StockShare, itemLevelShares } from './stock-cover';
 
 /**
  * 출고 예정 재고(피처 003 · research R-3·R-4). 표를 두지 않고 활성 요청 줄에서 계산한다 — 별도 표는
@@ -181,6 +182,19 @@ export function distributeShortage(excess: Prisma.Decimal, lines: readonly Plann
   return result;
 }
 
+/**
+ * 품목 단위 지시서로 나가는 줄은 재고를 나눈 결과(`itemLevelShares`)의 못 채운 양이 그대로 부족이고, 나머지 초과분만 앞의 규칙으로
+ * 나눈다 — 재고 없이 낸 요청 때문에 LOT 을 이미 잡은 요청이 모자라 보이지 않게(사용자 결정 2026-12-26).
+ */
+export function distributeWithShares(excess: Prisma.Decimal, lines: readonly PlannedLine[], shares: ReadonlyMap<bigint, StockShare>): LineShortage[] {
+  const noStock = lines.flatMap((line) => {
+    const qty = shares.get(line.requestLineId)?.noStockQty ?? ZERO;
+    return qty.gt(0) ? [{ requestLineId: line.requestLineId, requestId: line.requestId, shortageQty: qty }] : [];
+  });
+  const rest = noStock.reduce((left, line) => left.minus(line.shortageQty), excess);
+  return [...noStock, ...distributeShortage(rest, lines.filter((line) => !shares.has(line.requestLineId)))];
+}
+
 /** 줄 단위 예정. `warehouseIds` 를 비우면 공장의 모든 출발 창고다(`plantId` 필수). */
 export async function plannedLines(
   db: Prisma.TransactionClient,
@@ -291,11 +305,11 @@ export async function dynamicShortages(
   });
   if (lines.length === 0) return [];
   const planned = sumPlanned(lines);
-  const available = await availableQty(
-    db,
-    [...new Set(lines.map((line) => line.warehouseId))],
-    [...new Set(lines.map((line) => line.itemId))],
-  );
+  const warehouseIds = [...new Set(lines.map((line) => line.warehouseId))];
+  const [available, shares] = await Promise.all([
+    availableQty(db, warehouseIds, [...new Set(lines.map((line) => line.itemId))]),
+    itemLevelShares(db, warehouseIds),
+  ]);
   const cover = await regrindCover(db, lines);
   const result: DynamicShortage[] = [];
   for (const [key, plannedQty] of planned) {
@@ -309,7 +323,7 @@ export async function dynamicShortages(
       availableQty,
       plannedQty,
       shortageQty: excess,
-      lines: distributeShortage(excess, pairLines),
+      lines: distributeWithShares(excess, pairLines, shares),
     });
   }
   return result;

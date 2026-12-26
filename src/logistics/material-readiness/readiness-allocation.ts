@@ -30,6 +30,8 @@ export interface ReadinessLine {
   inTransitQty: Prisma.Decimal;
   pendingIssueQty: Prisma.Decimal;
   shortageQty: Prisma.Decimal;
+  /** 부족 가운데 이미 요청했지만 자재 창고에 재고가 없는 양 — 더 요청할 양은 부족에서 이것을 뺀 만큼이다. */
+  requestedNoStockQty: Prisma.Decimal;
   /** 그 생산 창고가 보충을 요청할 수 있는 자재 창고의 여유. */
   materialStocks: MaterialStock[];
   statusCode: ReadinessStatus;
@@ -40,6 +42,7 @@ type Demand = PlannedLine & { workOrderId: bigint; workOrderNo: string; producti
 /**
  * 공장의 배포된 W/O 자재 줄마다 준비 상태(사용자 결정 2026-12-21). 저장하지 않는다. 추적 시스템 W/O 는 요청 줄 대신 남은 BOM 소요다.
  * (생산 창고, 자재)마다 생산일이 빠른 W/O 부터 생산 창고 가용 → 재생재(신재 줄 · 요청 90% 까지) → 이동 중 → 출고 대기 순으로 덮는다.
+ * 요청했지만 자재 창고에 재고가 없는 양은 출고 대기로 세지 않는다 — 오지 않으니 부족으로 남아야 구매가 안다(사용자 결정 2026-12-26).
  * 조회 기간과 상관없이 공장 전체로 배정한다 — 기간 앞의 W/O 가 먼저 가져간 재고를 기간 안 W/O 가 또 갖지 않게.
  * 자재로는 좁혀도 된다 — 배정이 (생산 창고, 자재)마다 따로다(재생재는 `regrindCover` 가 신재에서 스스로 찾는다).
  */
@@ -71,11 +74,14 @@ export async function readinessLines(
   ]);
   const left = new Map(pairs.map(({ warehouseId, itemId }) => {
     const s = stock.get(pairKey(warehouseId, itemId));
-    return [pairKey(warehouseId, itemId), { available: Prisma.Decimal.max(s?.availableQty ?? ZERO, ZERO), inTransit: s?.inTransitQty ?? ZERO, pending: s?.pendingIssueQty ?? ZERO }];
+    const noStock = s?.noStockQty ?? ZERO;
+    return [pairKey(warehouseId, itemId), {
+      available: Prisma.Decimal.max(s?.availableQty ?? ZERO, ZERO), inTransit: s?.inTransitQty ?? ZERO, pending: (s?.pendingIssueQty ?? ZERO).minus(noStock), noStock,
+    }];
   }));
 
   return demands.map((d) => {
-    const pool = left.get(pairKey(d.warehouseId, d.itemId)) as { available: Prisma.Decimal; inTransit: Prisma.Decimal; pending: Prisma.Decimal };
+    const pool = left.get(pairKey(d.warehouseId, d.itemId)) as Record<'available' | 'inTransit' | 'pending' | 'noStock', Prisma.Decimal>;
     let rest = d.plannedQty;
     const here = Prisma.Decimal.min(rest, pool.available);
     pool.available = pool.available.minus(here);
@@ -89,6 +95,8 @@ export async function readinessLines(
     const pendingIssueQty = Prisma.Decimal.min(rest, pool.pending);
     pool.pending = pool.pending.minus(pendingIssueQty);
     const shortageQty = rest.minus(pendingIssueQty);
+    const requestedNoStockQty = Prisma.Decimal.min(shortageQty, pool.noStock);
+    pool.noStock = pool.noStock.minus(requestedNoStockQty);
     return {
       workOrderId: d.workOrderId,
       workOrderNo: d.workOrderNo,
@@ -101,6 +109,7 @@ export async function readinessLines(
       inTransitQty,
       pendingIssueQty,
       shortageQty,
+      requestedNoStockQty,
       materialStocks: material.get(pairKey(d.warehouseId, d.itemId)) ?? [],
       statusCode: shortageQty.gt(0) ? 'SHORT' : inTransitQty.plus(pendingIssueQty).gt(0) ? 'INCOMING' : 'READY',
     };

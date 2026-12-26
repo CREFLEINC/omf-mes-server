@@ -110,7 +110,7 @@ export class PickingUnpickLotsService {
         actor: context.actor.terminalAudit, targetTypeCode: 'PICKING_LINE', targetId: line.picking_line_id, eventTypeCode: 'UNPICK_LOTS',
       });
     });
-    const detail = await this.queries.get(pickingOrderId);
+    const detail = await this.queries.get(pickingOrderId, undefined, undefined, [pickingLineId]);
     return detail.lines.find((row) => row.pickingLineId === pickingLineId) as PickingLineView;
   }
 }
