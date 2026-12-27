@@ -7184,6 +7184,72 @@
     }
    }
   },
+  "/production/work-orders/{workOrderId}/watch": {
+   "get": {
+    "tags": [
+     "production"
+    ],
+    "summary": "MES W/O 상태 확인 — 상태와 열린 작업 세션만",
+    "description": "POP 작업 화면이 10초마다 부른다. 관리웹이 W/O 를 취소했는지, 다른 단말이 작업을 시작·종료했는지 알아채는 데 쓴다. 진행 누계·표시명은 싣지 않는다 — 필요하면 GET /production/work-orders/{workOrderId} 를 부른다. 단말이 읽을 수 있는 범위는 그 상세 조회와 같다(배포 뒤 취소된 W/O 도 읽는다).",
+    "parameters": [
+     {
+      "name": "workOrderId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "format": "int64",
+       "example": 1001
+      }
+     }
+    ],
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "상태",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/WorkOrderWatch"
+        }
+       }
+      },
+      "headers": {
+       "Cache-Control": {
+        "description": "private, no-store",
+        "schema": {
+         "type": "string"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하거나, 단말이 읽을 수 없는 W/O 다(마감·완료·다른 공정)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "없는 MES W/O",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/production/work-orders/{workOrderId}/result-check": {
    "get": {
     "tags": [
@@ -21582,6 +21648,67 @@
      "completionJudgmentCode"
     ],
     "x-internal-note": "delayStatusCode 는 omf-mes#265 ②의 답이다 — 파생값은 서버가 계산한다(공유계약 L-2)이고, 판정 불가를 빈칸으로 두지 않는 것은 L-8 이다. 근거 W-02-08 §5-3. ⚠ 다섯 수량 중 defectQty·holdQty·scrapQty·reworkQty 의 원천 화면이 1차 범위에 서 있지 않다 — 작업실적 등록(P-02-04 §4 미입력 컬럼)은 양품만 받고(R50), 재작업 실적(P-04-03)만 reworkQty 를 싣는다. 3원↔5컬럼 대응 자체는 omf-mes#60 의 판정대로 «계약은 5컬럼을 그대로 내리고 줄이는 것은 화면이 한다»이며, 요구서 02 §4-1 은 「손실을 별도로 기록하는 화면이 생기면 그때 만든다」로 열어 두었다. 화면은 값 없음을 「0」이 아니라 — 로 보인다(공유계약 A-11 물러난 수준 · W-02-08 §9-3)."
+   },
+   "WorkOrderWatch": {
+    "type": "object",
+    "description": "MES W/O 상태 확인",
+    "required": [
+     "workOrderId",
+     "workOrderNo",
+     "statusCode",
+     "versionNo",
+     "openSessions"
+    ],
+    "properties": {
+     "workOrderId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "workOrderNo": {
+      "type": "string",
+      "example": "WO-20261227-0001"
+     },
+     "statusCode": {
+      "type": "string",
+      "description": "WorkOrder.statusCode 와 같다",
+      "example": "IN_PROGRESS"
+     },
+     "versionNo": {
+      "type": "integer",
+      "description": "W/O 판 번호 — 바뀌었으면 상세(계획 금형·수량 등)를 다시 읽는다",
+      "example": 3
+     },
+     "openSessions": {
+      "type": "array",
+      "description": "종료하지 않은 작업 세션 — 최근 시작한 것부터",
+      "items": {
+       "type": "object",
+       "required": [
+        "workSessionId",
+        "terminalId"
+       ],
+       "properties": {
+        "workSessionId": {
+         "type": "integer",
+         "format": "int64",
+         "example": 1001
+        },
+        "terminalId": {
+         "type": "integer",
+         "format": "int64",
+         "description": "세션을 연 단말",
+         "example": 1001
+        },
+        "moldConfirmedAt": {
+         "type": "string",
+         "format": "date-time",
+         "description": "금형 확인 시각. 확인 전이면 키가 없다"
+        }
+       }
+      }
+     }
+    }
    },
    "WorkOrderResultCheck": {
     "type": "object",

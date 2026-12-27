@@ -94,6 +94,7 @@ describe('POP 저장 API 의 단말 공정 판정 (e2e)', () => {
       const workOrderId = String(ids.workOrder);
 
       await read(token, `/api/production/work-orders/${workOrderId}`).expect(200);
+      await read(token, `/api/production/work-orders/${workOrderId}/watch`).expect(200);
       await read(token, '/api/production/material-consumptions', { workOrderId }).expect(200);
       await read(token, '/api/trace/lots', { workOrderId }).expect(200);
     });
@@ -106,8 +107,42 @@ describe('POP 저장 API 의 단말 공정 판정 (e2e)', () => {
       } })).work_order_id;
 
       await read(token, `/api/production/work-orders/${String(unmapped)}`).expect(401);
+      await read(token, `/api/production/work-orders/${String(unmapped)}/watch`).expect(401);
       await read(token, '/api/production/material-consumptions', { workOrderId: String(unmapped) }).expect(401);
       await read(token, '/api/trace/lots', { workOrderId: String(unmapped) }).expect(401);
+    });
+
+    it('상태 확인 — 종료하지 않은 세션만 최근 것부터 싣고, 취소는 읽히고 마감은 401 이다', async () => {
+      const token = await terminal('WATCH', { [String(ids.process)]: { can_input_material: true } });
+      const { terminal_id } = await prisma.terminal.findFirstOrThrow({ where: { terminal_code: `${PREFIX}-POP-WATCH` } });
+      const watched = await prisma.work_order.create({ data: {
+        work_order_no: `${PREFIX}-WO-WATCH`, routing_operation_id: ids.operation, item_id: ids.item, order_qty: 10,
+        uom_id: ids.uom, status_code: 'IN_PROGRESS', production_line_id: ids.line, released_at: STARTED_AT,
+      } });
+      const session = async (sessionNo: number, data: { ended_at?: Date; mold_confirmed_at?: Date }) => Number((await prisma.work_session.create({ data: {
+        work_order_id: watched.work_order_id, session_no: sessionNo, terminal_id, started_at: STARTED_AT, idempotency_key: randomUUID(),
+        status_code: data.ended_at === undefined ? 'RUNNING' : 'ENDED', ...data,
+      } })).work_session_id);
+      const first = await session(1, {});
+      await session(2, { ended_at: new Date('2026-10-23T02:00:00.000Z') });
+      const last = await session(3, { mold_confirmed_at: STARTED_AT });
+      const watch = () => read(token, `/api/production/work-orders/${String(watched.work_order_id)}/watch`);
+
+      const response = await watch().expect(200);
+      expect(response.headers['cache-control']).toBe('private, no-store');
+      expect(response.body).toEqual({
+        workOrderId: Number(watched.work_order_id), workOrderNo: `${PREFIX}-WO-WATCH`, statusCode: 'IN_PROGRESS', versionNo: watched.version_no,
+        openSessions: [
+          { workSessionId: last, terminalId: Number(terminal_id), moldConfirmedAt: STARTED_AT.toISOString() },
+          { workSessionId: first, terminalId: Number(terminal_id) },
+        ],
+      });
+
+      const to = (status_code: string, closed_at: Date | null) => prisma.work_order.update({ where: { work_order_id: watched.work_order_id }, data: { status_code, closed_at } });
+      await to('CANCELLED', null);
+      expect((await watch().expect(200)).body.statusCode).toBe('CANCELLED');
+      await to('CLOSED', STARTED_AT);
+      expect((await watch().expect(401)).body.errors[0].message).toContain('마감됐습니다');
     });
   });
 
