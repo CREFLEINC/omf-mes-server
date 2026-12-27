@@ -10,6 +10,7 @@ import { DashboardEquipmentService } from './dashboard-equipment.service';
 import { DashboardQualityService } from './dashboard-quality.service';
 import { DashboardRange, DashboardRangeQuery, previousRange } from './dashboard-range';
 import { readItemGroupRows } from './dashboard-item-group';
+import { SharedResult } from './dashboard-shared-result';
 import { LEAF_RESULT, dashboardPlant, dashboardScope, localToday } from './dashboard-scope';
 import { DashboardShipmentService } from './dashboard-shipment.service';
 import {
@@ -47,8 +48,19 @@ interface PerformanceRow {
   ideal_sec: string;
 }
 
+type Scope = Awaited<ReturnType<typeof dashboardScope>>;
+type Figures = Awaited<ReturnType<DashboardSummaryService['figures']>>;
+
+/** 답을 정하는 것 전부 — 공장·시간대, 기간, 공장을 골랐는지, 공장마다의 「오늘」(설비 현황). */
+function sharedKey({ plantRows, range }: Scope, query: DashboardSummaryQuery, now: Date): string {
+  const plants = plantRows.map((row) => [String(row.plant_id), row.timezone_code, localToday(now, row.timezone_code)]);
+  return JSON.stringify([plants, range.from, range.to, query.plantId ?? null]);
+}
+
 @Injectable()
 export class DashboardSummaryService {
+  private readonly shared = new SharedResult<Figures>();
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly availability: DashboardAvailabilityService,
@@ -57,31 +69,44 @@ export class DashboardSummaryService {
     private readonly quality: DashboardQualityService,
   ) {}
 
+  /**
+   * 공장 범위와 알림은 사람마다 매번 읽고, 나머지 집계는 같은 공장·기간끼리 잠시 함께 쓴다.
+   * ⛔ 집계는 앞 트랜잭션이 «끝난 뒤» 기다린다 — 안에서 기다리면 DB 연결을 쥔 채 또 하나를 기다린다.
+   */
   async read(actorUserId: number, query: DashboardSummaryQuery): Promise<DashboardSummary> {
     const now = new Date();
+    const { scope, alarms } = await this.prisma.$transaction(
+      async (tx) => ({
+        scope: await dashboardScope(tx, query, now, actorUserId),
+        alarms: await this.alarms(tx, actorUserId),
+      }),
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    );
+    const { cards, ...figures } = await this.shared.get(sharedKey(scope, query, now), () => this.figures(scope, query, now));
+    return omitEmpty({ ...figures, cards: [...cards, alarms.card], alerts: alarms.alerts });
+  }
+
+  private figures(scope: Scope, query: DashboardSummaryQuery, now: Date) {
     const asOf = now.toISOString();
+    const { plantRows, range, period, plants } = scope;
     return this.prisma.$transaction(
       async (tx) => {
-        const { plantRows, range, period, plants } = await dashboardScope(tx, query, now, actorUserId);
-        const baseDate = range.to;
-
         const byDay = await this.dailyProduction(tx, plants, {
           from: [previousRange(range).from, period.chartDays[0]].sort()[0],
-          to: baseDate,
+          to: range.to,
         });
         const [productionCard, yieldCard] = productionCards(byDay, range);
         const availability = await this.availability.figures(tx, plants, range, now.getTime());
         const availabilityRate = availabilityCard(availability);
         const performanceRate = performanceCard(await this.performance(tx, plants), availability);
-        const alarms = await this.alarms(tx, actorUserId);
         const todayPlants = plantRows.map((row) => {
           const date = localToday(now, row.timezone_code);
           return dashboardPlant(row.plant_id, row.timezone_code, { from: date, to: date }, now.getTime());
         });
         const equipment = await this.equipment.read(tx, todayPlants, now.getTime());
 
-        return omitEmpty({
-          baseDate,
+        return {
+          baseDate: range.to,
           dateFrom: range.from,
           dateTo: range.to,
           plantId: query.plantId,
@@ -91,9 +116,7 @@ export class DashboardSummaryService {
             availabilityRate,
             performanceRate,
             oeeCard([availabilityRate, performanceRate, yieldCard]),
-            alarms.card,
           ],
-          alerts: alarms.alerts,
           asOf,
           trend: productionTrend(byDay, period.chartDays, asOf),
           production: {
@@ -103,7 +126,7 @@ export class DashboardSummaryService {
           equipment,
           shipment: await this.shipments.read(tx, plants, range, query.plantId !== undefined),
           quality: await this.quality.read(tx, plants, period),
-        });
+        };
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
     );

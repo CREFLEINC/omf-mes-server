@@ -442,6 +442,38 @@ describe('통합 대시보드 집계 (omf-all-around#118)', () => {
       await setScopes([]);
       await status({ baseDate: BASE_DATE, plantId: ids.otherPlant.toString() }).expect(200);
     });
+
+    it('집계를 30초 함께 써도 공장 권한과 알림은 사람마다 매번 본다', async () => {
+      const before = process.env.DASHBOARD_SHARE_SECONDS;
+      process.env.DASHBOARD_SHARE_SECONDS = '30';
+      const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
+      process.env.DASHBOARD_SHARE_SECONDS = before;
+      const sharing = moduleRef.createNestApplication();
+      configureApp(sharing, 'api');
+      await sharing.init();
+      const other = await prisma.app_user.create({ data: { login_id: `${PREFIX}-USER2`, user_name: PREFIX, status_code: 'EMPLOYED' } });
+      const open = (userId: bigint, plantId?: bigint) => request(sharing.getHttpServer()).get(PATH)
+        .query({ baseDate: BASE_DATE, ...(plantId === undefined ? {} : { plantId: plantId.toString() }) })
+        .set('Cookie', `${SESSION_COOKIE}=${app.get(JwtService).sign({ sub: Number(userId), typ: 'session' })}`);
+      try {
+        const mine = (await open(ids.user, ids.plant).expect(200)).body;
+        const theirs = (await open(other.app_user_id, ids.plant).expect(200)).body;
+        expect(theirs.asOf).toBe(mine.asOf);
+        expect(theirs.cards.slice(0, 5)).toEqual(mine.cards.slice(0, 5));
+        expect([card(mine.cards, 'UNHANDLED_ALARM').value, card(theirs.cards, 'UNHANDLED_ALARM').value]).toEqual([1, 0]);
+        expect(theirs.alerts).toEqual([]);
+
+        await setScopes([{ plant_id: ids.otherPlant }]);
+        await open(ids.user, ids.plant).expect(403);
+        // 「전체」는 사람마다 공장이 다르다 — 제한 없는 사람의 합을 먼저 계산해 둬도 섞이지 않는다.
+        const everyPlant = (await open(other.app_user_id).expect(200)).body;
+        const scoped = (await open(ids.user).expect(200)).body;
+        expect([everyPlant, scoped].map((body) => card(body.cards, 'PRODUCTION_QTY').value > 0)).toEqual([true, false]);
+      } finally {
+        await prisma.app_user.delete({ where: { app_user_id: other.app_user_id } });
+        await sharing.close();
+      }
+    });
   });
 
   async function fixtures(): Promise<void> {
