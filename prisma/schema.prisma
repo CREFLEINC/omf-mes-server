@@ -3840,6 +3840,7 @@ model work_order {
   precheck_decision                                                                 precheck_decision[]
   production_result                                                                 production_result[]
   work_order_final_close                                                            work_order_final_close?
+  work_order_result_total                                                            work_order_result_total?
   work_order_close_adjustment                                                       work_order_close_adjustment[] @relation("work_order_close_adjustment_work_order_idTowork_order")
   work_order_close_adjustment_to                                                    work_order_close_adjustment[]    @relation("work_order_close_adjustment_to_work_order_idTowork_order")
   tracking_transmission                                                             tracking_transmission[]
@@ -5118,6 +5119,15 @@ model work_order_final_close {
   created_at             DateTime   @default(now()) @db.Timestamptz(6)
   work_order             work_order @relation(fields: [work_order_id], references: [work_order_id], onDelete: NoAction, onUpdate: NoAction)
   app_user               app_user?  @relation(fields: [finalized_by], references: [app_user_id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@schema("production")
+}
+
+/// W/O 의 양품 합 — 실적을 쓸 때 DB 트리거가 다시 센다(코드가 쓰지 않는다). 행이 없으면 실적이 없다.
+model work_order_result_total {
+  work_order_id BigInt     @id
+  good_qty      Decimal    @default(0) @db.Decimal(20, 6)
+  work_order    work_order @relation(fields: [work_order_id], references: [work_order_id], onDelete: Cascade, onUpdate: NoAction)
 
   @@schema("production")
 }
