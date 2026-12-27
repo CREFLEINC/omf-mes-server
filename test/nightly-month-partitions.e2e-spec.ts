@@ -117,6 +117,7 @@ describe('새벽 유지 작업 — 월별 칸 만들기 (e2e)', () => {
     ]);
     expect(reports.map((r) => [r.step, r.failure])).toEqual([
       [STEP, undefined], ['purgeExpiredIdempotency', undefined], ['purgeNotifications', undefined], ['purgeInboundMessages', undefined],
+      ['purgeClientEvents', undefined],
     ]);
   });
 

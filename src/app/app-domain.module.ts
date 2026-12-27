@@ -20,6 +20,7 @@ import { AttachmentController, AttachmentRelinkController } from './attachment/a
 import { AttachmentLinkService } from './attachment/attachment-link.service';
 import { AttachmentUploadService } from './attachment/attachment-upload.service';
 import { AttachmentService } from './attachment/attachment.service';
+import { ClientEventController } from './client-event/client-event.controller';
 import { DashboardAvailabilityService } from './dashboard/dashboard-availability.service';
 import { DashboardEquipmentDetailController } from './dashboard/dashboard-equipment-detail.controller';
 import { DashboardEquipmentDetailService } from './dashboard/dashboard-equipment-detail.service';
@@ -114,6 +115,7 @@ import { TerminalWorkCountService } from './terminal-work/terminal-work-count.se
     HandoverAlertSettingController,
     TerminalWorkCountController,
     PendingCountsController,
+    ClientEventController,
     LabelTargetController,
     MobileReleaseController,
     PopReleaseController,

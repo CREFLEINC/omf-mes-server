@@ -7,6 +7,7 @@ import { TerminalContext } from './terminal-context';
 import { assertOwnedTarget } from './terminal-app-read-scope';
 
 export const TERMINAL_APP_WRITE_OPERATIONS: Readonly<Record<string, readonly ('POP' | 'MOBILE')[]>> = {
+  'POST /app/client-events': ['POP', 'MOBILE'],
   'POST /app/document-issues': ['POP'],
   'POST /app/document-issues/{documentIssueLogId}:report-print': ['POP'],
 };
@@ -14,6 +15,8 @@ export const TERMINAL_APP_WRITE_OPERATIONS: Readonly<Record<string, readonly ('P
 export async function assertTerminalAppWriteScope(
   prisma: PrismaService, request: Request, key: string, terminal: TerminalContext,
 ): Promise<void> {
+  // 진단 기록이라 작업자 로그인 전에도 받는다.
+  if (key === 'POST /app/client-events') return;
   if (terminal.terminalTypeCode !== 'POP') throw denied();
   const workerNo = request.headers['x-worker-no'];
   if (typeof workerNo !== 'string' || workerNo.trim() === '') throw denied();

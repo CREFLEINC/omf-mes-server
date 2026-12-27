@@ -28,8 +28,9 @@ function fixture() {
 }
 
 describe('POP document issue terminal scope', () => {
-  it('enumerates only issue and print report writes', () => {
+  it('enumerates only issue, print report and client event writes', () => {
     expect(Object.keys(TERMINAL_APP_WRITE_OPERATIONS)).toEqual([
+      'POST /app/client-events',
       'POST /app/document-issues',
       'POST /app/document-issues/{documentIssueLogId}:report-print',
     ]);

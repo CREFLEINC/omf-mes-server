@@ -8,6 +8,8 @@ export const PURGE_BATCH_SIZE = 2_000;
 const INBOUND_RETENTION_DAYS = 90;
 /** 알림·Zalo 보관 일수(사용자 결정 2026-12-12). */
 const NOTIFICATION_RETENTION_DAYS = 180;
+/** 화면 오류 · 느린 요청 기록 보관 일수. */
+const CLIENT_EVENT_RETENTION_DAYS = 30;
 const TRANSACTION_OPTIONS = { timeout: 30_000, maxWait: 5_000 };
 
 export interface StepOutcome {
@@ -88,6 +90,21 @@ export function purgeNotifications(prisma: PrismaService, batchSize: number, pro
       await tx.$executeRaw`DELETE FROM app.zalo_delivery WHERE notification_event_id = ANY(${ids}::bigint[])`;
       await tx.$executeRaw`DELETE FROM app.notification WHERE notification_event_id = ANY(${ids}::bigint[])`;
       await tx.$executeRaw`DELETE FROM app.notification_event WHERE notification_event_id = ANY(${ids}::bigint[])`;
+    }
+    return rows.length;
+  });
+}
+
+export function purgeClientEvents(prisma: PrismaService, batchSize: number, proceed: Proceed): Promise<StepOutcome> {
+  return inBatches(prisma, batchSize, proceed, async (tx, limit) => {
+    const rows = await tx.$queryRaw<{ client_event_id: bigint }[]>`
+      SELECT client_event_id FROM app.client_event
+       WHERE received_at < now() - make_interval(days => ${CLIENT_EVENT_RETENTION_DAYS}::int)
+       ORDER BY received_at LIMIT ${limit}
+         FOR UPDATE SKIP LOCKED`;
+    if (rows.length > 0) {
+      const ids = rows.map((row) => row.client_event_id);
+      await tx.$executeRaw`DELETE FROM app.client_event WHERE client_event_id = ANY(${ids}::bigint[])`;
     }
     return rows.length;
   });

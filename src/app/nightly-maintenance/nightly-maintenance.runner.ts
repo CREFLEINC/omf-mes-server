@@ -6,7 +6,7 @@ import { localDate } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ensureMonthPartitions } from './month-partitions';
 import {
-  PURGE_BATCH_SIZE, Proceed, StepOutcome, purgeExpiredIdempotency, purgeInboundMessages, purgeNotifications,
+  PURGE_BATCH_SIZE, Proceed, StepOutcome, purgeClientEvents, purgeExpiredIdempotency, purgeInboundMessages, purgeNotifications,
 } from './retention-purge';
 
 export const NIGHTLY_MAINTENANCE_LEASE = 'nightly-maintenance';
@@ -26,6 +26,7 @@ const STEPS: readonly (readonly [string, (prisma: PrismaService, batchSize: numb
   ['purgeExpiredIdempotency', purgeExpiredIdempotency],
   ['purgeNotifications', purgeNotifications],
   ['purgeInboundMessages', purgeInboundMessages],
+  ['purgeClientEvents', purgeClientEvents],
 ];
 
 export interface StepReport extends StepOutcome {

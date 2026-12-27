@@ -22,6 +22,8 @@ const always = { acquire: async () => true, release: async () => undefined };
 /** 경계 바로 안쪽·바깥 — 회차가 도는 사이 DB 시각이 몇 초 흐르므로 1분 띄운다. */
 const INBOUND_OUT = '90 days 1 minute';
 const INBOUND_IN = '89 days 23 hours 59 minutes';
+const CLIENT_EVENT_OUT = '30 days 1 minute';
+const CLIENT_EVENT_IN = '29 days 23 hours 59 minutes';
 const EVENT_OUT = '180 days 1 minute';
 const EVENT_IN = '179 days 23 hours 59 minutes';
 
@@ -90,6 +92,7 @@ describe('새벽 유지 작업 — 보관 정리 (e2e)', () => {
     await prisma.notification.deleteMany({ where: events });
     await prisma.notification_event.deleteMany({ where: { aggregate_type_code: PREFIX } });
     await prisma.idempotency_record.deleteMany({ where: { request_fingerprint: PREFIX } });
+    await prisma.client_event.deleteMany({ where: { app_version: PREFIX } });
     await prisma.production_order.deleteMany({ where: { production_order_no: PREFIX } });
     await prisma.item.deleteMany({ where: { item_code: PREFIX } });
     await prisma.plant.deleteMany({ where: { plant_code: { startsWith: `${PREFIX}-` } } });
@@ -97,6 +100,10 @@ describe('새벽 유지 작업 — 보관 정리 (e2e)', () => {
     await prisma.legal_entity.deleteMany({ where: { legal_entity_code: PREFIX } });
     await prisma.sync_lease.deleteMany({ where: { lease_name: `${PREFIX}-lease` } });
   }
+
+  const clientEvent = (route: string, age: string): Promise<number> => prisma.$executeRaw`
+    INSERT INTO app.client_event (kind_code, app_code, app_version, route, occurred_at, received_at)
+    VALUES ('SLOW_REQUEST', 'WEB', ${PREFIX}, ${route}, now(), now() - ${age}::interval)`;
 
   /** 만료 시각을 DB 의 지금에서 `offset`(interval) 만큼 옮긴 중복 요청 기록. */
   async function idempotency(offset: string): Promise<string> {
@@ -192,6 +199,17 @@ describe('새벽 유지 작업 — 보관 정리 (e2e)', () => {
     expect((await messagesLeft([doneOld, cancelledOld, ...kept])).sort()).toEqual([...kept].sort());
   });
 
+  it('화면 오류 · 느린 요청 — 받은 지 30일 지난 것만 지운다', async () => {
+    await clientEvent('/out', CLIENT_EVENT_OUT);
+    await clientEvent('/in', CLIENT_EVENT_IN);
+
+    const reports = await runOnce();
+
+    expect(reportOf(reports, 'purgeClientEvents')?.failure).toBeUndefined();
+    const left = await prisma.client_event.findMany({ where: { app_version: PREFIX }, select: { route: true } });
+    expect(left).toEqual([{ route: '/in' }]);
+  });
+
   it('알림 — 180일 지난 이벤트를 알림·Zalo 와 함께 지우고, 보내는 중인 Zalo 가 걸린 것·경계 안쪽은 남긴다', async () => {
     const oldPlain = await event(EVENT_OUT);
     const oldSent = await event(EVENT_OUT, 'SENT');
@@ -220,12 +238,13 @@ describe('새벽 유지 작업 — 보관 정리 (e2e)', () => {
       keys.push(await idempotency('-1 hour'));
       messageIds.push(await message('INBOUND', 'DONE', INBOUND_OUT));
       eventIds.push(await event(EVENT_OUT, 'SENT'));
+      await clientEvent('/bulk', CLIENT_EVENT_OUT);
     }
 
     const reports = await runOnce(3);
 
     // toEqual 은 배열의 undefined 칸을 건너뛰어 길이를 보지 않는다 — null 로 바꿔 단계 수까지 본다.
-    expect(reports.map((r) => r.failure ?? null)).toEqual([null, null, null, null]);
+    expect(reports.map((r) => r.failure ?? null)).toEqual([null, null, null, null, null]);
     expect(await idempotencyLeft(keys)).toEqual([]);
     expect(await messagesLeft(messageIds)).toEqual([]);
     expect(await eventsLeft(eventIds)).toEqual([]);
