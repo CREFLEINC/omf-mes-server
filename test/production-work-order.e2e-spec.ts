@@ -26,6 +26,7 @@ import { configureApp } from '../src/app.setup';
 import { hashPassword } from '../src/auth/password';
 import { localDate } from '../src/planning/production-plan/plan-window';
 import { WorkOrderWriteService } from '../src/production/work-order/work-order-write.service';
+import { lockEquipmentOccupancy } from '../src/production/work-order/equipment-occupancy';
 import { WorkOrderResourcePlanService } from '../src/production/work-order/work-order-resource-plan.service';
 import { PrismaService } from '../src/prisma/prisma.service';
 
@@ -130,6 +131,48 @@ describe('W/O 상세·4M 계획 배정 조회 (e2e)', () => {
     } finally {
       await prisma.work_order_resource_assignment.deleteMany({where:{work_order_id:{in:targets}}});
       await prisma.work_order.deleteMany({where:{work_order_id:{in:targets}}});
+    }
+  });
+
+  it('설비 점유 잠금은 공장마다 따로다 — 다른 공장은 기다리지 않고, 다른 공장 설비를 쓰면 그 공장의 잠금도 기다린다', async () => {
+    const targets: bigint[] = [];
+    const service = app.get(WorkOrderWriteService);
+    const window = { plannedStartAt: '2036-11-24T01:00:00Z', plannedEndAt: '2036-11-24T10:00:00Z' };
+    let release = (): void => undefined;
+    let holder: Promise<unknown> = Promise.resolve();
+    try {
+      for (const own of [true, false, false]) {
+        const row = await prisma.work_order.create({ data: {
+          work_order_no: `WO-OCC-${randomUUID()}`, production_plan_id: own ? ids.productionPlan : null,
+          production_line_id: own ? ids.productionLine : ids.otherPlantLine,
+          routing_operation_id: ids.routingOperation, item_id: ids.item, uom_id: ids.uom,
+          order_qty: 5, status_code: 'PLANNED', work_order_type_code: 'NORMAL', priority_no: 100,
+        } });
+        targets.push(row.work_order_id);
+      }
+      const [own, other, borrower] = targets.map(Number);
+      const held = new Promise<void>((ready) => {
+        holder = prisma.$transaction(async (tx) => {
+          await lockEquipmentOccupancy(tx, { workOrderId: own });
+          ready();
+          await new Promise<void>((resolve) => { release = resolve; });
+        }, { timeout: 20_000 });
+      });
+      await held;
+
+      await service.update(other, 1, window, undefined);
+      const waiting = [
+        service.update(own, 1, window, undefined),
+        service.update(borrower, 1, { ...window, plannedEquipmentId: Number(ids.equipment) }, undefined),
+      ];
+      const first = await Promise.race([...waiting.map((run) => run.then(() => 'DONE')), new Promise((resolve) => setTimeout(() => resolve('WAITING'), 700))]);
+      expect(first).toBe('WAITING');
+      release();
+      await Promise.all(waiting);
+    } finally {
+      release();
+      await holder;
+      await prisma.work_order.deleteMany({ where: { work_order_id: { in: targets } } });
     }
   });
 

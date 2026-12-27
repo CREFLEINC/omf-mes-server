@@ -93,7 +93,7 @@ export class OrderPlanUnconfirmService {
       throw new ContractException(HttpStatus.BAD_REQUEST, [field('reason', ERROR_CODE.REQUIRED, '확정 취소 사유를 입력하세요.')]);
     }
     const orderId = BigInt(id);
-    await lockEquipmentOccupancy(tx);
+    await lockEquipmentOccupancy(tx, { productionOrderId: orderId });
     // 계획 수정·확정과 같은 잠금 순서다. 배포도 첫 단계에서 같은 설비 잠금을 얻는다.
     await tx.$queryRaw`SELECT production_plan_id FROM planning.production_plan
       WHERE production_order_id = ${orderId} ORDER BY production_plan_id FOR UPDATE`;

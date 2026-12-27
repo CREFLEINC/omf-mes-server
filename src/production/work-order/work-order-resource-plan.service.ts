@@ -28,7 +28,7 @@ export class WorkOrderResourcePlanService {
   /** 201 · 중복 배정은 409 · 없는 W/O 는 404 · 없는 `resourceId` 는 FK 그물이 400 으로 낸다. */
   async add(workOrderId: number, body: WorkOrderResourcePlanCreate, actorId?: number): Promise<WorkOrderResourcePlanView> {
     return this.prisma.$transaction(async (tx) => {
-      await lockEquipmentOccupancy(tx);
+      await lockEquipmentOccupancy(tx, { workOrderId });
     const exists = await tx.work_order.findUnique({
       where: { work_order_id: workOrderId },
       select: { work_order_id: true },

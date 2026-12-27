@@ -182,7 +182,7 @@ export class WorkOrderWriteService {
     appUserId: number | undefined,
   ): Promise<void> {
     await this.prisma.$transaction(async (tx) => {
-      await lockEquipmentOccupancy(tx);
+      await lockEquipmentOccupancy(tx, { workOrderId });
       const locked = await lockWorkOrder(tx, workOrderId);
       assertVersion(locked, version);
       if (locked.released_at !== null) {

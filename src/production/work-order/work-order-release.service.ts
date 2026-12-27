@@ -127,7 +127,7 @@ export class WorkOrderReleaseService {
     appUserId: number | null,
     correlationId: string | null,
   ): Promise<WaitingResult | null> {
-    await lockEquipmentOccupancy(tx);
+    await lockEquipmentOccupancy(tx, { workOrderId });
     const locked = await lockWorkOrder(tx, workOrderId);
     // ⭐ 버전 대조가 전이 검사보다 «먼저»다(`document-cancel.service.ts` 선례).
     assertVersion(locked, version);
