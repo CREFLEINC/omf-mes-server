@@ -14920,7 +14920,7 @@
      "logistics"
     ],
     "summary": "대기 자재 관리 LOT — 공급사·품목별",
-    "description": "대기(WAITING) 자재 관리 LOT 을 공급사·품목별로 모은다(FR-004 · 피처 005 §1). 조합 = 발행 이력이 있거나 공급사·품목 기본 정보가 있거나 그 공장의 미마감 P/O 라인(헤더 CLOSED·CANCELLED 아님 · 라인 취소 아님 · 받은 양 < 발주 수량)이 있는 공급사·품목 — 대기가 없으면 waitingCount 0 행. 정렬: 공급사 코드·품목 코드. 근거: P-01-01 · W-01-14",
+    "description": "대기(WAITING) 자재 관리 LOT 을 공급사·품목별로 모은다(FR-004 · 피처 005 §1). 조합 = 발행 이력이 있거나 그 공장의 미마감 P/O 라인(헤더 CLOSED·CANCELLED 아님 · 라인 취소 아님 · 받은 양 < 발주 수량)이 있는 공급사·품목 — 대기가 없으면 waitingCount 0 행. 정렬: 공급사 코드·품목 코드. 근거: P-01-01 · W-01-14",
     "parameters": [
      {
       "name": "plantId",
@@ -15145,7 +15145,7 @@
      "logistics"
     ],
     "summary": "자재 관리 LOT 공급사·품목 목록(왼쪽)",
-    "description": "근거: P-01-01 · W-01-14 (피처 014 FR-010·011). 조합 = 발행 묶음 ∪ 공급사·품목 기본 정보 ∪ 그 공장의 미마감 P/O 라인 — 발행 여부와 상관없이 모두. 정렬: supplierId 가 없으면(W-01-14) 할 일(미출력 LOT 이 있거나 P/O 남은 양이 받기 전 자동 LOT 보다 많은) 조합 먼저, 그다음 공급사 코드·품목 코드. supplierId 로 거르면(POP 품목 표) 최근 발행(lastIssuedAt)이 오래된 조합부터, 발행 이력 없는 조합은 맨 뒤, 그다음 품목 코드 — 전체 기준으로 줄 세운 뒤 쪽을 나눈다. 만들지 않는다 창고가 지정된 POP 단말은 입고창고(SL_CD)가 그 창고 코드인 라인과 SL_CD 가 없는 라인만 본다(GET /logistics/material-lot-purchase-orders 와 같은 규칙 · 사용자 2026-12-14) — 창고 없는 단말·관리웹은 공장 전체. 조합의 P/O 라인 몫은 그 라인만, unprintedCount·printedCount·summary.unprintedCount 는 다른 창고 라인 몫 자동 LOT 을 빼고 센다(수동 LOT·SL_CD 없는 라인 몫은 센다). 다른 창고 라인으로만 생긴 조합은 빠지고, 발행 묶음·기본 정보로 생긴 조합은 남는다.",
+    "description": "근거: P-01-01 · W-01-14 (피처 014 FR-010·011). 조합 = 발행 묶음 ∪ 그 공장의 미마감 P/O 라인 — 발행 여부와 상관없이 모두. 정렬: supplierId 가 없으면(W-01-14) 할 일(미출력 LOT 이 있거나 P/O 남은 양이 받기 전 자동 LOT 보다 많은) 조합 먼저, 그다음 공급사 코드·품목 코드. supplierId 로 거르면(POP 품목 표) 최근 발행(lastIssuedAt)이 오래된 조합부터, 발행 이력 없는 조합은 맨 뒤, 그다음 품목 코드 — 전체 기준으로 줄 세운 뒤 쪽을 나눈다. 만들지 않는다 창고가 지정된 POP 단말은 입고창고(SL_CD)가 그 창고 코드인 라인과 SL_CD 가 없는 라인만 본다(GET /logistics/material-lot-purchase-orders 와 같은 규칙 · 사용자 2026-12-14) — 창고 없는 단말·관리웹은 공장 전체. 조합의 P/O 라인 몫은 그 라인만, unprintedCount·printedCount·summary.unprintedCount 는 다른 창고 라인 몫 자동 LOT 을 빼고 센다(수동 LOT·SL_CD 없는 라인 몫은 센다). 다른 창고 라인으로만 생긴 조합은 빠지고, 발행 묶음·기본 정보로 생긴 조합은 남는다.",
     "parameters": [
      {
       "name": "plantId",
@@ -37569,7 +37569,7 @@
    },
    "WaitingMaterialLotGroup": {
     "type": "object",
-    "description": "공급사·품목별 대기 자재 관리 LOT. 조합 = 발행 이력이 있거나 공급사·품목 기본 정보가 있거나 그 공장의 미마감 P/O 라인이 있는 것. batches = 대기가 남았거나 최근 7일의 묶음. lots = 대기 전부 + 그 묶음들의 폐기 + 열린(RECEIVING) 입하 LOT 에 든 것(라벨 다시 인쇄 대상)",
+    "description": "공급사·품목별 대기 자재 관리 LOT. 조합 = 발행 이력이 있거나 그 공장의 미마감 P/O 라인이 있는 것. batches = 대기가 남았거나 최근 7일의 묶음. lots = 대기 전부 + 그 묶음들의 폐기 + 열린(RECEIVING) 입하 LOT 에 든 것(라벨 다시 인쇄 대상)",
     "required": [
      "supplierId",
      "supplierCode",

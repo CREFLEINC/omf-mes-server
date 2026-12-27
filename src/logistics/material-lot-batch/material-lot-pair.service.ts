@@ -179,7 +179,7 @@ export class MaterialLotPairService {
   }
 
   /**
-   * 조합 셋 SQL(pairs·suppliers 공용) — 발행 묶음 ∪ 공급사·품목 기본 정보 ∪ 미마감 P/O 라인(옛 대기 목록과 같은 셋).
+   * 조합 셋 SQL(pairs·suppliers 공용) — 발행 묶음 ∪ 미마감 P/O 라인(옛 대기 목록과 같은 셋).
    * 행마다 미출력·출력됨(대기, 라벨 있음/없음)·수입검사·할 일(미출력 · 그 라인 몫 자동 LOT 보다 남은 양이 많은 P/O 라인 — 몫 계산과 같이 라인마다 따로 본다).
    */
   private pairSql(plant: number, q: string | undefined, warehouseCode: TerminalWarehouseCode, supplierId?: number): Prisma.Sql {
@@ -187,7 +187,6 @@ export class MaterialLotPairService {
     return Prisma.sql`
       WITH combos AS (
         SELECT supplier_id, item_id FROM trace.material_lot_batch WHERE plant_id = ${plant}
-        UNION SELECT supplier_id, item_id FROM mdm.supplier_item_default WHERE plant_id = ${plant}
         UNION SELECT po.supplier_id, pol.item_id FROM logistics.purchase_order_line pol
                 JOIN logistics.purchase_order po ON po.purchase_order_id = pol.purchase_order_id
                WHERE po.plant_id = ${plant} AND po.status_code NOT IN ('CLOSED', 'CANCELLED')

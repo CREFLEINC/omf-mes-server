@@ -164,8 +164,9 @@ describe('역할·기능 권한 (e2e)', () => {
     // P-04-11(POP 생산 창고 OQC · 사용자 결정 2026-12-16) — 151.
     // W-06-27(XRF 재질별 한도 · 사용자 결정 2026-12-17) — 152.
     // P-06-05(창고 POP 출고 요청 · 사용자 결정 2026-12-25) — 153.
-    expect(response.body.items).toHaveLength(153);
-    for (const retired of ['W-CO-05', 'P-02-08', 'P-02-09', 'P-02-13', 'W-01-12', 'W-01-04', 'P-04-05', 'P-04-04', 'M-04-03', 'P-04-01', 'P-04-02']) {
+    // W-06-25(공급사·품목 기본 정보)는 없앴다(사용자 결정 2026-11-25) — 152.
+    expect(response.body.items).toHaveLength(152);
+    for (const retired of ['W-CO-05', 'P-02-08', 'P-02-09', 'P-02-13', 'W-01-12', 'W-01-04', 'P-04-05', 'P-04-04', 'M-04-03', 'P-04-01', 'P-04-02', 'W-06-25']) {
       expect(response.body.items.map((p: { code: string }) => p.code)).not.toContain(retired);
     }
     // 이 화면 자신의 권한이 목록에 있어야 격자에서 관리자를 만들 수 있다.

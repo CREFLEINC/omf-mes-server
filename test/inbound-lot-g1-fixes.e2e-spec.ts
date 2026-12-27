@@ -1,5 +1,5 @@
 /**
- * 피처 005 G1 관문 1차 고칠 것(omf-all-around#254) — POP 의 공급사·품목 기본 정보 읽기, 마감 취소 목록의 같은 조합 막힘,
+ * 피처 005 G1 관문 1차 고칠 것(omf-all-around#254) — 마감 취소 목록의 같은 조합 막힘,
  * 품질 계약의 INBOUND_LOT 대상, 새 흐름 입하의 줄 치환 잠금, P/O 라인 목록의 입하 중 입하 LOT. 응답은 ajv 로 계약 대조.
  */
 import { INestApplication } from '@nestjs/common';
@@ -28,7 +28,6 @@ const TZ = 'Asia/Ho_Chi_Minh';
 const DAY = localDate(new Date(), TZ);
 const WORKER_NO = `${PREFIX}-W1`;
 const LOTS = '/api/logistics/inbound-lots';
-const DEFAULTS = '/api/mdm/supplier-item-defaults';
 
 const ajv = new Ajv2020({ strict: false, allErrors: true });
 addFormats(ajv);
@@ -73,7 +72,6 @@ describe('피처 005 G1 관문 고칠 것 (e2e)', () => {
     await makeMasters();
     cookie = await makeUser('ALL', PERMISSIONS.map((permission) => permission.code));
     tokens.pop = await terminalToken(ids.plant, 'POP');
-    tokens.foreignPop = await terminalToken(ids.foreignPlant, 'POP');
     tokens.mobile = await terminalToken(ids.plant, 'MOBILE');
     fx = {
       app, issuer: terminalAuth(tokens.pop, WORKER_NO), receiver: terminalAuth(tokens.mobile, WORKER_NO), businessDate: DAY, keys,
@@ -88,20 +86,6 @@ describe('피처 005 G1 관문 고칠 것 (e2e)', () => {
 
   const batch = (supplier: bigint, item: bigint, lotCount: number, lotQty = 5) => ({
     plantId: Number(ids.plant), supplierId: Number(supplier), itemId: Number(item), lotQty, lotCount,
-  });
-
-  it('G1-1 POP 단말이 GET /mdm/supplier-item-defaults 를 단말 공장으로 읽는다(200) — 다른 공장·plantId 다른 POP 401, MOBILE 401', async () => {
-    await webSend('post', DEFAULTS, {
-      plantId: Number(ids.plant), supplierId: Number(ids.supplierA), itemId: Number(ids.itemA), lotQty: 1000, package: null, remarks: null,
-    }).expect(201);
-    const query = { plantId: Number(ids.plant), supplierId: Number(ids.supplierA), itemId: Number(ids.itemA) };
-    const own = await terminalGet(DEFAULTS, tokens.pop).query(query).expect(200);
-    expectShape(schemaOf('mdm', '/mdm/supplier-item-defaults', 'get', 200), own.body);
-    expect(own.body.items).toEqual([expect.objectContaining({ supplierId: Number(ids.supplierA), itemId: Number(ids.itemA), lotQty: 1000 })]);
-
-    await terminalGet(DEFAULTS, tokens.foreignPop).query(query).expect(401);
-    await terminalGet(DEFAULTS, tokens.pop).query({ ...query, plantId: Number(ids.foreignPlant) }).expect(401);
-    await terminalGet(DEFAULTS, tokens.mobile).query(query).expect(401);
   });
 
   it('G1-2 같은 조합 입하 중이 있으면 마감된 입하 LOT 이 reopenable=true 목록에 reopenable:false·OPEN_RECEIPT_EXISTS·그 번호로 나오고 :reopen-receipt 는 409', async () => {
@@ -348,11 +332,9 @@ describe('피처 005 G1 관문 고칠 것 (e2e)', () => {
     ids.unit = (await prisma.business_unit.create({
       data: { legal_entity_id: entity.legal_entity_id, business_unit_code: `${PREFIX}-BU`, business_unit_name: '관문사업부' },
     })).business_unit_id;
-    for (const [key, code] of [['plant', 'P'], ['foreignPlant', 'P2']] as const) {
-      ids[key] = (await prisma.plant.create({
-        data: { legal_entity_id: entity.legal_entity_id, business_unit_id: ids.unit, plant_code: `${PREFIX}-${code}`, plant_name: `관문공장${code}`, timezone_code: TZ },
-      })).plant_id;
-    }
+    ids.plant = (await prisma.plant.create({
+      data: { legal_entity_id: entity.legal_entity_id, business_unit_id: ids.unit, plant_code: `${PREFIX}-P`, plant_name: '관문공장P', timezone_code: TZ },
+    })).plant_id;
     ids.ea = (await prisma.uom.findFirstOrThrow({ where: { uom_code: 'EA' } })).uom_id;
     for (const [name, code, required] of [['itemA', 'A', true], ['itemN', 'N', false]] as const) {
       ids[name] = (await prisma.item.create({
@@ -412,7 +394,6 @@ describe('피처 005 G1 관문 고칠 것 (e2e)', () => {
       `DELETE FROM logistics.purchase_order_line WHERE purchase_order_id IN (SELECT purchase_order_id FROM logistics.purchase_order WHERE plant_id IN (${plants}))`,
       `DELETE FROM logistics.purchase_order WHERE plant_id IN (${plants})`,
       `DELETE FROM trace.material_lot_batch WHERE plant_id IN (${plants})`,
-      `DELETE FROM mdm.supplier_item_default WHERE plant_id IN (${plants})`,
       `DELETE FROM audit.audit_event WHERE terminal_id IN (SELECT terminal_id FROM mdm.terminal WHERE terminal_code LIKE '${PREFIX}%')`,
       `DELETE FROM mdm.terminal WHERE terminal_code LIKE '${PREFIX}%'`,
       `DELETE FROM mdm.worker WHERE worker_no LIKE '${PREFIX}%'`,

@@ -2,6 +2,7 @@ import { PrismaClient } from '@prisma/client';
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { assertMachineQuiet } from './busy-machine';
 import { WORKER_DB_BASE, workerDatabaseUrl } from './worker-db';
 
 /**
@@ -14,7 +15,10 @@ import { WORKER_DB_BASE, workerDatabaseUrl } from './worker-db';
  *
  * 두 전제 모두 «검사 밖»에 있다. 스위트가 만들지 않고 있다고 «전제»한다.
  */
-export default async function globalSetup(globalConfig: { maxWorkers: number }): Promise<void> {
+export default async function globalSetup(
+  globalConfig: { maxWorkers: number; testPathPattern: string; nonFlagArgs: string[] },
+): Promise<void> {
+  assertMachineQuiet(globalConfig);
   disableErpSync();
   const prisma = new PrismaClient();
   try {
