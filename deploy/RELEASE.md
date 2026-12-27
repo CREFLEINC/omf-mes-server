@@ -346,7 +346,7 @@ deploy/pop-release.sh /path/to/OMF-MES-POP.exe /path/to/release.json '<SSH 대�
 `deploy.sh` 는 postgres 를 **다시 만들지 않습니다**. `docker-compose.prod.yml` 의 postgres
 `command`·`logging` 을 바꾼 릴리스는 배포와 따로 postgres 를 한 번 다시 만들어야 설정이 먹습니다.
 
-| 언제 | 2026-12-12 측정 설정(`pg_stat_statements`·느린 질의 기록 · #1395 0-1) 처음 넣을 때 · `jit=off`·`idle_in_transaction_session_timeout=60s`(#1395 1단계 A) 처음 넣을 때 |
+| 언제 | 메모리 설정(`shared_buffers`·`work_mem`·`shm_size`) 처음 넣을 때 · 2026-12-12 측정 설정(`pg_stat_statements`·느린 질의 기록 · #1395 0-1) 처음 넣을 때 · `jit=off`·`idle_in_transaction_session_timeout=60s`(#1395 1단계 A) 처음 넣을 때 |
 |---|---|
 | 끊김 | 다시 만들어 healthy 까지 약 6초(노트북 실측). 그 사이 API 는 503·오류를 내고, DB 가 돌아오면 **스스로 다시 붙습니다**(API 재시작 불필요 · 실측) |
 | 창 | 공장이 24시간 돌므로 위 「배포 창 고르기」대로 교대 전환 시점에 합니다 |
@@ -358,6 +358,20 @@ docker compose -f docker-compose.prod.yml --env-file .env.prod config postgres |
 docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --no-deps --wait postgres            # postgres 만 다시 만든다
 ./top-queries.sh                                                                                         # 표가 나오면 끝
 docker compose -f docker-compose.prod.yml --env-file .env.prod exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -c "SHOW jit"'   # off 면 1단계 A 설정도 먹은 것
+```
+
+**메모리 값 정하기** — 다시 만들기 «전에» 서버 메모리를 봅니다.
+
+```bash
+free -h     # total · available
+```
+
+`.env.prod` 에 적지 않으면 `shared_buffers` 는 1GB, `work_mem` 은 16MB 입니다. `available` 이 4GB 보다 적으면
+`POSTGRES_SHARED_BUFFERS=256MB`·`POSTGRES_WORK_MEM=4MB` 로 낮춥니다. 메모리가 넉넉하면 `shared_buffers` 를 전체의 4분의 1까지
+올릴 수 있습니다. 같은 서버에 다른 제품도 돌면 그 몫을 뺀 나머지로 셉니다. 다시 만든 뒤 확인합니다.
+
+```bash
+docker compose -f docker-compose.prod.yml --env-file .env.prod exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -c "SHOW shared_buffers" -c "SHOW work_mem"; df -h /dev/shm | tail -1'
 ```
 
 > ⛔ 서비스 이름(`postgres`)을 빼지 않습니다 — 맨손 `up -d` 는 블루·그린 둘 다 띄웁니다(CLAUDE.md).

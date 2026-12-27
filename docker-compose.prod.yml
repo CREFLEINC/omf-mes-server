@@ -180,6 +180,15 @@ services:
       - jit=off
       - -c
       - idle_in_transaction_session_timeout=60s
+      # 메모리. 기본값(128MB · 4MB)은 표가 커지면 자주 읽는 줄을 매번 디스크에서 다시 가져오고 정렬을 임시 파일로 한다.
+      # 서버 메모리에 맞춰 .env.prod 에서 바꾼다 — deploy/RELEASE.md 「postgres 설정 바꾸기」.
+      - -c
+      - shared_buffers=${POSTGRES_SHARED_BUFFERS:-1GB}
+      - -c
+      - work_mem=${POSTGRES_WORK_MEM:-16MB}
+    # 병렬 질의가 쓰는 /dev/shm. Docker 기본 64MB 에서는 무거운 조회가 겹치면 「could not resize shared memory segment」로 실패한다.
+    # 미리 잡는 양이 아니라 상한이다.
+    shm_size: 1gb
     volumes:
       - pgdata:/var/lib/postgresql/data
     # 느린 질의를 남기기 시작하므로 크기 제한이 없으면 현장 디스크를 채운다.
