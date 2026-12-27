@@ -4,6 +4,7 @@ import { Prisma } from '@prisma/client';
 import { ContractException, ERROR_CODE, field, one } from '../../common/errors';
 import { PUTAWAY_STAGING, filter } from '../../common/master';
 import { PRODUCTION_WAREHOUSE } from '../../core/material-issue/production-warehouse';
+import { byWorkOrder } from '../../core/material-issue/work-order-issues';
 import { VERDICT_MESSAGES } from '../../logistics/putaway-direct/location-verdict';
 import { PagedResponse, pageRequest, pagedResponse } from '../../common/pagination';
 import { unprintedSplitLotIds } from '../../logistics/split-material-lot/split-material-lot-query.service';
@@ -19,8 +20,8 @@ import { RETURN_MESSAGES } from './material-return.constants';
 import { WorkOrderIssue, fieldReturnPending, issueCandidates, latestWorkOrderIssues } from './return-attribution';
 import { loadReturnLots } from './return-lots';
 import { lotReturnRoom } from './return-room';
-import { loadItemRooms } from './return-room-load';
-import { OpenReturnLot, WorkOrderRow, returnWorkOrderLots, returnWorkOrders, unprintedFirst } from './return-work-orders';
+import { ReturnRooms, loadItemRooms } from './return-room-load';
+import { OpenReturnLot, returnWorkOrderLots, returnWorkOrders, unprintedFirst } from './return-work-orders';
 
 export interface MaterialReturnWorkOrderQuery {
   q?: string; plantId?: number; page?: number; size?: number; scope?: 'fieldReturn';
@@ -40,9 +41,6 @@ interface LotFact {
   item: { item_id: bigint; item_code: string; item_name: string; erp_spec: string | null };
   uom: { uom_id: bigint; uom_code: string; decimal_scale: number };
 }
-
-/** W/O 로 찾기의 품목 여지 계산을 한 번에 몇 W/O 씩 돌릴지 — DB 연결(기본 풀)을 다 쓰지 않을 만큼. */
-const ROOM_CONCURRENCY = 8;
 
 /** 계약 `MaterialReturnWorkOrder`(§2). */
 export interface MaterialReturnWorkOrder {
@@ -116,21 +114,19 @@ export class MaterialReturnQueryService {
   async workOrders(plantId: bigint | null, query: MaterialReturnWorkOrderQuery): Promise<PagedResponse<MaterialReturnWorkOrder>> {
     const page = pageRequest(query);
     const inPeriod = await this.issuedPeriod(plantId, query);
-    // 후보 W/O·그 LOT·미발행·LOT 정보는 한 번에 읽고, 품목 여지(실적으로 쓴 양)만 W/O 마다 센다(#489).
-    const { rows, lots, unprinted } = await returnWorkOrders(this.prisma, plantId, query.q?.trim(), warehouseOf(query.issueWarehouseId));
+    const { rows, lots: candidates, unprinted } = await returnWorkOrders(this.prisma, plantId, query.q?.trim(), warehouseOf(query.issueWarehouseId), query.scope);
+    // 기간 안에 나간 LOT 이 하나도 없는 W/O 는 먼저 뺀다 — 남는 LOT 의 최근 출고 시각이 기간 안일 수 없다.
+    const recent = new Set(candidates.filter((lot) => inPeriod(lot.issued_at.toISOString())).map((lot) => lot.work_order_id));
+    const lots = candidates.filter((lot) => recent.has(lot.work_order_id));
     const facts = await this.lotFacts(lots.map((lot) => lot.lot_id));
     const issues = query.scope === 'fieldReturn' || query.withLots === true ? await this.issuesByLine(lots) : undefined;
-    const byWorkOrder = new Map<bigint, OpenReturnLot[]>();
-    for (const lot of unprintedFirst(lots, unprinted)) byWorkOrder.set(lot.work_order_id, [...(byWorkOrder.get(lot.work_order_id) ?? []), lot]);
+    const lotsOf = byWorkOrder(unprintedFirst(lots, unprinted), (lot) => lot);
     // 실적으로 다 쓴 LOT 을 뺀 «남은» LOT 의 최근 출고 시각 — 줄 세우기 · 기간이 화면에 보이는 이 값을 쓴다.
     const lastIssuedAt = (lots: MaterialReturnWorkOrderLot[]) => lots.reduce((max, lot) => (lot.issuedAt > max ? lot.issuedAt : max), '');
-    const open: { row: WorkOrderRow; lots: MaterialReturnWorkOrderLot[] }[] = [];
-    for (let at = 0; at < rows.length; at += ROOM_CONCURRENCY) {
-      const chunk = await Promise.all(rows.slice(at, at + ROOM_CONCURRENCY).map(async (row) => ({
-        row, lots: await this.returnableLots(row.work_order_id, byWorkOrder.get(row.work_order_id) ?? [], facts, unprinted, issues, query.scope),
-      })));
-      open.push(...chunk.filter((entry) => entry.lots.length > 0 && inPeriod(lastIssuedAt(entry.lots))));
-    }
+    const rooms = await this.roomsOf(lots, facts);
+    const open = rows.filter((row) => recent.has(row.work_order_id))
+      .map((row) => ({ row, lots: this.returnableLots(row.work_order_id, lotsOf.get(row.work_order_id) ?? [], facts, rooms, unprinted, issues, query.scope) }))
+      .filter((entry) => entry.lots.length > 0 && inPeriod(lastIssuedAt(entry.lots)));
     // 같으면 W/O id 역순.
     open.sort((a, b) => lastIssuedAt(b.lots).localeCompare(lastIssuedAt(a.lots)) || (a.row.work_order_id < b.row.work_order_id ? 1 : -1));
     const shown = open.slice(page.skip, page.skip + page.take);
@@ -176,7 +172,7 @@ export class MaterialReturnQueryService {
     const { lots, unprinted } = await returnWorkOrderLots(this.prisma, plantId, BigInt(workOrderId), warehouseOf(issueWarehouseId));
     const facts = await this.lotFacts(lots.map((lot) => lot.lot_id));
     const issues = await this.issuesByLine(lots);
-    return { items: await this.returnableLots(BigInt(workOrderId), lots, facts, unprinted, issues, scope) };
+    return { items: this.returnableLots(BigInt(workOrderId), lots, facts, await this.roomsOf(lots, facts), unprinted, issues, scope) };
   }
 
   private async issuesByLine(lots: readonly OpenReturnLot[]): Promise<Map<bigint, WorkOrderIssue>> {
@@ -192,19 +188,20 @@ export class MaterialReturnQueryService {
     return new Map(facts.map((lot) => [lot.lot_id, lot]));
   }
 
+  /** 품목 여지(실적으로 쓴 양)를 W/O 전부에 한 번에 센다(#489). */
+  private roomsOf(lots: readonly OpenReturnLot[], facts: ReadonlyMap<bigint, LotFact>): Promise<Map<bigint, ReturnRooms>> {
+    return loadItemRooms(this.prisma, byWorkOrder(lots, (lot) => factOf(facts, lot.lot_id).item.item_id));
+  }
+
   /** W/O 가 가진 LOT 을 품목 여지로 잘라 낸다 — 실적으로 다 쓴 LOT 은 뺀다(고르면 반납할 양이 0 이다). */
-  private async returnableLots(
-    workOrderId: bigint, lots: readonly OpenReturnLot[], facts: Map<bigint, LotFact>, unprinted: ReadonlySet<bigint>,
-    issues: ReadonlyMap<bigint, WorkOrderIssue> | undefined, scope?: 'fieldReturn',
-  ): Promise<MaterialReturnWorkOrderLot[]> {
-    const fact = (lotId: bigint) => {
-      const found = facts.get(lotId);
-      if (found === undefined) throw new Error(`LOT ${lotId} 를 다시 읽지 못했다`);
-      return found;
-    };
-    const rooms = await loadItemRooms(this.prisma, workOrderId, lots.map((lot) => fact(lot.lot_id).item.item_id));
+  private returnableLots(
+    workOrderId: bigint, lots: readonly OpenReturnLot[], facts: ReadonlyMap<bigint, LotFact>, roomsOf: ReadonlyMap<bigint, ReturnRooms>,
+    unprinted: ReadonlySet<bigint>, issues: ReadonlyMap<bigint, WorkOrderIssue> | undefined, scope?: 'fieldReturn',
+  ): MaterialReturnWorkOrderLot[] {
+    const rooms = roomsOf.get(workOrderId);
+    if (rooms === undefined) return [];
     return lots.flatMap((lot) => {
-      const { lot_no, item, uom } = fact(lot.lot_id);
+      const { lot_no, item, uom } = factOf(facts, lot.lot_id);
       const lotCap = Prisma.Decimal.min(lot.returnable, rooms.discardedLots.get(lot.lot_id) ?? lot.returnable);
       const { returnable, suggested } = lotReturnRoom(lotCap, rooms.items.get(item.item_id) ?? null, uom.decimal_scale);
       if (returnable.lessThanOrEqualTo(0)) return [];
@@ -317,6 +314,12 @@ export class MaterialReturnQueryService {
     if (row === null) throw new NotFoundException('없는 자재 반출입니다.');
     return materialReturnView(row);
   }
+}
+
+function factOf(facts: ReadonlyMap<bigint, LotFact>, lotId: bigint): LotFact {
+  const found = facts.get(lotId);
+  if (found === undefined) throw new Error(`LOT ${lotId} 를 다시 읽지 못했다`);
+  return found;
 }
 
 /** 숫자 축에 글자가 섞이면 400 이다 — 넘기면 Prisma 검증 오류가 500 으로 샌다(`shopfloor-receipt-query.service.ts:70` 사본). */

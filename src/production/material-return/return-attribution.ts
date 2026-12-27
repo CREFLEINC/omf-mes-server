@@ -192,17 +192,27 @@ export async function issueCandidates(db: Db, lotIds: readonly bigint[]): Promis
       SELECT f.lot_id, f.work_order_id, f.qty, f.created_at FROM production.work_order_close_adjustment f
        WHERE f.lot_id = ANY(${ids}::bigint[]) AND f.kind_code = 'FIELD_RETURN' AND f.cancelled_at IS NULL`,
   ]);
+  // 목록은 LOT 을 수천 개 넘긴다 — 줄마다 전부를 훑지 않게 먼저 나눈다.
+  const transfersOf = grouped(transfers, (t) => t.lot_id);
+  const returnsOf = grouped(returns, (r) => r.goods_issue_line_id);
+  const fieldReturnsOf = grouped(fieldReturns, (f) => f.lot_id);
   return rows.map((row) => ({
     goodsIssueLineId: row.goods_issue_line_id, lotId: row.lot_id, issuedAt: row.issued_at,
     issueQty: new Prisma.Decimal(row.issue_qty), uomId: row.uom_id, issueStatusCode: row.status_code, cancelled: row.cancelled,
     requestTypeCode: row.request_type_code, workOrderId: row.work_order_id, workOrderNo: row.work_order_no,
     sourceWarehouseId: row.source_warehouse_id, destinationLocationId: row.destination_location_id,
-    transfers: transfers.filter((t) => t.lot_id === row.lot_id && t.created_at > row.issue_created_at).map((t) => ({
+    transfers: (transfersOf.get(row.lot_id) ?? []).filter((t) => t.created_at > row.issue_created_at).map((t) => ({
       fromWorkOrderId: t.work_order_id, toWorkOrderId: t.to_work_order_id, toWorkOrderNo: t.to_work_order_no,
       qty: new Prisma.Decimal(t.qty ?? 0), at: t.created_at,
     })),
-    returns: returns.filter((r) => r.goods_issue_line_id === row.goods_issue_line_id)
+    returns: (returnsOf.get(row.goods_issue_line_id) ?? [])
       .map((r) => ({ workOrderId: r.work_order_id, qty: new Prisma.Decimal(r.qty), autoQty: new Prisma.Decimal(r.auto_qty ?? 0) })),
-    fieldReturns: sumByWorkOrder(fieldReturns.filter((f) => f.lot_id === row.lot_id && f.created_at > row.issue_created_at)),
+    fieldReturns: sumByWorkOrder((fieldReturnsOf.get(row.lot_id) ?? []).filter((f) => f.created_at > row.issue_created_at)),
   }));
+}
+
+function grouped<T>(rows: readonly T[], keyOf: (row: T) => bigint): Map<bigint, T[]> {
+  const groups = new Map<bigint, T[]>();
+  for (const row of rows) groups.set(keyOf(row), [...(groups.get(keyOf(row)) ?? []), row]);
+  return groups;
 }

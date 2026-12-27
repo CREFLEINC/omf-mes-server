@@ -166,8 +166,8 @@ async function loadFills(db: Db, workOrderId: bigint): Promise<SourceRow[]> {
   }));
 }
 
-/** 정정 반영 잎 실적마다 양품·불량과 현재 배분(`allocationOrigin` · 0 행은 뺀다), 그 W/O 의 선발행 슬롯. 반납 여지도 실적 합을 여기서 읽는다. */
-export async function loadResults(db: Db, workOrderId: bigint) {
+/** 정정 반영 잎 실적마다 양품·불량과 현재 배분(`allocationOrigin` · 0 행은 뺀다), 그 W/O 의 선발행 슬롯. 실적 합만 여럿에 읽을 때는 `producedTotalsOf`. */
+async function loadResults(db: Db, workOrderId: bigint) {
   const [rows, slotRows] = await Promise.all([
     db.production_result.findMany({
       where: { work_order_id: workOrderId },
@@ -198,6 +198,17 @@ export async function loadResults(db: Db, workOrderId: bigint) {
   }
   const slots = slotRows.map((slot) => ({ lotId: slot.lot_id, lotNo: slot.lot_no, seq: slot.work_order_lot_seq }));
   return { results, slots, producedTotal };
+}
+
+/** 여러 W/O 의 실적 합 — `loadResults` 의 `producedTotal` 과 같은 셈(정정된 줄은 빼고 정정 줄이 대신 선다). 실적이 없는 W/O 는 빠진다. */
+export async function producedTotalsOf(db: Db, workOrderIds: readonly bigint[]): Promise<Map<bigint, Prisma.Decimal>> {
+  const rows = await db.$queryRaw<{ work_order_id: bigint; qty: Prisma.Decimal }[]>`
+    SELECT r.work_order_id, SUM(r.good_qty + r.defect_qty + r.hold_qty + r.scrap_qty + r.rework_qty) AS qty
+      FROM production.production_result r
+     WHERE r.work_order_id = ANY(${[...workOrderIds]}::bigint[])
+       AND NOT EXISTS (SELECT 1 FROM production.production_result c WHERE c.corrects_production_result_id = r.production_result_id)
+     GROUP BY r.work_order_id`;
+  return new Map(rows.map((row) => [row.work_order_id, new Prisma.Decimal(row.qty)]));
 }
 
 type Row = {

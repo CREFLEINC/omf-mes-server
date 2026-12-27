@@ -24,7 +24,7 @@ describe('W/O 로 찾기 — 생산 POP 반납 미입고 범위 (#1866)', () => 
     const unprinted = new Set([3n]);
     jest.mocked(returnWorkOrders).mockResolvedValue({ rows, lots, unprinted });
     jest.mocked(returnWorkOrderLots).mockResolvedValue({ lots: [lots[0], lots[2]], unprinted });
-    jest.mocked(loadItemRooms).mockResolvedValue({ items: new Map(), discardedLots: new Map() });
+    jest.mocked(loadItemRooms).mockImplementation(async (_db, items) => new Map([...items.keys()].map((id) => [id, { items: new Map(), discardedLots: new Map() }])));
     const pending = new Prisma.Decimal(3);
     const issues: Awaited<ReturnType<typeof issueCandidates>> = lots.map((lot, i) => ({
       lotId: lot.lot_id, goodsIssueLineId: lot.goods_issue_line_id, issuedAt: lot.issued_at, issueQty: qty, uomId: 1n,

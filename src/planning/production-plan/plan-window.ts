@@ -63,8 +63,16 @@ export function addDays(date: string, days: number): string {
 
 /** 그 순간 `timezone` 의 벽시계 날짜(`YYYY-MM-DD`). */
 export function localDate(instant: Date, timezone: string): string {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(instant);
+  let formatter = DATE_FORMATTERS.get(timezone);
+  if (formatter === undefined) {
+    formatter = new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' });
+    DATE_FORMATTERS.set(timezone, formatter);
+  }
+  return formatter.format(instant);
 }
+
+/** 시간대마다 하나 — 만드는 값이 비싸(0.1ms 넘게) 목록이 줄마다 부르면 초 단위가 된다. 시간대는 공장 수만큼뿐이다. */
+const DATE_FORMATTERS = new Map<string, Intl.DateTimeFormat>();
 
 /** 그 순간 `timezone` 의 벽시계가 UTC 보다 몇 ms 앞서는가. */
 function offsetMs(instant: Date, timezone: string): number {

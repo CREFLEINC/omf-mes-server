@@ -117,7 +117,5 @@ export const roomKey = (workOrderId: bigint, itemId: bigint) => `${workOrderId}:
 async function roomsByHolder(db: Db, pairs: readonly { workOrderId: bigint; itemId: bigint }[]): Promise<Map<bigint, ReturnRooms>> {
   const items = new Map<bigint, bigint[]>();
   for (const { workOrderId, itemId } of pairs) items.set(workOrderId, [...(items.get(workOrderId) ?? []), itemId]);
-  const rooms = new Map<bigint, ReturnRooms>();
-  for (const [workOrderId, itemIds] of items) rooms.set(workOrderId, await loadItemRooms(db, workOrderId, itemIds));
-  return rooms;
+  return loadItemRooms(db, items);
 }
