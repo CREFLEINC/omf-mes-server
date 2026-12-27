@@ -282,6 +282,14 @@ describe('피처 008 S4 — 분할 LOT 라벨 목록 (e2e)', () => {
       expect(await rowOf(root, 'PRINTED')).toBeUndefined();
     });
 
+    it('재고가 0 이어도 분할 뒤 다시 찍은 원래 LOT 은 그 출고일의 찍음 보기에 나온다', async () => {
+      const root = await rootLot('R8', 300, 0);
+      await labelAt(root, DAY(-3));
+      await split(100, DAY(-2), root);
+      await label(root, 2, 'SUCCEEDED');
+      expect(await rowOf(root, 'PRINTED')).toMatchObject({ rowKind: 'REMAINING_PARENT' });
+    });
+
     it('라벨을 찍은 분할 LOT 이 다시 부분 출고되면 한 줄 — 남은 원래로 바뀐다', async () => {
       const root = await rootLot('R5', 300, 0);
       const first = await split(200, DAY(-3), root);
@@ -407,6 +415,18 @@ describe('피처 008 S4 — 분할 LOT 라벨 목록 (e2e)', () => {
         goodsIssue: { goodsIssueNo: issueNo, lineNo: 1 }, location: null, pickingOrder: { pickingLineId: Number(pick.lineId) },
         destination: { locationCode: `${PREFIX}-WIP-01` },
       });
+    });
+
+    it('오래전에 나눈 소포장도 출고한 날의 찍음 보기에 나온다', async () => {
+      const root = await rootLot('PBOLD', 100, 100);
+      const pick = await pickingLine(root);
+      const bag = await pickBag(root, pick.lineId, 30, DAY(-20));
+      await prisma.lot.update({ where: { lot_id: bag }, data: { created_at: DAY(-20) } });
+      await labelAt(bag, DAY(-20));
+      expect(await rowOf(bag, '&labelState=PRINTED')).toBeUndefined();
+
+      const issueNo = await issueBag(bag, pick.lineId, 30);
+      expect(await rowOf(bag, '&labelState=PRINTED')).toMatchObject({ rowKind: 'SPLIT', goodsIssue: { goodsIssueNo: issueNo } });
     });
 
     it('되돌린(폐번) 소포장은 나오지 않고 원래 LOT 라벨 수량에서도 빼지 않는다', async () => {

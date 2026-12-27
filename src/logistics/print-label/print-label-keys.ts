@@ -3,7 +3,8 @@ import { Prisma } from '@prisma/client';
 import { MATERIAL_SPLIT_SOURCES, STOCK_DIRECT_REGISTRATION_SOURCE } from '../../core/lot';
 import { batchFilterSql, directLabelRowsSql } from '../../inventory/direct-registration/direct-registration-lot-query.service';
 import { bundleLabelRowsSql } from '../goods-issue-bundle/goods-issue-bundle-query.service';
-import { pendingSplitLotsSql, splitLabelRowsSql } from '../split-material-lot/split-material-lot-query.service';
+import { pendingSplitLotsSql } from '../split-material-lot/split-lot-candidates';
+import { splitLabelRowsSql } from '../split-material-lot/split-material-lot-query.service';
 
 export type LabelKind = 'SPLIT' | 'BUNDLE' | 'DIRECT';
 export type LabelState = 'UNPRINTED' | 'PRINTED';

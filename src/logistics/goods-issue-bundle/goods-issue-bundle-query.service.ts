@@ -5,7 +5,8 @@ import { PagedResponse, pageRequest, pagedResponse } from '../../common/paginati
 import type { components } from '../../contracts/logistics';
 import { PrismaService } from '../../prisma/prisma.service';
 import { DemandWorkOrderView, demandWorkOrdersByPickingLine } from '../demand-work-orders';
-import { issuedWindow, labelState } from '../split-material-lot/split-material-lot-query.service';
+import { issuedWindow, within } from '../split-material-lot/split-lot-candidates';
+import { labelState } from '../split-material-lot/split-material-lot-query.service';
 
 const LABEL = 'GOODS_ISSUE_QR';
 const LABEL_TARGET = 'GOODS_ISSUE_LINE';
@@ -45,7 +46,7 @@ export class GoodsIssueBundleQueryService {
   async list(query: GoodsIssueBundleQuery, now = new Date()): Promise<GoodsIssueBundleList> {
     const page = pageRequest({ page: query.page, size: query.size });
     const unprinted = labelState(query.labelState) === 'UNPRINTED';
-    const where = unprinted ? Prisma.sql`x.unprinted` : Prisma.sql`NOT x.unprinted AND ${issuedWindow(query.issuedFrom, query.issuedTo, now)}`;
+    const where = unprinted ? Prisma.sql`x.unprinted` : Prisma.sql`NOT x.unprinted AND ${within('x.issued_at', issuedWindow(query.issuedFrom, query.issuedTo, now))}`;
     const warehouseIds = [query.warehouseId === undefined ? null : BigInt(query.warehouseId), query.terminalWarehouseId ?? null]
       .filter((id): id is bigint => id !== null);
     const base = bundleLabelRowsSql(BigInt(query.plantId), warehouseIds);
