@@ -21,6 +21,7 @@ import { configureApp } from '../src/app.setup';
 import { hashPassword } from '../src/auth/password';
 import { NumberingService } from '../src/core/numbering';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { expectOnceAfterFailure } from './support/resend-after-failure';
 import { legacyGoodsReceipt } from './support/legacy-goods-receipt';
 
 const LOGIN_ID = 'e2e-gr-probe';
@@ -229,6 +230,16 @@ describe('입고 (e2e)', () => {
       },
     });
     expect(ledgers).toBe(1);
+  });
+
+  it('⭐ 저장이 실패하면 재고와 전표가 그대로이고, 같은 키로 다시 보내면 한 번만 입고한다', async () => {
+    const draft = await body();
+    const idempotencyKey = key();
+    const before = await onHand();
+
+    await expectOnceAfterFailure(prisma, () => send(draft, idempotencyKey), 201, () => onHand());
+
+    expect(await onHand()).toBe(before + draft.lines[0].receiptQty);
   });
 
   it('⭐ 라인마다 적치 지시가 생기고 응답이 그 식별자를 싣는다', async () => {

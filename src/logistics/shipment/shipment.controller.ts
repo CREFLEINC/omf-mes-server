@@ -17,7 +17,7 @@ import type { Request, Response } from 'express';
 import { currentSession } from '../../auth/session-resolver.service';
 import { Contract } from '../../common/contract';
 import { FAMILY_CONFLICT_CODE, IdempotencyService } from '../../common/idempotency';
-import { runIdempotent, runVersioned } from '../../common/master';
+import { runCreateIdempotent, runVersioned } from '../../common/master';
 import { setEtag } from '../../common/optimistic-lock';
 import { PagedResponse } from '../../common/pagination';
 import { terminalListScope } from '../terminal-list-scope';
@@ -86,11 +86,11 @@ export class ShipmentController {
   ): Promise<ShipmentDetailView> {
     const session = currentSession(request);
     if (session === undefined) throw new UnauthorizedException('세션이 없습니다.');
-    return runIdempotent(
+    return runCreateIdempotent(
       this.idempotency,
       request,
       HttpStatus.CREATED,
-      () => this.shipments.create(body, session.userId),
+      (transact) => this.shipments.create(body, session.userId, transact),
       FAMILY_CONFLICT_CODE,
     );
   }

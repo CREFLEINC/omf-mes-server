@@ -97,8 +97,11 @@ const inboundLot = (status: string) => ({
   source_id: 7n,
 });
 
+/** 검증에서 끝나는 시험이라 트랜잭션까지 가지 않는다. */
+const neverWrites = () => Promise.reject(new Error('REACHED_TRANSACTION'));
+
 async function errorOf(service: GoodsReceiptService): Promise<unknown> {
-  return service.create(input, 1).then(
+  return service.create(input, 1, neverWrites).then(
     () => undefined,
     (error: unknown) => error,
   );
@@ -169,7 +172,7 @@ describe('GoodsReceiptService — IQC 합격 전 입고 차단 (omf-all-around#1
 describe('GoodsReceiptService — 입하 LOT 입고 상한 (P-56)', () => {
   const at = (qtyInput: number) => ({ ...input, lines: [{ ...input.lines[0], receiptQty: qtyInput }] });
   const errorFor = (service: GoodsReceiptService, receiptQty: number) =>
-    service.create(at(receiptQty), 1).then(() => undefined, (error: unknown) => error);
+    service.create(at(receiptQty), 1, neverWrites).then(() => undefined, (error: unknown) => error);
 
   it('⛔ 선별로 떼어 낸 불량분을 넘겨 입고하면 lines[0].receiptQty 로 막는다', async () => {
     const service = stub(inboundLot('NORMAL'), true, false, { initialQty: 50, splitQty: 15 });
@@ -197,7 +200,7 @@ describe('GoodsReceiptService — 입하 LOT 입고 상한 (P-56)', () => {
     const service = stub(inboundLot('NORMAL'), true, false, { initialQty: 50, splitQty: 15 });
     const twoLines = { ...input, lines: [{ ...input.lines[0], receiptQty: 20 }, { ...input.lines[0], receiptQty: 20 }] };
 
-    const error = await service.create(twoLines, 1).then(() => undefined, (caught: unknown) => caught);
+    const error = await service.create(twoLines, 1, neverWrites).then(() => undefined, (caught: unknown) => caught);
 
     expect(JSON.stringify((error as ContractException).getResponse())).toContain('receiptQty');
   });

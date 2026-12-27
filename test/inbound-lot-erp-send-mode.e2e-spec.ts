@@ -233,7 +233,7 @@ describe('피처 005 S12 — ERP 구매입고 입고 쪽 제외 (e2e)', () => {
         inboundReceiptLineId: Number(lot.inboundLineId), itemId: Number(ids.item), lotId: Number(lot.lotId), receiptQty: lot.qty, uomId: Number(ids.ea),
         qualityStatusCode: 'NORMAL', inventoryStatusCode: 'AVAILABLE', destinationLocationId: Number(location),
       })),
-    }, Number(ids.user));
+    }, Number(ids.user), (work) => prisma.$transaction(work));
   }
 
   function receiptLots(passed: { inboundLineId: bigint; lots: IssuedMaterialLot[] }): ReceiptLot[] {

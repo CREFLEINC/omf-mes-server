@@ -2,7 +2,7 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { ConflictException, ContractException, ERROR_CODE, ErrorItem, field, one } from '../../common/errors';
-import { assertWorkerNoExists } from '../../common/master';
+import { type WriteTransaction, assertWorkerNoExists } from '../../common/master';
 import { InventoryPostingService } from '../../core/inventory-posting';
 import { LotRegistryService, nextMesLotNos } from '../../core/lot';
 import { NumberingService } from '../../core/numbering';
@@ -39,7 +39,9 @@ export class RecycleEntryService {
     private readonly lots: LotRegistryService,
   ) {}
 
-  async create(input: RecycleEntryCreate, context: RecycleEntryContext): Promise<RecycleEntryView> {
+  async create(
+    input: RecycleEntryCreate, context: RecycleEntryContext, transact: WriteTransaction<RecycleEntryView>,
+  ): Promise<RecycleEntryView> {
     // ⚠ 사번은 **읽고 버리지만 실재는 본다** — 이 표에 사번 칸이 0개라 저장은 안 하되, 없는
     //   사번이 잔액을 늘리면 그 행의 「누가」가 영원히 빈다. ⭐ 재고를 늘리는 형제 물류 쓰기
     //   셋(`putaway-complete`·`transfer-arrive`·`stock-transfer`)이 전부 같은 갈래다 —
@@ -51,10 +53,8 @@ export class RecycleEntryService {
 
     for (let attempt = 0; ; attempt += 1) {
       try {
-        // ⛔ 번호 둘을 이 서비스의 `$transaction` 을 «열기 전»에 뽑는다 — 채번이 자기 트랜잭션을
-        //    열므로 우리 것 «안»에서 부르면 한 요청이 커넥션을 하나 더 쥔다. 결번은 허용한다.
-        // ⚠ 「한 요청이 둘을 쥐는 일이 아예 없다」는 뜻은 아니다 — HTTP 경로에서는 `runIdempotent`
-        //    가 이미 트랜잭션을 열어 둔 채 이 `work()` 를 부른다(저장소 전역 패턴 · A 리뷰 m-3).
+        // ⛔ 번호 둘을 트랜잭션을 «열기 전»에 뽑는다 — 채번이 자기 트랜잭션을 열므로 우리 것
+        //    «안»에서 부르면 한 요청이 커넥션을 하나 더 쥔다. 결번은 허용한다.
         // ⭐ 기간 축이 **본문 `businessDate`** 다 — 번호의 날짜와 원장의 영업일이 같아야 사람이
         //    두 표를 맞대 본다(입고와 같다. I-14·I-16 은 본문에 날짜가 0개라 서버 날짜였다).
         const no = await this.numbering.next('RECYCLE_ENTRY', BigInt(axis.plantId), input.businessDate);
@@ -64,13 +64,13 @@ export class RecycleEntryService {
         //    사본을 재는 단언이 없어 변이 셋이 살아남았다(A 리뷰 m-2). 선례:
         //    `work-order-release.service.ts:75`. `PrismaService` 가 `Tx` 에 구조적으로 대입된다.
         const [lotNo] = await nextMesLotNos(this.prisma, axis.plantId, input.businessDate, 1);
-        const recycleEntryId = await this.prisma.$transaction((tx) =>
-          postRecycleEntry(tx, this.posting, this.lots, {
+        return await transact(async (tx) => {
+          const recycleEntryId = await postRecycleEntry(tx, this.posting, this.lots, {
             input, recycleEntryNo: no, lotNo, ...axis,
             actor: context.actor ?? { appUserId: context.appUserId as number },
-          }),
-        );
-        return await this.read(recycleEntryId, input.businessDate);
+          });
+          return this.read(tx, recycleEntryId, input.businessDate);
+        });
       } catch (error) {
         if (!isDuplicateNo(error)) throw error;
         if (attempt >= NUMBER_RETRY) {
@@ -80,8 +80,8 @@ export class RecycleEntryService {
     }
   }
 
-  private async read(recycleEntryId: bigint, businessDate: string): Promise<RecycleEntryView> {
-    const row = await this.prisma.recycle_entry.findUniqueOrThrow({
+  private async read(tx: Prisma.TransactionClient, recycleEntryId: bigint, businessDate: string): Promise<RecycleEntryView> {
+    const row = await tx.recycle_entry.findUniqueOrThrow({
       where: { recycle_entry_id: recycleEntryId }, include: { lot: true },
     });
     return recycleEntryView(row, businessDate);

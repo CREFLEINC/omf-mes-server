@@ -26,6 +26,7 @@ import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { hashPassword } from '../src/auth/password';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { expectOnceAfterFailure } from './support/resend-after-failure';
 
 const LOGIN_ID = 'e2e-rc-probe';
 const SCREEN_ID = 'e2e-rc-screen';
@@ -383,6 +384,15 @@ describe('재생재 등록 (e2e)', () => {
     const balances = await prisma.inventory_balance.findMany({ where: { lot_id: first.lotId } });
     expect(balances).toHaveLength(1);
     expect(Number(balances[0].on_hand_qty)).toBe(12.5);
+  });
+
+  it('⭐ 저장이 실패하면 등록 건 · LOT · 원장이 남지 않고, 같은 키로 다시 보내면 한 번만 등록한다', async () => {
+    const draft = body();
+    const idempotencyKey = key();
+
+    const done = await expectOnceAfterFailure(prisma, () => send(draft, { idempotencyKey }), 201);
+
+    expect(await ledgerLines((done.body as RecycleEntryBody).recycleEntryId)).toHaveLength(1);
   });
 
   // ── 400 갈래 ────────────────────────────────────────────────────────────────

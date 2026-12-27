@@ -220,6 +220,7 @@ describe('ERP 보내기 — 구매입고 (e2e)', () => {
         })),
       },
       userId,
+      (work) => prisma.$transaction(work),
     );
     received.push(detail.goodsReceipt.goodsReceiptNo);
     return detail;
@@ -367,6 +368,7 @@ describe('ERP 보내기 — 구매입고 (e2e)', () => {
         ],
       },
       userId,
+      (work) => prisma.$transaction(work),
     );
     received.push(detail.goodsReceipt.goodsReceiptNo);
 
@@ -402,6 +404,7 @@ describe('ERP 보내기 — 구매입고 (e2e)', () => {
           ],
         },
         userId,
+        (work) => prisma.$transaction(work),
       );
       received.push(detail.goodsReceipt.goodsReceiptNo);
       return detail.goodsReceipt;

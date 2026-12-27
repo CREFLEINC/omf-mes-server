@@ -15,9 +15,10 @@ import type { Request, Response } from 'express';
 
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
-import { runIdempotent } from '../../common/master';
+import { runCreateIdempotent } from '../../common/master';
 import { setEtag } from '../../common/optimistic-lock';
 import { PagedResponse } from '../../common/pagination';
+import type { GoodsReceiptDetail } from './goods-receipt-view';
 import { GoodsReceiptQuery, GoodsReceiptService } from './goods-receipt.service';
 import { GoodsReceiptRequest } from './receipt-posting';
 
@@ -59,9 +60,9 @@ export class GoodsReceiptController {
   @Contract('POST /logistics/goods-receipts')
   create(@Req() request: Request, @Body() body: GoodsReceiptRequest): Promise<unknown> {
     const actor = logisticsWriteActorOf(request, 'POST /logistics/goods-receipts');
-    return runIdempotent(this.idempotency, request, HttpStatus.CREATED, async () => {
+    return runCreateIdempotent<GoodsReceiptDetail>(this.idempotency, request, HttpStatus.CREATED, async (transact) => {
       await this.receipts.assertWebReceiptAllowed(body);
-      return this.receipts.create(body, actor);
+      return this.receipts.create(body, actor, transact);
     });
   }
 }

@@ -2,6 +2,7 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { ConflictException, ContractException, ERROR_CODE, ErrorItem, field } from '../../common/errors';
+import type { WriteTransaction } from '../../common/master';
 import { InventoryPostingService } from '../../core/inventory-posting';
 import { NumberingService } from '../../core/numbering';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -31,7 +32,9 @@ export class ShipmentService {
     private readonly handover: LogisticsHandoverNotifier,
   ) {}
 
-  async create(input: ShipmentCreateWrite, appUserId: number): Promise<ShipmentDetailView> {
+  async create(
+    input: ShipmentCreateWrite, appUserId: number, transact: WriteTransaction<ShipmentDetailView>,
+  ): Promise<ShipmentDetailView> {
     const axis = await this.assertWritable(input);
     for (let attempt = 1; ; attempt += 1) {
       try {
@@ -45,7 +48,7 @@ export class ShipmentService {
             ? this.numbering.next('GOODS_RECEIPT', BigInt(axis.plantId), input.businessDate)
             : Promise.resolve(undefined),
         ]);
-        const shipmentId = await this.prisma.$transaction(async (tx) => {
+        return await transact(async (tx) => {
           const created = await postShipment(tx, this.posting, {
             input,
             shipmentNo,
@@ -56,9 +59,8 @@ export class ShipmentService {
             appUserId,
           });
           await this.rollUp(tx, input);
-          return created;
+          return (await this.queries.get(Number(created), tx)).view;
         });
-        return (await this.queries.get(Number(shipmentId))).view;
       } catch (error) {
         if (!isDuplicateNo(error)) throw error;
         if (attempt >= NUMBER_RETRY) {

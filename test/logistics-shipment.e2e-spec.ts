@@ -21,6 +21,7 @@ import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { hashPassword } from '../src/auth/password';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { expectOnceAfterFailure } from './support/resend-after-failure';
 import { seedRoute } from './approval-request.fixture';
 
 const LOGIN_ID = 'e2e-shipment-probe';
@@ -680,6 +681,14 @@ describe('출하 목록 (e2e)', () => {
       where: { transaction_no: String(first.shipmentNo).replace('SH-', 'GI-') },
     });
     expect(ledgers).toBeLessThanOrEqual(1);
+  });
+
+  it('⭐ 저장이 실패하면 재고와 전표가 그대로이고, 같은 키로 다시 보내면 한 번만 출하한다', async () => {
+    const key = randomUUID();
+    const send = () => request(app.getHttpServer()).post(BASE).set('Cookie', cookie).set('Idempotency-Key', key).send(body());
+    const stock = async () => (await balance()).on_hand_qty.toString();
+
+    await expectOnceAfterFailure(prisma, send, 201, stock);
   });
 
   // ── 피킹분 확인 — 오류는 출하 본문의 배분 칸을 짚고 조치(M-04-01)를 싣는다 ─────────────
