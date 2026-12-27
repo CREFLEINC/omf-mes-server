@@ -61,6 +61,35 @@ export function idempotencyContextOf(
   };
 }
 
+/** 등록 서비스가 업무 트랜잭션을 여는 함수. 멱등 기록이 같은 트랜잭션에 들고, `work` 가 돌려준 값이 곧 재전송이 받을 응답이다. */
+export type WriteTransaction<T> = (
+  work: (tx: Prisma.TransactionClient) => Promise<T>,
+  options?: { timeout?: number; maxWait?: number },
+) => Promise<T>;
+
+/** 멱등 기록까지 한 트랜잭션이라 업무만 재던 기본 5초보다 넉넉히 둔다. */
+const CREATE_TRANSACTION = { timeout: 15_000 };
+
+/**
+ * 번호를 뽑아 전표를 만드는 등록의 멱등 흡수. `runIdempotent` 안에서 서비스가 자기 트랜잭션을 또 열면 업무만 커밋되고
+ * 기록은 롤백될 수 있어, 500 을 받은 단말이 같은 키로 다시 보내면 두 번 처리된다.
+ *
+ * ⛔ `create` 는 검증·채번을 `transact` «밖»에서 하고, 쓰기와 응답 읽기를 «안»에서 한다. 번호가 겹치면 새 번호로
+ *    `transact` 를 다시 부른다 — 앞의 멱등 기록은 함께 롤백됐다.
+ */
+export async function runCreateIdempotent<T>(
+  idempotency: IdempotencyService,
+  request: Request,
+  successStatus: number,
+  create: (transact: WriteTransaction<T>) => Promise<T>,
+  conflictCode?: IdempotencyConflictCode,
+): Promise<T> {
+  const context = idempotencyContextOf(request, successStatus, conflictCode);
+  const replay = await idempotency.replayExisting<T>(context);
+  if (replay !== undefined) return replay.body;
+  return create(async (work, options) => (await idempotency.run(context, work, { ...CREATE_TRANSACTION, ...options })).body);
+}
+
 /** 멱등 + 낙관적 잠금. 새 `version_no` 를 ETag 로 돌려준다. */
 export async function runVersioned<T, K extends string>(
   idempotency: IdempotencyService,

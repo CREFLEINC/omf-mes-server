@@ -5,7 +5,8 @@ export { day, optional, optionalDate, optionalText, toDateString } from './colum
 export { ERP_WAREHOUSE_GROUP, erpWarehouseName } from './erp-warehouse';
 export type { Editability } from './editability';
 export { givenCode, nextPlantCode } from './master-code';
-export { idempotencyContextOf, runIdempotent, runVersioned } from './master-write';
+export { idempotencyContextOf, runCreateIdempotent, runIdempotent, runVersioned } from './master-write';
+export type { WriteTransaction } from './master-write';
 export { assertNotBlank } from './not-blank';
 export { filter, referencePage, referenceWhere } from './query';
 export type { ReferenceQuery } from './query';

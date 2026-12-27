@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 
 import { recordTerminalWorkerAudit } from '../../audit/terminal-worker-audit';
 import { ConflictException, ContractException, ERROR_CODE, ErrorItem, field } from '../../common/errors';
+import type { WriteTransaction } from '../../common/master';
 import { InventoryPostingService } from '../../core/inventory-posting';
 import { withoutEmptyBalances } from '../../core/inventory-posting/balance-lock';
 import { NumberingService } from '../../core/numbering';
@@ -73,7 +74,9 @@ export class LocationMoveService {
     private readonly numbering: NumberingService,
   ) {}
 
-  async create(body: LocationMoveCreate, actor: LogisticsWriteActor): Promise<StockTransferDetail> {
+  async create(
+    body: LocationMoveCreate, actor: LogisticsWriteActor, transact: WriteTransaction<StockTransferDetail>,
+  ): Promise<StockTransferDetail> {
     const warehouse = await this.prisma.warehouse.findFirst({
       where: { warehouse_id: body.warehouseId, is_active: true },
       select: { plant_id: true, business_unit_id: true },
@@ -83,7 +86,7 @@ export class LocationMoveService {
     for (let attempt = 1; ; attempt += 1) {
       try {
         const transferNo = await this.numbering.next('STOCK_TRANSFER', warehouse.plant_id, body.businessDate);
-        return await this.prisma.$transaction((tx) => this.post(tx, body, warehouse, transferNo, actor));
+        return await transact((tx) => this.post(tx, body, warehouse, transferNo, actor));
       } catch (error) {
         if (!isDuplicateNo(error)) throw error;
         if (attempt >= NUMBER_RETRY) throw new ConflictException('user', '이동 번호를 매기지 못했습니다. 다시 시도해 주세요.');

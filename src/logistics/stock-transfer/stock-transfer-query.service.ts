@@ -58,19 +58,20 @@ export class StockTransferQueryService {
     return pagedResponse(views.map((view) => ({ ...view, lines: lines.filter((line) => line.stockTransferId === view.stockTransferId) })), total, page);
   }
 
-  /** 계약 선언 — 없으면 404 다. */
+  /** 계약 선언 — 없으면 404 다. 등록은 커밋 전에 응답을 만드느라 자기 트랜잭션을 넘긴다. */
   async get(
     stockTransferId: number,
+    db: Prisma.TransactionClient = this.prisma,
   ): Promise<{ stockTransfer: StockTransferView; lines: StockTransferLineView[]; versionNo: number }> {
-    const row = await this.prisma.stock_transfer.findUnique({
+    const row = await db.stock_transfer.findUnique({
       where: { stock_transfer_id: stockTransferId },
       include: TRANSFER_PLANTS,
     });
     if (!row) throw new NotFoundException('없는 재고 이동입니다.');
-    const cancelled = await transferCancellations(this.prisma, [row]);
+    const cancelled = await transferCancellations(db, [row]);
     return {
       stockTransfer: stockTransferView(row, interPlantOf(row), cancelled.get(row.stock_transfer_id)),
-      lines: await this.linesOf([stockTransferId]),
+      lines: await this.linesOf([stockTransferId], db),
       versionNo: row.version_no,
     };
   }
@@ -85,8 +86,10 @@ export class StockTransferQueryService {
     return this.linesOf([stockTransferId]);
   }
 
-  private async linesOf(stockTransferIds: number[]): Promise<StockTransferLineView[]> {
-    const rows = await this.prisma.stock_transfer_line.findMany({
+  private async linesOf(
+    stockTransferIds: number[], db: Prisma.TransactionClient = this.prisma,
+  ): Promise<StockTransferLineView[]> {
+    const rows = await db.stock_transfer_line.findMany({
       where: { stock_transfer_id: { in: stockTransferIds } },
       orderBy: { line_no: 'asc' },
     });

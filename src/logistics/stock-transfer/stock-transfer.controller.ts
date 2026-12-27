@@ -18,7 +18,7 @@ import type { Request, Response } from 'express';
 import { logisticsAppUserId } from '../../auth/terminal-logistics-scope';
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
-import { runIdempotent } from '../../common/master';
+import { runCreateIdempotent, runIdempotent } from '../../common/master';
 import { ifMatchVersion, setEtag } from '../../common/optimistic-lock';
 import { PagedResponse } from '../../common/pagination';
 import { terminalListScope } from '../terminal-list-scope';
@@ -27,7 +27,7 @@ import {
 } from './interplant-replacement.service';
 import { StockTransferQuery, StockTransferQueryService } from './stock-transfer-query.service';
 import { StockTransferDetail, StockTransferLineView, StockTransferView } from './stock-transfer-view';
-import { StockTransferCreate, StockTransferService } from './stock-transfer.service';
+import { StockTransferCreate, StockTransferCreated, StockTransferService } from './stock-transfer.service';
 import {
   ArriveContext,
   StockTransferArrive,
@@ -79,8 +79,8 @@ export class StockTransferController {
   ): Promise<StockTransferDetail> {
     const actor = logisticsWriteActorOf(request, 'POST /logistics/stock-transfers');
     const workerNo = request.header('X-Worker-No') ?? undefined;
-    const result = await runIdempotent(this.idempotency, request, HttpStatus.CREATED, () =>
-      this.transfers.create(body, workerNo, actor),
+    const result = await runCreateIdempotent<StockTransferCreated>(this.idempotency, request, HttpStatus.CREATED, (transact) =>
+      this.transfers.create(body, workerNo, actor, transact),
     );
     setEtag(response, result.versionNo);
     return result.detail;

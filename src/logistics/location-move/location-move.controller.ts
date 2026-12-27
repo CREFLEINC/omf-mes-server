@@ -3,7 +3,7 @@ import type { Request } from 'express';
 
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
-import { runIdempotent } from '../../common/master';
+import { runCreateIdempotent } from '../../common/master';
 import { logisticsWriteActorOf } from '../logistics-write-actor';
 import { StockTransferDetail } from '../stock-transfer/stock-transfer-view';
 import { LocationMoveCreate, LocationMoveService } from './location-move.service';
@@ -20,6 +20,6 @@ export class LocationMoveController {
   @Contract('POST /logistics/location-moves')
   create(@Req() request: Request, @Body() body: LocationMoveCreate): Promise<StockTransferDetail> {
     const actor = logisticsWriteActorOf(request, 'POST /logistics/location-moves');
-    return runIdempotent(this.idempotency, request, HttpStatus.CREATED, () => this.moves.create(body, actor));
+    return runCreateIdempotent(this.idempotency, request, HttpStatus.CREATED, (transact) => this.moves.create(body, actor, transact));
   }
 }
