@@ -12,7 +12,9 @@ import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { hashPassword } from '../src/auth/password';
+import { NumberingService } from '../src/core/numbering';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { expectOnceAfterFailure } from './support/resend-after-failure';
 
 const LOGIN_ID = 'e2e-location-move-probe';
 const PASSWORD = '위치이동-검사-비밀번호';
@@ -160,6 +162,65 @@ describe('위치 이동 (e2e)', () => {
     expect(await onHand(lot, ids.a)).toBe(10);
     await move([scan(lot, ids.a, ids.b, 1)], 201, 'both', ids.warehouse);
     expect(await onHand(lot, ids.b)).toBe(1);
+  });
+
+  describe('다시 보낸 이동 — 재고는 한 번만 옮겨진다', () => {
+    const moved = async (lot: bigint) => [await onHand(lot, ids.a), await onHand(lot, ids.b)];
+
+    it('⭐ 저장이 실패하면 재고와 전표가 그대로이고, 같은 키로 다시 보내면 한 번만 옮긴다', async () => {
+      const lot = await seedLot(10);
+      const key = randomUUID();
+
+      await expectOnceAfterFailure(prisma, () => send(lot, key), 201, () => moved(lot));
+
+      expect(await moved(lot)).toEqual([7, 3]);
+    });
+
+    it('⭐ 서로 다른 LOT 20건을 동시에 옮기고 실패한 것을 다시 보내도 각각 한 번만 옮겨진다', async () => {
+      const lots: bigint[] = [];
+      for (let index = 0; index < 20; index += 1) lots.push(await seedLot(10));
+      const keys = lots.map(() => randomUUID());
+
+      const first = await Promise.all(lots.map((lot, index) => send(lot, keys[index])));
+
+      for (const [index, response] of first.entries()) {
+        if (response.status === 201) continue;
+        expect(await moved(lots[index])).toEqual([10, 0]);
+        await send(lots[index], keys[index]).expect(201);
+      }
+      for (const lot of lots) expect(await moved(lot)).toEqual([7, 3]);
+    }, 60_000);
+
+    it('같은 키 두 건이 동시에 와도 한 번만 옮긴다', async () => {
+      const lot = await seedLot(10);
+      const key = randomUUID();
+
+      const [one, two] = await Promise.all([send(lot, key), send(lot, key)]);
+
+      expect([one.status, two.status]).toEqual([201, 201]);
+      expect(two.body).toEqual(one.body);
+      expect(await moved(lot)).toEqual([7, 3]);
+    });
+
+    it('이동 번호가 겹치면 새 번호로 다시 저장한다', async () => {
+      const taken = (await send(await seedLot(10), randomUUID()).expect(201)).body as { stockTransfer: { stockTransferNo: string } };
+      const lot = await seedLot(10);
+      const key = randomUUID();
+      const numbering = jest.spyOn(app.get(NumberingService), 'next').mockResolvedValueOnce(taken.stockTransfer.stockTransferNo);
+      try {
+        const response = await send(lot, key).expect(201);
+        expect(numbering).toHaveBeenCalledTimes(2);
+        expect((await send(lot, key).expect(201)).body).toEqual(response.body);
+      } finally {
+        numbering.mockRestore();
+      }
+      expect(await moved(lot)).toEqual([7, 3]);
+    });
+
+    function send(lot: bigint, key: string): request.Test {
+      return request(app.getHttpServer()).post('/api/logistics/location-moves').set('Idempotency-Key', key).set('Cookie', cookie)
+        .send({ warehouseId: Number(ids.warehouse), businessDate: DAY, occurredAt: '2026-10-29T02:00:00Z', lines: [line(lot, ids.a, ids.b, 3)] });
+    }
   });
 
   // ── 도우미 ──────────────────────────────────────────────────────────────

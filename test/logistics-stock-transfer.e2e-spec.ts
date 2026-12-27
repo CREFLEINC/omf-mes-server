@@ -17,6 +17,7 @@ import { configureApp } from '../src/app.setup';
 import { hashPassword } from '../src/auth/password';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { legacyGoodsReceiptOk } from './support/legacy-goods-receipt';
+import { expectOnceAfterFailure } from './support/resend-after-failure';
 
 const LOGIN_ID = 'e2e-st-probe';
 /** 403 을 재려면 «권한 없는» 계정이 하나 더 있어야 한다 — 정리 루프도 함께 고친다(출고 선례). */
@@ -376,6 +377,16 @@ describe('재고 이동 조회 (e2e)', () => {
       }),
     ).toBe(1);
     expect(await onHand(lot, location2Id, 'IN_TRANSIT')).toBe(4);
+  });
+
+  it('⭐ 저장이 실패하면 재고와 전표가 그대로이고, 같은 키로 다시 보내면 한 번만 반출한다', async () => {
+    const lot = await seedBalance(10);
+    const key = randomUUID();
+    const stock = async () => [await onHand(lot, location1Id, 'AVAILABLE'), await onHand(lot, location2Id, 'IN_TRANSIT')];
+
+    await expectOnceAfterFailure(prisma, () => callCreate(draft(lot, 4), { key }), 201, stock);
+
+    expect(await stock()).toEqual([6, 4]);
   });
 
   it('If-Match 를 실어도 안 실어도 통과한다', async () => {

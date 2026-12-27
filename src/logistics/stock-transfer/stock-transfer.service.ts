@@ -2,7 +2,7 @@ import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { ConflictException, ContractException, ERROR_CODE, ErrorItem, field, one } from '../../common/errors';
-import { assertCodeValues, assertWorkerNoExists } from '../../common/master';
+import { type WriteTransaction, assertCodeValues, assertWorkerNoExists } from '../../common/master';
 import { assertUpdated } from '../../common/optimistic-lock';
 import { InventoryPostingService } from '../../core/inventory-posting';
 import { NumberingService } from '../../core/numbering';
@@ -58,6 +58,11 @@ export interface StockTransferCreate {
   lines: StockTransferLineCreate[];
 }
 
+export interface StockTransferCreated {
+  detail: StockTransferDetail;
+  versionNo: number;
+}
+
 @Injectable()
 export class StockTransferService {
   constructor(
@@ -72,7 +77,8 @@ export class StockTransferService {
     input: StockTransferCreate,
     workerNo: string | undefined,
     actorOrUser: LogisticsWriteActor | number,
-  ): Promise<{ detail: StockTransferDetail; versionNo: number }> {
+    transact: WriteTransaction<StockTransferCreated>,
+  ): Promise<StockTransferCreated> {
     const actor: LogisticsWriteActor = typeof actorOrUser === 'number' ? { appUserId: actorOrUser } : actorOrUser;
     // 관리웹(계정 세션)은 사번이 없다 — 행위자는 계정이다. 사번을 실었으면 단말과 같이 실재를 본다.
     if (actor.appUserId === undefined || workerNo !== undefined) await assertWorkerNoExists(this.prisma, workerNo);
@@ -83,9 +89,11 @@ export class StockTransferService {
         // ⛔ 번호는 `$transaction` 을 «열기 전»에 뽑는다 — 열린 트랜잭션 안에서 부르면 한
         //    요청이 커넥션을 둘 쥐어 풀 고갈 시 `P2024` 로 죽는다(I-2.md R-2).
         const transferNo = await this.numbering.next('STOCK_TRANSFER', plantId, input.businessDate);
-        const id = await this.prisma.$transaction((tx) => this.write(tx, input, transferNo, actor));
-        const { stockTransfer, lines, versionNo } = await this.queries.get(Number(id));
-        return { detail: { stockTransfer, lines }, versionNo };
+        return await transact(async (tx) => {
+          const id = await this.write(tx, input, transferNo, actor);
+          const { stockTransfer, lines, versionNo } = await this.queries.get(Number(id), tx);
+          return { detail: { stockTransfer, lines }, versionNo };
+        });
       } catch (error) {
         if (!isDuplicateNo(error)) throw error;
         if (attempt >= NUMBER_RETRY) {
