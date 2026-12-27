@@ -212,8 +212,7 @@ export const PERMISSIONS: readonly Permission[] = [
   { code: 'W-06-23', name: 'ERP W/O 조회(ERP)', groupCode: '06' },
   // ⚠ 생성기 산출물이 아니다 — 설계 밖 관리웹 화면이라 손으로 넣었다(omf-all-around#89 · 장부 P-102).
   { code: 'W-06-24', name: '검사표 기준', groupCode: '06' },
-  // 피처 005(omf-all-around#254) — 설계 밖 기준정보 화면.
-  { code: 'W-06-25', name: '공급사·품목 기본 정보', groupCode: '06' },
+  // W-06-25(공급사·품목 기본 정보)는 없앴다 — LOT 기본값은 품목(W-06-05)이 갖는다(사용자 결정 2026-11-25).
   // omf-all-around#318 — 설계 밖 기준정보 화면(공장별 주간·야간 교대).
   { code: 'W-06-26', name: '교대 관리', groupCode: '06' },
   // 사용자 결정 2026-12-17 — 설계 밖 기준정보 화면(재질별 XRF 원소 한도).

@@ -747,12 +747,6 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   'DELETE /logistics/inbound-receipt-lines/{inboundReceiptLineId}/allocations/{inboundReceiptPoAllocationId}': ['W-01-03'],
   // 입고 기본값(장부 P-150) — 입고 칸을 채우는 사람과 같은 권한이다(`POST /logistics/goods-receipts` 의 권한 그대로).
   'GET /logistics/goods-receipts:defaults': ['M-04-04', 'W-01-10', 'W-04-06'],
-  // 공급사·품목 기본 정보(피처 005 research R-19·R-26 · omf-all-around#254) — W-06-25 가 이 표의 마스터를 소유한다.
-  // 자재 관리 LOT 발행 화면(POP P-01-01 · 관리웹 W-01-14)은 기본값을 읽기만 한다.
-  'GET /mdm/supplier-item-defaults': ['W-06-25', 'P-01-01', 'W-01-14'],
-  'POST /mdm/supplier-item-defaults': ['W-06-25'],
-  'PUT /mdm/supplier-item-defaults/{supplierItemDefaultId}': ['W-06-25'],
-  'DELETE /mdm/supplier-item-defaults/{supplierItemDefaultId}': ['W-06-25'],
   // 교대 관리(omf-all-around#318) — 설계 밖 기준정보 화면 W-06-26 이 공장별 교대(주간·야간)를 등록·수정·중지한다.
   // 목록(`GET /mdm/shifts`)은 4M 자원배정도 읽는 조회라 403 이 없다 — 여기 두지 않는다.
   'POST /mdm/shifts': ['W-06-26'],
