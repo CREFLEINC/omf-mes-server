@@ -123,7 +123,10 @@ export class MaterialLotPairService {
       : Prisma.sql`last_issued_at ASC NULLS LAST, item_code`;
     const [[counted], rows, [summary]] = await Promise.all([
       this.prisma.$queryRaw<{ total: bigint }[]>`SELECT count(*) AS total FROM (${base}) f`,
-      this.prisma.$queryRaw<PairRow[]>`SELECT * FROM (${base}) f ORDER BY ${order} LIMIT ${page.take} OFFSET ${page.skip}`,
+      // 발행 시각은 바깥에서 읽는다 — 정렬에 안 쓰면 DB 가 쪽을 자른 뒤 그 쪽의 줄만 계산한다(단말은 1분마다 한 줄만 부른다).
+      this.prisma.$queryRaw<PairRow[]>`
+        SELECT f.*, ${lastIssuedAtSql(plant, Prisma.sql`f.supplier_id`, Prisma.sql`f.item_id`)} AS last_issued_at
+          FROM (${base}) f ORDER BY ${order} LIMIT ${page.take} OFFSET ${page.skip}`,
       this.prisma.$queryRaw<{ n: bigint }[]>`
         SELECT count(*) AS n FROM trace.lot l
          WHERE l.plant_id = ${plant} AND l.source_type_code = ${MATERIAL_LOT_BATCH_SOURCE} AND l.lifecycle_status_code = 'WAITING'
@@ -156,7 +159,7 @@ export class MaterialLotPairService {
     ]);
     const supplierIds = suppliers.map((row) => row.supplier_id);
     const rows = supplierIds.length === 0 ? []
-      : await this.prisma.$queryRaw<PairRow[]>`SELECT * FROM (${base}) f WHERE supplier_id IN (${Prisma.join(supplierIds)})`;
+      : await this.prisma.$queryRaw<PairRow[]>`SELECT f.*, NULL::timestamptz AS last_issued_at FROM (${base}) f WHERE supplier_id IN (${Prisma.join(supplierIds)})`;
     const views = await this.pairViews(plant, rows, warehouseCode);
     const total = new Map<number, { unprinted: number; creatable: number; supplier: MaterialLotPairView['supplier'] }>();
     for (const view of views) {
@@ -177,7 +180,7 @@ export class MaterialLotPairService {
 
   /**
    * 조합 셋 SQL(pairs·suppliers 공용) — 발행 묶음 ∪ 공급사·품목 기본 정보 ∪ 미마감 P/O 라인(옛 대기 목록과 같은 셋).
-   * 행마다 미출력·출력됨(대기, 라벨 있음/없음)·최근 발행·수입검사·할 일(미출력 · 그 라인 몫 자동 LOT 보다 남은 양이 많은 P/O 라인 — 몫 계산과 같이 라인마다 따로 본다).
+   * 행마다 미출력·출력됨(대기, 라벨 있음/없음)·수입검사·할 일(미출력 · 그 라인 몫 자동 LOT 보다 남은 양이 많은 P/O 라인 — 몫 계산과 같이 라인마다 따로 본다).
    */
   private pairSql(plant: number, q: string | undefined, warehouseCode: TerminalWarehouseCode, supplierId?: number): Prisma.Sql {
     const needle = q?.trim() ? `%${q.trim()}%` : null;
@@ -215,7 +218,7 @@ export class MaterialLotPairService {
                     AND (l.lifecycle_status_code = 'WAITING' OR (l.lifecycle_status_code = 'ACTIVE' AND il.status_code = 'RECEIVING'))), 0)
       )
       SELECT c.supplier_id, c.item_id, coalesce(s.unprinted, 0) AS unprinted, coalesce(s.printed, 0) AS printed,
-             ${lastIssuedAtSql(plant, Prisma.sql`c.supplier_id`, Prisma.sql`c.item_id`)} AS last_issued_at, i.inspection_required, p.partner_code, i.item_code,
+             i.inspection_required, p.partner_code, i.item_code,
              (coalesce(s.unprinted, 0) > 0 OR n.supplier_id IS NOT NULL) AS busy
         FROM combos c
         JOIN mdm.partner p ON p.partner_id = c.supplier_id
