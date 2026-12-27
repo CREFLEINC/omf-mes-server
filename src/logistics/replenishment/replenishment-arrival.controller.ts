@@ -7,7 +7,7 @@ import { runIdempotent } from '../../common/master';
 import { PagedResponse } from '../../common/pagination';
 import { ShopfloorReceiptDetail } from '../shopfloor-receipt/shopfloor-receipt-view';
 import { userOf } from './replenishment-item.controller';
-import { ArrivalBulkReceive, ArrivalQuery, ArrivalReceive, BulkResult, ReplenishmentArrivalService } from './replenishment-arrival.service';
+import { ArrivalBulkReceive, ArrivalQuery, ArrivalReceive, BulkResult, IncomingQty, IncomingQuery, ReplenishmentArrivalService } from './replenishment-arrival.service';
 
 /**
  * 생산 창고 보충 — 도착 대기·수령(W-02-12 · 피처 004). 웹 개별 수령을 따로 두는 이유: `POST /shopfloor-receipts` 의 권한
@@ -25,6 +25,12 @@ export class ReplenishmentArrivalController {
   @Contract('GET /logistics/replenishment-requests/arrivals')
   list(@Query() query: ArrivalQuery): Promise<PagedResponse<unknown>> {
     return this.arrivals.list(query);
+  }
+
+  @Get('replenishment-requests/incoming')
+  @Contract('GET /logistics/replenishment-requests/incoming')
+  incoming(@Query() query: IncomingQuery): Promise<{ items: IncomingQty[] }> {
+    return this.arrivals.incoming(query);
   }
 
   @Post('replenishment-requests/arrivals/:goodsIssueId\\:receive')
