@@ -6,9 +6,9 @@ import { assertCodeValues } from '../../common/master';
 import { assertUpdated } from '../../common/optimistic-lock';
 import { PagedResponse } from '../../common/pagination';
 import { InventoryCountQueryService } from './inventory-count-query.service';
-import { snapshotOf } from './inventory-count-create.service';
 import { InventoryCountLineView } from './inventory-count-view';
 import { DocumentStateService } from '../../core/document-state';
+import { CountedBookRow, booksAtCount } from '../adjustment/count-book';
 import { realignDraftsToCount } from '../adjustment/count-book-guard';
 import {
   AdjustedLines,
@@ -83,8 +83,8 @@ export class InventoryCountUpdateService {
     });
     const countedActor = await countedByOf(tx, context);
     await assertReferences(tx, input.lines, existing);
-    // 새 줄뿐 아니라 다시 센 줄도 장부를 지금 재고로 읽는다(omf-all-around#411).
-    const snapshot = input.lines.length > 0 ? await snapshotOf(tx, count.warehouse_id) : [];
+    // 새 줄뿐 아니라 다시 센 줄도 장부를 새로 읽는다(omf-all-around#411). 저장한 때가 아니라 줄마다 «센 시각»의 장부다.
+    const snapshot = await booksAtCount(tx, input.lines);
     const adjusted = await adjustedLinesOf(tx, existing);
     const prepared = prepareLines(existing, input.lines, snapshot, countedActor,
       context.appUserId ?? null, count.blind_count, adjusted.locked);
@@ -326,7 +326,7 @@ async function stampRecounted(tx: Prisma.TransactionClient, lineIds: bigint[]): 
 function prepareLines(
   existing: ExistingLine[],
   input: InventoryCountLineUpsert[],
-  snapshot: Awaited<ReturnType<typeof snapshotOf>>,
+  snapshot: CountedBookRow[],
   countedActor: { appUserId: bigint | null; workerId: bigint | null },
   appUserId: number | null,
   blindCount: boolean,

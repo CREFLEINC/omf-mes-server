@@ -40,9 +40,9 @@ export const INVENTORY_VI: Readonly<Record<string, string>> = {
   '이미 조정 전표 {0}에 담긴 실사 차이입니다. ({1})': 'Chênh lệch kiểm kê này đã có trong phiếu điều chỉnh {0}. ({1})',
   '이미 조정 전표 {0}로 반영된 실사 차이입니다. 다시 센 뒤에 조정하세요. ({1})':
     'Chênh lệch kiểm kê này đã được áp dụng bằng phiếu điều chỉnh {0}. Hãy đếm lại rồi điều chỉnh. ({1})',
-  '실사한 뒤 재고가 {0} → {1}(으)로 바뀌어 반영하지 않았습니다. 다시 반영해 주세요. ({2})':
-    'Sau khi kiểm kê, tồn kho đã đổi từ {0} thành {1} nên chưa áp dụng. Hãy áp dụng lại. ({2})',
-  '실사한 뒤 재고가 {0} → {1}(으)로 바뀌어 {2} ({3})': 'Sau khi kiểm kê, tồn kho đã đổi từ {0} thành {1}. {2} ({3})',
+  '실사할 때의 장부가 {0} → {1}(으)로 바뀌어 반영하지 않았습니다. 다시 반영해 주세요. ({2})':
+    'Tồn kho sổ sách tại thời điểm kiểm kê đã đổi từ {0} thành {1} nên chưa áp dụng. Hãy áp dụng lại. ({2})',
+  '실사할 때의 장부가 {0} → {1}(으)로 바뀌어 {2} ({3})': 'Tồn kho sổ sách tại thời điểm kiểm kê đã đổi từ {0} thành {1}. {2} ({3})',
   '실사 수량 {0}과 같아져 조정할 차이가 없어졌습니다.': 'Tồn kho đã bằng số lượng kiểm kê {0} nên không còn chênh lệch để điều chỉnh.',
   '실사 차이를 {0}(으)로 다시 맞췄습니다. 조정 창을 다시 열어 확인한 뒤 반영하세요.':
     'Chênh lệch kiểm kê đã được tính lại thành {0}. Hãy mở lại cửa sổ điều chỉnh, kiểm tra rồi áp dụng.',
