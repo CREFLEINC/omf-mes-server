@@ -216,6 +216,8 @@ describe('창고 간 수불 — 품목 목록 (e2e)', () => {
     expect(one.resultCounts).toEqual(counts({ RETURN_LATE: 1 }));
     const second = await list({ size: 2, page: 2 });
     expect(second.items.map((i: Item) => i.itemCode)).toEqual([await code('Z'), await code('W')]);
+    // 품목이 다 나온 뒤의 쪽 — 줄은 없어도 건수는 그대로다.
+    expect(await list({ page: 99 })).toMatchObject({ items: [], page: { total: 5 }, resultCounts: second.resultCounts });
   });
 
   it('보낸 업무일 기간 · 자재 창고 · 생산 창고로 거른다', async () => {
@@ -462,6 +464,7 @@ describe('창고 간 수불 — 품목 목록 (e2e)', () => {
       const second = await documents({ size: 5, page: 2 });
       expect(second.items).toEqual(all.slice(5, 10));
       expect(second.page).toMatchObject({ total: 12 });
+      expect(await documents({ page: 99 })).toMatchObject({ items: [], page: { total: 12 }, statusCounts: second.statusCounts });
     });
 
     it('기간이 거꾸로이거나 92일을 넘으면 400 RANGE · 없는 공장 · 없는 상태 400 · 권한이 없으면 403 · 다른 공장은 빈 목록', async () => {
