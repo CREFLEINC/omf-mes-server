@@ -5,7 +5,7 @@ import { ConflictException, ContractException, ERROR_CODE, ErrorItem, field } fr
 import { assertCodeValues } from '../../common/master';
 import { omitEmpty } from '../../common/http/omit-empty';
 import { assertUpdated } from '../../common/optimistic-lock';
-import { PagedResponse, pagedResponse, pageRequest } from '../../common/pagination';
+import { COUNT_TAKE, PagedResponse, cappedPagedResponse, pagedResponse, pageRequest } from '../../common/pagination';
 import {
   ExternalIdentifierInput,
   LotRegisterInput,
@@ -186,10 +186,10 @@ export class LotService {
         skip: page.skip,
         take: page.take,
       }),
-      this.prisma.lot.count({ where }),
+      this.prisma.lot.count({ where, take: COUNT_TAKE }),
     ]);
     const wips = await wipLotViews(this.prisma, rows);
-    return pagedResponse(
+    return cappedPagedResponse(
       rows.map((row) => omitEmpty({ ...lotView(row), ...(wips.get(row.lot_id) ?? NOT_WIP), fourMChange: fourMChangeView(row.lot_four_m_change) })),
       total,
       page,

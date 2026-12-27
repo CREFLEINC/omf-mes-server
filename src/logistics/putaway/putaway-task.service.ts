@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 
 import { ERROR_CODE, field, one } from '../../common/errors';
 import { filter } from '../../common/master';
-import { PagedResponse, pageRequest, pagedResponse } from '../../common/pagination';
+import { COUNT_TAKE, PagedResponse, cappedPagedResponse, pageRequest } from '../../common/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
 import { TerminalListScope } from '../terminal-list-scope';
 import { allowedKey, allowedLocationsOf } from './allowed-locations';
@@ -33,9 +33,9 @@ export class PutawayTaskService {
         skip: page.skip,
         take: page.take,
       }),
-      this.prisma.putaway_task.count({ where }),
+      this.prisma.putaway_task.count({ where, take: COUNT_TAKE }),
     ]);
-    return pagedResponse(await this.views(rows), total, page);
+    return cappedPagedResponse(await this.views(rows), total, page);
   }
 
   async get(putawayTaskId: number): Promise<{ view: PutawayTaskView; versionNo: number }> {

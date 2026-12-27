@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 
 import { ERROR_CODE, field, one } from '../../common/errors';
 import { filter } from '../../common/master';
-import { PagedResponse, pageRequest, pagedResponse } from '../../common/pagination';
+import { COUNT_TAKE, PagedResponse, cappedPagedResponse, pageRequest } from '../../common/pagination';
 import { COUNTED_CONSUMPTION } from '../../core/lot/counted-consumption';
 import { PrismaService } from '../../prisma/prisma.service';
 import { MATERIAL_CONSUMPTION_DISPLAY, MaterialConsumptionView, materialConsumptionView } from './material-consumption-view';
@@ -62,9 +62,9 @@ export class MaterialConsumptionQueryService {
         skip: page.skip,
         take: page.take,
       }),
-      this.prisma.material_consumption.count({ where }),
+      this.prisma.material_consumption.count({ where, take: COUNT_TAKE }),
     ]);
-    return pagedResponse(rows.map((row) => materialConsumptionView(row)), total, page);
+    return cappedPagedResponse(rows.map((row) => materialConsumptionView(row)), total, page);
   }
 
   /** 없으면 404(계약 선언). 목록과 **같은 매퍼**를 쓴다 — 상세 전용 스키마가 없다(§5-2). */

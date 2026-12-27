@@ -17,6 +17,7 @@ import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { hashPassword } from '../src/auth/password';
+import type { PageMeta } from '../src/common/pagination';
 import { InventoryPostingModule, InventoryPostingService } from '../src/core/inventory-posting';
 import { PostingEndpoint } from '../src/core/inventory-posting/posting.types';
 import { localDate } from '../src/planning/production-plan/plan-window';
@@ -210,6 +211,25 @@ describe('LOT (e2e)', () => {
     const picked = await list(`lotIds=${first.lotId},${second.lotId}&size=2`);
     expect(picked.items.map((l) => l.lotId).sort()).toEqual([first.lotId, second.lotId].sort());
     expect((await list(`lotIds=${first.lotId}&plantId=${plantId + 1_000_000}`)).items).toEqual([]);
+  });
+
+  it('전체 건수는 10,000건까지만 센다 — 넘으면 넘었다고 알리고, 그 뒤 쪽도 내려간다', async () => {
+    const { item_id, plant_id, uom_id } = await prisma.lot.findUniqueOrThrow({ where: { lot_id: BigInt((await newLot(`${PREFIX}-CAP`)).lotId) } });
+    const bulk = { lot_no: { startsWith: `${PREFIX}-CAP-` } };
+    const typeCode = `${PREFIX}CAP`;
+    await prisma.$executeRaw`
+      INSERT INTO trace.lot (lot_no, item_id, lot_type_code, plant_id, initial_qty, uom_id, source_type_code, source_id, status_code)
+      SELECT ${`${PREFIX}-CAP-`} || i, ${item_id}, ${typeCode}, ${plant_id}, 1, ${uom_id}, 'INBOUND_RECEIPT', 0, 'NORMAL' FROM generate_series(1, 10001) i`;
+    try {
+      const beyond = await list(`lotTypeCode=${typeCode}&page=201&size=50`);
+      expect(beyond.page).toEqual({ page: 201, size: 50, total: 10_000, totalCapped: true });
+      expect(beyond.items).toHaveLength(1);
+
+      await prisma.lot.deleteMany({ where: { lot_no: `${PREFIX}-CAP-1` } });
+      expect((await list(`lotTypeCode=${typeCode}&size=1`)).page).toEqual({ page: 1, size: 1, total: 10_000 });
+    } finally {
+      await prisma.lot.deleteMany({ where: bulk });
+    }
   });
 
   it('⭐ q 는 번호와 외부 식별자를 함께 본다', async () => {
@@ -714,7 +734,7 @@ describe('LOT (e2e)', () => {
     return response.body;
   }
 
-  async function list(query: string): Promise<{ items: LotBody[] }> {
+  async function list(query: string): Promise<{ items: LotBody[]; page: PageMeta }> {
     const response = await request(app.getHttpServer())
       .get(`/api/trace/lots?${query}`)
       .set('Cookie', cookie)
