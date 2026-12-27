@@ -6,7 +6,9 @@ import { materialAvailability } from './material-availability';
 const d = (value: number | string) => new Prisma.Decimal(value);
 
 /** 수지(재고 KG · BOM GR) · 라벨(재고 EA · BOM EA) · 필름(재고 M2 · BOM SH, 환산 없음). */
-function fakeDb(overrides: { warehouses?: bigint[]; productionWarehouses?: bigint[]; plant?: unknown; regrindQty?: number } = {}) {
+function fakeDb(overrides: {
+  warehouses?: bigint[]; productionWarehouses?: bigint[]; plant?: unknown; regrindQty?: number; planned?: ReturnType<typeof planned>[];
+} = {}) {
   const sums = jest.fn(async (..._values: unknown[]) => [
     { warehouse_id: 10n, item_id: 101n, qty: d(3) },
     { warehouse_id: 20n, item_id: 101n, qty: d(1.5) },
@@ -60,13 +62,7 @@ function fakeDb(overrides: { warehouses?: bigint[]; productionWarehouses?: bigin
       ),
     },
     sums,
-    // 앞선 W/O 출고 요청 — 수지 두 줄(5 중 1 집음 · 2), 넘김 없음.
-    material_issue_request_line: {
-      findMany: jest.fn(async () => [
-        planned(1n, 101n, 5, [1]),
-        planned(2n, 101n, 2, []),
-      ]),
-    },
+    material_issue_request_line: { findMany: jest.fn(async () => overrides.planned ?? []) },
   };
   return db as unknown as Prisma.TransactionClient & {
     sums: jest.Mock;
@@ -119,17 +115,29 @@ describe('materialAvailability', () => {
     expect(items[1]).toMatchObject({ requiredStockQty: null, availableQty: 999, statusCode: 'NOT_COMPARABLE' });
   });
 
-  it('같은 창고들이 출발지인 앞선 W/O 출고 요청의 남은 양을 따로 싣고, 판정에는 넣지 않는다', async () => {
-    const db = fakeDb();
-    const { items } = await materialAvailability(db, body, null);
+  it('앞선 W/O 출고 요청의 남은 양은 가용에서 빼지 않고 따로 싣되, 판정은 그만큼 빼고 한다', async () => {
+    // 라벨 50 중 남은 요청 30 + 5 = 35(12 중 7 집음) → 쓸 수 있는 양 15.
+    const db = fakeDb({ planned: [planned(1n, 102n, 30, []), planned(2n, 102n, 12, [7]), planned(3n, 103n, 9999, [])] });
+    const lines = [{ bomComponentId: 2, quantity: 8 }, { bomComponentId: 2, quantity: 7.5 }, { bomComponentId: 3, quantity: 1 }, { bomComponentId: 1, quantity: 120 }];
+    const { items } = await materialAvailability(db, { plantId: 1, lines }, null);
 
-    expect(items[0]).toMatchObject({ availableQty: 4.5, plannedIssueQty: 6, statusCode: 'ENOUGH' });
-    expect(items[1]).toMatchObject({ plannedIssueQty: 0 });
+    expect(items[0]).toMatchObject({ requiredStockQty: 16, availableQty: 50, plannedIssueQty: 35, statusCode: 'SHORT' });
+    expect(items[1]).toMatchObject({ requiredStockQty: 15, availableQty: 50, plannedIssueQty: 35, statusCode: 'ENOUGH' });
+    expect(items[2]).toMatchObject({ availableQty: 999, plannedIssueQty: 9999, statusCode: 'NOT_COMPARABLE' });
+    // 다른 품목의 요청은 상관없다.
+    expect(items[3]).toMatchObject({ plannedIssueQty: 0, statusCode: 'ENOUGH' });
     // 창고 보충 요청은 같은 창고들 사이에서 옮길 뿐이라 묻지 않는다.
     expect(db.material_issue_request_line.findMany.mock.calls[0][0].where.material_issue_request).toMatchObject({
       request_type_code: 'WORK_ORDER',
       source_warehouse_id: { in: [10n, 20n] },
     });
+  });
+
+  it('앞선 요청이 재고보다 많으면 아무리 적게 필요해도 SHORT', async () => {
+    const { items } = await materialAvailability(
+      fakeDb({ planned: [planned(1n, 102n, 80, [])] }), { plantId: 1, lines: [{ bomComponentId: 2, quantity: 0.5 }] }, null);
+
+    expect(items[0]).toMatchObject({ requiredStockQty: 1, availableQty: 50, plannedIssueQty: 80, statusCode: 'SHORT' });
   });
 
   it('재생재 재고는 신재 필요량의 90% 까지 신재 가용에 더한다', async () => {

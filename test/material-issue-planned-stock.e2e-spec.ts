@@ -8,6 +8,7 @@ import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { Prisma } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
+import request from 'supertest';
 
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
@@ -95,6 +96,25 @@ describe('출고 예정 재고 (e2e)', () => {
     expect(await planned(at.warehouseId)).toBe(40);
     const available = await availableQty(prisma, [at.warehouseId], [fx.items.X]);
     expect(available.get(pairKey(at.warehouseId, fx.items.X))?.toNumber()).toBe(70);
+  });
+
+  it('작업계획의 재고 상태 — 앞선 W/O 가 피킹 중인 양과 요청만 해 둔 양을 모두 빼고 모자라면 부족(사용자 결정 2026-12-28)', async () => {
+    const at = await warehouseWithX(100);
+    const component = async (operation: string) => Number((await prisma.bom_component.findFirstOrThrow({ where: { routing_operation_id: fx.operations[operation] } })).bom_component_id);
+    const [x50, x20] = [await component('X50'), await component('X20')];
+    const judge = async (lines: { bomComponentId: number; quantity: number }[]) => (await request(app.getHttpServer())
+      .post('/api/planning/boms:material-availability').set('Cookie', fx.cookie)
+      .send({ plantId: Number(fx.ids.p1), lines }).expect(200)).body.items as { availableQty: number; plannedIssueQty: number; statusCode: string }[];
+    expect(await judge([{ bomComponentId: x50, quantity: 2 }])).toEqual([expect.objectContaining({ availableQty: 100, plannedIssueQty: 0, statusCode: 'ENOUGH' })]);
+
+    const workOrderId = await fx.workOrder({ plantKey: 'P1', lineId: at.lineId, operation: 'X70', productionDate: localDate(new Date(), 'Asia/Ho_Chi_Minh') });
+    await fx.release(workOrderId).expect(200);
+    const [row] = await fx.requests(workOrderId);
+    await pickAndIssue(row.material_issue_request_line[0].material_issue_request_line_id, at, 30, false);
+
+    // 재고 100 = 피킹 중 30 + 요청만 40 + 쓸 수 있는 30.
+    const items = await judge([{ bomComponentId: x50, quantity: 1 }, { bomComponentId: x20, quantity: 1.5 }, { bomComponentId: x20, quantity: 1.55 }]);
+    expect(items.map((item) => [item.availableQty, item.plannedIssueQty, item.statusCode])).toEqual([[70, 40, 'SHORT'], [70, 40, 'ENOUGH'], [70, 40, 'SHORT']]);
   });
 
   it('US4-5 다른 업무가 재고를 쓰면 막지 않고 동적 부족 — 출고 작업일이 늦은 요청부터', async () => {
