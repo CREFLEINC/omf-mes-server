@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 
 import { ERROR_CODE, field, one } from '../../common/errors';
-import { assertCodeValues, assertWorkerNoExists } from '../../common/master';
+import { type WriteTransaction, assertCodeValues, assertWorkerNoExists } from '../../common/master';
 import { PrismaService } from '../../prisma/prisma.service';
 import { PrecheckDecisionView, precheckDecisionView } from './precheck-decision-view';
 
@@ -28,18 +28,20 @@ export interface PrecheckDecisionContext {
 }
 
 /**
- * 통제 판정 기록(I-11 PR ⑤). 단일 INSERT — `$transaction` 을 안 연다(코어 0 · §7-1 6).
+ * 통제 판정 기록(I-11 PR ⑤). 단일 INSERT(코어 0 · §7-1 6).
  * ⛔ `app.operation_policy` 를 읽지 않는다 — 화면이 읽은 `controlLevelCode` 를 판정 시점
  * 스냅샷 그대로 저장한다(R-8 · §7-3). 정책을 다시 읽어 대조하면 화면·서버가 서로 다른
  * 시점의 정책을 볼 수 있어 정상 요청이 400 이 된다.
  * ⛔ 유일성 검사 없음 — 같은 판정을 두 번 기록해도 업무적으로 정상이다(§7-2). 409 의
- * 유일한 출처는 컨트롤러가 두르는 `runIdempotent`(지문 불일치·처리 중 재전송)뿐이다.
+ * 유일한 출처는 컨트롤러가 두르는 멱등 흡수(지문 불일치·처리 중 재전송)뿐이다.
  */
 @Injectable()
 export class PrecheckDecisionService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async create(body: PrecheckDecisionCreate, context: PrecheckDecisionContext): Promise<PrecheckDecisionView> {
+  async create(
+    body: PrecheckDecisionCreate, context: PrecheckDecisionContext, transact: WriteTransaction<PrecheckDecisionView>,
+  ): Promise<PrecheckDecisionView> {
     // `precheck_decision.worker_no` 는 FK 가 아니라 **헤더 문자열을 그대로 옮겨 적는 칸**이다
     // — 실재만 보고 그대로 쓴다(`resolveWorkerId` 는 `worker_id` 를 쓰는 자리 것이다).
     const workerNo = await assertWorkerNoExists(this.prisma, context.workerNo);
@@ -48,7 +50,7 @@ export class PrecheckDecisionService {
     await this.assertBasisInspection(body.basisInspectionId);
     await this.assertOverrideReason(body, workOrder.work_order_type_code);
 
-    const row = await this.prisma.precheck_decision.create({
+    return transact(async (tx) => precheckDecisionView(await tx.precheck_decision.create({
       data: {
         work_order_id: BigInt(body.workOrderId),
         equipment_id: BigInt(body.equipmentId),
@@ -60,8 +62,7 @@ export class PrecheckDecisionService {
         worker_no: workerNo,
         created_by: context.appUserId,
       },
-    });
-    return precheckDecisionView(row);
+    })));
   }
 
   /** FK 존재 검증 + 우회 판정에 쓸 유형을 함께 돌려준다 — 조회를 두 번 하지 않는다. */

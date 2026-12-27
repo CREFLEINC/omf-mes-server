@@ -20,6 +20,7 @@ import { configureApp } from '../src/app.setup';
 import { hashPassword } from '../src/auth/password';
 import { ShiftService } from '../src/mdm/shift/shift.service';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { expectOnceAfterFailure } from './support/resend-after-failure';
 
 const LOGIN_ID = 'e2e-pp24-probe';
 const PASSWORD = 'PP24-검사-비밀번호';
@@ -174,6 +175,16 @@ describe('생산 계획 조회 · CRUD (e2e)', () => {
 
       expect(response.body.planNo).toMatch(/^PP-\d{8}-\d{4}$/);
       expect(response.body.planNo.startsWith('PP-20260922-')).toBe(true);
+    });
+
+    it('저장이 실패하면 계획이 남지 않고, 같은 키로 다시 보내면 한 건만 선다', async () => {
+      const key = randomUUID();
+      const send = () => request(app.getHttpServer()).post('/api/planning/production-plans').set('Cookie', cookie).set('Idempotency-Key', key)
+        .send({ productionOrderId: orderWId, planDate: '2026-09-23', plannedQty: 1, uomId, bomId, routingId });
+
+      const done = await expectOnceAfterFailure(prisma, send, 201);
+
+      expect(validator('POST /planning/production-plans', '201')(done.body)).toBe(true);
     });
 
     it('9. 없는 productionOrderId 는 400 INVALID(404 가 아니다)', async () => {

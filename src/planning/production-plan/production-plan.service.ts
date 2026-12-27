@@ -2,7 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { ConflictException, ERROR_CODE, field, one } from '../../common/errors';
-import { assertCodeValues, filter, optional, optionalDate, toDateString } from '../../common/master';
+import { type WriteTransaction, assertCodeValues, filter, optional, optionalDate, toDateString } from '../../common/master';
 import { assertUpdated } from '../../common/optimistic-lock';
 import { PagedResponse, pageRequest, pagedResponse } from '../../common/pagination';
 import { NumberingService } from '../../core/numbering';
@@ -144,13 +144,15 @@ export class ProductionPlanService {
    * 거부될 요청이 번호를 쓰지 않게 Routing·BOM·수량을 채번 «전»에 한 번 본다 — 수량은 잠금 없이 보고 트랜잭션이 다시 본다.
    * `scope` 를 주면 범위 밖 공장의 ERP W/O 는 없는 것과 같다(필드 오류). 안 주면 범위를 보지 않는다(`:auto-plan` — 호출자가 이미 봤다).
    * `createdAutomatically` 는 추적 시스템 연동이 사람 없이 세운 계획이다 — 계약 본문이 아니라 서버 호출만 싣는다.
+   * `transact` 는 HTTP 등록이 멱등 기록과 묶으려고 준다. 서버가 부를 때는 자기 트랜잭션을 연다.
    */
   async create(
     body: ProductionPlanCreate,
     appUserId: number | undefined,
     scope?: bigint[] | null,
-    options: { createdAutomatically?: boolean } = {},
+    options: { createdAutomatically?: boolean; transact?: WriteTransaction<ProductionPlanView> } = {},
   ): Promise<ProductionPlanView> {
+    const transact = options.transact ?? ((work) => this.prisma.$transaction(work));
     await assertCodeValues(this.prisma, [
       {
         field: 'splitOfPlanId.reasonCode',
@@ -178,7 +180,7 @@ export class ProductionPlanService {
     for (let attempt = 0; ; attempt += 1) {
       try {
         const planNo = await this.numbering.next(PRODUCTION_PLAN, order.plant_id, body.planDate);
-        const created = await this.prisma.$transaction(async (tx) => {
+        return await transact(async (tx) => {
           // 분할 원본 계획의 FK 검사가 그 행에 KEY SHARE 를 건다 — 수정·확정은 «계획 → ERP W/O» 순으로 잠그므로 여기서 먼저 잡아 순서를 맞춘다.
           if (body.splitOfPlanId?.sourcePlanId !== undefined) {
             await tx.$queryRaw`SELECT 1 FROM planning.production_plan WHERE production_plan_id = ${BigInt(body.splitOfPlanId.sourcePlanId)} FOR KEY SHARE`;
@@ -188,7 +190,7 @@ export class ProductionPlanService {
           await assertSlotFree(tx, planSlotOf({
             lineId: idOf(body.plannedLineId) ?? null, planDate: new Date(`${body.planDate}T00:00:00.000Z`), shiftId: idOf(body.plannedShiftId) ?? null,
           }), null);
-          return tx.production_plan.create({
+          const created = await tx.production_plan.create({
             data: {
               production_order_id: BigInt(body.productionOrderId),
               plan_no: planNo,
@@ -209,8 +211,8 @@ export class ProductionPlanService {
               updated_by: appUserId ?? null,
             },
           });
+          return (await planViews(tx, [created]))[0];
         });
-        return (await planViews(this.prisma, [created]))[0];
       } catch (error) {
         if (!isDuplicatePlanNo(error)) throw error;
         if (attempt >= NUMBER_RETRY) {

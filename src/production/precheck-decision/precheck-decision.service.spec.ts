@@ -74,10 +74,16 @@ function stub(options: StubOptions = {}) {
   return { prisma, created };
 }
 
+/** 트랜잭션은 부르는 쪽이 연다 — 여기서는 같은 가짜를 그대로 넘긴다. */
+function serviceOf(prisma: PrismaService) {
+  const service = new PrecheckDecisionService(prisma);
+  return { create: (input: PrecheckDecisionCreate, by: PrecheckDecisionContext) => service.create(input, by, (work) => work(prisma)) };
+}
+
 describe('PrecheckDecisionService', () => {
   it('통제 판정을 201 로 기록한다 — worker_no 는 헤더 문자열을 그대로 저장한다', async () => {
     const { prisma, created } = stub();
-    const service = new PrecheckDecisionService(prisma);
+    const service = serviceOf(prisma);
 
     const result = await service.create(body(), context());
 
@@ -87,7 +93,7 @@ describe('PrecheckDecisionService', () => {
 
   it('X-Worker-No 가 없으면 400 REQUIRED', async () => {
     const { prisma } = stub();
-    const service = new PrecheckDecisionService(prisma);
+    const service = serviceOf(prisma);
 
     await expect(service.create(body(), context({ workerNo: undefined }))).rejects.toMatchObject({
       response: { errors: [{ field: 'X-Worker-No', code: ERROR_CODE.REQUIRED }] },
@@ -96,7 +102,7 @@ describe('PrecheckDecisionService', () => {
 
   it('없는 작업자 사번이면 400 INVALID', async () => {
     const { prisma } = stub({ worker: false });
-    const service = new PrecheckDecisionService(prisma);
+    const service = serviceOf(prisma);
 
     await expect(service.create(body(), context())).rejects.toMatchObject({
       response: { errors: [{ field: 'X-Worker-No', code: ERROR_CODE.INVALID }] },
@@ -105,7 +111,7 @@ describe('PrecheckDecisionService', () => {
 
   it('없는 workOrderId 면 400 INVALID', async () => {
     const { prisma } = stub({ workOrder: null });
-    const service = new PrecheckDecisionService(prisma);
+    const service = serviceOf(prisma);
 
     await expect(service.create(body(), context())).rejects.toMatchObject({
       response: { errors: [{ field: 'workOrderId', code: ERROR_CODE.INVALID }] },
@@ -114,7 +120,7 @@ describe('PrecheckDecisionService', () => {
 
   it('없는 equipmentId 면 400 INVALID', async () => {
     const { prisma } = stub({ equipment: false });
-    const service = new PrecheckDecisionService(prisma);
+    const service = serviceOf(prisma);
 
     await expect(service.create(body(), context())).rejects.toMatchObject({
       response: { errors: [{ field: 'equipmentId', code: ERROR_CODE.INVALID }] },
@@ -123,7 +129,7 @@ describe('PrecheckDecisionService', () => {
 
   it('basisInspectionId 가 없는 점검이면 400 INVALID — 유형·주기·판정은 안 본다', async () => {
     const { prisma } = stub({ inspection: false });
-    const service = new PrecheckDecisionService(prisma);
+    const service = serviceOf(prisma);
 
     await expect(service.create(body({ basisInspectionId: INSPECTION }), context())).rejects.toMatchObject({
       response: { errors: [{ field: 'basisInspectionId', code: ERROR_CODE.INVALID }] },
@@ -132,7 +138,7 @@ describe('PrecheckDecisionService', () => {
 
   it('basisInspectionId 가 있으면 그대로 저장한다', async () => {
     const { prisma, created } = stub();
-    const service = new PrecheckDecisionService(prisma);
+    const service = serviceOf(prisma);
 
     await service.create(body({ basisInspectionId: INSPECTION }), context());
 
@@ -141,7 +147,7 @@ describe('PrecheckDecisionService', () => {
 
   it('OVERRIDDEN 인데 사유가 없으면 400 REQUIRED', async () => {
     const { prisma } = stub({ workOrder: { work_order_type_code: 'EMERGENCY' } });
-    const service = new PrecheckDecisionService(prisma);
+    const service = serviceOf(prisma);
 
     await expect(service.create(body({ decisionCode: 'OVERRIDDEN' }), context())).rejects.toMatchObject({
       response: { errors: [{ field: 'overrideReasonCode', code: ERROR_CODE.REQUIRED }] },
@@ -150,7 +156,7 @@ describe('PrecheckDecisionService', () => {
 
   it('OVERRIDDEN 인데 긴급 W/O 가 아니면 400 INVALID', async () => {
     const { prisma } = stub({ workOrder: { work_order_type_code: 'NORMAL' } });
-    const service = new PrecheckDecisionService(prisma);
+    const service = serviceOf(prisma);
 
     await expect(
       service.create(body({ decisionCode: 'OVERRIDDEN', overrideReasonCode: 'EMERGENCY_WORK_ORDER' }), context()),
@@ -161,7 +167,7 @@ describe('PrecheckDecisionService', () => {
 
   it('OVERRIDDEN 이 아닌데 사유가 오면 400 INVALID', async () => {
     const { prisma } = stub();
-    const service = new PrecheckDecisionService(prisma);
+    const service = serviceOf(prisma);
 
     await expect(
       service.create(body({ decisionCode: 'PASSED', overrideReasonCode: 'OTHER' }), context()),
@@ -172,7 +178,7 @@ describe('PrecheckDecisionService', () => {
 
   it('overrideReasonCode 가 CONTROL_OVERRIDE_REASON 밖이면 400 INVALID(assertCodeValues)', async () => {
     const { prisma } = stub({ workOrder: { work_order_type_code: 'EMERGENCY' }, codeValues: [] });
-    const service = new PrecheckDecisionService(prisma);
+    const service = serviceOf(prisma);
 
     await expect(
       service.create(body({ decisionCode: 'OVERRIDDEN', overrideReasonCode: 'NOT_A_REAL_CODE' }), context()),
@@ -181,7 +187,7 @@ describe('PrecheckDecisionService', () => {
 
   it('긴급 W/O 의 OVERRIDDEN 은 201 로 기록된다', async () => {
     const { prisma, created } = stub({ workOrder: { work_order_type_code: 'EMERGENCY' } });
-    const service = new PrecheckDecisionService(prisma);
+    const service = serviceOf(prisma);
 
     const result = await service.create(
       body({ decisionCode: 'OVERRIDDEN', overrideReasonCode: 'EMERGENCY_WORK_ORDER' }),
@@ -195,7 +201,7 @@ describe('PrecheckDecisionService', () => {
   it('operation_policy 를 읽지 않는다 — 화면이 읽은 controlLevelCode 를 그대로 저장한다', async () => {
     const { prisma, created } = stub();
     // ⛔ 이 스텁에는 `operation_policy` 접근자가 아예 없다 — 부르면 TypeError 로 즉시 드러난다.
-    const service = new PrecheckDecisionService(prisma);
+    const service = serviceOf(prisma);
 
     const result = await service.create(body({ controlLevelCode: 'BLOCK' }), context());
 
@@ -205,7 +211,7 @@ describe('PrecheckDecisionService', () => {
 
   it('같은 판정을 두 번 기록해도 409 를 내지 않는다 — 유일성 검사가 없다', async () => {
     const { prisma } = stub();
-    const service = new PrecheckDecisionService(prisma);
+    const service = serviceOf(prisma);
 
     const first = await service.create(body(), context());
     const second = await service.create(body(), context());

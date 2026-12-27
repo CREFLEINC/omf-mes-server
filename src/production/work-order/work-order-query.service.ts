@@ -305,23 +305,25 @@ export class WorkOrderQueryService {
   }
 
   /** 없으면 404 다(계약 선언). */
-  async detail(workOrderId: number, query: WorkOrderDetailQuery): Promise<{ view: WorkOrderView & { previousMoldId: number | null }; versionNo: number }> {
-    const row = await this.prisma.work_order.findUnique({ where: { work_order_id: workOrderId }, include: DISPLAY_JOIN });
+  async detail(
+    workOrderId: number, query: WorkOrderDetailQuery, db: Prisma.TransactionClient = this.prisma,
+  ): Promise<{ view: WorkOrderView & { previousMoldId: number | null }; versionNo: number }> {
+    const row = await db.work_order.findUnique({ where: { work_order_id: workOrderId }, include: DISPLAY_JOIN });
     if (!row) throw new NotFoundException('없는 MES W/O 입니다.');
 
     const [progress, preIssuedLots, erpMessageQueued, voidedLotCount, closers, warehouses, sources, wipReconcileResult, previousMoldId] = await Promise.all([
       // 마감 사유 추천은 공장 날짜로 가른다 — 단건만 싣는다(사용자 결정 2026-12-21).
-      query.withProgress === false ? undefined : this.timezoneOf(row.work_order_id).then((timezone) => workOrderProgressOf(this.prisma, row, { timezone })),
-      query.withPreIssuedLots === true ? this.preIssuedLots(row.work_order_id) : undefined,
-      this.erpQueued(row.work_order_id),
-      row.closed_at === null ? undefined : this.voidedLots(row.work_order_id),
-      this.closersOf([row]),
+      query.withProgress === false ? undefined : this.timezoneOf(row.work_order_id, db).then((timezone) => workOrderProgressOf(db, row, { timezone })),
+      query.withPreIssuedLots === true ? this.preIssuedLots(row.work_order_id, db) : undefined,
+      this.erpQueued(row.work_order_id, db),
+      row.closed_at === null ? undefined : this.voidedLots(row.work_order_id, db),
+      this.closersOf([row], db),
       // W-02-10 출발 창고 칸(피처 003) — 상세에만 싣는다.
-      productionWarehouseChoices(this.prisma, row.work_order_id),
-      wipSourceOperations(this.prisma, [row.routing_operation_id]),
+      productionWarehouseChoices(db, row.work_order_id),
+      wipSourceOperations(db, [row.routing_operation_id]),
       // 플래그가 없으면 셈도 칸도 없다 — 목록·다른 화면 비용 0(R-11). 앞 공정이 없으면 null.
-      query.withWipReconcile === true ? wipReconcileOf(this.prisma, row.work_order_id).then((facts) => wipReconcileView(this.prisma, facts)) : undefined,
-      previousMoldOf(this.prisma, row),
+      query.withWipReconcile === true ? wipReconcileOf(db, row.work_order_id).then((facts) => wipReconcileView(db, facts)) : undefined,
+      previousMoldOf(db, row),
     ]);
     const closedByUser = closedByUserOf(row, closers);
     const wipSourceOperation = sources.get(row.routing_operation_id) ?? null;
@@ -336,8 +338,8 @@ export class WorkOrderQueryService {
   }
 
   /** W/O 의 공장 시간대 — 생산계획의 ERP W/O 공장, 없으면 라인의 공장(점검·일별 실적과 같은 순서). 모르면 null(현장 시간대로 읽는다). */
-  private async timezoneOf(workOrderId: bigint): Promise<string | null> {
-    const row = await this.prisma.work_order.findUnique({
+  private async timezoneOf(workOrderId: bigint, db: Prisma.TransactionClient): Promise<string | null> {
+    const row = await db.work_order.findUnique({
       where: { work_order_id: workOrderId },
       select: {
         production_plan: { select: { production_order: { select: { plant: { select: { timezone_code: true } } } } } },
@@ -363,10 +365,12 @@ export class WorkOrderQueryService {
    * 관리웹 마감자 — 마감된 W/O 는 `trg_work_order_closed_immutable` 이 UPDATE 를 막아 `updated_by` 가 곧 마감한 계정이다.
    * POP 마감(`closed_worker_id`)은 계정이 없어 읽지 않는다.
    */
-  private async closersOf(rows: WorkOrderRow[]): Promise<Map<bigint, string>> {
+  private async closersOf(
+    rows: WorkOrderRow[], db: Prisma.TransactionClient = this.prisma,
+  ): Promise<Map<bigint, string>> {
     const userIds = [...new Set(rows.filter(isWebClosed).map((row) => row.updated_by as bigint))];
     if (userIds.length === 0) return new Map();
-    const users = await this.prisma.app_user.findMany({
+    const users = await db.app_user.findMany({
       where: { app_user_id: { in: userIds } },
       select: { app_user_id: true, user_name: true },
     });
@@ -374,24 +378,24 @@ export class WorkOrderQueryService {
   }
 
   /** 마감된 W/O 의 폐번 슬롯 — 취소된 W/O 는 마감되지 않으므로 이 수는 마감이 폐번한 것이다. */
-  private voidedLots(workOrderId: bigint): Promise<number> {
-    return this.prisma.lot.count({
+  private voidedLots(workOrderId: bigint, db: Prisma.TransactionClient): Promise<number> {
+    return db.lot.count({
       where: { source_type_code: WORK_ORDER_LOT_SOURCE, source_id: workOrderId, lifecycle_status_code: 'VOIDED' },
     });
   }
 
-  private async preIssuedLots(workOrderId: bigint): Promise<PreIssuedLotSummaryView> {
+  private async preIssuedLots(workOrderId: bigint, db: Prisma.TransactionClient): Promise<PreIssuedLotSummaryView> {
     const where = { source_type_code: WORK_ORDER_LOT_SOURCE, source_id: workOrderId };
-    const slots = await this.prisma.lot.findMany({ where, select: { lot_id: true } });
+    const slots = await db.lot.findMany({ where, select: { lot_id: true } });
     const lotIds = slots.map((slot) => slot.lot_id);
     if (lotIds.length === 0) return preIssuedLotsOf([], []);
 
-    return preIssuedLotsOf(lotIds, await withResultLots(this.prisma, lotIds));
+    return preIssuedLotsOf(lotIds, await withResultLots(db, lotIds));
   }
 
-  private async erpQueued(workOrderId: bigint): Promise<boolean> {
+  private async erpQueued(workOrderId: bigint, db: Prisma.TransactionClient): Promise<boolean> {
     const where = { target_type_code: WORK_ORDER_TARGET_TYPE, target_id: workOrderId };
-    const queued = await this.prisma.integration_message.findFirst({ where, select: { integration_message_id: true } });
+    const queued = await db.integration_message.findFirst({ where, select: { integration_message_id: true } });
     return queued !== null;
   }
 }
@@ -447,7 +451,7 @@ export async function workOrderListWhere(
 }
 
 /** 현재 배분이 0 보다 큰 슬롯 — 정정으로 0 이 된 슬롯은 마감 때 폐번되므로 실적 없는 슬롯으로 센다. */
-async function withResultLots(prisma: PrismaService, lotIds: bigint[]): Promise<bigint[]> {
+async function withResultLots(prisma: Prisma.TransactionClient, lotIds: bigint[]): Promise<bigint[]> {
   const live = await liveAllocatedQty(prisma, lotIds);
   return [...live].filter(([, qty]) => qty.greaterThan(0)).map(([lotId]) => lotId);
 }

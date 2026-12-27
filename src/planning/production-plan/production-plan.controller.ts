@@ -19,7 +19,7 @@ import type { Request, Response } from 'express';
 import { currentSession } from '../../auth/session-resolver.service';
 import { Contract } from '../../common/contract';
 import { FAMILY_CONFLICT_CODE, IdempotencyService } from '../../common/idempotency';
-import { runIdempotent } from '../../common/master';
+import { runCreateIdempotent, runIdempotent } from '../../common/master';
 import { ifMatchVersion, setEtag } from '../../common/optimistic-lock';
 import type { PagedResponse } from '../../common/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -73,8 +73,8 @@ export class ProductionPlanController {
   async create(@Req() request: Request, @Body() body: ProductionPlanCreate): Promise<ProductionPlanView> {
     const scope = await this.scopeOf(request);
     // ⛔ `setEtag` 를 안 부른다 — 계약이 201 에 ETag 를 선언하지 않았다(I-24 §4-1).
-    return runIdempotent(this.idempotency, request, HttpStatus.CREATED, () =>
-      this.queries.create(body, currentSession(request)?.userId, scope), FAMILY_CONFLICT_CODE);
+    return runCreateIdempotent(this.idempotency, request, HttpStatus.CREATED, (transact) =>
+      this.queries.create(body, currentSession(request)?.userId, scope, { transact }), FAMILY_CONFLICT_CODE);
   }
 
   @Put(':productionPlanId')

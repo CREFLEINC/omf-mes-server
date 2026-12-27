@@ -20,6 +20,7 @@ import { configureApp } from '../src/app.setup';
 import { hashPassword } from '../src/auth/password';
 import { parseIfMatch } from '../src/common/optimistic-lock';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { expectOnceAfterFailure } from './support/resend-after-failure';
 
 const LOGIN_ID = 'e2e-pde-probe';
 const NOPERM_ID = 'e2e-pde-noperm';
@@ -154,6 +155,13 @@ describe('작업 전 점검 통제 판정 조회 (e2e)', () => {
     expect(listed.body.items[0]).toMatchObject({ precheckDecisionId: response.body.precheckDecisionId });
   });
 
+  it('저장이 실패하면 판정이 남지 않고, 같은 키로 다시 보내면 한 번만 기록된다', async () => {
+    const key = randomUUID();
+    const decision = { workOrderId: workOrderAId, equipmentId: equipmentAId, decidedAt: T2, controlLevelCode: 'WARN', decisionCode: 'PASSED' };
+
+    await expectOnceAfterFailure(prisma, () => postDecision(decision, { key }), 201);
+  });
+
   it('⭐ BLOCKED 도 기록된다 — 차단이 남는다', async () => {
     const response = await postDecision({
       workOrderId: workOrderAId,
@@ -248,11 +256,11 @@ describe('작업 전 점검 통제 판정 조회 (e2e)', () => {
     ).expect(403);
   });
 
-  function postDecision(body: Record<string, unknown>, options: { cookie?: string[] } = {}) {
+  function postDecision(body: Record<string, unknown>, options: { cookie?: string[]; key?: string } = {}) {
     return request(app.getHttpServer())
       .post(BASE)
       .set('Cookie', options.cookie ?? cookie)
-      .set('Idempotency-Key', randomUUID())
+      .set('Idempotency-Key', options.key ?? randomUUID())
       .set('X-Worker-No', workerNo)
       .send(body);
   }

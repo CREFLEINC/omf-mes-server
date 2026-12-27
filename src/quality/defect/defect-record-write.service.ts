@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 
 import { requestPlant } from '../../app/dashboard/dashboard-scope';
 import { ContractException, ERROR_CODE, ErrorItem } from '../../common/errors';
-import { assertCodeValues } from '../../common/master';
+import { type WriteTransaction, assertCodeValues } from '../../common/master';
 import { PrismaService } from '../../prisma/prisma.service';
 import { assertNotFinalized } from '../../production/work-order/final-close-guard';
 import { bundleLotWhere, isBundleIqcTarget } from '../inspection/inspection-request-lots';
@@ -77,7 +77,9 @@ const SYSTEM_PROCESS_NAME: Record<InspectionDefectSource, string> = { IQC: '수�
 export class DefectRecordWriteService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async create(input: DefectRecordCreate, actor: DefectRecordActor): Promise<DefectRecordView> {
+  async create(
+    input: DefectRecordCreate, actor: DefectRecordActor, transact: WriteTransaction<DefectRecordView>,
+  ): Promise<DefectRecordView> {
     await assertCodeValues(this.prisma, [
       { field: 'sourceCode', value: input.sourceCode, groupCode: 'DEFECT_RECORD_SOURCE' },
     ]);
@@ -108,10 +110,10 @@ export class DefectRecordWriteService {
     }))?.worker_id ?? null;
 
     const finalCloseTarget = target.workOrderId ?? (await this.resultWorkOrderOf(input.productionResultId));
-    const row = await this.prisma.$transaction(async (tx) => {
+    return transact(async (tx) => {
       // 최종 마감된 W/O 의 불량은 받지 않는다 — 매칭의 생산 수량(불량 몫)이 바뀐다(피처 017 FR-012). W/O 는 FOR SHARE 로 읽는다.
       if (finalCloseTarget !== null) await assertNotFinalized(tx, finalCloseTarget, 'DEFECT');
-      return tx.defect_record.create({
+      return defectRecordView(await tx.defect_record.create({
         data: {
           source_type_code: input.sourceCode,
           defect_code_id: BigInt(input.defectCodeId),
@@ -133,9 +135,8 @@ export class DefectRecordWriteService {
           created_by: actor.appUserId === undefined ? null : BigInt(actor.appUserId),
         },
         include: DEFECT_RECORD_INCLUDE,
-      });
+      }));
     });
-    return defectRecordView(row);
   }
 
   /** W/O 를 싣지 않은 실적 불량 — 그 실적의 W/O 가 최종 마감 판정 대상이다. */

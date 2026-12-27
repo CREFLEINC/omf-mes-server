@@ -14,6 +14,7 @@ import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { expectOnceAfterFailure } from './support/resend-after-failure';
 
 const PREFIX = 'MDPOP';
 const ITEM_CODE = `${PREFIX}-ITEM`;
@@ -69,6 +70,16 @@ describe('POP 자재 불량 등록 (e2e)', () => {
       occurrence_process_id: ids.process, detection_process_id: ids.process,
       source_document_id: ids.consumption, worker_id: own.workerId, created_by: null,
     });
+  });
+
+  it('저장이 실패하면 불량이 남지 않고, 같은 키로 다시 보내면 한 번만 기록된다', async () => {
+    const key = newKey();
+    const send = () => asPop(request(app.getHttpServer()).post('/api/quality/defect-records').set('Idempotency-Key', key).send({
+      sourceCode: 'MATERIAL', defectCodeId: Number(ids.defectCode), defectQty: 1, uomId: Number(ids.uom),
+      detectedAt: `${DAY}T04:05:00.000Z`, lotId: Number(ids.materialLot),
+    }), own);
+
+    await expectOnceAfterFailure(prisma, send, 201);
   });
 
   it('⭐ POP 이 같은 사번으로 그 LOT 을 보류한다 — 보류·상태 이력의 주체가 단말 작업자다', async () => {
