@@ -92,6 +92,19 @@ describe('서버 DB 연결 제한 (e2e)', () => {
     }
   });
 
+  it('연결이 2초 넘게 모자라도 트랜잭션이 기다렸다가 시작한다', async () => {
+    const service = serviceWith((url) => url.searchParams.set('connection_limit', '1'));
+    try {
+      const holding = service.$queryRaw`SELECT 1 FROM pg_sleep(3)`.then(() => undefined);
+      await new Promise((resolve) => setTimeout(resolve, 200));
+
+      await expect(service.$transaction((tx) => tx.$queryRaw`SELECT 1 AS one`)).resolves.toEqual([{ one: 1 }]);
+      await holding;
+    } finally {
+      await service.$disconnect();
+    }
+  });
+
   it('URL 에 적은 값은 그대로 두고 빠진 것만 더한다', async () => {
     const service = serviceWith((url) => url.searchParams.set('options', '-c statement_timeout=5min'));
     try {

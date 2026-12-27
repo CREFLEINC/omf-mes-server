@@ -11,6 +11,11 @@ const SESSION_LIMITS = [
   ['lock_timeout', '10s'],
 ] as const;
 const CONNECTION_LIMIT = '20';
+/**
+ * 트랜잭션이 연결을 기다리는 시간. Prisma 기본은 2초라, 낱개 질의가 10초(`pool_timeout`)를 기다리는 동안 트랜잭션으로 시작하는
+ * 요청(목록 조회·쓰기 대부분)만 먼저 500 이 됐다. 둘을 맞춘다. 자기 값을 적은 자리는 그 값을 쓴다.
+ */
+const TRANSACTION_MAX_WAIT_MS = 10_000;
 
 export function withServerLimits(databaseUrl: string): string {
   const url = new URL(databaseUrl);
@@ -29,7 +34,10 @@ export function withServerLimits(databaseUrl: string): string {
 export class PrismaService extends PrismaClient implements OnModuleInit, OnModuleDestroy {
   constructor() {
     const databaseUrl = process.env.DATABASE_URL;
-    super(databaseUrl ? { datasourceUrl: withServerLimits(databaseUrl) } : {});
+    super({
+      transactionOptions: { maxWait: TRANSACTION_MAX_WAIT_MS },
+      ...(databaseUrl ? { datasourceUrl: withServerLimits(databaseUrl) } : {}),
+    });
   }
 
   async onModuleInit(): Promise<void> {
