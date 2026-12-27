@@ -1,11 +1,12 @@
 import { Prisma } from '@prisma/client';
 
+import type { WriteTransaction } from '../../common/master';
 import { NumberingService } from '../../core/numbering';
 import { PrismaService } from '../../prisma/prisma.service';
 import { assertBusinessUnitAndWarehouses, assertSalesOrderRemaining } from './shipment-request-create-rules';
 import { ShipmentRequestQueryService } from './shipment-request-query.service';
 import { ShipmentRequestView } from './shipment-request-view';
-import { ShipmentRequestCreate, ShipmentRequestService } from './shipment-request.service';
+import { ShipmentRequestActor, ShipmentRequestCreate, ShipmentRequestService } from './shipment-request.service';
 import { LogisticsHandoverNotifier } from '../logistics-handover';
 
 const HANDOVER = {
@@ -99,20 +100,19 @@ function stub() {
     },
   };
   const queries = {
-    get: async (id: number) => {
+    getWithin: async (_db: unknown, id: bigint) => {
       recorded.order.push('readback');
-      return { shipmentRequestId: id } as unknown as ShipmentRequestView;
+      return { shipmentRequestId: Number(id) } as unknown as ShipmentRequestView;
     },
   };
-  return {
-    service: new ShipmentRequestService(
-      prisma as unknown as PrismaService,
-      numbering as unknown as NumberingService,
-      queries as unknown as ShipmentRequestQueryService,
-      HANDOVER,
-    ),
-    recorded,
-  };
+  const service = new ShipmentRequestService(
+    prisma as unknown as PrismaService,
+    numbering as unknown as NumberingService,
+    queries as unknown as ShipmentRequestQueryService,
+    HANDOVER,
+  );
+  const transact = prisma.$transaction as unknown as WriteTransaction<ShipmentRequestView>;
+  return { create: (input: ShipmentRequestCreate, actor: ShipmentRequestActor) => service.create(input, actor, transact), recorded };
 }
 
 function body(overrides: Partial<ShipmentRequestCreate> = {}): ShipmentRequestCreate {
@@ -132,7 +132,7 @@ describe('출하작업지시 편성 — 트랜잭션 순서 (§3-1)', () => {
   it('⭐⭐ 번호를 $transaction 「밖」에서 뽑는다', async () => {
     const harness = stub();
 
-    await harness.service.create(body(), ACTOR);
+    await harness.create(body(), ACTOR);
 
     // ⛔ 안에서 부르면 한 요청이 커넥션을 둘 쥐고, 동시 요청이 풀에 이르면 `P2024` 로 죽는다.
     //   e2e 는 이 변이를 전건 초록으로 통과시킨다 — 이 단언이 유일한 그물이다.
@@ -148,7 +148,7 @@ describe('출하작업지시 편성 — 트랜잭션 순서 (§3-1)', () => {
   it('⭐⭐ OQC 기준 조회와 의뢰 채번도 $transaction 「밖」이다', async () => {
     const harness = stub();
 
-    await harness.service.create(
+    await harness.create(
       body({
         lines: [
           { itemId: 21, requestedQty: 100, allocatedQty: 60, uomId: 31, shippingInspectionRequired: true, warehouseId: 5 },
@@ -184,7 +184,7 @@ describe('출하작업지시 편성 — 트랜잭션 순서 (§3-1)', () => {
   it('⭐ 채번 기간 축이 requestedShipDate 다 — 서버가 「오늘」로 다시 잡지 않는다', async () => {
     const harness = stub();
 
-    await harness.service.create(body({ requestedShipDate: '2031-03-01' }), ACTOR);
+    await harness.create(body({ requestedShipDate: '2031-03-01' }), ACTOR);
 
     // 공유계약 C-8 과 같은 이유다(자정을 넘긴 재전송이 다른 날 번호를 받는다).
     expect(harness.recorded.numbered).toEqual([['SHIPMENT_REQUEST', null, '2031-03-01']]);
@@ -193,7 +193,7 @@ describe('출하작업지시 편성 — 트랜잭션 순서 (§3-1)', () => {
   it('되읽기가 ③b 의 상세 뷰다 — 201 본문을 여기서 새로 짓지 않는다', async () => {
     const harness = stub();
 
-    const view = await harness.service.create(body(), ACTOR);
+    const view = await harness.create(body(), ACTOR);
 
     // 두 벌을 만들면 편성 직후와 재조회가 갈린다(§4 · 파생 축 둘이 그 자리다).
     expect(view).toEqual({ shipmentRequestId: 77 });
@@ -203,7 +203,7 @@ describe('출하작업지시 편성 — 트랜잭션 순서 (§3-1)', () => {
   it('넣는 값 — status_code 상수 · line_no 1부터 · created_by 는 세션 계정', async () => {
     const harness = stub();
 
-    await harness.service.create(
+    await harness.create(
       body({
         lines: [
           { itemId: 21, requestedQty: 100, allocatedQty: 60, uomId: 31, shippingInspectionRequired: true, warehouseId: 5 },
@@ -296,7 +296,7 @@ describe('출하작업지시 편성 — 사업부·줄 출고 창고·S/O 나누
 
   it('D-1 fulfillmentPlantId 를 보내면 400 — 참조 질의 전에 막는다', async () => {
     const harness = stub();
-    await expect(harness.service.create(body({ fulfillmentPlantId: 3 }), ACTOR)).rejects.toMatchObject({ status: 400 });
+    await expect(harness.create(body({ fulfillmentPlantId: 3 }), ACTOR)).rejects.toMatchObject({ status: 400 });
     expect(harness.recorded.order).toEqual([]);
   });
 });

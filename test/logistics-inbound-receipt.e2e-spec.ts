@@ -19,6 +19,7 @@ import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { hashPassword } from '../src/auth/password';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { expectOnceAfterFailure } from './support/resend-after-failure';
 
 const LOGIN_ID = 'e2e-ir-probe';
 const NOPERM_ID = 'e2e-ir-noperm';
@@ -912,6 +913,15 @@ describe('입하 등록 (e2e)', () => {
     ).toBe(2);
   });
 
+  it('차이 — 저장이 실패하면 남지 않고, 같은 키로 다시 보내면 한 번만 등록된다', async () => {
+    const { inboundReceiptLineId } = (await legacy()).lines[0];
+    const idempotencyKey = key();
+
+    await expectOnceAfterFailure(prisma, () => sendVariance(inboundReceiptLineId, varianceBody(), idempotencyKey), 201);
+
+    expect(await prisma.inbound_variance.count({ where: { inbound_receipt_line_id: BigInt(inboundReceiptLineId) } })).toBe(1);
+  });
+
   it('차이 — 등록해도 received_qty 가 그대로다(원장도 라인 상태도 안 움직인다)', async () => {
     const { purchaseOrderLineId } = await seedOrderLine(100);
     const detail = await legacy({
@@ -1004,11 +1014,11 @@ describe('입하 등록 (e2e)', () => {
     return { varianceTypeCode: 'SHORTAGE', varianceQty: 5, uomId, ...overrides };
   }
 
-  function sendVariance(inboundReceiptLineId: number, draft: object): request.Test {
+  function sendVariance(inboundReceiptLineId: number, draft: object, idempotencyKey = key()): request.Test {
     return request(app.getHttpServer())
       .post(`/api/logistics/inbound-receipt-lines/${inboundReceiptLineId}/variances`)
       .set('Cookie', cookie)
-      .set('Idempotency-Key', key())
+      .set('Idempotency-Key', idempotencyKey)
       .set('X-Worker-No', 'W-0001')
       .send(draft);
   }

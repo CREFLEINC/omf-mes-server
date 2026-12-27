@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 
 import type { SessionScope } from '../../auth/session.types';
 import { ContractException, ERROR_CODE, ErrorItem, field } from '../../common/errors';
-import { assertCodeValues, day } from '../../common/master';
+import { type WriteTransaction, assertCodeValues, day } from '../../common/master';
 import { NumberingService } from '../../core/numbering';
 import { PrismaService } from '../../prisma/prisma.service';
 import { LogisticsHandoverNotifier } from '../logistics-handover';
@@ -72,7 +72,9 @@ export class ShipmentRequestService {
     private readonly handover: LogisticsHandoverNotifier,
   ) {}
 
-  async create(input: ShipmentRequestCreate, actor: ShipmentRequestActor): Promise<ShipmentRequestView> {
+  async create(
+    input: ShipmentRequestCreate, actor: ShipmentRequestActor, transact: WriteTransaction<ShipmentRequestView>,
+  ): Promise<ShipmentRequestView> {
     await this.assertCreatable(input, actor);
     // ⛔⛔ 채번은 `$transaction` 을 «열기 전»이다 — 안에서 부르면 한 요청이 커넥션을 둘 쥐고,
     //    동시 요청이 풀에 이르면 서로를 기다려 `P2024` 로 죽는다(`numbering.service.ts:87-89`).
@@ -93,21 +95,20 @@ export class ShipmentRequestService {
       input.requestedShipDate,
     );
     const requestedAt = new Date();
-    const shipmentRequestId = await this.prisma.$transaction(async (tx) => {
+    return transact(async (tx) => {
       // 잔여 검사는 트랜잭션 안이다 — 같은 S/O 를 동시에 두 번 편성해도 줄 잠금 뒤에 세어 넘지 않는다.
       assertSalesOrderRemaining(input.lines, await lockSalesOrderLineAssignments(tx, input.lines));
       const id = await this.write(tx, input, no, actor.appUserId);
       await writeOqcRequests(tx, id, oqc, actor.appUserId, requestedAt);
       await this.handover.shipmentPicking(tx, id);
       if (oqc.length > 0) await this.handover.oqcRequested(tx, id, oqc.length);
-      return id;
+      // ⭐ 201 본문은 ③b 의 상세 뷰 **그대로**다 — 파생 축 둘(진행·검사)을 여기서 다시 판정하면
+      //   같은 건이 편성 직후와 재조회에서 다르게 보인다.
+      return this.queries.getWithin(tx, id);
     });
-    // ⭐ 201 본문은 ③b 의 상세 뷰 **그대로**다 — 파생 축 둘(진행·검사)을 여기서 다시 판정하면
-    //   같은 건이 편성 직후와 재조회에서 다르게 보인다.
-    return this.queries.get(Number(shipmentRequestId));
   }
 
-  /** 헤더 → 라인. ⛔ 되읽기는 트랜잭션 «밖»이다 — ③b 의 질의가 `PrismaService` 로 돈다. */
+  /** 헤더 → 라인. */
   private async write(
     tx: Prisma.TransactionClient,
     input: ShipmentRequestCreate,

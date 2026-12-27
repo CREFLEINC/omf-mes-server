@@ -21,6 +21,7 @@ import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { hashPassword } from '../src/auth/password';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { expectOnceAfterFailure } from './support/resend-after-failure';
 
 const LOGIN_ID = 'e2e-shipment-request-write-probe';
 const NOPERM_ID = 'e2e-shipment-request-write-noperm';
@@ -502,6 +503,17 @@ describe('출하작업지시 편성 (e2e)', () => {
     }
   });
 
+  it('저장이 실패하면 지시서도 OQC 의뢰도 남지 않고, 같은 키로 다시 보내면 한 건씩만 선다', async () => {
+    const key = randomUUID();
+    const draft = payload({ lines: [line({ itemId: ids.item1, allocatedQty: 20, shippingInspectionRequired: true })] });
+
+    const done = await expectOnceAfterFailure(prisma, () => post(draft, key), 201);
+
+    const where = { inspection_type_code: 'OQC', target_type_code: 'SHIPMENT_REQUEST', target_id: BigInt(done.body.shipmentRequestId as number) };
+    expect(await prisma.inspection_request.count({ where })).toBe(1);
+    expect(done.body.lines).toHaveLength(1);
+  });
+
   /**
    * 공장별 품목 OQC 자동 의뢰(사용자 결정 2026-12-21) — 줄의 출고 창고 공장에서 켠 품목은 LOT 완료 때 OQC 가 서므로 편성이 헤더 의뢰를 또 세우지 않는다.
    * 줄의 필수 표시는 그대로 두어, 출하 관문이 피킹한 LOT 의 판정을 본다.
@@ -808,8 +820,8 @@ describe('출하작업지시 편성 (e2e)', () => {
     return response.body as RequestBody;
   }
 
-  function post(body: Record<string, unknown>): request.Test {
-    return request(app.getHttpServer()).post(BASE).set('Cookie', cookie).set('Idempotency-Key', randomUUID()).send(body);
+  function post(body: Record<string, unknown>, key: string = randomUUID()): request.Test {
+    return request(app.getHttpServer()).post(BASE).set('Cookie', cookie).set('Idempotency-Key', key).send(body);
   }
 
   /** 잔여 시험마다 새 S/O(줄 하나) — 다른 시험의 편성이 잔여를 흔들지 않는다. */

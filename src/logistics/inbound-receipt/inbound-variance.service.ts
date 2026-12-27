@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 
-import { assertCodeValues } from '../../common/master';
+import { type WriteTransaction, assertCodeValues } from '../../common/master';
 import { PrismaService } from '../../prisma/prisma.service';
 import { recordTerminalWorkerAudit } from '../../audit/terminal-worker-audit';
 import { LogisticsWriteActor } from '../logistics-write-actor';
@@ -28,6 +28,7 @@ export class InboundVarianceService {
     inboundReceiptLineId: number,
     input: InboundVarianceCreateInput,
     actor: LogisticsWriteActor,
+    transact: WriteTransaction<InboundVarianceView>,
   ): Promise<InboundVarianceView> {
     const line = await this.prisma.inbound_receipt_line.findUnique({
       where: { inbound_receipt_line_id: inboundReceiptLineId },
@@ -41,7 +42,7 @@ export class InboundVarianceService {
       { field: 'reasonCode', value: input.reasonCode, groupCode: 'INBOUND_VARIANCE_REASON' },
     ]);
 
-    const row = await this.prisma.$transaction(async (tx) => {
+    return transact(async (tx) => {
       const created = await tx.inbound_variance.create({ data: {
         inbound_receipt_line_id: line.inbound_receipt_line_id,
         variance_type_code: input.varianceTypeCode,
@@ -54,9 +55,8 @@ export class InboundVarianceService {
         actor: actor.terminalAudit, targetTypeCode: 'INBOUND_VARIANCE',
         targetId: created.inbound_variance_id, eventTypeCode: 'CREATE',
       });
-      return created;
+      return inboundVarianceView(created);
     });
-    return inboundVarianceView(row);
   }
 
   /** 없는 라인이면 빈 배열이다 — 계약이 이 경로에 404 를 선언하지 않았다(P/O `lines()` 선례). */

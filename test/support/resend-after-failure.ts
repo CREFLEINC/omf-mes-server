@@ -2,11 +2,13 @@ import type { Response } from 'supertest';
 
 import { PrismaService } from '../../src/prisma/prisma.service';
 
-/** 재고·전표·LOT 을 새로 만드는 표 — 등록이 두 번 처리되면 이 가운데 하나 이상이 더 는다. */
+/** 재고·전표·LOT·기록을 새로 만드는 표 — 등록이 두 번 처리되면 이 가운데 하나 이상이 더 는다. */
 const TABLES = [
   'inventory.inventory_transaction', 'inventory.inventory_adjustment', 'inventory.stock_direct_registration', 'logistics.goods_issue',
   'logistics.goods_receipt', 'logistics.material_issue_request', 'logistics.picking_line', 'logistics.recycle_entry', 'logistics.shipment',
-  'logistics.stock_transfer', 'trace.lot', 'app.approval_request', 'integration.integration_message',
+  'logistics.stock_transfer', 'logistics.purchase_order', 'logistics.shipment_request', 'logistics.inbound_variance',
+  'planning.production_plan', 'production.work_order', 'production.precheck_decision', 'quality.defect_record',
+  'quality.inspection_request', 'trace.lot', 'app.approval_request', 'integration.integration_message',
 ];
 
 async function rowCounts(prisma: PrismaService): Promise<Record<string, number>> {

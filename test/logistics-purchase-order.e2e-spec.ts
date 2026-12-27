@@ -19,6 +19,7 @@ import { configureApp } from '../src/app.setup';
 import { hashPassword } from '../src/auth/password';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { seedRoute } from './approval-request.fixture';
+import { expectOnceAfterFailure } from './support/resend-after-failure';
 
 const LOGIN_ID = 'e2e-po-write-probe';
 const NOPERM_ID = 'e2e-po-write-noperm';
@@ -177,6 +178,16 @@ describe('P/O 등록·헤더 수정·라인 치환·상신 (e2e)', () => {
         where: { purchase_order_id: first.body.purchaseOrder.purchaseOrderId },
       }),
     ).toBe(1);
+  });
+
+  it('P/O — 저장이 실패하면 P/O 가 남지 않고, 같은 키로 다시 보내면 한 건만 선다', async () => {
+    const draft = body();
+    const idempotencyKey = key();
+
+    const done = await expectOnceAfterFailure(prisma, () => send(draft, idempotencyKey), 201);
+
+    expect(done.headers.etag).toBe('1');
+    expect(done.body.lines).toHaveLength(draft.lines.length);
   });
 
   it('P/O — 상세가 ETag 를 헤더로만 내린다(본문에 versionNo 가 없다)', async () => {

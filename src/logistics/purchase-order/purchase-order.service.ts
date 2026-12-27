@@ -2,7 +2,7 @@ import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE, ErrorItem } from '../../common/errors';
-import { optionalDate } from '../../common/master';
+import { type WriteTransaction, optionalDate } from '../../common/master';
 import { assertUpdated } from '../../common/optimistic-lock';
 import { ApprovalService } from '../../core/approval';
 import { NumberingService } from '../../core/numbering';
@@ -53,6 +53,11 @@ export interface PurchaseOrderCreateInput {
   lines: PurchaseOrderLineWriteInput[];
 }
 
+export interface PurchaseOrderCreated {
+  detail: PurchaseOrderDetail;
+  versionNo: number;
+}
+
 export interface PurchaseOrderUpdateInput {
   supplierId: number;
   orderDate: string;
@@ -73,7 +78,8 @@ export class PurchaseOrderService {
   async create(
     input: PurchaseOrderCreateInput,
     appUserId: number,
-  ): Promise<{ detail: PurchaseOrderDetail; versionNo: number }> {
+    transact: WriteTransaction<PurchaseOrderCreated>,
+  ): Promise<PurchaseOrderCreated> {
     // 계약이 「최소 1행」이라 적었으나 `minItems` 를 걸지 않아 가드가 빈 배열을 통과시킨다
     // (입고 선례 `goods-receipt.service.ts:120`).
     if (input.lines.length === 0) {
@@ -95,7 +101,7 @@ export class PurchaseOrderService {
       input.orderDate,
     );
 
-    const purchaseOrderId = await this.prisma.$transaction(async (tx) => {
+    return transact(async (tx) => {
       // ⚠ businessUnitId × plantId 의 법인 정합은 보지 않는다(입고의 warehouse.plant_id
       //   검사와 다른 자리 — 두 FK 가 각자 다른 legal_entity 에 달려도 그대로 저장된다.
       //   이 PR 은 원장을 지나지 않아 파급이 작지만 다음 전달분 「알려둘 것」감이다).
@@ -127,10 +133,8 @@ export class PurchaseOrderService {
           tolerance_under_qty: line.toleranceUnderQty ?? 0,
         })),
       });
-      return created.purchase_order_id;
+      return this.query.get(Number(created.purchase_order_id), tx);
     });
-
-    return this.query.get(Number(purchaseOrderId));
   }
 
   /**

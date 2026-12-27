@@ -1,8 +1,11 @@
 import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE } from '../../common/errors';
+import type { WriteTransaction } from '../../common/master';
 import { PrismaService } from '../../prisma/prisma.service';
-import { InboundVarianceService } from './inbound-variance.service';
+import { LogisticsWriteActor } from '../logistics-write-actor';
+import { InboundVarianceView } from './inbound-variance-view';
+import { InboundVarianceCreateInput, InboundVarianceService } from './inbound-variance.service';
 
 type Args = Record<string, unknown>;
 
@@ -56,7 +59,10 @@ function fake(auditFails = false) {
     },
   };
 
-  return { service: new InboundVarianceService(prisma as unknown as PrismaService), recorded };
+  const service = new InboundVarianceService(prisma as unknown as PrismaService);
+  const transact = prisma.$transaction as unknown as WriteTransaction<InboundVarianceView>;
+  const create = (lineId: number, input: InboundVarianceCreateInput, actor: LogisticsWriteActor) => service.create(lineId, input, actor, transact);
+  return { service: { create }, recorded };
 }
 
 describe('InboundVarianceService.create', () => {
