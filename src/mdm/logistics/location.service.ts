@@ -9,7 +9,7 @@ import { lockWarehouse, issueCode } from './location-code';
 import { assertRestrictable } from './location-item.service';
 import { assertArrivalRemains, closableBranch } from './location-closing';
 import { assertKeptPlace, assertNoStock, assertParentEmpty, assertSentLevel, branchIds, levelUnder, parentError } from './location-hierarchy';
-import { Editability, PUTAWAY_STAGING, ReferenceQuery, Referrer, aliasOf, countReferences, optional, referencePage, referenceWhere } from '../../common/master';
+import { Editability, PUTAWAY_STAGING, ReferenceQuery, Referrer, aliasOf, countReferences, optional, referencePage, referenceWhere, referenceCountOf } from '../../common/master';
 
 /**
  * 로케이션을 FK 로 가리키는 자리 전부다. `pg_constraint` 에서 뽑았고,
@@ -193,7 +193,7 @@ export class LocationService {
       editability: {
         codeEditable: false,
         reason: row.system_role_code === null ? 'AUTO_ISSUED' : 'SYSTEM_OWNED',
-        referenceCount,
+        ...referenceCountOf(referenceCount),
       },
       versionNo: row.version_no,
     };

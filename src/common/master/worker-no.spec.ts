@@ -185,7 +185,6 @@ const WORKER_TABLE_READERS = [
   'maintenance/breakdown/breakdown-attachment.service.ts',
   'maintenance/breakdown/breakdown-create.service.ts',
   'maintenance/inspection/inspection-write.service.ts',
-  'mdm/organization/department.service.ts',
   'mdm/organization/worker.service.ts',
   // 계획 제안 확정의 보완 작업자 — 공장·활성만 본다. 사번 헤더 판정이 아니다.
   'planning/plan-proposal/proposal-confirm-check.ts',

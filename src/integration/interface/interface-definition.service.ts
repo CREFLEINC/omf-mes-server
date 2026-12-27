@@ -9,6 +9,9 @@ import {
   optional,
   referencePage,
   referenceWhere,
+  REFERENCE_TAKE,
+  referenceCountText,
+  referenceEditability,
 } from '../../common/master';
 import { assertUpdated } from '../../common/optimistic-lock';
 import { PagedResponse, pagedResponse } from '../../common/pagination';
@@ -128,7 +131,7 @@ export class InterfaceDefinitionService {
     const [mappings, pendingMessageCount, referenceCount] = await Promise.all([
       this.readMappings(definitionId),
       this.pendingMessages(row.interface_code),
-      this.prisma.integration_message.count({ where: { interface_code: row.interface_code } }),
+      this.prisma.integration_message.count({ where: { interface_code: row.interface_code }, take: REFERENCE_TAKE }),
     ]);
 
     return {
@@ -137,11 +140,7 @@ export class InterfaceDefinitionService {
       // ⛔ 연계 코드를 가리키는 것은 «문자열»이다 — `integration_message.interface_code` 에
       // FK 가 없다. 그래도 셀 수는 있다(같은 값으로 세면 된다). 계약이 「interfaceCode 는
       // 참조가 0일 때만 보낼 수 있다」로 그 판정을 요구했다.
-      editability: {
-        codeEditable: referenceCount === 0,
-        reason: referenceCount === 0 ? 'EDITABLE' : 'REFERENCED',
-        referenceCount,
-      },
+      editability: referenceEditability(referenceCount),
       pendingMessageCount,
       versionNo: row.version_no,
     };
@@ -192,6 +191,7 @@ export class InterfaceDefinitionService {
     if (input.interfaceCode !== undefined && input.interfaceCode !== current.interface_code) {
       const referenceCount = await this.prisma.integration_message.count({
         where: { interface_code: current.interface_code },
+        take: REFERENCE_TAKE,
       });
       if (referenceCount > 0) {
         throw new ContractException(HttpStatus.BAD_REQUEST, [
@@ -199,7 +199,7 @@ export class InterfaceDefinitionService {
             scope: 'field',
             field: 'interfaceCode',
             code: ERROR_CODE.STATE_LOCKED,
-            message: `이 연계 코드를 가리키는 메시지가 ${referenceCount}건 있어 코드를 바꿀 수 없습니다.`,
+            message: `이 연계 코드를 가리키는 메시지가 ${referenceCountText(referenceCount)} 있어 코드를 바꿀 수 없습니다.`,
           },
         ]);
       }

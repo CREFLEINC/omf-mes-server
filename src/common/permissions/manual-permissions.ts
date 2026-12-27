@@ -249,8 +249,7 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   'GET /quality/lot-oqc-inspections:refill-candidates': ['P-04-11'], // POP 단말만(사용자 결정 2026-12-25)
   'POST /quality/lot-oqc-inspections/{inspectionResultId}:cancel': ['P-04-11'], // POP 단말만(사용자 결정 2026-12-25)
   'POST /quality/lot-oqc-inspections': ['P-04-11', 'W-04-03'], // 관리웹 계정도 판정한다(사용자 결정 2026-12-21)
-  // 부서×이벤트 알림 설정 — W-CO-11(알람 수신자 설정)이 재설계로 이 경로로 옮겨 간다. 기존 구독
-  // 경로를 대신하는 같은 화면의 조회·저장·수신자 후보다(omf-all-around#160 · 장부 P-92).
+  // 부서×이벤트 알림 설정 — W-CO-11(알람 수신자 설정)의 조회·저장·수신자 후보다(omf-all-around#160 · 장부 P-92).
   'GET /app/notification-settings': ['W-CO-11'],
   // 인계작업 알림 설정(W-CO-14)도 같은 수신자 고르기를 쓴다(omf-all-around#190 · 장부 P-134).
   'GET /app/notification-settings/recipient-candidates': ['W-CO-11', 'W-CO-14'],
