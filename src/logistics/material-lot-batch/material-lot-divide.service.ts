@@ -2,11 +2,11 @@ import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { recordTerminalWorkerAudit } from '../../audit/terminal-worker-audit';
-import type { MaterialLotWriteActor } from '../../auth/terminal-material-lot-scope';
 import { ContractException } from '../../common/errors';
 import { divideMaterialLotWithin, type MaterialLotBatchActor } from '../../core/lot';
 import { PrismaService } from '../../prisma/prisma.service';
 import { isDuplicateLotNo } from '../../trace/lot/lot-rules';
+import type { MaterialLotWriteActor } from '../terminal-access/terminal-material-lot-scope';
 import { MaterialLotTabService, type MaterialLotTabRowView } from './material-lot-tab.service';
 
 /** 계약 `MaterialLotDivide` — 포장 단위(조각 하나의 수량). */

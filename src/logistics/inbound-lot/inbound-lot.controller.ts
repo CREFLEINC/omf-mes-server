@@ -3,12 +3,12 @@ import type { Request } from 'express';
 
 import { TerminalAccess } from '../../auth/terminal-access';
 import { currentTerminal } from '../../auth/terminal-context';
-import { assertTerminalLogisticsScope, logisticsAppUserId } from '../../auth/terminal-logistics-scope';
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
 import { runIdempotent } from '../../common/master';
 import { PagedResponse } from '../../common/pagination';
 import { logisticsWriteActorOf } from '../logistics-write-actor';
+import { assertTerminalLogisticsScope, logisticsAppUserId } from '../terminal-access/terminal-logistics-scope';
 import {
   InboundLotLotsService, InboundLotSupplierLotResult, InboundLotSupplierLotSet, InboundLotUnregister,
 } from './inbound-lot-lots.service';

@@ -2,7 +2,6 @@ import { currentSession } from '../../auth/session-resolver.service';
 import { TerminalAccess } from '../../auth/terminal-access';
 import { logisticsWriteActorOf } from '../logistics-write-actor';
 import { currentTerminal } from '../../auth/terminal-context';
-import { assertTerminalLogisticsScope, logisticsAppUserId } from '../../auth/terminal-logistics-scope';
 import {
   Body,
   Controller,
@@ -26,6 +25,7 @@ import { idempotencyContextOf, runCreateIdempotent, runIdempotent } from '../../
 import { ifMatchVersion, setEtag } from '../../common/optimistic-lock';
 import { PagedResponse } from '../../common/pagination';
 import { OPERATION_PERMISSIONS } from '../../common/permissions';
+import { assertTerminalLogisticsScope, logisticsAppUserId } from '../terminal-access/terminal-logistics-scope';
 import { GoodsIssueQuery, GoodsIssueQueryService } from './goods-issue-query.service';
 import { GoodsIssueCreate, GoodsIssueLineCreate } from './goods-issue-rules';
 import { GoodsIssueUpdateService } from './goods-issue-update.service';

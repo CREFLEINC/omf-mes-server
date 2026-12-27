@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client';
 
-import { WORK_HISTORY_ACTIVE_STATUSES } from '../../auth/terminal-work-history-scope';
 import { ERROR_CODE, field, one } from '../../common/errors';
+import { WORK_HISTORY_ACTIVE_STATUSES } from '../terminal-access/terminal-work-history-scope';
 import type { AutoFinalizeReasonCode } from './auto-finalize-attempt';
 import type { AutoFinalizeStateCode } from './auto-finalize-status';
 import { itemMatchWhere } from './work-order-bom-items';

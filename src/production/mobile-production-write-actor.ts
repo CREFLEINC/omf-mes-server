@@ -4,7 +4,7 @@ import type { Request } from 'express';
 import type { TerminalWorkerAuditActor } from '../audit/terminal-worker-audit';
 import { currentSession } from '../auth/session-resolver.service';
 import { currentTerminal } from '../auth/terminal-context';
-import { currentTerminalMobileProductionWorkerId } from '../auth/terminal-mobile-production-scope';
+import { currentTerminalMobileProductionWorkerId } from './terminal-access/terminal-mobile-production-scope';
 
 export type MobileProductionWriteActor =
   | { appUserId: number; terminalAudit?: never }

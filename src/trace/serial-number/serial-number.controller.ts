@@ -3,13 +3,13 @@ import { JwtService } from '@nestjs/jwt';
 import type { Request } from 'express';
 
 import { TerminalAccess } from '../../auth/terminal-access';
-import { assertTerminalLotReadScope } from '../../auth/terminal-lot-read-scope';
-import { assertTerminalProductionScope } from '../../auth/terminal-production-scope';
 import { Contract } from '../../common/contract';
 import { FAMILY_CONFLICT_CODE } from '../../common/idempotency';
 import { PagedResponse } from '../../common/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
+import { assertTerminalProductionScope } from '../../production/terminal-access/terminal-production-scope';
 import { InputMaterials, LotGenealogyQueryService } from '../lot/lot-genealogy-query.service';
+import { assertTerminalLotReadScope } from '../terminal-access/terminal-lot-read-scope';
 import {
   SerialNumberBatchCreate,
   SerialNumberBatchResult,

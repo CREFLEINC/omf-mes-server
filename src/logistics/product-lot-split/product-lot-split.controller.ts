@@ -3,10 +3,10 @@ import type { Request } from 'express';
 
 import { runDocumentIssueWriteWithRetry } from '../../app/document-issue/document-issue-sequence';
 import { TerminalAccess } from '../../auth/terminal-access';
-import { assertTerminalLogisticsScope, currentTerminalLogisticsWorkerId } from '../../auth/terminal-logistics-scope';
 import { Contract } from '../../common/contract';
 import { FAMILY_CONFLICT_CODE, IdempotencyService } from '../../common/idempotency';
 import { idempotencyContextOf, runIdempotent } from '../../common/master';
+import { assertTerminalLogisticsScope, currentTerminalLogisticsWorkerId } from '../terminal-access/terminal-logistics-scope';
 import { ProductLotSplitConfirmBody, ProductLotSplitConfirmService } from './product-lot-split-confirm.service';
 import { ProductLotSplitListQuery, ProductLotSplitPage, ProductLotSplitQueryService } from './product-lot-split-query.service';
 import { ProductLotSplitBody, ProductLotSplitService, SplitActor } from './product-lot-split.service';

@@ -1,15 +1,15 @@
 import { HttpStatus } from '@nestjs/common';
 import type { Request } from 'express';
 
-import { ContractException, ERROR_CODE, MessageLocale, messageLocale } from '../common/errors';
-import { PrismaService } from '../prisma/prisma.service';
-import { outOfTerminalScope } from './terminal-access';
-import { TerminalContext } from './terminal-context';
-import { assertTerminalLot } from './terminal-lot-read-scope';
+import { outOfTerminalScope } from '../../auth/terminal-access';
+import { TerminalContext } from '../../auth/terminal-context';
+import { assertMobileInputTerminal } from '../../auth/terminal-mobile-input-scope';
+import { nonempty, positiveId, requirePlantQuery } from '../../auth/terminal-query';
+import { ContractException, ERROR_CODE, MessageLocale, messageLocale } from '../../common/errors';
+import { PrismaService } from '../../prisma/prisma.service';
+import { assertTerminalLot } from '../../trace/terminal-access/terminal-lot-read-scope';
 import { canReturnMaterial, isFieldReturnListQuery, isReturnableClosedQuery, returnProcessingWorkOrder } from './terminal-material-return-scope';
-import { assertMobileInputTerminal } from './terminal-mobile-input-scope';
 import { flagDenied, workOrderOutOfScope } from './terminal-production-scope';
-import { nonempty, positiveId, requirePlantQuery } from './terminal-query';
 import { workHistoryWorkOrderWhere } from './terminal-work-history-scope';
 
 /** POP 이 끝난(완료·마감) W/O 를 읽을 수 있는 `updatedSince` 의 한계 — 48시간(공장 하루 + 여유). */

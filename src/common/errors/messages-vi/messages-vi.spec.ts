@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { flagDenied } from '../../../auth/terminal-production-scope';
+import { flagDenied } from '../../../production/terminal-access/terminal-production-scope';
 import { localPeriod, periodUnlessPinned } from '../../period/plant-local-period';
 import { ContractException } from '../contract.exception';
 import { translateMessage } from '../message-locale';

@@ -4,12 +4,12 @@ import type { Request } from 'express';
 import { currentSession } from '../../auth/session-resolver.service';
 import { TerminalAccess } from '../../auth/terminal-access';
 import { currentTerminal } from '../../auth/terminal-context';
-import { assertTerminalMaterialLotScope, materialLotWriteActorOf } from '../../auth/terminal-material-lot-scope';
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
 import { runCreateIdempotent, runIdempotent } from '../../common/master';
 import { PagedResponse } from '../../common/pagination';
 import type { MaterialLotBatchActor } from '../../core/lot';
+import { assertTerminalMaterialLotScope, materialLotWriteActorOf } from '../terminal-access/terminal-material-lot-scope';
 import {
   MaterialLotBatchQuery,
   MaterialLotBatchQueryService,

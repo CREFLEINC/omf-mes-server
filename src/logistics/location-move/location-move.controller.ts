@@ -2,12 +2,12 @@ import { Body, Controller, HttpStatus, Post, Req } from '@nestjs/common';
 import type { Request } from 'express';
 
 import { TerminalAccess } from '../../auth/terminal-access';
-import { assertTerminalLogisticsScope } from '../../auth/terminal-logistics-scope';
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
 import { runCreateIdempotent } from '../../common/master';
 import { logisticsWriteActorOf } from '../logistics-write-actor';
 import { StockTransferDetail } from '../stock-transfer/stock-transfer-view';
+import { assertTerminalLogisticsScope } from '../terminal-access/terminal-logistics-scope';
 import { LocationMoveCreate, LocationMoveService } from './location-move.service';
 
 /** 같은 창고 안 위치 이동 — 화면 `M-01-10`(창고 이동과 같다). 세션 또는 MOBILE 단말(사번)이 부른다. */

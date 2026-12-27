@@ -3,7 +3,6 @@ import { Prisma } from '@prisma/client';
 import type { Request } from 'express';
 
 import { recordTerminalWorkerAudit } from '../../../audit/terminal-worker-audit';
-import type { MaterialReturnActor } from '../../../auth/terminal-material-return-scope';
 import { ConflictException, ContractException, ERROR_CODE, field, one } from '../../../common/errors';
 import { IdempotencyConflictCode, IdempotencyService } from '../../../common/idempotency';
 import { assertCodeValues, idempotencyContextOf } from '../../../common/master';
@@ -23,6 +22,7 @@ import { IssuedLot, loadIssuedLots } from '../issued-lots';
 import { ADJUSTMENT_KIND, ADJUSTMENT_MESSAGES, AdjustmentKind, ZERO, blockedLotReasons, exceeds, inputStateOf, nonNegative, remainingQty, shapeError } from './close-adjustment-rules';
 import { lockOpenRequests } from '../../material-consumption/open-request-fill';
 import { planReceiverInput, recordReceiverInput } from '../../material-consumption/transfer-auto-input';
+import type { MaterialReturnActor } from '../../terminal-access/terminal-material-return-scope';
 import { TRANSFER_MESSAGES, assertTransferCancellable, assertTransferTarget, repickWorkOrderRequests } from './close-adjustment-transfer';
 import { CloseAdjustmentView, closeAdjustmentView, loadCloseAdjustmentNames } from './close-adjustment-view';
 import { FillStock, fillStock } from './close-adjustment-fill';

@@ -3,13 +3,13 @@ import type { Request } from 'express';
 
 import { currentSession } from '../../../auth/session-resolver.service';
 import { TerminalAccess } from '../../../auth/terminal-access';
-import { assertTerminalMaterialReturnScope, materialReturnActorOf } from '../../../auth/terminal-material-return-scope';
-import { assertTerminalWorkOrderReadScope } from '../../../auth/terminal-work-order-read-scope';
 import { Contract } from '../../../common/contract';
 import { FAMILY_CONFLICT_CODE } from '../../../common/idempotency';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { loadFinalCloseFacts } from '../final-close-load';
 import { InboundGroupRow, inboundGroups } from '../../material-consumption/inbound-fifo';
+import { assertTerminalMaterialReturnScope, materialReturnActorOf } from '../../terminal-access/terminal-material-return-scope';
+import { assertTerminalWorkOrderReadScope } from '../../terminal-access/terminal-work-order-read-scope';
 import { IssuedLotRow, issuedLotRow } from '../issued-lots';
 import { WorkOrderItemRequirement, itemRequirements } from '../item-requirements';
 import { PendingIssueView, pendingIssuesOf } from '../pending-issues';

@@ -1,6 +1,5 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 
-import type { MaterialLotWriteActor } from '../../auth/terminal-material-lot-scope';
 import { ConflictException, ContractException, ErrorItem, ERROR_CODE, field } from '../../common/errors';
 import type { WriteTransaction } from '../../common/master';
 import {
@@ -10,6 +9,7 @@ import {
   MATERIAL_LOT_BATCH_SOURCE,
 } from '../../core/lot';
 import { assertDay, assertInstant, isDuplicateLotNo } from '../../trace/lot/lot-rules';
+import type { MaterialLotWriteActor } from '../terminal-access/terminal-material-lot-scope';
 import { loadMaterialLotSummaries, type MaterialLotSummaryView } from './material-lot-view';
 
 /** 계약 `MaterialLotBatchCreate`. 입하 LOT 을 받지 않는다 — 발행 단위는 공급사·품목이다. */

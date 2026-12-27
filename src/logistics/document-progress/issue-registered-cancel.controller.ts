@@ -1,11 +1,11 @@
 import { Body, Controller, HttpCode, HttpStatus, Param, ParseIntPipe, Post, Req } from '@nestjs/common';
 import type { Request } from 'express';
 
-import { logisticsAppUserId } from '../../auth/terminal-logistics-scope';
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
 import { runIdempotent } from '../../common/master';
 import { GoodsIssueView } from '../goods-issue/goods-issue-view';
+import { logisticsAppUserId } from '../terminal-access/terminal-logistics-scope';
 import { IssueRegisteredCancelService } from './issue-registered-cancel.service';
 
 @Controller('logistics/goods-issues')

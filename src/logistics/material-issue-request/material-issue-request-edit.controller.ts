@@ -3,11 +3,11 @@ import type { Request } from 'express';
 
 import { currentSession } from '../../auth/session-resolver.service';
 import { TerminalAccess } from '../../auth/terminal-access';
-import { assertTerminalLogisticsScope } from '../../auth/terminal-logistics-scope';
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
 import { runIdempotent } from '../../common/master';
 import { logisticsWriteActorOf } from '../logistics-write-actor';
+import { assertTerminalLogisticsScope } from '../terminal-access/terminal-logistics-scope';
 import {
   HistoryItem,
   MaterialIssueCloseRemaining,

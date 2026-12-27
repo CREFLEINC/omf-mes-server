@@ -3,9 +3,9 @@ import type { Request } from 'express';
 
 import { TerminalAccess } from '../../auth/terminal-access';
 import { currentTerminal } from '../../auth/terminal-context';
-import { assertTerminalMaterialReturnScope, materialReturnActorOf } from '../../auth/terminal-material-return-scope';
 import { Contract } from '../../common/contract';
 import type { PagedResponse } from '../../common/pagination';
+import { assertTerminalMaterialReturnScope, materialReturnActorOf } from '../terminal-access/terminal-material-return-scope';
 import {
   MaterialReturnListQuery, MaterialReturnLocationLookup, MaterialReturnLotLookup, MaterialReturnQueryService, MaterialReturnWorkOrder, MaterialReturnWorkOrderLot, MaterialReturnWorkOrderQuery,
 } from './material-return-query.service';

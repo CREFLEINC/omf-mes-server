@@ -1,10 +1,10 @@
 import { HttpStatus } from '@nestjs/common';
 import type { Request } from 'express';
 
-import { ContractException, ERROR_CODE } from '../common/errors';
-import { PrismaService } from '../prisma/prisma.service';
-import type { TerminalContext } from './terminal-context';
-import { assertMobileInputTerminal } from './terminal-mobile-input-scope';
+import type { TerminalContext } from '../../auth/terminal-context';
+import { assertMobileInputTerminal } from '../../auth/terminal-mobile-input-scope';
+import { ContractException, ERROR_CODE } from '../../common/errors';
+import { PrismaService } from '../../prisma/prisma.service';
 
 export async function assertTerminalProductionScope(
   prisma: PrismaService, request: Request, key: string, terminal: TerminalContext,

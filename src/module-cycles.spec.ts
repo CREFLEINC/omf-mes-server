@@ -5,7 +5,6 @@ import { dirname, join, normalize, relative, sep } from 'node:path';
 const KNOWN_CYCLES: readonly string[] = [
   'app/dashboard <-> app/notification',
   'auth <-> common/permissions',
-  'auth <-> logistics/shipment-request',
   'core/inventory-posting <-> core/material-issue',
   'core/lot <-> core/quality',
   'core/material-issue <-> planning/production-plan',
@@ -43,6 +42,7 @@ const KNOWN_CYCLES: readonly string[] = [
   'logistics/material-issue-request <-> logistics/shopfloor-receipt',
   'logistics/material-lot-batch <-> logistics/purchase-order',
   'logistics/shipment <-> logistics/shipment-request',
+  'logistics/shipment-request <-> logistics/terminal-access',
   'logistics/shipment-request <-> quality/inspection',
   'mdm/item <-> quality/inspection-plan',
   'planning <-> planning/bom',

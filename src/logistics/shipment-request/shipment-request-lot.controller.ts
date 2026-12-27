@@ -7,10 +7,10 @@ import { FAMILY_CONFLICT_CODE, IdempotencyService } from '../../common/idempoten
 import { runIdempotent } from '../../common/master';
 import { ifMatchVersion } from '../../common/optimistic-lock';
 import { currentTerminal } from '../../auth/terminal-context';
-import { assertTerminalLogisticsScope } from '../../auth/terminal-logistics-scope';
 import { ShipmentCompletionBody, ShipmentCompletionResult, ShipmentCompletionService } from './shipment-completion.service';
 import { ShipmentRequestCompletionView } from './shipment-completion-view';
 import { logisticsWriteActorOf } from '../logistics-write-actor';
+import { assertTerminalLogisticsScope } from '../terminal-access/terminal-logistics-scope';
 import { ShipmentLotManagementCode, ShipmentLotCodeService } from './shipment-lot-code.service';
 import { ShipmentLotPick, ShipmentLotPickResult, ShipmentLotPickService } from './shipment-lot-pick.service';
 import { ShipmentLotReplaceResult, ShipmentLotReplaceService } from './shipment-lot-replace.service';

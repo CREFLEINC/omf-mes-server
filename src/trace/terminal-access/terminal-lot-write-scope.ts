@@ -1,9 +1,9 @@
 import { HttpStatus } from '@nestjs/common';
 import type { Request } from 'express';
 
-import { ContractException, ERROR_CODE } from '../common/errors';
-import { PrismaService } from '../prisma/prisma.service';
-import type { TerminalContext } from './terminal-context';
+import type { TerminalContext } from '../../auth/terminal-context';
+import { ContractException, ERROR_CODE } from '../../common/errors';
+import { PrismaService } from '../../prisma/prisma.service';
 
 const WORKER = Symbol('terminalLotWorkerId');
 export function currentTerminalLotWorkerId(request: Request): bigint | undefined {

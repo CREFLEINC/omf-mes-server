@@ -3,10 +3,10 @@ import { Prisma } from '@prisma/client';
 
 import { PagedResponse, pageRequest } from '../../common/pagination';
 import type { TerminalContext } from '../../auth/terminal-context';
-import { canReturnMaterial, isFieldReturnListQuery } from '../../auth/terminal-material-return-scope';
 import { ReconcileBlocker, WORK_ORDER_LOT_SOURCE, liveAllocatedQty } from '../../core/lot';
 import { productionWarehouseChoices, productionWarehousePlants } from '../../core/material-issue/source-warehouse';
 import { PrismaService } from '../../prisma/prisma.service';
+import { canReturnMaterial, isFieldReturnListQuery } from '../terminal-access/terminal-material-return-scope';
 import { previousMoldOf } from './previous-mold';
 import { unsettledCancelled } from './cancelled-settlement';
 import { AutoFinalizeSummary, autoFinalizeScope } from './auto-finalize-scope';

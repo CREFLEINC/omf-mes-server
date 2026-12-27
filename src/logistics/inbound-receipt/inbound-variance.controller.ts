@@ -1,5 +1,4 @@
 import { TerminalAccess } from '../../auth/terminal-access';
-import { assertTerminalLogisticsScope } from '../../auth/terminal-logistics-scope';
 import { logisticsWriteActorOf } from '../logistics-write-actor';
 import {
   Body,
@@ -16,6 +15,7 @@ import type { Request } from 'express';
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
 import { runCreateIdempotent } from '../../common/master';
+import { assertTerminalLogisticsScope } from '../terminal-access/terminal-logistics-scope';
 import { InboundVarianceView } from './inbound-variance-view';
 import { InboundVarianceCreateInput, InboundVarianceService } from './inbound-variance.service';
 

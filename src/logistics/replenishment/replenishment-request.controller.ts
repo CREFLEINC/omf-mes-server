@@ -2,11 +2,11 @@ import { Body, Controller, HttpStatus, Post, Req } from '@nestjs/common';
 import type { Request } from 'express';
 
 import { TerminalAccess } from '../../auth/terminal-access';
-import { assertTerminalLogisticsScope } from '../../auth/terminal-logistics-scope';
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
 import { runCreateIdempotent } from '../../common/master';
 import { logisticsWriteActorOf } from '../logistics-write-actor';
+import { assertTerminalLogisticsScope } from '../terminal-access/terminal-logistics-scope';
 import { ReplenishmentRequestCreate, ReplenishmentRequestCreated, ReplenishmentRequestService } from './replenishment-request.service';
 
 /** 생산 창고 보충 — 직접 요청(W-02-12 · 피처 004). 응답의 요청은 목록과 같은 모양이다. */

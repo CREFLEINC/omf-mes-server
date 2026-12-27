@@ -4,7 +4,7 @@ import type { Request } from 'express';
 import { currentTerminal } from '../auth/terminal-context';
 import { currentSession } from '../auth/session-resolver.service';
 import { TerminalWorkerAuditActor } from '../audit/terminal-worker-audit';
-import { currentTerminalLogisticsWorkerId } from '../auth/terminal-logistics-scope';
+import { currentTerminalLogisticsWorkerId } from './terminal-access/terminal-logistics-scope';
 
 export type LogisticsWriteActor =
   | { appUserId: number; workerId?: never; terminalAudit?: never }

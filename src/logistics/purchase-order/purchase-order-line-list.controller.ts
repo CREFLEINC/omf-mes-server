@@ -2,9 +2,9 @@ import { Controller, Get, Query, Req } from '@nestjs/common';
 import type { Request } from 'express';
 
 import { TerminalAccess } from '../../auth/terminal-access';
-import { assertTerminalLogisticsScope } from '../../auth/terminal-logistics-scope';
 import { Contract } from '../../common/contract';
 import { PagedResponse } from '../../common/pagination';
+import { assertTerminalLogisticsScope } from '../terminal-access/terminal-logistics-scope';
 import { LineListContractQuery, parseLineListQuery } from './purchase-order-line-list';
 import { PurchaseOrderLineListRow, PurchaseOrderLineListService } from './purchase-order-line-list.service';
 import { plantQuery } from './purchase-order.controller';

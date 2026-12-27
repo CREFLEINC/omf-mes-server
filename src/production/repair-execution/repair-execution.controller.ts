@@ -15,7 +15,6 @@ import type { Request } from 'express';
 
 import { TerminalAccess } from '../../auth/terminal-access';
 import { currentTerminal } from '../../auth/terminal-context';
-import { assertTerminalMobileProductionScope } from '../../auth/terminal-mobile-production-scope';
 import { resolveTerminalId } from '../../auth/terminal-token';
 import { Contract } from '../../common/contract';
 import { FAMILY_CONFLICT_CODE, IdempotencyService } from '../../common/idempotency';
@@ -34,6 +33,7 @@ import {
 import { RepairExecutionView } from './repair-execution-view';
 import { RepairExecutionCreate, RepairExecutionService } from './repair-execution.service';
 import { mobileProductionWriteActorOf } from '../mobile-production-write-actor';
+import { assertTerminalMobileProductionScope } from '../terminal-access/terminal-mobile-production-scope';
 
 /**
  * 수리 실행 목록 조회 1건(I-25 PR ①) + 투입·반출 등록 2건(PR ③).
