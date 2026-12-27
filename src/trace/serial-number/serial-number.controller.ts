@@ -2,6 +2,8 @@ import { Body, Controller, Get, Param, Post, Query, Req } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import type { Request } from 'express';
 
+import { TerminalAccess } from '../../auth/terminal-access';
+import { assertTerminalProductionScope } from '../../auth/terminal-production-scope';
 import { Contract } from '../../common/contract';
 import { FAMILY_CONFLICT_CODE } from '../../common/idempotency';
 import { PagedResponse } from '../../common/pagination';
@@ -45,6 +47,7 @@ export class SerialNumberController {
   /** 신규 생성이라 선택 If-Match는 형식만 공용 가드가 확인하고 자원 버전과 대조하지 않는다(통보 106). */
   @Post()
   @Contract('POST /trace/serial-numbers')
+  @TerminalAccess(['POP'], assertTerminalProductionScope)
   async create(
     @Req() request: Request,
     @Body() body: SerialNumberBatchCreate,

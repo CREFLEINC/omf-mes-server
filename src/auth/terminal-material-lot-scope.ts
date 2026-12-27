@@ -7,37 +7,6 @@ import { PrismaService } from '../prisma/prisma.service';
 import { currentSession } from './session-resolver.service';
 import { currentTerminal, type TerminalContext } from './terminal-context';
 
-/**
- * 자재 관리 LOT 발행(POP P-01-01 · 피처 005 §1). 공장 범위 — 질의·본문의 `plantId` 는 단말 공장이어야 하고,
- * 폐기할 LOT 은 모두 단말 공장의 것이어야 한다. 쓰기는 활성 작업자(`X-Worker-No`)와 멱등 키가 필요하다.
- * 발행 화면이 품목 단위 환산(보관 단위의 패키징당 수량)을 읽어 수량·포장을 채우므로 그것도 읽기로 연다.
- * 품목 단위 환산은 공장 축이 없는 마스터라 품목 조회(`terminal-read-policy.ts`)처럼 범위를 묻지 않는다.
- */
-export const TERMINAL_MATERIAL_LOT_OPERATIONS: Readonly<Record<string, readonly 'POP'[]>> = {
-  'GET /logistics/material-lot-batches': ['POP'],
-  'GET /logistics/waiting-material-lots': ['POP'],
-  // 피처 014 — 조회가 P/O 몫을 만들지만 GET 이라 작업자·멱등 키 없이 부른다(공장 범위만).
-  'GET /logistics/material-lot-pairs': ['POP'],
-  'GET /logistics/material-lot-suppliers': ['POP'],
-  'GET /logistics/material-lot-purchase-orders': ['POP'],
-  'GET /logistics/material-lot-purchase-order-lines': ['POP'],
-  'GET /logistics/material-lots': ['POP'],
-  'GET /logistics/material-lots/lookup': ['POP'],
-  // 분할 LOT 라벨 목록(P-01-02 · 피처 008) — 공장 범위는 GET 규칙(질의 plantId = 단말 공장) 그대로다.
-  'GET /logistics/split-material-lots': ['POP'],
-  // 묶음 라벨 목록(P-01-02 · 사용자 결정 2026-12-23) — 같은 화면, 같은 범위다.
-  'GET /logistics/goods-issue-bundles': ['POP'],
-  // 직접 등록 LOT 라벨 목록(omf-all-around#376) — 공장 범위(GET 규칙). 창고가 지정된 단말은 자기 창고만(사용자 결정 2026-12-15).
-  'GET /inventory/stock-direct-registration-lots': ['POP'],
-  // 위 세 목록을 합친 라벨 목록(사용자 승인 2026-12-26) — 공장은 서비스가 단말 공장으로 정한다. 창고가 지정된 단말은 자기 창고만.
-  'GET /logistics/print-labels': ['POP'],
-  'GET /mdm/items/{itemId}/uom-conversions': ['POP'],
-  'POST /logistics/material-lot-batches': ['POP'],
-  'POST /trace/lots:void': ['POP'],
-  'POST /logistics/material-lots/{lotId}:revise': ['POP'],
-  'POST /logistics/material-lots/{lotId}:divide': ['POP'],
-};
-
 const WORKER = Symbol('terminalMaterialLotWorkerId');
 export function currentTerminalMaterialLotWorkerId(request: Request): bigint | undefined {
   return (request as Request & { [WORKER]?: bigint })[WORKER];
@@ -65,10 +34,15 @@ export function materialLotWriteActorOf(request: Request, operationKey: string):
   return { appUserId: session.userId };
 }
 
+/**
+ * 자재 관리 LOT 발행(POP P-01-01 · 피처 005 §1). 공장 범위 — 질의·본문의 `plantId` 는 단말 공장이어야 하고,
+ * 폐기할 LOT 은 모두 단말 공장의 것이어야 한다. 쓰기는 활성 작업자(`X-Worker-No`)와 멱등 키가 필요하다.
+ * 발행 화면이 품목 단위 환산(보관 단위의 패키징당 수량)을 읽어 수량·포장을 채우므로 그것도 읽기로 연다.
+ * 품목 단위 환산은 공장 축이 없는 마스터라 품목 조회(`terminal-read-policy.ts`)처럼 범위를 묻지 않는다.
+ */
 export async function assertTerminalMaterialLotScope(
   prisma: PrismaService, request: Request, key: string, terminal: TerminalContext,
 ): Promise<void> {
-  if (!TERMINAL_MATERIAL_LOT_OPERATIONS[key]?.includes(terminal.terminalTypeCode as 'POP')) throw denied();
   const query = request.query as Record<string, unknown>;
   const body = (request.body ?? {}) as Record<string, unknown>;
   if (key.startsWith('GET ')) {

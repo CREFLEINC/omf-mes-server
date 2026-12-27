@@ -2,8 +2,9 @@ import { Body, Controller, Get, HttpCode, HttpStatus, Param, ParseIntPipe, Post,
 import type { Request } from 'express';
 
 import { currentSession } from '../../auth/session-resolver.service';
+import { TerminalAccess } from '../../auth/terminal-access';
 import { currentTerminal } from '../../auth/terminal-context';
-import { materialLotWriteActorOf } from '../../auth/terminal-material-lot-scope';
+import { assertTerminalMaterialLotScope, materialLotWriteActorOf } from '../../auth/terminal-material-lot-scope';
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
 import { runCreateIdempotent, runIdempotent } from '../../common/master';
@@ -39,6 +40,7 @@ export class MaterialLotBatchController {
 
   @Post('material-lot-batches')
   @Contract('POST /logistics/material-lot-batches')
+  @TerminalAccess(['POP'], assertTerminalMaterialLotScope)
   create(@Req() request: Request, @Body() body: MaterialLotBatchCreate): Promise<MaterialLotBatchCreated> {
     const actor = materialLotWriteActorOf(request, 'POST /logistics/material-lot-batches');
     return runCreateIdempotent(this.idempotency, request, HttpStatus.CREATED, (transact) => this.batches.create(body, actor, transact));
@@ -46,12 +48,14 @@ export class MaterialLotBatchController {
 
   @Get('material-lot-batches')
   @Contract('GET /logistics/material-lot-batches')
+  @TerminalAccess(['POP'], assertTerminalMaterialLotScope)
   list(@Req() request: Request, @Query() query: MaterialLotBatchQuery): Promise<PagedResponse<MaterialLotBatchRowView>> {
     return this.queries.list({ ...query, plantId: plantOf(request, query.plantId) });
   }
 
   @Get('waiting-material-lots')
   @Contract('GET /logistics/waiting-material-lots')
+  @TerminalAccess(['POP'], assertTerminalMaterialLotScope)
   waiting(@Req() request: Request, @Query() query: WaitingMaterialLotQuery): Promise<{ items: WaitingMaterialLotGroupView[] }> {
     return this.queries.waiting({ ...query, plantId: plantOf(request, query.plantId) });
   }
@@ -59,6 +63,8 @@ export class MaterialLotBatchController {
   /** 왼쪽 공급사·품목(피처 014 FR-010·011) — 만들지 않는다. */
   @Get('material-lot-pairs')
   @Contract('GET /logistics/material-lot-pairs')
+  // 피처 014 — 조회가 P/O 몫을 만들지만 GET 이라 작업자·멱등 키 없이 부른다(공장 범위만).
+  @TerminalAccess(['POP'], assertTerminalMaterialLotScope)
   pairs(@Req() request: Request, @Query() query: MaterialLotPairQuery) {
     return this.pairList.pairs({
       ...query, plantId: plantOf(request, query.plantId), supplierId: query.supplierId === undefined ? undefined : Number(query.supplierId),
@@ -68,6 +74,7 @@ export class MaterialLotBatchController {
   /** POP 첫째 칸 공급사(세 칸 맞춤 — pairs 조합 셋을 공급사로 묶음) — 만들지 않는다. */
   @Get('material-lot-suppliers')
   @Contract('GET /logistics/material-lot-suppliers')
+  @TerminalAccess(['POP'], assertTerminalMaterialLotScope)
   suppliers(@Req() request: Request, @Query() query: Omit<MaterialLotPairQuery, 'supplierId'>) {
     return this.pairList.suppliers({ ...query, plantId: plantOf(request, query.plantId) }, terminalWarehouseOf(request));
   }
@@ -75,6 +82,7 @@ export class MaterialLotBatchController {
   /** POP 공급사·P/O 표(사용자 2026-11-30) — 만들지 않는다. */
   @Get('material-lot-purchase-orders')
   @Contract('GET /logistics/material-lot-purchase-orders')
+  @TerminalAccess(['POP'], assertTerminalMaterialLotScope)
   purchaseOrders(@Req() request: Request, @Query() query: MaterialLotPurchaseOrderQuery) {
     return this.purchaseOrderList.purchaseOrders({
       ...query, plantId: plantOf(request, query.plantId), supplierId: query.supplierId === undefined ? undefined : Number(query.supplierId),
@@ -84,6 +92,7 @@ export class MaterialLotBatchController {
   /** POP 발주 품목 표 — 그 P/O 의 남은 라인 전부. 만들지 않는다. */
   @Get('material-lot-purchase-order-lines')
   @Contract('GET /logistics/material-lot-purchase-order-lines')
+  @TerminalAccess(['POP'], assertTerminalMaterialLotScope)
   purchaseOrderLines(@Req() request: Request, @Query() query: { plantId: number; purchaseOrderId: number }) {
     return this.purchaseOrderList.purchaseOrderLines(
       { plantId: plantOf(request, query.plantId), purchaseOrderId: Number(query.purchaseOrderId) }, terminalWarehouseOf(request),
@@ -93,6 +102,7 @@ export class MaterialLotBatchController {
   /** 오른쪽 탭 — 「미출력」은 그 쪽까지 모자란 P/O 몫을 만든다(같은 요청 반복 = 같은 결과). */
   @Get('material-lots')
   @Contract('GET /logistics/material-lots')
+  @TerminalAccess(['POP'], assertTerminalMaterialLotScope)
   lots(@Req() request: Request, @Query() query: MaterialLotTabQuery) {
     return this.tabs.lots({
       ...query, plantId: plantOf(request, query.plantId), supplierId: Number(query.supplierId), itemId: Number(query.itemId),
@@ -102,6 +112,7 @@ export class MaterialLotBatchController {
 
   @Get('material-lots/lookup')
   @Contract('GET /logistics/material-lots/lookup')
+  @TerminalAccess(['POP'], assertTerminalMaterialLotScope)
   lookup(@Req() request: Request, @Query() query: { plantId: number; lotNo: string }) {
     return this.pairList.lookup(plantOf(request, query.plantId), query.lotNo);
   }
@@ -110,6 +121,7 @@ export class MaterialLotBatchController {
   @Post('material-lots/:lotId\\:revise')
   @HttpCode(HttpStatus.OK)
   @Contract('POST /logistics/material-lots/{lotId}:revise')
+  @TerminalAccess(['POP'], assertTerminalMaterialLotScope)
   revise(@Req() request: Request, @Param('lotId', ParseIntPipe) lotId: number, @Body() body: MaterialLotRevise) {
     const actor = materialLotWriteActorOf(request, 'POST /logistics/material-lots/{lotId}:revise');
     return runIdempotent(this.idempotency, request, HttpStatus.OK, () => this.revisions.revise(lotId, body, actor));
@@ -119,6 +131,7 @@ export class MaterialLotBatchController {
   @Post('material-lots/:lotId\\:divide')
   @HttpCode(HttpStatus.OK)
   @Contract('POST /logistics/material-lots/{lotId}:divide')
+  @TerminalAccess(['POP'], assertTerminalMaterialLotScope)
   divide(@Req() request: Request, @Param('lotId', ParseIntPipe) lotId: number, @Body() body: MaterialLotDivide) {
     const actor = materialLotWriteActorOf(request, 'POST /logistics/material-lots/{lotId}:divide');
     return runIdempotent(this.idempotency, request, HttpStatus.OK, () => this.divisions.divide(lotId, body, actor));

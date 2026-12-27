@@ -3,6 +3,8 @@ import { JwtService } from '@nestjs/jwt';
 import type { Request } from 'express';
 
 import { currentSession } from '../../auth/session-resolver.service';
+import { TerminalAccess } from '../../auth/terminal-access';
+import { assertTerminalProductionScope } from '../../auth/terminal-production-scope';
 import { resolveTerminalId } from '../../auth/terminal-token';
 import { Contract } from '../../common/contract';
 import { FAMILY_CONFLICT_CODE, IdempotencyService } from '../../common/idempotency';
@@ -62,6 +64,7 @@ export class WorkSessionController {
 
   @Get(':workSessionId/events')
   @Contract('GET /production/work-sessions/{workSessionId}/events')
+  @TerminalAccess(['POP'], assertTerminalProductionScope)
   events(
     @Param('workSessionId', ParseIntPipe) workSessionId: number,
     @Query() query: { eventTypeCode?: string },
@@ -71,6 +74,7 @@ export class WorkSessionController {
 
   @Get(':workSessionId/workers')
   @Contract('GET /production/work-sessions/{workSessionId}/workers')
+  @TerminalAccess(['POP'], assertTerminalProductionScope)
   workers(
     @Param('workSessionId', ParseIntPipe) workSessionId: number,
     @Query() query: { active?: boolean },
@@ -81,6 +85,7 @@ export class WorkSessionController {
   //    된다(`master-write.ts:48`). ⛔ ETag 를 안 싣는다(계약 미선언).
   @Post()
   @Contract('POST /production/work-sessions')
+  @TerminalAccess(['POP'], assertTerminalProductionScope)
   async create(@Req() request: Request, @Body() body: WorkSessionCreate): Promise<WorkSessionView> {
     const context = { ...(await this.contextOf(request)), idempotencyKey: String(request.headers['idempotency-key']) };
     return runIdempotent(this.idempotency, request, HttpStatus.CREATED, () => this.sessions.create(body, context), FAMILY_CONFLICT_CODE);
@@ -88,6 +93,7 @@ export class WorkSessionController {
   /** 세션 닫기. 계약 응답이 200 이다 — Nest 의 `@Post` 기본값 201 을 되돌린다. */
   @Post(':workSessionId\\:end')
   @Contract('POST /production/work-sessions/{workSessionId}:end')
+  @TerminalAccess(['POP'], assertTerminalProductionScope)
   @HttpCode(HttpStatus.OK)
   async end(
     @Req() request: Request,
@@ -100,6 +106,7 @@ export class WorkSessionController {
   /** 작업 시작 취소(omf-all-around#484) — 지운 세션을 돌려줄 것이 없어 204 다. */
   @Post(':workSessionId\\:cancel-start')
   @Contract('POST /production/work-sessions/{workSessionId}:cancel-start')
+  @TerminalAccess(['POP'], assertTerminalProductionScope)
   @HttpCode(HttpStatus.NO_CONTENT)
   async cancelStart(@Req() request: Request, @Param('workSessionId', ParseIntPipe) workSessionId: number): Promise<void> {
     const { appUserId, terminalId, workerNo } = await this.contextOf(request);
@@ -110,6 +117,8 @@ export class WorkSessionController {
   /** 금형 확인 — 계획 금형을 스캔한 단말이 열린 세션에 남긴다. 계약 응답이 200 이다. */
   @Post(':workSessionId\\:confirm-mold')
   @Contract('POST /production/work-sessions/{workSessionId}:confirm-mold')
+  // 금형 확인(사용자 결정 2026-12-26) — 금형 스캔은 투입 화면(P-02-03 · PDA 자재 투입)의 일이라 「자재 투입」 범위로 본다.
+  @TerminalAccess(['POP', 'MOBILE'], assertTerminalProductionScope)
   @HttpCode(HttpStatus.OK)
   async confirmMold(
     @Req() request: Request,
@@ -137,6 +146,7 @@ export class WorkSessionController {
   /** 세션 구간 «안»의 사건(STOP·RESUME). 201 이라 `@HttpCode` 를 되돌리지 않는다. */
   @Post(':workSessionId/events')
   @Contract('POST /production/work-sessions/{workSessionId}/events')
+  @TerminalAccess(['POP'], assertTerminalProductionScope)
   async createEvent(
     @Req() request: Request,
     @Param('workSessionId', ParseIntPipe) workSessionId: number,
@@ -150,6 +160,7 @@ export class WorkSessionController {
   //    «온 경우만» 검증하려고 푼다 — 값은 담을 칸이 없어 버린다.
   @Post(':workSessionId/workers')
   @Contract('POST /production/work-sessions/{workSessionId}/workers')
+  @TerminalAccess(['POP'], assertTerminalProductionScope)
   async joinWorker(
     @Req() request: Request,
     @Param('workSessionId', ParseIntPipe) workSessionId: number,
@@ -162,6 +173,7 @@ export class WorkSessionController {
   /** 계약 응답이 200 이다. ⛔ If-Match 를 읽지 않는다 — 계약이 이 자리에만 안 걸었다. */
   @Post(':workSessionId/workers/:workSessionWorkerId\\:leave')
   @Contract('POST /production/work-sessions/{workSessionId}/workers/{workSessionWorkerId}:leave')
+  @TerminalAccess(['POP'], assertTerminalProductionScope)
   @HttpCode(HttpStatus.OK)
   async leaveWorker(
     @Req() request: Request,

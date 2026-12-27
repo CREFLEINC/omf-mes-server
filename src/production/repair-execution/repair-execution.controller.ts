@@ -15,6 +15,7 @@ import type { Request } from 'express';
 
 import { TerminalAccess } from '../../auth/terminal-access';
 import { currentTerminal } from '../../auth/terminal-context';
+import { assertTerminalMobileProductionScope } from '../../auth/terminal-mobile-production-scope';
 import { assertTerminalQualityReadScope, currentTerminalQualityReadScope } from '../../auth/terminal-quality-read-scope';
 import { resolveTerminalId } from '../../auth/terminal-token';
 import { Contract } from '../../common/contract';
@@ -61,6 +62,7 @@ export class RepairExecutionController {
   /** 투입 등록 — 구간을 연다. 단말은 계약이 ⌜서버가 푼다⌝ 라 적어 여기서 토큰을 푼다(§5 ④). */
   @Post()
   @Contract('POST /production/repair-executions')
+  @TerminalAccess(['MOBILE'], assertTerminalMobileProductionScope)
   async create(
     @Req() request: Request,
     @Body() body: RepairExecutionCreate,
@@ -90,6 +92,7 @@ export class RepairExecutionController {
    */
   @Post(':repairExecutionId\\:return')
   @Contract('POST /production/repair-executions/{repairExecutionId}:return')
+  @TerminalAccess(['MOBILE'], assertTerminalMobileProductionScope)
   @HttpCode(HttpStatus.OK)
   close(
     @Req() request: Request,

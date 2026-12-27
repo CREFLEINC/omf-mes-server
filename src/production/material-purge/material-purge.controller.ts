@@ -2,7 +2,9 @@ import { Body, Controller, Get, HttpCode, HttpStatus, Param, ParseIntPipe, Post,
 import type { Request } from 'express';
 
 import { currentSession } from '../../auth/session-resolver.service';
+import { TerminalAccess } from '../../auth/terminal-access';
 import { currentTerminal } from '../../auth/terminal-context';
+import { assertTerminalProductionScope } from '../../auth/terminal-production-scope';
 import { Contract } from '../../common/contract';
 import { FAMILY_CONFLICT_CODE, IdempotencyService } from '../../common/idempotency';
 import { runIdempotent } from '../../common/master';
@@ -29,6 +31,7 @@ export class MaterialPurgeController {
 
   @Post()
   @Contract(CREATE)
+  @TerminalAccess(['POP'], assertTerminalProductionScope)
   create(@Req() request: Request, @Body() body: MaterialPurgeCreate): Promise<MaterialPurgeView> {
     const context = contextOf(request, CREATE);
     return runIdempotent(this.idempotency, request, HttpStatus.CREATED, () => this.purges.create(body, context), FAMILY_CONFLICT_CODE);
@@ -37,6 +40,7 @@ export class MaterialPurgeController {
   @Post(':purgeId\\:cancel')
   @HttpCode(HttpStatus.OK)
   @Contract(CANCEL)
+  @TerminalAccess(['POP'], assertTerminalProductionScope)
   cancel(@Req() request: Request, @Param('purgeId', ParseIntPipe) purgeId: number): Promise<MaterialPurgeView> {
     const context = contextOf(request, CANCEL);
     return runIdempotent(this.idempotency, request, HttpStatus.OK, () => this.purges.cancel(purgeId, context), FAMILY_CONFLICT_CODE);

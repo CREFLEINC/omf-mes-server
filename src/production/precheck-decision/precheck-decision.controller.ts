@@ -2,6 +2,8 @@ import { Body, Controller, Get, HttpStatus, Post, Query, Req } from '@nestjs/com
 import type { Request } from 'express';
 
 import { currentSession } from '../../auth/session-resolver.service';
+import { TerminalAccess } from '../../auth/terminal-access';
+import { assertTerminalProductionScope } from '../../auth/terminal-production-scope';
 import { Contract } from '../../common/contract';
 import { FAMILY_CONFLICT_CODE, IdempotencyService } from '../../common/idempotency';
 import { runCreateIdempotent } from '../../common/master';
@@ -37,6 +39,7 @@ export class PrecheckDecisionController {
    */
   @Post()
   @Contract('POST /production/precheck-decisions')
+  @TerminalAccess(['POP'], assertTerminalProductionScope)
   create(@Req() request: Request, @Body() body: PrecheckDecisionCreate): Promise<PrecheckDecisionView> {
     const workerNo = request.headers['x-worker-no'];
     const context = {

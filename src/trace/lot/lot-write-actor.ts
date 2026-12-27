@@ -2,9 +2,9 @@ import { UnauthorizedException } from '@nestjs/common';
 import type { Request } from 'express';
 
 import type { TerminalWorkerAuditActor } from '../../audit/terminal-worker-audit';
-import { currentTerminalLotWorkerId } from '../../auth/terminal-lot-write-scope';
 import { currentSession } from '../../auth/session-resolver.service';
 import { currentTerminal } from '../../auth/terminal-context';
+import { currentTerminalLotWorkerId } from '../../auth/terminal-lot-write-scope';
 
 export type LotWriteActor =
   | { appUserId: number; terminalAudit?: never }

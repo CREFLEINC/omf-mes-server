@@ -1,7 +1,8 @@
 import { Body, Controller, HttpCode, HttpStatus, Post, Req } from '@nestjs/common';
 import type { Request } from 'express';
 
-import { materialLotWriteActorOf } from '../../auth/terminal-material-lot-scope';
+import { TerminalAccess } from '../../auth/terminal-access';
+import { assertTerminalMaterialLotScope, materialLotWriteActorOf } from '../../auth/terminal-material-lot-scope';
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
 import { runIdempotent } from '../../common/master';
@@ -21,6 +22,7 @@ export class LotVoidController {
   /** 건별 결과라 일부만 폐기돼도 200 이다. */
   @Post('lots\\:void')
   @Contract('POST /trace/lots:void')
+  @TerminalAccess(['POP'], assertTerminalMaterialLotScope)
   @HttpCode(HttpStatus.OK)
   voidLots(@Req() request: Request, @Body() body: { lotIds: number[] }): Promise<MaterialLotVoidResult> {
     const actor = materialLotWriteActorOf(request, 'POST /trace/lots:void');

@@ -1,8 +1,9 @@
 import { Body, Controller, Get, Param, ParseIntPipe, Post, Query, Req } from '@nestjs/common';
 import type { Request } from 'express';
 
+import { TerminalAccess } from '../../auth/terminal-access';
 import { currentTerminal } from '../../auth/terminal-context';
-import { materialReturnActorOf } from '../../auth/terminal-material-return-scope';
+import { assertTerminalMaterialReturnScope, materialReturnActorOf } from '../../auth/terminal-material-return-scope';
 import { Contract } from '../../common/contract';
 import type { PagedResponse } from '../../common/pagination';
 import {
@@ -33,6 +34,7 @@ export class MaterialReturnController {
 
   @Get('lot-lookup')
   @Contract('GET /production/material-returns/lot-lookup')
+  @TerminalAccess(['POP', 'MOBILE'], assertTerminalMaterialReturnScope)
   lotLookup(@Req() request: Request, @Query('lotNo') lotNo: string): Promise<MaterialReturnLotLookup> {
     return this.queries.lotLookup(lotNo, terminalPlant(request));
   }
@@ -40,6 +42,7 @@ export class MaterialReturnController {
   /** 받는 위치 스캔(PDA) — 단말은 단말 공장 위치만, 생산창고 위치만 받는다(출고 창고와 달라도 된다). */
   @Get('location-lookup')
   @Contract('GET /production/material-returns/location-lookup')
+  @TerminalAccess(['POP', 'MOBILE'], assertTerminalMaterialReturnScope)
   locationLookup(@Req() request: Request, @Query('locationCode') locationCode: string): Promise<MaterialReturnLocationLookup> {
     return this.queries.locationLookup(locationCode, terminalPlant(request));
   }
@@ -47,6 +50,7 @@ export class MaterialReturnController {
   /** W/O 로 찾기 목록(§2) — 단말은 단말 공장, 계정은 질의 `plantId`(없으면 모든 공장). */
   @Get('work-orders')
   @Contract('GET /production/material-returns/work-orders')
+  @TerminalAccess(['POP', 'MOBILE'], assertTerminalMaterialReturnScope)
   workOrders(
     @Req() request: Request, @Query() query: MaterialReturnWorkOrderQuery,
   ): Promise<PagedResponse<MaterialReturnWorkOrder>> {
@@ -56,6 +60,7 @@ export class MaterialReturnController {
 
   @Get('work-orders/:workOrderId/lots')
   @Contract('GET /production/material-returns/work-orders/{workOrderId}/lots')
+  @TerminalAccess(['POP', 'MOBILE'], assertTerminalMaterialReturnScope)
   workOrderLots(
     @Req() request: Request, @Param('workOrderId', ParseIntPipe) workOrderId: number,
     @Query() query: Pick<MaterialReturnWorkOrderQuery, 'scope' | 'issueWarehouseId'>,
@@ -72,6 +77,7 @@ export class MaterialReturnController {
   /** 반납 입고. 멱등은 서비스가 번호를 트랜잭션 밖에서 뽑으며 직접 건다(적치 009 와 같다). ETag 없음. */
   @Post()
   @Contract(RECEIVE)
+  @TerminalAccess(['POP', 'MOBILE'], assertTerminalMaterialReturnScope)
   receive(@Req() request: Request, @Body() body: MaterialReturnReceive): Promise<MaterialReturnView> {
     return this.returns.receive(request, body, materialReturnActorOf(request, RECEIVE), terminalPlant(request));
   }

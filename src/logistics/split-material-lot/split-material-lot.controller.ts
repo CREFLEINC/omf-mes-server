@@ -1,7 +1,9 @@
 import { Controller, Get, Query, Req } from '@nestjs/common';
 import type { Request } from 'express';
 
+import { TerminalAccess } from '../../auth/terminal-access';
 import { currentTerminal } from '../../auth/terminal-context';
+import { assertTerminalMaterialLotScope } from '../../auth/terminal-material-lot-scope';
 import { Contract } from '../../common/contract';
 import { SplitMaterialLotList, SplitMaterialLotQuery, SplitMaterialLotQueryService } from './split-material-lot-query.service';
 
@@ -12,6 +14,8 @@ export class SplitMaterialLotController {
 
   @Get()
   @Contract('GET /logistics/split-material-lots')
+  // 분할 LOT 라벨 목록(P-01-02 · 피처 008) — 공장 범위는 GET 규칙(질의 plantId = 단말 공장) 그대로다.
+  @TerminalAccess(['POP'], assertTerminalMaterialLotScope)
   list(@Req() request: Request, @Query() query: SplitMaterialLotQuery): Promise<SplitMaterialLotList> {
     // 단말은 자기 공장만 — 범위 검사가 다른 공장 `plantId` 를 이미 막았다. 창고가 있는 단말은 그 창고 출고만(점검 26).
     const terminal = currentTerminal(request);
