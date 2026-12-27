@@ -43,6 +43,16 @@ export const INVENTORY_VI: Readonly<Record<string, string>> = {
   '실사할 때의 장부가 {0} → {1}(으)로 바뀌어 반영하지 않았습니다. 다시 반영해 주세요. ({2})':
     'Tồn kho sổ sách tại thời điểm kiểm kê đã đổi từ {0} thành {1} nên chưa áp dụng. Hãy áp dụng lại. ({2})',
   '실사할 때의 장부가 {0} → {1}(으)로 바뀌어 {2} ({3})': 'Tồn kho sổ sách tại thời điểm kiểm kê đã đổi từ {0} thành {1}. {2} ({3})',
+  '실사한 뒤 실물이 움직였는지 알 수 없는 기록이 있습니다. 이 위치를 다시 세어 저장하세요. ({0})':
+    'Có ghi chép sau khi kiểm kê không xác định được hàng thực tế có di chuyển hay không. Hãy đếm lại vị trí này rồi lưu. ({0})',
+  '실사할 때 이미 나가 있던 물건을 뒤늦게 출고 처리했을 수 있습니다. 이 위치를 다시 세어 저장하세요. ({0})':
+    'Có thể hàng đã ra khỏi vị trí trước khi kiểm kê nhưng sau đó mới làm xuất kho. Hãy đếm lại vị trí này rồi lưu. ({0})',
+  '실사할 때 이미 들어와 있던 물건을 뒤늦게 입고 처리했을 수 있습니다. 이 위치를 다시 세어 저장하세요. ({0})':
+    'Có thể hàng đã có ở vị trí trước khi kiểm kê nhưng sau đó mới làm nhập kho. Hãy đếm lại vị trí này rồi lưu. ({0})',
+  '피킹만 하고 출고 확정하지 않은 수량 {0}이 있습니다. 출고를 확정한 뒤 다시 시도하세요. ({1})':
+    'Còn {0} đã lấy hàng nhưng chưa xác nhận xuất kho. Hãy xác nhận xuất kho rồi thử lại. ({1})',
+  '결재받은 전표를 취소했습니다. {0}': 'Đã hủy phiếu đã được duyệt. {0}',
+  '결재받은 수량과 맞지 않습니다. 새 전표로 다시 결재를 올리세요.': 'Không khớp với số lượng đã được duyệt. Hãy trình duyệt lại bằng phiếu mới.',
   '실사 수량 {0}과 같아져 조정할 차이가 없어졌습니다.': 'Tồn kho đã bằng số lượng kiểm kê {0} nên không còn chênh lệch để điều chỉnh.',
   '실사 차이를 {0}(으)로 다시 맞췄습니다. 조정 창을 다시 열어 확인한 뒤 반영하세요.':
     'Chênh lệch kiểm kê đã được tính lại thành {0}. Hãy mở lại cửa sổ điều chỉnh, kiểm tra rồi áp dụng.',

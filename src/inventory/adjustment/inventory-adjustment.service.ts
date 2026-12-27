@@ -20,7 +20,7 @@ import { recordTerminalWorkerAudit } from '../../audit/terminal-worker-audit';
 import { InventoryWriteActor } from '../inventory-write-actor';
 import { lockHeldLots, trimPartialHolds } from './adjustment-hold-trim';
 import { postAdjustment } from './adjustment-posting';
-import { assertCountBookCurrent, hasApprovalRequest, realignStaleDraft, refreshStaleCountBooks } from './count-book-guard';
+import { assertCountBookCurrent, realignStaleDraft, refreshStaleCountBooks } from './count-book-guard';
 import { InventoryAdjustmentQueryService } from './inventory-adjustment-query.service';
 import {
   APPROVAL_TYPE,
@@ -176,8 +176,8 @@ export class InventoryAdjustmentService {
           field('lines', ERROR_CODE.LINE_REQUIRED, '조정 라인이 1건 이상이어야 합니다.'),
         ]);
       }
-      // 결재받은 전표는 결재받은 수량 그대로 반영한다(omf-all-around#412) — 승인자가 본 수량을 바꾸지 않는다.
-      if (!(await hasApprovalRequest(tx, header.inventory_adjustment_id))) await assertCountBookCurrent(tx, lines.map((line) => ({
+      // 결재받은 전표도 본다 — 수량은 바꾸지 않고, 맞지 않으면 다시 반영할 때 `realignStaleDraft` 가 전표를 취소한다.
+      await assertCountBookCurrent(tx, lines.map((line) => ({
         inventoryCountLineId: line.inventory_count_line_id ?? null,
         locationId: line.location_id,
         itemId: line.item_id,

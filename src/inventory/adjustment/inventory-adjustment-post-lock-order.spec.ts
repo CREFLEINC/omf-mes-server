@@ -10,7 +10,6 @@ jest.mock('./adjustment-posting', () => ({ postAdjustment: jest.fn() }));
 jest.mock('./count-book-guard', () => ({
   ...jest.requireActual('./count-book-guard'),
   realignStaleDraft: jest.fn(),
-  hasApprovalRequest: jest.fn().mockResolvedValue(true),
 }));
 
 /**
