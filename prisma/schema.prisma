@@ -1559,6 +1559,7 @@ model putaway_task {
   shopfloor_receipt_line                                  shopfloor_receipt_line?     @relation(fields: [shopfloor_receipt_line_id], references: [shopfloor_receipt_line_id], onDelete: NoAction, onUpdate: NoAction)
   material_return_line                                    material_return_line?       @relation(fields: [material_return_line_id], references: [material_return_line_id], onDelete: NoAction, onUpdate: NoAction)
 
+  @@index([priority_no, putaway_task_id], map: "ix_putaway_task_priority")
   @@index([goods_receipt_line_id], map: "ix_putaway_receipt_line")
   @@index([shopfloor_receipt_line_id], map: "ix_putaway_task_shopfloor_receipt_line")
   @@index([material_return_line_id], map: "ix_putaway_task_material_return_line")
@@ -5048,6 +5049,7 @@ model lot {
   lot_oqc_refill_source  lot_oqc_refill[]
   @@unique([plant_id, lot_no], map: "uq_lot")
   @@index([item_id, created_at(sort: Desc)], map: "ix_lot_item")
+  @@index([created_at(sort: Desc), lot_id(sort: Desc)], map: "ix_lot_recent")
   @@index([bom_id], map: "ix_lot_bom")
   @@index([source_type_code, source_id], map: "ix_lot_source")
   @@index([inbound_lot_id], map: "ix_lot_inbound_lot")
