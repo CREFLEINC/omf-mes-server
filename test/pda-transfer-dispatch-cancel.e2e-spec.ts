@@ -264,6 +264,15 @@ describe('받기 전 재고 이동 반출 취소 (e2e)', () => {
     const validate = contractValidator('logistics-01자재창고.json', 'GET /logistics/stock-transfers');
     const all = await http().get('/api/logistics/stock-transfers').query({ fromWarehouseId: Number(w.GEN.warehouseId), size: 100 }).set('Cookie', fx.cookie).expect(200);
     expect(validate(all.body)).toBe(true);
+    expect(all.body.items.some((row: object) => 'lines' in row)).toBe(false);
+    // 줄을 함께 받으면 이동마다 줄 조회와 같은 값이다.
+    const withLines = await http().get('/api/logistics/stock-transfers').query({ fromWarehouseId: Number(w.GEN.warehouseId), size: 100, withLines: 'true' }).set('Cookie', fx.cookie).expect(200);
+    expect(validate(withLines.body)).toBe(true);
+    expect(withLines.body.items.length).toBeGreaterThan(1);
+    for (const { lines, ...row } of withLines.body.items as { stockTransferId: number; lines: unknown[] }[]) {
+      expect(all.body.items).toContainEqual(row);
+      expect(lines).toEqual((await http().get(`/api/logistics/stock-transfers/${row.stockTransferId}/lines`).set('Cookie', fx.cookie).expect(200)).body.items);
+    }
     expect(all.body.items.find((found: { stockTransferId: number }) => found.stockTransferId === mine.id)).toMatchObject({ cancelledByName: '보낸 사람' });
   });
 

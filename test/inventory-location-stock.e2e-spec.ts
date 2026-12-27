@@ -171,6 +171,38 @@ describe('위치별 재고 목록 (e2e)', () => {
     }
   });
 
+  it('재고 잔액의 상위 위치 범위 — 하위 위치의 재고가 모두 나오고 옆 구역 것은 없다. 다른 공장 위치는 401 이다', async () => {
+    const balances = (query: Record<string, unknown>): request.Test =>
+      request(app.getHttpServer()).get('/api/inventory/balances').query({ groupBy: 'LOCATION', size: 200, ...query }).set('Authorization', `Bearer ${tokens.POP}`);
+    const under = async (key: string): Promise<string[]> => {
+      const { body } = await balances({ scopeLocationId: Number(at[key]) }).expect(200);
+      const items = body.items as { locationCode: string; itemCode: string }[];
+      expect(body.page.total).toBe(items.length);
+      return items.map((row) => `${row.locationCode.slice(`${PREFIX}-A-`.length)} ${row.itemCode.slice(PREFIX.length + 1)}`).sort();
+    };
+    expect(await under('Z1')).toEqual(['Z1-R1-L01 X', 'Z1-R1-L01 Y', 'Z1-R1-L02 X', 'Z1-R1-L10 X']);
+    expect(await under('Z2-R1')).toEqual(['Z2-R1-L01 Z', 'Z2-R1-L02 X']);
+    expect(await under('Z1-R1-L02')).toEqual(['Z1-R1-L02 X']);
+    expect(await under('Z1-D')).toEqual([]);
+    const foreign = await prisma.location.findFirstOrThrow({ where: { warehouse_id: foreignWarehouse } });
+    await balances({ scopeLocationId: Number(foreign.location_id) }).expect(401);
+  });
+
+  it('재고가 있는 위치 — 도착한 것과 이동 중인 것을 나눠 준다', async () => {
+    const role = await prisma.role.findUniqueOrThrow({ where: { role_code: `${PREFIX}-R` } });
+    await prisma.role_permission.create({ data: { role_id: role.role_id, permission_code: 'W-06-07' } });
+    const { body } = await request(app.getHttpServer()).get(`/api/inventory/stocked-locations?warehouseId=${warehouse}`).set('Cookie', fx.cookie).expect(200);
+    const matches = contractValidator('logistics-01자재창고.json', 'GET /inventory/stocked-locations');
+    expect(matches(body) || matches.errors).toBe(true);
+    const places = (...keys: string[]): number[] => keys.map((key) => Number(at[key])).sort((a, b) => a - b);
+    expect(body).toEqual({
+      locationIds: places('Z1-R1-L01', 'Z1-R1-L02', 'Z2-R1-L01', 'Z2-R1-L02'),
+      inTransitLocationIds: places('Z1-R1-L10', 'Z2-R1-L01'),
+    });
+    const empty = await request(app.getHttpServer()).get(`/api/inventory/stocked-locations?warehouseId=${otherWarehouse}`).set('Cookie', fx.cookie).expect(200);
+    expect(empty.body).toEqual({ locationIds: [], inTransitLocationIds: [] });
+  });
+
   it('창고 POP 만 자기 공장의 창고를 읽는다', async () => {
     await get({ warehouseId: Number(otherWarehouse) }).expect(200);
     await get({ warehouseId: Number(foreignWarehouse) }).expect(401);

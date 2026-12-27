@@ -68,7 +68,10 @@ export async function assertTerminalInventoryScope(
       // 화면(P-06-02)이 보이는 단말과 같은 기준이다 — 창고 없는 POP(생산 라인 단말)이 주소만으로 재고를 읽지 못한다.
       // 같은 공장의 다른 창고는 본다(지정 창고로 묶지 않는다).
       if (terminal.terminalTypeCode === 'POP' && (terminal.warehouseId ?? null) === null) throw denied();
-      await Promise.all([optional(ownWarehouse, query.warehouseId), optional(ownLocation, query.locationId), optional(ownLot, query.lotId)]);
+      await Promise.all([
+        optional(ownWarehouse, query.warehouseId), optional(ownLocation, query.locationId),
+        optional(ownLocation, query.scopeLocationId), optional(ownLot, query.lotId),
+      ]);
       break;
     case 'GET /inventory/material-stocks':
       // 재고 잔액과 같은 범위다 — 창고 없는 POP 은 못 읽고, 같은 공장의 다른 창고는 본다. 공장은 서비스가 단말 공장으로 고정한다.
