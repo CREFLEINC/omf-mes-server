@@ -80,6 +80,9 @@ describe('반납 입고 — 넘긴 LOT 의 귀속 (e2e)', () => {
     expect((await foundWorkOrders([a, b])).sort()).toEqual([Number(a.workOrderId), Number(b.workOrderId)].sort());
     expect(await lotsOf(a)).toEqual([[Number(lot.lotId), 80, 50, Number(goodsIssueLineId)]]);
     expect(await lotsOf(b)).toEqual([[Number(lot.lotId), 20, 20, Number(goodsIssueLineId)]]);
+    // 넘겨받은 W/O 의 최근 출고 시각은 넘김 시각이다 — 출고가 기간 밖이어도 나온다.
+    const recent = await fx.as(fx.http().get(`${RETURNS}/work-orders`).query({ q: `${fx.run}-WO`, lastIssuedDateFrom: new Date().toISOString().slice(0, 10) }), fx.pop).expect(200);
+    expect(recent.body.items.map((row: { workOrderId: number }) => row.workOrderId)).toEqual([Number(b.workOrderId)]);
 
     // 가진 양 합보다 많이는 못 받고, 고른 W/O 는 그 몫까지만 받는다.
     const over = await fx.receive([{ lotId: lot.lotId, returnQty: 71 }]).expect(400);
