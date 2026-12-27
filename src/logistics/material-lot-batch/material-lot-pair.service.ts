@@ -62,15 +62,26 @@ interface SupplierRow {
 
 const LABEL = 'MATERIAL_LOT_LABEL';
 
-/** 공급사·품목마다 마지막 라벨 발행 — 받은 LOT 도 센다. 받으면 원천이 입하 줄로 바뀌어 공급사는 입하 LOT 에서 읽는다(「입하된」 탭과 같은 짝). */
-export function lastIssueSql(plant: number): Prisma.Sql {
-  return Prisma.sql`
-    SELECT coalesce(b.supplier_id, il.supplier_id) AS supplier_id, l.item_id, max(d.issued_at) AS last_issued_at
-      FROM app.document_issue_log d JOIN trace.lot l ON l.lot_id = d.lot_id
-      LEFT JOIN trace.material_lot_batch b ON l.source_type_code = ${MATERIAL_LOT_BATCH_SOURCE} AND b.material_lot_batch_id = l.source_id
-      LEFT JOIN trace.inbound_lot il ON il.inbound_lot_id = l.inbound_lot_id
-     WHERE d.document_type_code = ${LABEL} AND l.plant_id = ${plant} AND l.lot_type_code = 'MATERIAL'
-     GROUP BY 1, 2`;
+/**
+ * 공급사·품목 하나의 마지막 라벨 발행 — 받은 LOT 도 센다. 받으면 원천이 입하 줄로 바뀌어 공급사는 입하 LOT 에서 읽는다(「입하된」 탭과 같은 짝).
+ * 그 공급사·품목의 LOT 에서 출발한다. 라벨 기록에서 출발하면 봉지 라벨까지 모두 읽는다(1년이면 백만 건이 넘는다).
+ * `OFFSET 0` 은 LOT 과 라벨을 하나씩 색인으로 찾게 한다 — 없으면 DB 가 LOT 수를 크게 어림잡아 표를 통째로 읽는다.
+ */
+export function lastIssuedAtSql(plant: number, supplierId: Prisma.Sql, itemId: Prisma.Sql): Prisma.Sql {
+  const material = Prisma.sql`l.plant_id = ${plant} AND l.lot_type_code = 'MATERIAL'`;
+  return Prisma.sql`(
+    SELECT max(d.issued_at) FROM (
+      SELECT l.lot_id FROM trace.inbound_lot il CROSS JOIN LATERAL (
+          SELECT l.lot_id FROM trace.lot l
+           WHERE l.inbound_lot_id = il.inbound_lot_id AND l.source_type_code <> ${MATERIAL_LOT_BATCH_SOURCE} AND ${material} OFFSET 0) l
+       WHERE il.supplier_id = ${supplierId} AND il.item_id = ${itemId}
+      UNION ALL
+      SELECT l.lot_id FROM trace.material_lot_batch b CROSS JOIN LATERAL (
+          SELECT l.lot_id FROM trace.lot l
+           WHERE l.source_type_code = ${MATERIAL_LOT_BATCH_SOURCE} AND l.source_id = b.material_lot_batch_id AND ${material} OFFSET 0) l
+       WHERE b.supplier_id = ${supplierId} AND b.item_id = ${itemId}
+    ) x CROSS JOIN LATERAL (
+      SELECT d.issued_at FROM app.document_issue_log d WHERE d.lot_id = x.lot_id AND d.document_type_code = ${LABEL} OFFSET 0) d)`;
 }
 
 type DefaultsItem = Parameters<typeof materialLotDefaultsOf>[0] & {
@@ -112,7 +123,10 @@ export class MaterialLotPairService {
       : Prisma.sql`last_issued_at ASC NULLS LAST, item_code`;
     const [[counted], rows, [summary]] = await Promise.all([
       this.prisma.$queryRaw<{ total: bigint }[]>`SELECT count(*) AS total FROM (${base}) f`,
-      this.prisma.$queryRaw<PairRow[]>`SELECT * FROM (${base}) f ORDER BY ${order} LIMIT ${page.take} OFFSET ${page.skip}`,
+      // 발행 시각은 바깥에서 읽는다 — 정렬에 안 쓰면 DB 가 쪽을 자른 뒤 그 쪽의 줄만 계산한다(단말은 1분마다 한 줄만 부른다).
+      this.prisma.$queryRaw<PairRow[]>`
+        SELECT f.*, ${lastIssuedAtSql(plant, Prisma.sql`f.supplier_id`, Prisma.sql`f.item_id`)} AS last_issued_at
+          FROM (${base}) f ORDER BY ${order} LIMIT ${page.take} OFFSET ${page.skip}`,
       this.prisma.$queryRaw<{ n: bigint }[]>`
         SELECT count(*) AS n FROM trace.lot l
          WHERE l.plant_id = ${plant} AND l.source_type_code = ${MATERIAL_LOT_BATCH_SOURCE} AND l.lifecycle_status_code = 'WAITING'
@@ -145,7 +159,7 @@ export class MaterialLotPairService {
     ]);
     const supplierIds = suppliers.map((row) => row.supplier_id);
     const rows = supplierIds.length === 0 ? []
-      : await this.prisma.$queryRaw<PairRow[]>`SELECT * FROM (${base}) f WHERE supplier_id IN (${Prisma.join(supplierIds)})`;
+      : await this.prisma.$queryRaw<PairRow[]>`SELECT f.*, NULL::timestamptz AS last_issued_at FROM (${base}) f WHERE supplier_id IN (${Prisma.join(supplierIds)})`;
     const views = await this.pairViews(plant, rows, warehouseCode);
     const total = new Map<number, { unprinted: number; creatable: number; supplier: MaterialLotPairView['supplier'] }>();
     for (const view of views) {
@@ -166,7 +180,7 @@ export class MaterialLotPairService {
 
   /**
    * 조합 셋 SQL(pairs·suppliers 공용) — 발행 묶음 ∪ 미마감 P/O 라인(옛 대기 목록과 같은 셋).
-   * 행마다 미출력·출력됨(대기, 라벨 있음/없음)·최근 발행·수입검사·할 일(미출력 · 그 라인 몫 자동 LOT 보다 남은 양이 많은 P/O 라인 — 몫 계산과 같이 라인마다 따로 본다).
+   * 행마다 미출력·출력됨(대기, 라벨 있음/없음)·수입검사·할 일(미출력 · 그 라인 몫 자동 LOT 보다 남은 양이 많은 P/O 라인 — 몫 계산과 같이 라인마다 따로 본다).
    */
   private pairSql(plant: number, q: string | undefined, warehouseCode: TerminalWarehouseCode, supplierId?: number): Prisma.Sql {
     const needle = q?.trim() ? `%${q.trim()}%` : null;
@@ -188,7 +202,6 @@ export class MaterialLotPairService {
                count(*) FILTER (WHERE lifecycle_status_code = 'WAITING' AND issued_at IS NULL)::int AS unprinted,
                count(*) FILTER (WHERE lifecycle_status_code = 'WAITING' AND issued_at IS NOT NULL)::int AS printed
           FROM batch_lots GROUP BY 1, 2
-      ), last_issue AS (${lastIssueSql(plant)}
       ), short_lines AS (
         SELECT DISTINCT po.supplier_id, pol.item_id
           FROM logistics.purchase_order_line pol
@@ -204,13 +217,12 @@ export class MaterialLotPairService {
                     AND (l.lifecycle_status_code = 'WAITING' OR (l.lifecycle_status_code = 'ACTIVE' AND il.status_code = 'RECEIVING'))), 0)
       )
       SELECT c.supplier_id, c.item_id, coalesce(s.unprinted, 0) AS unprinted, coalesce(s.printed, 0) AS printed,
-             li.last_issued_at, i.inspection_required, p.partner_code, i.item_code,
+             i.inspection_required, p.partner_code, i.item_code,
              (coalesce(s.unprinted, 0) > 0 OR n.supplier_id IS NOT NULL) AS busy
         FROM combos c
         JOIN mdm.partner p ON p.partner_id = c.supplier_id
         JOIN mdm.item i ON i.item_id = c.item_id
         LEFT JOIN stats s ON s.supplier_id = c.supplier_id AND s.item_id = c.item_id
-        LEFT JOIN last_issue li ON li.supplier_id = c.supplier_id AND li.item_id = c.item_id
         LEFT JOIN short_lines n ON n.supplier_id = c.supplier_id AND n.item_id = c.item_id
        WHERE ${supplierId === undefined ? Prisma.sql`TRUE` : Prisma.sql`c.supplier_id = ${supplierId}`}
          AND ${needle === null ? Prisma.sql`TRUE` : Prisma.sql`(p.partner_code ILIKE ${needle} OR p.partner_name ILIKE ${needle}

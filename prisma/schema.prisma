@@ -7000,6 +7000,7 @@ model material_lot_batch {
   supplier              partner  @relation(fields: [supplier_id], references: [partner_id], onDelete: NoAction, onUpdate: NoAction)
   package_uom           uom?     @relation(fields: [package_uom_id], references: [uom_id], onDelete: NoAction, onUpdate: NoAction)
 
+  @@index([supplier_id, item_id], map: "ix_material_lot_batch_supplier_item")
   @@schema("trace")
 }
 
@@ -7044,6 +7045,7 @@ model inbound_lot {
   @@unique([plant_id, inbound_lot_no], map: "uq_inbound_lot")
   @@index([plant_id, status_code, received_closed_at], map: "ix_inbound_lot_status")
   @@index([split_from_inbound_lot_id], map: "ix_inbound_lot_split_from")
+  @@index([supplier_id, item_id], map: "ix_inbound_lot_supplier_item")
   @@schema("trace")
 }
 
