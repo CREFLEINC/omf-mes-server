@@ -7,6 +7,7 @@ import type { Request } from 'express';
 
 import { CONTRACT_OPERATION, collectBoundHandlers } from '../common/contract';
 import { ContractException } from '../common/errors';
+import { currentTerminalInventoryScope } from '../inventory/terminal-access/terminal-inventory-scope';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuthenticationGuard } from './authentication.guard';
 import { currentSession } from './session-resolver.service';
@@ -15,7 +16,6 @@ import { TERMINAL_ACCESS, TerminalAccessRule } from './terminal-access';
 import { currentTerminal } from './terminal-context';
 import { TERMINAL_ACCESSIBLE_SCREENS_OPERATION, TERMINAL_REGISTRATION_OPERATION } from './terminal-registration-operation';
 import { AuthCache } from './auth-cache';
-import { currentTerminalInventoryScope } from './terminal-inventory-scope';
 
 const jwt = new JwtService({ secret: 'fr004-terminal-auth-test-secret-long-enough' });
 

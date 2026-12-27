@@ -1,9 +1,9 @@
 import type { Request } from 'express';
 
-import { ContractException } from '../common/errors';
-import { inventoryWriteActorOf } from '../inventory/inventory-write-actor';
-import type { PrismaService } from '../prisma/prisma.service';
-import type { TerminalContext } from './terminal-context';
+import type { TerminalContext } from '../../auth/terminal-context';
+import { ContractException } from '../../common/errors';
+import type { PrismaService } from '../../prisma/prisma.service';
+import { inventoryWriteActorOf } from '../inventory-write-actor';
 import {
   assertTerminalInventoryScope,
   currentTerminalInventoryScope,

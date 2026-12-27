@@ -15,12 +15,12 @@ import {
 import type { Request, Response } from 'express';
 
 import { TerminalAccess } from '../../auth/terminal-access';
-import { assertTerminalMdmReadScope } from '../../auth/terminal-mdm-read-scope';
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
 import { runIdempotent, runVersioned } from '../../common/master';
 import { setEtag } from '../../common/optimistic-lock';
 import { PagedResponse } from '../../common/pagination';
+import { assertTerminalMdmReadScope } from '../terminal-access/terminal-mdm-read-scope';
 import {
   EquipmentCreate,
   EquipmentQuery,

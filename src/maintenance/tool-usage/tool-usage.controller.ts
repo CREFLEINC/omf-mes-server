@@ -2,10 +2,10 @@ import { Body, Controller, Get, Param, Post, Query, Req } from "@nestjs/common";
 import type { Request } from "express";
 
 import { TerminalAccess } from "../../auth/terminal-access";
-import { assertTerminalMaintenanceScope } from "../../auth/terminal-maintenance-scope";
 import { assertTerminalWorkOrderReadScope } from "../../auth/terminal-work-order-read-scope";
 import { Contract } from "../../common/contract";
 import { IdempotencyService } from "../../common/idempotency";
+import { assertTerminalMaintenanceScope } from "../terminal-access/terminal-maintenance-scope";
 import {
   ToolUsageCreateService,
   ToolUsageCreateView,

@@ -1,9 +1,9 @@
 import { Controller, Get, Param, ParseIntPipe, Query } from '@nestjs/common';
 
 import { TerminalAccess } from '../../auth/terminal-access';
-import { assertTerminalQualityReadScope } from '../../auth/terminal-quality-read-scope';
 import { Contract } from '../../common/contract';
 import { PagedResponse } from '../../common/pagination';
+import { assertTerminalQualityReadScope } from '../terminal-access/terminal-quality-read-scope';
 import { InspectionMeasurementService, MeasurementListQuery, MeasurementView } from './inspection-measurement.service';
 import { DefectRateTrendQuery, InspectionSummaryQuery, InspectionSummaryService } from './inspection-summary.service';
 

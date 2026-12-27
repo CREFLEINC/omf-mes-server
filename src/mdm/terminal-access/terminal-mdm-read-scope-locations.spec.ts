@@ -1,6 +1,6 @@
 import type { Request } from 'express';
 
-import { PrismaService } from '../prisma/prisma.service';
+import { PrismaService } from '../../prisma/prisma.service';
 import { assertTerminalMdmReadScope } from './terminal-mdm-read-scope';
 
 const mobile = { terminalId: 1n, terminalCode: 'PDA-1', plantId: 3n, terminalTypeCode: 'MOBILE', equipmentId: null };

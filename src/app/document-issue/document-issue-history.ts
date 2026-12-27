@@ -1,8 +1,8 @@
 import { HttpStatus } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
-import { TERMINAL_LABEL_DOCUMENT_TYPES } from '../../auth/terminal-app-read-scope';
 import { ContractException, ERROR_CODE, field } from '../../common/errors';
+import { TERMINAL_LABEL_DOCUMENT_TYPES } from '../terminal-access/terminal-app-read-scope';
 import { documentIssueTimeBoundary } from './document-issue-time-boundary';
 import type { DocumentIssueListQuery } from './document-issue-query.service';
 

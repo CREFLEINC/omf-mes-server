@@ -1,8 +1,8 @@
 import type { Request } from 'express';
 
-import { PrismaService } from '../prisma/prisma.service';
+import { TerminalContext } from '../../auth/terminal-context';
+import { PrismaService } from '../../prisma/prisma.service';
 import { assertTerminalAppWriteScope } from './terminal-app-write-scope';
-import { TerminalContext } from './terminal-context';
 
 const terminal: TerminalContext = {
   terminalId: 7n, terminalCode: 'POP-7', plantId: 3n,

@@ -2,10 +2,10 @@ import { Controller, Get, Query, Req } from '@nestjs/common';
 import type { Request } from 'express';
 
 import { TerminalAccess } from '../../auth/terminal-access';
-import { assertTerminalAppReadScope } from '../../auth/terminal-app-read-scope';
 import { Contract } from '../../common/contract';
 import { requireTerminal } from '../../logistics/product-lot-split/product-lot-split-view';
 import { LocationStockZoneList } from '../../inventory/location-stock/location-stock-zones';
+import { assertTerminalAppReadScope } from '../terminal-access/terminal-app-read-scope';
 import { LocationLabelTargetPage, LocationLabelTargetQuery, LocationLabelTargetService, LocationLabelZoneQuery } from './location-label-target.service';
 import { ToolLabelTargetPage, ToolLabelTargetQuery, ToolLabelTargetService } from './tool-label-target.service';
 

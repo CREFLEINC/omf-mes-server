@@ -3,7 +3,6 @@ import type { Request, Response } from 'express';
 
 import { currentSession } from '../../auth/session-resolver.service';
 import { TerminalAccess } from '../../auth/terminal-access';
-import { assertTerminalQualityReadScope, currentTerminalQualityReadScope } from '../../auth/terminal-quality-read-scope';
 import { Contract } from '../../common/contract';
 import { FAMILY_CONFLICT_CODE, IdempotencyService } from '../../common/idempotency';
 import { idempotencyContextOf, runIdempotent } from '../../common/master';
@@ -16,6 +15,7 @@ import { InspectionRequestCancelConfirm, InspectionRequestConfirm, IqcRequestCon
 import { OqcSerialQueryService } from './oqc-serial-query.service';
 import { assertNotShipmentOqcConfirm } from './oqc-flow-guard';
 import { PrismaService } from '../../prisma/prisma.service';
+import { assertTerminalQualityReadScope, currentTerminalQualityReadScope } from '../terminal-access/terminal-quality-read-scope';
 
 /**
  * 검사 의뢰 조회(I-19 PR ②)와 입하 LOT 검사의 판정 확정·확정 취소(피처 005 §8). 등록 경로는 두지 않는다 — 서버가 입고·실적에서 만든다(계약).

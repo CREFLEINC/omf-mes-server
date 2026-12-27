@@ -1,10 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
-import { TerminalQualityReadScope } from '../../auth/terminal-quality-read-scope';
 import { filter } from '../../common/master';
 import { PagedResponse, pagedResponse, pageRequest } from '../../common/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
+import { TerminalQualityReadScope } from '../terminal-access/terminal-quality-read-scope';
 import {
   assertDetectedPeriodRequired,
   CONFIRMED_INSPECTION_ONLY,

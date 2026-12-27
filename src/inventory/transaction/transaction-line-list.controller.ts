@@ -2,9 +2,9 @@ import { Controller, Get, Query, Req } from '@nestjs/common';
 import type { Request } from 'express';
 
 import { TerminalAccess } from '../../auth/terminal-access';
-import { assertTerminalInventoryScope, currentTerminalInventoryScope } from '../../auth/terminal-inventory-scope';
 import { Contract } from '../../common/contract';
 import { PagedResponse } from '../../common/pagination';
+import { assertTerminalInventoryScope, currentTerminalInventoryScope } from '../terminal-access/terminal-inventory-scope';
 import { TransactionLineListService, TransactionLineQuery } from './transaction-line-list.service';
 
 /** 수불 줄 목록 — 자재 재고 관리 · 제품 재고 관리(W-01-07)의 수불 이력 · 창고 POP 재고 조회(P-06-02). */

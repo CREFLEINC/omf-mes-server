@@ -1,9 +1,9 @@
 import type { Request } from 'express';
 
 import { attachTerminal, type TerminalContext } from '../auth/terminal-context';
-import { assertTerminalMaintenanceScope } from '../auth/terminal-maintenance-scope';
 import { PrismaService } from '../prisma/prisma.service';
 import { breakdownWriteContext } from './breakdown/breakdown-write-context';
+import { assertTerminalMaintenanceScope } from './terminal-access/terminal-maintenance-scope';
 
 it('uses the same-plant worker and terminal rather than an invented app user', async () => {
   const terminal: TerminalContext = {

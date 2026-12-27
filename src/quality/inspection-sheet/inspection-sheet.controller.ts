@@ -17,7 +17,6 @@ import type { Request, Response } from 'express';
 
 import { currentSession } from '../../auth/session-resolver.service';
 import { TerminalAccess } from '../../auth/terminal-access';
-import { assertTerminalInspectionSheetScope, currentTerminalInspectionSheetWorkerId } from '../../auth/terminal-inspection-sheet-scope';
 import { Contract } from '../../common/contract';
 import { messageLocale } from '../../common/errors';
 import { FAMILY_CONFLICT_CODE, IdempotencyService } from '../../common/idempotency';
@@ -35,6 +34,7 @@ import { InspectionSheetAccess } from './inspection-sheet-access';
 import { InspectionSheetSignService } from './inspection-sheet-sign.service';
 import { InspectionSheetView } from './inspection-sheet-view';
 import { PagedResponse } from '../../common/pagination';
+import { assertTerminalInspectionSheetScope, currentTerminalInspectionSheetWorkerId } from '../terminal-access/terminal-inspection-sheet-scope';
 
 /** OA 제품 검사표 입력 — POP `P-02-15`(제품 검사표 입력) · 관리웹 `W-03-13`(제품 검사표 조회·출력)(장부 P-102). */
 @Controller('quality/inspection-sheets')

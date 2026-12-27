@@ -15,13 +15,13 @@ import {
 import type { Request, Response } from 'express';
 import { TerminalAccess } from '../../auth/terminal-access';
 import { currentTerminal } from '../../auth/terminal-context';
-import { assertTerminalMdmReadScope } from '../../auth/terminal-mdm-read-scope';
 
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
 import { runIdempotent, runVersioned } from '../../common/master';
 import { setEtag } from '../../common/optimistic-lock';
 import { PagedResponse } from '../../common/pagination';
+import { assertTerminalMdmReadScope } from '../terminal-access/terminal-mdm-read-scope';
 import { WarehouseQuery, WarehouseService } from './warehouse.service';
 
 /** 창고 마스터. 화면은 `W-06-07`(물류 마스터)가 소유한다. */

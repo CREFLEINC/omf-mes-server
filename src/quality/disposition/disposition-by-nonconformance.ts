@@ -1,8 +1,8 @@
 import { Prisma } from '@prisma/client';
 
-import { TerminalQualityReadScope, terminalQualityWorkOrderWhere } from '../../auth/terminal-quality-read-scope';
 import { PageMeta } from '../../common/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
+import { TerminalQualityReadScope, terminalQualityWorkOrderWhere } from '../terminal-access/terminal-quality-read-scope';
 import { NotFoundException } from '@nestjs/common';
 import { dispositionByNonconformanceQuery } from './disposition-query';
 import { DispositionRemainingSummary, remainingSummary } from './disposition-rollup';

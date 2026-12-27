@@ -1,7 +1,6 @@
 import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
-import { TerminalQualityReadScope, terminalQualityWorkOrderWhere } from '../../auth/terminal-quality-read-scope';
 import { ContractException, ERROR_CODE, ErrorItem } from '../../common/errors';
 import {
   Editability,
@@ -25,6 +24,7 @@ import { InspectionLevelCode } from '../inspection-level/inspection-level-rules'
 import { writeItemLevelInTx } from '../inspection-level/item-level-write';
 import { PlanDefectCodeView, assertPlanDefectCodes, readPlanDefectCodes, replacePlanDefectCodes } from './inspection-plan-defect-codes';
 import { siteToday } from '../../planning/routing/routing.service';
+import { TerminalQualityReadScope, terminalQualityWorkOrderWhere } from '../terminal-access/terminal-quality-read-scope';
 
 /** `quality.inspection_plan` 을 FK 로 가리키는 자리 전부. 실측이고 e2e 가 대조한다. */
 export const INSPECTION_PLAN_REFERRERS: readonly Referrer[] = [

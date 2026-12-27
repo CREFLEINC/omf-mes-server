@@ -146,21 +146,17 @@ const WORKER_TABLE_READERS = [
   'app/access/user-worker-link.service.ts',
   // 발급 기록에 남길 현장 작업자를 찾는다.
   'app/document-issue/document-issue-write.service.ts',
-  'audit/terminal-worker-audit.ts',
   // 단말 경계의 사번/ID 판정. 활성·공장 검사는 각각의 정확한 오퍼레이션 범위에 묶인다.
-  'auth/terminal-app-write-scope.ts',
-  'auth/terminal-inspection-sheet-scope.ts',
-  'auth/terminal-inventory-scope.ts',
+  'app/terminal-access/terminal-app-write-scope.ts',
+  'audit/terminal-worker-audit.ts',
   'auth/terminal-logistics-scope.ts',
   'auth/terminal-lot-write-scope.ts',
-  'auth/terminal-maintenance-scope.ts',
   // 자재 관리 LOT 발행·폐기(POP · 피처 005) — 단말 작업자를 사번으로 찾는다.
   'auth/terminal-material-lot-scope.ts',
   // 반납 입고(POP·PDA · 피처 019) — 단말 작업자를 사번으로 찾는다.
   'auth/terminal-material-return-scope.ts',
   'auth/terminal-mobile-production-scope.ts',
   'auth/terminal-production-scope.ts',
-  'auth/terminal-quality-write-scope.ts',
   SHARED,
   // 인계 알림 「적치 대기」의 처리자 이름(피처 009) — 이미 판정된 작업자 id 로 이름만 읽는다. 사번 판정이 아니다.
   'core/lot/putaway-pending-handover.ts',
@@ -169,6 +165,7 @@ const WORKER_TABLE_READERS = [
   // 추적 시스템 연동의 시스템 작업자(사용자 2026-11-16) — 고정 사번으로 찾는다. 사번 헤더 판정이 아니다.
   'integration/tracking-system/tracking-production.ts',
   'inventory/count/inventory-count-update.service.ts',
+  'inventory/terminal-access/terminal-inventory-scope.ts',
   // 등록해 둔 출고를 PDA 에서 확정한 작업자 이름 — 저장된 id 로 이름만 읽는다(사용자 결정 2026-12-25). 사번 헤더 판정이 아니다.
   'logistics/goods-issue/goods-issue-summary.ts',
   // 인계 알림의 처리자 이름 — 이미 판정된 작업자 id 로 이름만 읽는다(omf-all-around#190). 사번 판정이 아니다.
@@ -184,6 +181,7 @@ const WORKER_TABLE_READERS = [
   'maintenance/breakdown/breakdown-attachment.service.ts',
   'maintenance/breakdown/breakdown-create.service.ts',
   'maintenance/inspection/inspection-write.service.ts',
+  'maintenance/terminal-access/terminal-maintenance-scope.ts',
   'mdm/organization/worker.service.ts',
   // 계획 제안 확정의 보완 작업자 — 공장·활성만 본다. 사번 헤더 판정이 아니다.
   'planning/plan-proposal/proposal-confirm-check.ts',
@@ -202,6 +200,8 @@ const WORKER_TABLE_READERS = [
   // 검사표 NG 블록의 수리·재검 담당 — 본문 사번을 작업자로 푼다(#89 · P-102). 사번 헤더 판정이 아니다.
   'quality/inspection-sheet/inspection-sheet-entry.service.ts',
   'quality/inspection/inspection-result-write-rules.ts',
+  'quality/terminal-access/terminal-inspection-sheet-scope.ts',
+  'quality/terminal-access/terminal-quality-write-scope.ts',
   'trace/lot/lot-complete.service.ts',
   'trace/serial-number/serial-number-write-context.ts',
 ];

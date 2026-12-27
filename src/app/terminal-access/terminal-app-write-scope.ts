@@ -1,10 +1,10 @@
 import { HttpStatus } from '@nestjs/common';
 import type { Request } from 'express';
 
-import { ContractException, ERROR_CODE } from '../common/errors';
-import { PrismaService } from '../prisma/prisma.service';
+import { TerminalContext } from '../../auth/terminal-context';
+import { ContractException, ERROR_CODE } from '../../common/errors';
+import { PrismaService } from '../../prisma/prisma.service';
 import { assertOwnedTarget } from './terminal-app-read-scope';
-import { TerminalContext } from './terminal-context';
 
 export async function assertTerminalAppWriteScope(
   prisma: PrismaService, request: Request, key: string, terminal: TerminalContext,

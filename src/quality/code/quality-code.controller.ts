@@ -17,12 +17,12 @@ import type { Request, Response } from 'express';
 
 import { currentSession } from '../../auth/session-resolver.service';
 import { TerminalAccess } from '../../auth/terminal-access';
-import { assertTerminalQualityReadScope } from '../../auth/terminal-quality-read-scope';
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
 import { runIdempotent, runVersioned } from '../../common/master';
 import { setEtag } from '../../common/optimistic-lock';
 import { PagedResponse } from '../../common/pagination';
+import { assertTerminalQualityReadScope } from '../terminal-access/terminal-quality-read-scope';
 import { DefectCodeProcessService } from './defect-code-process.service';
 import { DefectCodeQuery, DefectCodeService, DefectCodeWrite } from './defect-code.service';
 

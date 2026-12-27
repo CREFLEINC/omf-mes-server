@@ -17,7 +17,6 @@ import type { Request, Response } from 'express';
 import { currentSession } from '../../auth/session-resolver.service';
 import { TerminalAccess } from '../../auth/terminal-access';
 import { currentTerminal } from '../../auth/terminal-context';
-import { assertTerminalMdmReadScope } from '../../auth/terminal-mdm-read-scope';
 import { TerminalAccessibleScreensOperation, TerminalRegistrationOperation } from '../../auth/terminal-registration-operation';
 import { Contract } from '../../common/contract';
 import { ContractException, ERROR_CODE } from '../../common/errors';
@@ -25,6 +24,7 @@ import { IdempotencyService } from '../../common/idempotency';
 import { runIdempotent, runVersioned } from '../../common/master';
 import { setEtag } from '../../common/optimistic-lock';
 import { PagedResponse } from '../../common/pagination';
+import { assertTerminalMdmReadScope } from '../terminal-access/terminal-mdm-read-scope';
 import {
   TerminalCreate,
   TerminalProcessInput,

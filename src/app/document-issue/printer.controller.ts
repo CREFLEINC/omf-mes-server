@@ -3,10 +3,10 @@ import { JwtService } from "@nestjs/jwt";
 import type { Request } from "express";
 
 import { TerminalAccess } from "../../auth/terminal-access";
-import { assertTerminalAppReadScope } from "../../auth/terminal-app-read-scope";
 import { resolveTerminalId } from "../../auth/terminal-token";
 import { Contract } from "../../common/contract";
 import { PrismaService } from "../../prisma/prisma.service";
+import { assertTerminalAppReadScope } from "../terminal-access/terminal-app-read-scope";
 import {
   PrinterListQuery,
   PrinterListResponse,

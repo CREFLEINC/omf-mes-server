@@ -2,9 +2,9 @@ import { Controller, Get, ParseIntPipe, Query, Req } from '@nestjs/common';
 import type { Request } from 'express';
 
 import { TerminalAccess } from '../../auth/terminal-access';
-import { assertTerminalInventoryScope } from '../../auth/terminal-inventory-scope';
 import { Contract } from '../../common/contract';
 import { requireTerminal } from '../../logistics/product-lot-split/product-lot-split-view';
+import { assertTerminalInventoryScope } from '../terminal-access/terminal-inventory-scope';
 import { LocationStockZoneList } from './location-stock-zones';
 import { LocationStockQuery, LocationStockResponse, LocationStockService, StockedLocations } from './location-stock.service';
 

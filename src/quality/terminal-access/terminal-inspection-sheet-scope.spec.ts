@@ -1,8 +1,8 @@
 import { HttpStatus } from '@nestjs/common';
 import type { Request } from 'express';
 
-import { ContractException } from '../common/errors';
-import { PrismaService } from '../prisma/prisma.service';
+import { ContractException } from '../../common/errors';
+import { PrismaService } from '../../prisma/prisma.service';
 import { assertTerminalInspectionSheetScope, currentTerminalInspectionSheetWorkerId } from './terminal-inspection-sheet-scope';
 
 /** omf-all-around#89 · 장부 P-102 — POP 제품 검사표 입력은 OA 공장 단말만(담당자 결정 2026-10-21). */

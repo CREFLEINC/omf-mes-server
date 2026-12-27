@@ -2,10 +2,10 @@ import { HttpStatus } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import type { Request } from 'express';
 
-import { ContractException, ERROR_CODE } from '../common/errors';
-import { plantBusinessUnit, requestInBusinessUnitWhere } from '../logistics/shipment-request/shipment-request-scope';
-import { PrismaService } from '../prisma/prisma.service';
-import { TerminalContext } from './terminal-context';
+import { TerminalContext } from '../../auth/terminal-context';
+import { ContractException, ERROR_CODE } from '../../common/errors';
+import { plantBusinessUnit, requestInBusinessUnitWhere } from '../../logistics/shipment-request/shipment-request-scope';
+import { PrismaService } from '../../prisma/prisma.service';
 
 type TerminalType = 'POP' | 'MOBILE';
 

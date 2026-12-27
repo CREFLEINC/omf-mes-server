@@ -1,6 +1,6 @@
 import type { Request } from 'express';
 
-import { PrismaService } from '../prisma/prisma.service';
+import { PrismaService } from '../../prisma/prisma.service';
 import { assertTerminalAppReadScope } from './terminal-app-read-scope';
 
 const terminal = { terminalId: 7n, terminalCode: 'POP-7', plantId: 3n,

@@ -3,13 +3,13 @@ import { JwtService } from '@nestjs/jwt';
 import type { Request, Response } from 'express';
 
 import { TerminalAccess } from '../../auth/terminal-access';
-import { assertTerminalAppReadScope } from '../../auth/terminal-app-read-scope';
-import { assertTerminalAppWriteScope } from '../../auth/terminal-app-write-scope';
 import { currentTerminal } from '../../auth/terminal-context';
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
 import { PagedResponse } from '../../common/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
+import { assertTerminalAppReadScope } from '../terminal-access/terminal-app-read-scope';
+import { assertTerminalAppWriteScope } from '../terminal-access/terminal-app-write-scope';
 import { DocumentIssueListQuery, DocumentIssueQueryService } from './document-issue-query.service';
 import { documentIssueReportContext } from './document-issue-report-context';
 import { DocumentIssueReportInput, DocumentIssueReportService } from './document-issue-report.service';
