@@ -77,8 +77,6 @@ export const DERIVED_PERMISSIONS: Readonly<Record<string, readonly string[]>> = 
   'GET /inventory/reservations': ['M-01-08', 'W-02-01'],
   'GET /inventory/transactions': ['W-01-07'],
   'GET /inventory/transactions/{businessDate}/{inventoryTransactionId}': ['W-01-13'],
-  'GET /logistics/asns': ['W-01-09'],
-  'GET /logistics/asns/{asnId}': ['W-01-09'],
   'GET /logistics/document-progress': ['W-01-13'],
   'GET /logistics/document-progress/{documentTypeCode}/{documentId}': ['W-01-13'],
   'GET /logistics/goods-issues': ['M-01-09'],

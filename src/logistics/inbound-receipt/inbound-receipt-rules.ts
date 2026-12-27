@@ -21,7 +21,6 @@ export interface InboundReceiptLineWriteInput {
   /** ⛔ 등록에서는 «무시한다» — 언제나 신규 행이다. 계약이 허용한 칸이라 400 도 아니다(R-7 ④). */
   inboundReceiptLineId?: number;
   purchaseOrderLineId?: number | null;
-  asnLineId?: number | null;
   itemId: number;
   receivedQty: number;
   uomId: number;

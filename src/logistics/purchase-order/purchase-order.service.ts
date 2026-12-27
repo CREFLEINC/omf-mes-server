@@ -369,15 +369,13 @@ export class PurchaseOrderService {
 
   /**
    * 「이미 입하가 붙은 라인은 지울 수 없다」(계약). 판정은 «행 존재»다 — `received_qty > 0`
-   * 이 아니다(0 인 입하 라인도 붙은 것이다). ⛔ `asn_line` 도 함께 본다 — 그 FK 가 실재해
-   * ASN 만 붙은 라인을 지우면 FK 위반이 500 으로 샌다(I-2.md R-6).
+   * 이 아니다(0 인 입하 라인도 붙은 것이다).
    */
   private async assertNoSuccessor(tx: Prisma.TransactionClient, lineIds: number[]): Promise<void> {
     const where = { purchase_order_line_id: { in: lineIds.map((lineId) => BigInt(lineId)) } };
     // 입하 줄의 몫이 배정된 라인도 붙은 것이다(장부 P-115) — 안 보면 FK 위반이 500 으로 샌다.
     const successors =
       (await tx.inbound_receipt_line.count({ where })) +
-      (await tx.asn_line.count({ where })) +
       (await tx.inbound_receipt_po_allocation.count({ where }));
     if (successors > 0) {
       throw new ContractException(HttpStatus.BAD_REQUEST, [

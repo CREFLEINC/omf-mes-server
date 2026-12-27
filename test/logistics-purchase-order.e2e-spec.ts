@@ -102,7 +102,6 @@ describe('P/O 등록·헤더 수정·라인 치환·상신 (e2e)', () => {
   let approverUserId: bigint;
   let approvalRouteId: bigint;
   let inboundReceiptId: bigint;
-  let asnId: bigint;
   let successorLineNo = 0;
 
   beforeAll(async () => {
@@ -493,18 +492,6 @@ describe('P/O 등록·헤더 수정·라인 치환·상신 (e2e)', () => {
     expect(rejected.body.errors[0]).toMatchObject({ code: 'SUCCESSOR_EXISTS' });
   });
 
-  it('라인 — ASN 이 붙은 라인을 지우면 400 이다(FK 위반이 500 으로 새지 않는다)', async () => {
-    const detail = await create();
-    const id = detail.purchaseOrder.purchaseOrderId;
-    await attachAsnLine(detail.lines[0].purchaseOrderLineId);
-
-    const rejected = await putLines(id, await etagOf(id), [
-      { itemId, orderedQty: 5, uomId },
-    ]).expect(400);
-
-    expect(rejected.body.errors[0]).toMatchObject({ code: 'SUCCESSOR_EXISTS' });
-  });
-
   it('라인 — 치환은 부모 version_no 를 올리고 새 ETag 를 준다(계약이 선언한 헤더다)', async () => {
     const id = await newOrder();
     const before = await etagOf(id);
@@ -783,21 +770,6 @@ describe('P/O 등록·헤더 수정·라인 치환·상신 (e2e)', () => {
     });
   }
 
-  /** ASN 만 붙은 라인 — 이것을 안 보면 FK 위반이 500 으로 샌다(I-2.md R-6). */
-  async function attachAsnLine(purchaseOrderLineId: number): Promise<void> {
-    successorLineNo += 1;
-    await prisma.asn_line.create({
-      data: {
-        asn_id: asnId,
-        line_no: successorLineNo,
-        purchase_order_line_id: BigInt(purchaseOrderLineId),
-        item_id: BigInt(itemId),
-        expected_qty: 1,
-        uom_id: BigInt(uomId),
-      },
-    });
-  }
-
   async function newOrder(): Promise<number> {
     return (await create()).purchaseOrder.purchaseOrderId;
   }
@@ -904,7 +876,7 @@ describe('P/O 등록·헤더 수정·라인 치환·상신 (e2e)', () => {
     });
     supplierId = Number(supplier.partner_id);
 
-    // 후속 문서 헤더 둘 — 라인 삭제 가드가 보는 두 표(`inbound_receipt_line`·`asn_line`).
+    // 후속 문서 헤더 — 라인 삭제 가드가 보는 표(`inbound_receipt_line`).
     const receipt = await prisma.inbound_receipt.create({
       data: {
         inbound_receipt_no: `${PREFIX}-IR`,
@@ -915,16 +887,6 @@ describe('P/O 등록·헤더 수정·라인 치환·상신 (e2e)', () => {
       },
     });
     inboundReceiptId = receipt.inbound_receipt_id;
-    const asn = await prisma.asn.create({
-      data: {
-        asn_no: `${PREFIX}-ASN`,
-        supplier_id: supplier.partner_id,
-        plant_id: plant.plant_id,
-        expected_arrival_date: new Date(`${ORDER_DATE}T00:00:00.000Z`),
-        status_code: 'EXPECTED',
-      },
-    });
-    asnId = asn.asn_id;
 
     // 사업부 지정본이라 이 스위트의 상신만 이 결재선을 고른다(공통본을 이긴다).
     approvalRouteId = await seedRoute(prisma, 'PURCHASE_ORDER', [approverUserId], unit.business_unit_id);
@@ -980,9 +942,6 @@ describe('P/O 등록·헤더 수정·라인 치환·상신 (e2e)', () => {
          SELECT inbound_receipt_id FROM logistics.inbound_receipt WHERE plant_id IN ${ownPlants}
        )`);
     await prisma.$executeRawUnsafe(`
-      DELETE FROM logistics.asn_line
-       WHERE asn_id IN (SELECT asn_id FROM logistics.asn WHERE plant_id IN ${ownPlants})`);
-    await prisma.$executeRawUnsafe(`
       DELETE FROM logistics.purchase_order_line
        WHERE purchase_order_id IN (
          SELECT purchase_order_id FROM logistics.purchase_order WHERE plant_id IN ${ownPlants}
@@ -991,7 +950,6 @@ describe('P/O 등록·헤더 수정·라인 치환·상신 (e2e)', () => {
       DELETE FROM logistics.purchase_order WHERE plant_id IN ${ownPlants}`);
     await prisma.$executeRawUnsafe(`
       DELETE FROM logistics.inbound_receipt WHERE plant_id IN ${ownPlants}`);
-    await prisma.$executeRawUnsafe(`DELETE FROM logistics.asn WHERE plant_id IN ${ownPlants}`);
     // 결재선은 이 사업부 지정본이라 사업부와 함께 지운다.
     await prisma.$executeRawUnsafe(`
       DELETE FROM app.approval_route_step

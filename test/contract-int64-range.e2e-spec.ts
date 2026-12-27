@@ -77,7 +77,7 @@ describe('int64 범위 (e2e)', () => {
   /** 일곱 도메인의 경로 파라미터. 계약이 일곱 다 400 을 «선언하지 않았다»(통보 210). */
   const pathCases: [string, string, string][] = [
     ['재고 · 실사 라인', `/api/inventory/counts/${OVER}/lines`, 'inventoryCountId'],
-    ['물류 · 입하', `/api/logistics/asns/${OVER}`, 'asnId'],
+    ['물류 · 입하', `/api/logistics/inbound-receipts/${OVER}`, 'inboundReceiptId'],
     ['물류 · 구매 발주', `/api/logistics/purchase-orders/${OVER}`, 'purchaseOrderId'],
     ['품질 · LOT 보류', `/api/quality/lot-holds/${OVER}`, 'lotHoldId'],
     ['추적 · LOT', `/api/trace/lots/${OVER}`, 'lotId'],
@@ -101,7 +101,7 @@ describe('int64 범위 (e2e)', () => {
     ['재고 · 잔액 목록', `/api/inventory/balances?warehouseId=${OVER}`, 'warehouseId'],
     ['재고 · 잔액 목록(위치)', `/api/inventory/balances?locationId=${OVER}`, 'locationId'],
     ['재고 · 예약', `/api/inventory/reservations?itemId=${OVER}`, 'itemId'],
-    ['물류 · 입하 목록', `/api/logistics/asns?supplierId=${OVER}`, 'supplierId'],
+    ['물류 · 입하 목록', `/api/logistics/inbound-receipts?supplierId=${OVER}`, 'supplierId'],
   ];
 
   it.each(queryCases)(

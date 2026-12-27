@@ -271,7 +271,6 @@ export class InboundReceiptUpdateService {
         // lineNo 는 배열 순서로 서버가 부여한다(요청이 보내지 않는다 · 등록과 같은 축).
         line_no: index + 1,
         purchase_order_line_id: item.purchaseOrderLineId ?? null,
-        asn_line_id: item.asnLineId ?? null,
         item_id: item.itemId,
         received_qty: item.receivedQty,
         uom_id: item.uomId,

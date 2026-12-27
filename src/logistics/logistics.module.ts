@@ -42,8 +42,6 @@ import { MaterialLotPurchaseOrderService } from './material-lot-batch/material-l
 import { MaterialLotDivideService } from './material-lot-batch/material-lot-divide.service';
 import { MaterialLotReviseService } from './material-lot-batch/material-lot-revise.service';
 import { MaterialLotTabService } from './material-lot-batch/material-lot-tab.service';
-import { AsnController } from './asn/asn.controller';
-import { AsnQueryService } from './asn/asn-query.service';
 import { DocumentProgressModule } from './document-progress/document-progress.module';
 import { ProductLotSplitModule } from './product-lot-split/product-lot-split.module';
 import { GoodsIssueController } from './goods-issue/goods-issue.controller';
@@ -232,7 +230,6 @@ import { TransferDispatchCancelService } from './stock-transfer/transfer-dispatc
     ShipmentLineListController,
     StockReinstatementController,
     LocationMoveController,
-    AsnController,
     InboundReceiptController,
     InboundReceiptLineListController,
     InboundReceiptPerLineController,
@@ -375,7 +372,6 @@ import { TransferDispatchCancelService } from './stock-transfer/transfer-dispatc
     ShipmentCancelService,
     StockReinstatementService,
     LocationMoveService,
-    AsnQueryService,
     InboundReceiptService,
     InboundReceiptQueryService,
     InboundReceiptUpdateService,

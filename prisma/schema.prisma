@@ -892,51 +892,6 @@ model inventory_transaction_line {
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
-model asn {
-  asn_id                BigInt     @id @default(autoincrement())
-  asn_no                String     @unique @db.VarChar(100)
-  supplier_id           BigInt
-  plant_id              BigInt
-  expected_arrival_date DateTime   @db.Date
-  delivery_note_no      String?    @db.VarChar(100)
-  status_code           String     @db.VarChar(50)
-  remarks               String?
-  created_at            DateTime   @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
-  created_by            BigInt?
-  updated_at            DateTime   @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
-  updated_by            BigInt?
-  version_no            Int        @default(1)
-  plant                 plant      @relation(fields: [plant_id], references: [plant_id], onDelete: NoAction, onUpdate: NoAction)
-  partner               partner    @relation(fields: [supplier_id], references: [partner_id], onDelete: NoAction, onUpdate: NoAction)
-  asn_line              asn_line[]
-
-  @@index([plant_id, expected_arrival_date, status_code], map: "ix_asn_expected")
-  @@schema("logistics")
-}
-
-/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
-model asn_line {
-  asn_line_id            BigInt                 @id @default(autoincrement())
-  asn_id                 BigInt
-  line_no                Int
-  purchase_order_line_id BigInt?
-  item_id                BigInt
-  expected_qty           Decimal                @db.Decimal(20, 6)
-  uom_id                 BigInt
-  supplier_lot_no        String?                @db.VarChar(100)
-  created_at             DateTime               @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
-  created_by             BigInt?
-  asn                    asn                    @relation(fields: [asn_id], references: [asn_id], onDelete: NoAction, onUpdate: NoAction)
-  item                   item                   @relation(fields: [item_id], references: [item_id], onDelete: NoAction, onUpdate: NoAction)
-  purchase_order_line    purchase_order_line?   @relation(fields: [purchase_order_line_id], references: [purchase_order_line_id], onDelete: NoAction, onUpdate: NoAction)
-  uom                    uom                    @relation(fields: [uom_id], references: [uom_id], onDelete: NoAction, onUpdate: NoAction)
-  inbound_receipt_line   inbound_receipt_line[]
-
-  @@unique([asn_id, line_no], map: "uq_asn_line")
-  @@schema("logistics")
-}
-
-/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 model goods_issue {
   goods_issue_id            BigInt                   @id @default(autoincrement())
   goods_issue_no            String                   @unique @db.VarChar(100)
@@ -1187,7 +1142,6 @@ model inbound_receipt_line {
   inbound_receipt_id         BigInt
   line_no                    Int
   purchase_order_line_id     BigInt?
-  asn_line_id                BigInt?
   item_id                    BigInt
   received_qty               Decimal              @db.Decimal(20, 6)
   uom_id                     BigInt
@@ -1207,7 +1161,6 @@ model inbound_receipt_line {
   version_no                 Int                  @default(1)
   lot_id                     BigInt?
   goods_receipt_line         goods_receipt_line[]
-  asn_line                   asn_line?            @relation(fields: [asn_line_id], references: [asn_line_id], onDelete: NoAction, onUpdate: NoAction)
   lot                        lot?                 @relation(fields: [lot_id], references: [lot_id], onDelete: NoAction, onUpdate: NoAction)
   inbound_receipt            inbound_receipt      @relation(fields: [inbound_receipt_id], references: [inbound_receipt_id], onDelete: NoAction, onUpdate: NoAction)
   item                       item                 @relation(fields: [item_id], references: [item_id], onDelete: NoAction, onUpdate: NoAction)
@@ -1472,7 +1425,6 @@ model purchase_order_line {
   erp_customs_clearance_no         String?   @db.VarChar(18)
   erp_customs_clearance_seq        Int?
   erp_customs_clearance_fetched_at DateTime? @db.Timestamptz(6)
-  asn_line               asn_line[]
   inbound_receipt_line   inbound_receipt_line[]
   inbound_receipt_po_allocation inbound_receipt_po_allocation[]
   material_lot_po_plan   material_lot_po_plan[]
@@ -2377,7 +2329,6 @@ model item {
   inventory_reservation                                inventory_reservation[]
   inventory_transaction_line                           inventory_transaction_line[]
   collection_channel                                   collection_channel[]
-  asn_line                                             asn_line[]
   goods_issue_line                                     goods_issue_line[]
   goods_receipt_line                                   goods_receipt_line[]
   inbound_receipt_line                                 inbound_receipt_line[]
@@ -2662,7 +2613,6 @@ model partner {
   version_no                                                    Int                          @default(1)
   inventory_balance                                             inventory_balance[]
   inventory_transaction_line                                    inventory_transaction_line[]
-  asn                                                           asn[]
   inbound_receipt                                               inbound_receipt[]
   purchase_order                                                purchase_order[]
   sales_order_sales_order_customer_idTopartner                  sales_order[]                @relation("sales_order_customer_idTopartner")
@@ -2717,7 +2667,6 @@ model plant {
   user_data_scope           user_data_scope[]
   inventory_balance         inventory_balance[]
   inventory_transaction     inventory_transaction[]
-  asn                       asn[]
   goods_receipt             goods_receipt[]
   inbound_receipt           inbound_receipt[]
   purchase_order            purchase_order[]
@@ -2984,7 +2933,6 @@ model uom {
   inventory_count_line                                          inventory_count_line[]
   inventory_reservation                                         inventory_reservation[]
   inventory_transaction_line                                    inventory_transaction_line[]
-  asn_line                                                      asn_line[]
   goods_issue_line                                              goods_issue_line[]
   goods_issue_spare_line                                        goods_issue_spare_line[]
   goods_receipt_line                                            goods_receipt_line[]
