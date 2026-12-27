@@ -72,10 +72,6 @@ const PARTIAL_OPERATIONS = new Map([
     "연동 메시지는 아웃박스 적재까지만 수행한다.",
   ],
   [
-    "PUT /app/notification-subscriptions",
-    "zaloEnabled 값은 저장하지만 실제 Zalo 발송 경로는 없다.",
-  ],
-  [
     "GET /app/printers",
     "실제 프린터 상태 수집 경로가 없어 statusCode를 OFFLINE으로 고정 반환한다.",
   ],

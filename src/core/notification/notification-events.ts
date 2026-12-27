@@ -13,7 +13,7 @@ export interface NotificationEventView {
 
 /**
  * 결정 — 통보 099 의 6개 행을 피처 001(omf-all-around#160 · 장부 P-91)이 바꿨다. 생산 4종을 더하고
- * 적정타수·검교정·P/O 변경·연계 실패 4종을 뺐다(발생기가 없어 과거 알림 0건). 기존 구독 표의 행은 남는다.
+ * 적정타수·검교정·P/O 변경·연계 실패 4종을 뺐다(발생기가 없어 과거 알림 0건).
  */
 export const NOTIFICATION_EVENTS: readonly NotificationEventView[] = [
   {
