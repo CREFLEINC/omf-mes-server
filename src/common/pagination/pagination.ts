@@ -29,6 +29,8 @@ export interface PageMeta {
   page: number;
   size: number;
   total: number;
+  /** `total` 까지만 세었고 실제로는 더 있다. 다 센 목록에는 키가 없다. */
+  totalCapped?: true;
 }
 
 export interface PagedResponse<T> {
@@ -68,4 +70,16 @@ export function pageRequest(query: { page?: number; size?: number } = {}, maxSiz
 
 export function pagedResponse<T>(items: T[], total: number, request: PageRequest): PagedResponse<T> {
   return { items, page: { page: request.page, size: request.size, total } };
+}
+
+/** 행이 계속 쌓이는 목록은 전체 건수를 여기까지만 센다 — 다 세면 목록을 읽는 것보다 세는 데 더 오래 걸린다. */
+export const TOTAL_LIMIT = 10_000;
+
+/** `count({ where, take: COUNT_TAKE })` — 한 건 더 세어 넘었는지 안다. */
+export const COUNT_TAKE = TOTAL_LIMIT + 1;
+
+/** `COUNT_TAKE` 까지 센 건수로 쪽 정보를 만든다. */
+export function cappedPagedResponse<T>(items: T[], counted: number, request: PageRequest): PagedResponse<T> {
+  const response = pagedResponse(items, Math.min(counted, TOTAL_LIMIT), request);
+  return counted > TOTAL_LIMIT ? { items, page: { ...response.page, totalCapped: true } } : response;
 }

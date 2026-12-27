@@ -11767,6 +11767,10 @@
      "total": {
       "type": "integer",
       "example": 137
+     },
+     "totalCapped": {
+      "type": "boolean",
+      "description": "전체 건수를 total 까지만 세었고 실제로는 더 있다 — LOT·자재 투입·적치 지시 목록은 10,000건까지만 센다. 다 세었으면 키가 없다"
      }
     },
     "required": [
