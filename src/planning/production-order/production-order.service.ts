@@ -242,15 +242,15 @@ export class ProductionOrderService {
     const conditions = [Prisma.sql`o.linked_internal_order_id IS NULL`, ...filterSql(query), ...scopeSql(scope), ...extra];
     if (query.includeChildren === true) conditions.push(Prisma.sql`o.parent_production_order_id IS NULL`);
     const from = Prisma.sql`FROM planning.production_order o ${worklistFactsJoin()} WHERE ${Prisma.join(conditions, ' AND ')}`;
-    const [counted, idRows] = await Promise.all([
-      this.prisma.$queryRaw<{ total: number }[]>(Prisma.sql`SELECT count(*)::int AS total ${from}`),
-      this.prisma.$queryRaw<{ production_order_id: bigint }[]>(Prisma.sql`
-        SELECT o.production_order_id ${from}
-         ${orderSqlOf(sort)}
-         LIMIT ${page.take} OFFSET ${page.skip}`),
-    ]);
+    // 건수를 같은 문장에서 센다 — 두 번 물으면 오더 전체를 두 번 모은다. 행이 없는 뒤쪽 페이지만 건수를 따로 묻는다.
+    const idRows = await this.prisma.$queryRaw<{ production_order_id: bigint; total: number }[]>(Prisma.sql`
+      SELECT o.production_order_id, count(*) OVER ()::int AS total ${from}
+       ${orderSqlOf(sort)}
+       LIMIT ${page.take} OFFSET ${page.skip}`);
+    const total = idRows.length > 0 || page.skip === 0 ? (idRows[0]?.total ?? 0)
+      : (await this.prisma.$queryRaw<{ total: number }[]>(Prisma.sql`SELECT count(*)::int AS total ${from}`))[0].total;
     const ids = idRows.map((r) => r.production_order_id);
-    const meta = { page: page.page, size: page.size, total: counted[0].total };
+    const meta = { page: page.page, size: page.size, total };
     if (query.includeChildren === true) return this.withDescendants(ids, scope, meta, withLastChange);
 
     const rows = ids.length === 0 ? [] : await this.prisma.production_order.findMany({ where: { production_order_id: { in: ids } } });

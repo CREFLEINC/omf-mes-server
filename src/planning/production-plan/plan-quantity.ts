@@ -87,16 +87,13 @@ const FINAL_OPERATION_SQL = Prisma.sql`(w.work_order_type_code <> 'REWORK'
     AND EXISTS (SELECT 1 FROM planning.routing_operation op WHERE op.routing_operation_id = w.routing_operation_id
       AND op.operation_seq = (SELECT max(last.operation_seq) FROM planning.routing_operation last WHERE last.routing_id = op.routing_id AND last.mes_managed)))`;
 
-/** W/O 의 양품 합 — 별칭 `w`. 정정된 실적은 정정본만 센다. */
-const GOOD_QTY_SQL = Prisma.sql`(SELECT COALESCE(sum(r.good_qty), 0) FROM production.production_result r WHERE r.work_order_id = w.work_order_id
-      AND NOT EXISTS (SELECT 1 FROM production.production_result c WHERE c.corrects_production_result_id = r.production_result_id))`;
-
 /**
  * W/O `w` 마다 한 번만 판정한다 — `wt.target`(대상 W/O 인가) · `wg.good`(대상 W/O 의 양품 합, 아니면 NULL). W/O 를 읽는 FROM 바로 뒤에 붙이고
- * 아래 네 조각을 그 자리에서 쓴다.
+ * 아래 네 조각을 그 자리에서 쓴다. 양품 합은 실적을 쓸 때 DB 가 맞춰 둔 값이다 — 목록이 지난 실적을 다시 더하지 않는다.
  */
-export const WORK_ORDER_TARGET_LATERAL_SQL = Prisma.sql`CROSS JOIN LATERAL (SELECT ${FINAL_OPERATION_SQL} AS target) wt
-  CROSS JOIN LATERAL (SELECT CASE WHEN wt.target THEN ${GOOD_QTY_SQL} END AS good) wg`;
+export const WORK_ORDER_TARGET_LATERAL_SQL = Prisma.sql`LEFT JOIN production.work_order_result_total rt ON rt.work_order_id = w.work_order_id
+  CROSS JOIN LATERAL (SELECT ${FINAL_OPERATION_SQL} AS target) wt
+  CROSS JOIN LATERAL (SELECT CASE WHEN wt.target THEN COALESCE(rt.good_qty, 0) END AS good) wg`;
 const SHORT_SQL = Prisma.sql`GREATEST(w.order_qty - wg.good, 0)`;
 /** W/O 하나의 만든 수량 · 만들 예정 · 소멸 — 대상 W/O 가 아니면 NULL 이다. 묶어서 `sum` 한다. */
 export const PRODUCED_WORK_ORDER_SQL = Prisma.sql`wg.good`;
