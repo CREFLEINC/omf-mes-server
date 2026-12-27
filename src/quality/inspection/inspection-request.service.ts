@@ -37,6 +37,8 @@ export interface InspectionRequestListQuery {
   inboundLotId?: number;
   /** LOT 의 공장(omf-all-around#211 · 장부 P-155) — 부품 공장 IQC 화면이 OA 공장 LOT 을 빼고 본다. */
   plantId?: number;
+  /** 공장 여럿 — 관리웹 메뉴 배지의 IQC 건수만 쓴다(목록 계약에는 없다). */
+  plantIds?: number[];
   workOrderId?: number;
   /**
    * 의뢰 시각 반열림 구간 `[from, to)`(omf-all-around#205) — 부품 IQC 화면의 「오늘 입고」. 공장 하루의 경계는 화면이 공장
@@ -201,7 +203,7 @@ function buildWhere(query: InspectionRequestListQuery): Prisma.inspection_reques
       workOrderWhere(query.workOrderId),
       statusWhere(query),
       supplierWhere(query.supplierId),
-      plantWhere(query.plantId),
+      plantWhere(query.plantIds ?? query.plantId),
       requestedAtWhere(query),
     ],
     // ⛔ 범위는 `inspection_request_no` «하나»다 — 공급사·품목은 훑지 않는다(계약).
@@ -242,14 +244,15 @@ function supplierWhere(supplierId: number | undefined): Prisma.inspection_reques
   };
 }
 
-function plantWhere(plantId: number | undefined): Prisma.inspection_requestWhereInput {
-  if (plantId === undefined) return {};
+function plantWhere(plants: number | number[] | undefined): Prisma.inspection_requestWhereInput {
+  if (plants === undefined) return {};
+  const plant_id = typeof plants === 'number' ? plants : { in: plants };
   // 수동 등록 건은 연결한 LOT 의 공장이다 — LOT 없이 등록한 건은 공장을 몰라 공장 조건에 안 걸린다(LOT 없는 옛 의뢰와 같다).
   return {
     OR: [
-      { lot: { plant_id: plantId } }, { inbound_lot: { plant_id: plantId } }, { inspection_request_manual: { lot: { plant_id: plantId } } },
+      { lot: { plant_id } }, { inbound_lot: { plant_id } }, { inspection_request_manual: { lot: { plant_id } } },
       // 도착 검사는 받는 공장의 일이다 — LOT 이 뒤에 다른 공장으로 가도 바뀌지 않게 도착 창고의 공장으로 본다.
-      { stock_transfer: { warehouse_stock_transfer_to_warehouse_idTowarehouse: { plant_id: plantId } } },
+      { stock_transfer: { warehouse_stock_transfer_to_warehouse_idTowarehouse: { plant_id } } },
     ],
   };
 }

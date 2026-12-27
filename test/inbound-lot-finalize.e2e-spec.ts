@@ -199,6 +199,33 @@ describe('피처 005 S12 — W-01-16 배정 수정·최종 마감·불변 (e2e)'
     expect((disposingDetail.body.lots as { dispositionStatusCode: string | null }[]).map((lot) => lot.dispositionStatusCode)).toEqual([null, 'IN_PROGRESS']);
   });
 
+  it('메뉴 배지 — 입고 마감·IQC·PQC·OQC 건수가 그 목록의 건수와 같고, IQC 는 고른 공장만 센다', async () => {
+    const one = await prisma.inspection_request.findFirstOrThrow({ where: { inspection_type_code: 'IQC', inbound_lot: { plant_id: ids.plant } } });
+    const extra = await prisma.inspection_request.createManyAndReturn({ data: ['PQC', 'OQC', 'OQC'].map((inspection_type_code, index) => ({
+      inspection_request_no: `${PREFIX}-BADGE-${String(index)}`, inspection_type_code, target_type_code: 'WORK_ORDER', target_id: 0n,
+      item_id: one.item_id, uom_id: one.uom_id, target_qty: 1, status_code: 'REQUESTED', requested_at: new Date(),
+    })) });
+    try {
+      const total = async (path: string) => (await get(`${path}&size=1`).expect(200)).body.page.total as number;
+      const requests = '/api/quality/inspection-requests?pendingOnly=true&inspectionTypeCode';
+      const plant = String(ids.plant);
+      const [iqc, pqc, oqc, inboundFinalize] = await Promise.all([
+        total(`${requests}=IQC&plantId=${plant}`), total(`${requests}=PQC`), total(`${requests}=OQC`),
+        total(`${LOTS}?plantId=${plant}&erpSendModeCode=ON_FINALIZE&finalizable=true`),
+      ]);
+      expect(Math.min(iqc, pqc, oqc, inboundFinalize)).toBeGreaterThan(0);
+
+      const counts = (await get(`/api/app/pending-counts?iqcPlantIds=${plant}&inboundFinalizePlantId=${plant}`).expect(200)).body;
+      expect(counts).toMatchObject({ iqc, pqc, oqc, inboundFinalize });
+      const elsewhere = (await get('/api/app/pending-counts?iqcPlantIds=999999999').expect(200)).body;
+      expect(elsewhere).toMatchObject({ iqc: 0, pqc, oqc });
+      expect(elsewhere).not.toHaveProperty('inboundFinalize');
+      expect((await get('/api/app/pending-counts').expect(200)).body.iqc).toBe(await total(`${requests}=IQC`));
+    } finally {
+      await prisma.inspection_request.deleteMany({ where: { inspection_request_id: { in: extra.map((row) => row.inspection_request_id) } } });
+    }
+  });
+
   it('US8-3 allocation-candidates(maxQty·thisLotQty·마감 뒤 생긴 라인) → PUT po-allocations 전체 교체·받은 양 차이 증감·ALLOCATION_EDITED·재고·LOT·입고 불변, 한도·합·후보 아님·같은 라인 400', async () => {
     const older = await makeOrder(ids.s7, '2026-10-01', [{ ordered: 25 }]);
     // 마감 시각을 지금으로 — 그 뒤에 만든 라인이 「마감 뒤 생김」이다.

@@ -24,11 +24,8 @@ import { LOGIN_ONLY_OPERATIONS, OPERATION_PERMISSIONS } from './operation-permis
  *
  * 여러 화면이 같은 경로를 쓰면 그중 **하나**만 가지면 된다.
  */
-/**
- * 그 오퍼레이션의 기능 권한 중 하나라도 있는지 본다 — 없으면 403. 가드와, 사본에 없는 경로가 «같은
- * 오퍼레이션의 권한»을 빌려 쓰는 자리(장부 P-58)가 함께 부른다.
- */
-export function assertOperationPermission(session: Session, key: string): void {
+/** 그 오퍼레이션의 기능 권한 중 하나라도 있는가. 등록되지 않은 오퍼레이션은 던진다. */
+export function hasOperationPermission(session: Session, key: string): boolean {
   const required = OPERATION_PERMISSIONS[key];
   if (!required) {
     throw new Error(
@@ -37,8 +34,15 @@ export function assertOperationPermission(session: Session, key: string): void {
         'operation-permissions.ts 에 근거와 함께 적는다 (공유계약 F-6)',
     );
   }
+  return required.some((permission) => session.permissions.includes(permission));
+}
 
-  if (!required.some((permission) => session.permissions.includes(permission))) {
+/**
+ * 그 오퍼레이션의 기능 권한 중 하나라도 있는지 본다 — 없으면 403. 가드와, 사본에 없는 경로가 «같은
+ * 오퍼레이션의 권한»을 빌려 쓰는 자리(장부 P-58)가 함께 부른다.
+ */
+export function assertOperationPermission(session: Session, key: string): void {
+  if (!hasOperationPermission(session, key)) {
     throw new ContractException(HttpStatus.FORBIDDEN, [
       {
         scope: 'screen',

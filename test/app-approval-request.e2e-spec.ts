@@ -190,6 +190,23 @@ describe('결재함 조회 (e2e)', () => {
     );
   });
 
+  it('메뉴 배지 — 결재 건수가 목록의 건수와 같고, 권한이 없는 검사·입고 마감은 키가 없다', async () => {
+    // 2단계 승인자(thirdParty)는 아직 차례가 아니다 — 후보에는 들지만 세지 않는다.
+    await createRequest('GOODS_ISSUE_CANCEL', requesterId, 'GOODS_ISSUE', 900042n);
+    const get = async (path: string, cookie: string[]) => (await request(app.getHttpServer()).get(path).set('Cookie', cookie).expect(200)).body;
+
+    for (const cookie of [requesterCookie, approverCookie, thirdPartyCookie]) {
+      const [myTurn, requested] = await Promise.all([
+        get('/api/app/approval-requests?myTurnOnly=true', cookie),
+        get('/api/app/approval-requests?requestedByMe=true&statusCode=PENDING', cookie),
+      ]);
+      const counts = await get('/api/app/pending-counts?inboundFinalizePlantId=1', cookie);
+      expect(counts).toEqual({ approvalMyTurn: myTurn.page.total, approvalRequested: requested.page.total, unreadNotifications: expect.any(Number) });
+    }
+    const requester = await get('/api/app/pending-counts', requesterCookie);
+    expect(requester.approvalRequested).toBeGreaterThan(requester.approvalMyTurn);
+  });
+
   it('결재함 — targetTypeCode + targetId 로 이 문서의 승인 상태를 찾는다', async () => {
     const req = await createRequest('SHIPMENT_CANCEL', requesterId, 'SHIPMENT', 900051n);
     const res = await request(app.getHttpServer())
