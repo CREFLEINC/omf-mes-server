@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 import { ERROR_CODE, ErrorItem, field } from '../../common/errors';
 import { LotKey, lotOrder } from '../picking/allocation';
 import { PICKABLE_BALANCE } from '../picking/picking-generation';
-import { lockPairs, pairKey, plannedLines, sumPlanned } from './planned-stock';
+import { freeQty, lockPairs, pairKey } from './planned-stock';
 import { PRODUCTION_WAREHOUSE } from './production-warehouse';
 
 /**
@@ -26,8 +26,8 @@ export interface SourceCandidate {
   warehouseCode: string;
   availableQty: Prisma.Decimal;
   plannedQty: Prisma.Decimal;
-  /** 그 창고 가용 재고 가운데 선출 순서가 가장 앞선 LOT. */
-  earliest: LotKey;
+  /** 그 창고 가용 재고 가운데 선출 순서가 가장 앞선 LOT — 쓸 수 있는 양이 같은 창고끼리만 읽는다. */
+  earliest?: LotKey;
 }
 
 export interface ChosenSource {
@@ -87,15 +87,16 @@ export async function resolveCandidates(
   return errors.length > 0 ? { errors, warehouseIds } : { warehouseIds };
 }
 
+const free = (c: SourceCandidate): Prisma.Decimal => c.availableQty.minus(c.plannedQty);
+
 /** 후보 가운데 하나 — 쓸 수 있는 양 → 선출 키 → 창고 코드. 가용이 없는 창고는 후보가 아니다. */
 export function pickSource(candidates: readonly SourceCandidate[], fefo: boolean): SourceCandidate | null {
   const pool = candidates.filter((candidate) => candidate.availableQty.gt(0));
   if (pool.length === 0) return null;
-  const free = (c: SourceCandidate) => c.availableQty.minus(c.plannedQty);
   return [...pool].sort(
     (a, b) =>
       free(b).comparedTo(free(a)) ||
-      lotOrder(a.earliest, b.earliest, fefo) ||
+      (a.earliest === undefined || b.earliest === undefined ? 0 : lotOrder(a.earliest, b.earliest, fefo)) ||
       a.warehouseCode.localeCompare(b.warehouseCode),
   )[0];
 }
@@ -110,76 +111,67 @@ export async function chooseSources(
     tx,
     input.warehouseIds.flatMap((warehouseId) => itemIds.map((itemId) => ({ warehouseId, itemId }))),
   );
-  const [lines, balances, warehouses, fefoItems] = await Promise.all([
-    plannedLines(tx, { warehouseIds: input.warehouseIds, itemIds }),
-    tx.inventory_balance.findMany({
-      where: { ...PICKABLE_BALANCE, warehouse_id: { in: input.warehouseIds }, item_id: { in: itemIds } },
-      select: {
-        warehouse_id: true,
-        item_id: true,
-        lot_id: true,
-        location_id: true,
-        available_qty: true,
-        lot: { select: { expiry_date: true, created_at: true } },
-      },
-    }),
+  const [{ available, planned }, warehouses] = await Promise.all([
+    freeQty(tx, input.warehouseIds, itemIds),
     tx.warehouse.findMany({
       where: { warehouse_id: { in: input.warehouseIds } },
       select: { warehouse_id: true, warehouse_code: true },
     }),
-    tx.item.findMany({ where: { item_id: { in: itemIds }, fifo_policy_code: FEFO }, select: { item_id: true } }),
   ]);
   const codeOf = new Map(warehouses.map((w) => [w.warehouse_id, w.warehouse_code]));
-  const fefo = new Set(fefoItems.map((row) => row.item_id));
-
-  const planned = sumPlanned(lines);
-  // 가용 합과 가장 이른 LOT 을 같은 잔액 행에서 한 번에 센다 — 피킹이 집을 수 있는 행만이다.
-  const available = new Map<string, Prisma.Decimal>();
-  const earliest = new Map<string, LotKey>();
-  for (const row of balances) {
-    if (row.lot_id === null || row.lot === null) continue;
-    const key = pairKey(row.warehouse_id, row.item_id);
-    available.set(key, (available.get(key) ?? new Prisma.Decimal(0)).plus(row.available_qty ?? 0));
-    const lot: LotKey = {
-      lotId: row.lot_id,
-      locationId: row.location_id,
-      expiryDate: row.lot.expiry_date,
-      lotCreatedAt: row.lot.created_at,
-    };
-    const current = earliest.get(key);
-    if (current === undefined || lotOrder(lot, current, fefo.has(row.item_id)) < 0) earliest.set(key, lot);
-  }
+  const zero = new Prisma.Decimal(0);
+  const candidatesOf = new Map(itemIds.map((itemId) => [itemId, input.warehouseIds.flatMap((warehouseId): SourceCandidate[] => {
+    const key = pairKey(warehouseId, itemId);
+    const availableQty = available.get(key) ?? zero;
+    if (availableQty.lte(0)) return [];
+    return [{ warehouseId, warehouseCode: codeOf.get(warehouseId) ?? '', availableQty, plannedQty: planned.get(key) ?? zero }];
+  })]));
+  const { earliest, fefo } = await earliestOfTies(tx, candidatesOf);
 
   const chosen = new Map<bigint, ChosenSource>();
   const unsourced: bigint[] = [];
-  const zero = new Prisma.Decimal(0);
-  for (const itemId of itemIds) {
-    const candidates = input.warehouseIds.flatMap((warehouseId): SourceCandidate[] => {
-      const key = pairKey(warehouseId, itemId);
-      const lot = earliest.get(key);
-      return lot === undefined
-        ? []
-        : [
-            {
-              warehouseId,
-              warehouseCode: codeOf.get(warehouseId) ?? '',
-              availableQty: available.get(key) ?? zero,
-              plannedQty: planned.get(key) ?? zero,
-              earliest: lot,
-            },
-          ];
-    });
-    const source = pickSource(candidates, fefo.has(itemId));
+  for (const [itemId, candidates] of candidatesOf) {
+    const source = pickSource(candidates.map((c) => ({ ...c, earliest: earliest.get(pairKey(c.warehouseId, itemId)) })), fefo.has(itemId));
     if (source === null) {
       unsourced.push(itemId);
       continue;
     }
-    chosen.set(itemId, {
-      warehouseId: source.warehouseId,
-      freeQty: Prisma.Decimal.max(source.availableQty.minus(source.plannedQty), zero),
-    });
+    chosen.set(itemId, { warehouseId: source.warehouseId, freeQty: Prisma.Decimal.max(free(source), zero) });
   }
   return { chosen, unsourced };
+}
+
+/**
+ * 쓸 수 있는 양이 가장 큰 창고가 둘 이상인 자재만 창고마다 가장 이른 LOT 을 찾는다.
+ * LOT 을 모두 읽어야 알 수 있는데(자재 하나에 수천 줄), 동점이 아니면 쓰지 않는 값이다.
+ */
+async function earliestOfTies(
+  tx: Prisma.TransactionClient,
+  candidatesOf: ReadonlyMap<bigint, readonly SourceCandidate[]>,
+): Promise<{ earliest: Map<string, LotKey>; fefo: Set<bigint> }> {
+  const tied = [...candidatesOf].flatMap(([itemId, candidates]) => {
+    const most = Prisma.Decimal.max(...candidates.map(free), -Infinity);
+    const top = candidates.filter((c) => free(c).eq(most));
+    return top.length < 2 ? [] : [{ item_id: itemId, warehouse_id: { in: top.map((c) => c.warehouseId) } }];
+  });
+  const earliest = new Map<string, LotKey>();
+  if (tied.length === 0) return { earliest, fefo: new Set() };
+  const [balances, fefoItems] = await Promise.all([
+    tx.inventory_balance.findMany({
+      where: { AND: [PICKABLE_BALANCE, { OR: tied }] },
+      select: { warehouse_id: true, item_id: true, lot_id: true, location_id: true, lot: { select: { expiry_date: true, created_at: true } } },
+    }),
+    tx.item.findMany({ where: { item_id: { in: tied.map((t) => t.item_id) }, fifo_policy_code: FEFO }, select: { item_id: true } }),
+  ]);
+  const fefo = new Set(fefoItems.map((row) => row.item_id));
+  for (const row of balances) {
+    if (row.lot_id === null || row.lot === null) continue;
+    const key = pairKey(row.warehouse_id, row.item_id);
+    const lot: LotKey = { lotId: row.lot_id, locationId: row.location_id, expiryDate: row.lot.expiry_date, lotCreatedAt: row.lot.created_at };
+    const current = earliest.get(key);
+    if (current === undefined || lotOrder(lot, current, fefo.has(row.item_id)) < 0) earliest.set(key, lot);
+  }
+  return { earliest, fefo };
 }
 
 /**

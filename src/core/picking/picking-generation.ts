@@ -102,8 +102,53 @@ export async function planPicking(
  */
 export async function allocateStock(
   db: Prisma.TransactionClient,
-  input: Omit<PickingPlanInput, 'periodDate' | 'assignedWorkerId'>,
+  input: StockInput,
 ): Promise<PickingAllocation> {
+  const early = input.warehouseId === undefined ? null : await earlyLots(db, { ...input, warehouseId: input.warehouseId });
+  if (early !== null && early.cut) {
+    const allocation = await allocateFrom(db, input, early.lotIds);
+    if (allocation.shortages.length === 0) return allocation;
+  }
+  return allocateFrom(db, input);
+}
+
+type StockInput = Omit<PickingPlanInput, 'periodDate' | 'assignedWorkerId'>;
+
+/**
+ * 품목마다 선출 순서로 요청의 두 배가 찰 때까지의 LOT — 재고 LOT 수천 개를 모두 읽지 않으려는 것이다. 두 배는 열린 지시가 잡아 둔 양과
+ * 보류·불량 LOT 의 몫이다. 순서는 `lotOrder` 와 같아야 한다(⛔ 다르면 더 늦은 LOT 을 집는다 — JS 시각은 밀리초까지다).
+ * 품질·보류는 여기서 거르지 않는다 — 앞쪽 LOT 을 빠뜨리지만 않으면 되고, 그래서 모자라면 부르는 쪽이 전부 읽는다.
+ */
+async function earlyLots(db: Prisma.TransactionClient, input: StockInput & { warehouseId: bigint }): Promise<{ lotIds: bigint[]; cut: boolean }> {
+  const [row] = await db.$queryRaw<{ lot_ids: bigint[] | null; cut: boolean | null }[]>`
+    WITH demand AS (
+      SELECT item_id, uom_id, sum(qty) AS qty
+        FROM unnest(${input.demands.map((d) => d.itemId)}::bigint[], ${input.demands.map((d) => d.uomId)}::bigint[],
+                    ${input.demands.map((d) => d.qty.toString())}::numeric[]) AS t(item_id, uom_id, qty)
+       GROUP BY item_id, uom_id
+    ), stock AS (
+      SELECT b.item_id, b.uom_id, b.lot_id, sum(b.available_qty) AS qty
+        FROM inventory.inventory_balance b
+       WHERE b.warehouse_id = ${input.warehouseId} AND b.item_id IN (SELECT item_id FROM demand)
+         AND b.inventory_status_code = 'AVAILABLE' AND b.available_qty > 0
+         AND b.lot_id <> ALL(${[...(input.excludeLotIds ?? [])]}::bigint[])
+       GROUP BY b.item_id, b.uom_id, b.lot_id
+    ), ordered AS (
+      SELECT s.lot_id, d.qty AS need,
+             sum(s.qty) OVER (PARTITION BY s.item_id, s.uom_id
+                              ORDER BY CASE WHEN i.fifo_policy_code = ${FEFO} THEN l.expiry_date END NULLS LAST,
+                                       date_trunc('milliseconds', l.created_at), s.lot_id
+                              ROWS UNBOUNDED PRECEDING) - s.qty AS before_qty
+        FROM stock s
+        JOIN demand d ON d.item_id = s.item_id AND d.uom_id = s.uom_id
+        JOIN trace.lot l ON l.lot_id = s.lot_id
+        JOIN mdm.item i ON i.item_id = s.item_id
+    )
+    SELECT array_agg(lot_id) FILTER (WHERE before_qty < need * 2) AS lot_ids, bool_or(before_qty >= need * 2) AS cut FROM ordered`;
+  return { lotIds: row?.lot_ids ?? [], cut: row?.cut === true };
+}
+
+async function allocateFrom(db: Prisma.TransactionClient, input: StockInput, lotIds?: readonly bigint[]): Promise<PickingAllocation> {
   const itemIds = [...new Set(input.demands.map((demand) => demand.itemId))];
   const warehouse: Prisma.warehouseWhereInput =
     input.warehouseId === undefined
@@ -113,7 +158,8 @@ export async function allocateStock(
     db.inventory_balance.findMany({
       where: {
         ...PICKABLE_BALANCE, item_id: { in: itemIds }, warehouse,
-        ...(input.excludeLotIds === undefined || input.excludeLotIds.length === 0 ? {} : { lot_id: { notIn: [...input.excludeLotIds] } }),
+        ...(lotIds !== undefined ? { lot_id: { in: [...lotIds] } }
+          : input.excludeLotIds === undefined || input.excludeLotIds.length === 0 ? {} : { lot_id: { notIn: [...input.excludeLotIds] } }),
       },
       select: {
         warehouse_id: true,

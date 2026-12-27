@@ -18,10 +18,18 @@ function candidate(warehouseId: bigint, code: string, available: number, planned
 /** 창고 A(1)·B(2), 품목 X(10)·Y(11). 잔액 행 = [창고, 품목, 가용, LOT 생성일, 유효기한]. */
 function fakeTx(balances: [bigint, bigint, number, string, string | null][], planned: [bigint, bigint, number][] = [], fefo: bigint[] = []) {
   const lock = jest.fn().mockResolvedValue([]);
+  const lots = jest.fn();
   const tx = {
     $queryRaw: lock,
     inventory_balance: {
-      findMany: jest.fn().mockResolvedValue(
+      groupBy: jest.fn().mockResolvedValue(
+        [...new Set(balances.map(([w, i]) => `${w}:${i}`))].map((key) => {
+          const [w, i] = key.split(':').map(BigInt);
+          const own = balances.filter((row) => row[0] === w && row[1] === i);
+          return { warehouse_id: w, item_id: i, _sum: { available_qty: d(own.reduce((sum, row) => sum + row[2], 0)) } };
+        }),
+      ),
+      findMany: lots.mockResolvedValue(
         balances.map(([w, i, qty, created, expiry], index) => ({
           warehouse_id: w,
           item_id: i,
@@ -51,7 +59,7 @@ function fakeTx(balances: [bigint, bigint, number, string, string | null][], pla
     },
     item: { findMany: jest.fn().mockResolvedValue(fefo.map((item_id) => ({ item_id }))) },
   };
-  return { tx: tx as unknown as Prisma.TransactionClient, lock };
+  return { tx: tx as unknown as Prisma.TransactionClient, lock, lots };
 }
 
 describe('출발 생산 창고 고르기', () => {
@@ -81,7 +89,7 @@ describe('출발 생산 창고 고르기', () => {
       pickSource([candidate(1n, 'PW-A', 50, 0, '2026-10-05'), candidate(2n, 'PW-B', 50, 0, '2026-10-01')], false)?.warehouseId,
     ).toBe(2n);
     const same = [candidate(2n, 'PW-B', 50), candidate(1n, 'PW-A', 50)];
-    same[0].earliest = { ...same[1].earliest };
+    same[0].earliest = same[1].earliest;
     expect(pickSource(same, false)?.warehouseId).toBe(1n);
   });
 
@@ -96,6 +104,12 @@ describe('출발 생산 창고 고르기', () => {
     );
     const result = await chooseSources(tx, { warehouseIds: [1n, 2n], itemIds: [10n] });
     expect(result.chosen.get(10n)?.warehouseId).toBe(2n);
+  });
+
+  it('쓸 수 있는 양이 다르면 LOT 을 읽지 않는다 — 자재 하나에 수천 줄이다', async () => {
+    const { tx, lots } = fakeTx([[1n, 10n, 50, '2026-10-01', null], [2n, 10n, 60, '2026-10-05', null]]);
+    expect((await chooseSources(tx, { warehouseIds: [1n, 2n], itemIds: [10n] })).chosen.get(10n)?.warehouseId).toBe(2n);
+    expect(lots).not.toHaveBeenCalled();
   });
 
   it('US2-11 가용은 있으나 예정이 다 잡았으면 그 창고이고 쓸 수 있는 양은 0', async () => {

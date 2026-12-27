@@ -8,6 +8,7 @@ const D = (n: number) => new Prisma.Decimal(n);
 function stockDb(balances: object[], lines: object[]) {
   const pickingLines = jest.fn().mockResolvedValue(lines);
   const db = {
+    $queryRaw: jest.fn().mockResolvedValue([{ lot_ids: null, cut: false }]),
     inventory_balance: { findMany: jest.fn().mockResolvedValue(balances) },
     item: { findMany: jest.fn().mockResolvedValue([]) },
     picking_line: { findMany: pickingLines },
@@ -64,5 +65,15 @@ describe('allocateStock — 열린 지시가 잡아 둔 LOT 양 (사용자 결�
   it('reports a shortage when every LOT is already held', async () => {
     const { db } = stockDb([row(1n, 100, '2026-12-01')], [openLine(1n, 100, 0)]);
     expect(await allocateStock(db, need(10))).toEqual({ orders: [], shortages: [{ requestLineNo: 1, itemId: 5n, shortQty: D(10) }] });
+  });
+
+  it('reads every LOT again when the early ones are held and cannot cover the request', async () => {
+    const { db } = stockDb([], [openLine(1n, 100, 0)]);
+    const lots = [row(1n, 100, '2026-12-01'), row(2n, 100, '2026-12-02')];
+    Object.assign(db, {
+      $queryRaw: jest.fn().mockResolvedValue([{ lot_ids: [1n], cut: true }]),
+      inventory_balance: { findMany: ({ where }: { where: { lot_id?: object } }) => Promise.resolve(where.lot_id === undefined ? lots : lots.slice(0, 1)) },
+    });
+    expect(planned(await allocateStock(db, need(50)))).toEqual([[2n, 1n, 50]]);
   });
 });

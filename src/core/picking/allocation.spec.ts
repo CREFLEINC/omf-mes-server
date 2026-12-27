@@ -205,6 +205,7 @@ describe('배정 후보 창고 — 출발 창고 지정(피처 003 · 확정 항
   function fakeDb() {
     const balances = jest.fn().mockResolvedValue([]);
     const db = {
+      $queryRaw: jest.fn().mockResolvedValue([{ lot_ids: null, cut: false }]),
       inventory_balance: { findMany: balances },
       item: { findMany: jest.fn().mockResolvedValue([]) },
     } as unknown as Prisma.TransactionClient;
