@@ -1,4 +1,4 @@
-import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { Injectable, OnApplicationShutdown, OnModuleInit } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
 
 /**
@@ -26,7 +26,7 @@ export function withServerLimits(databaseUrl: string): string {
 }
 
 @Injectable()
-export class PrismaService extends PrismaClient implements OnModuleInit, OnModuleDestroy {
+export class PrismaService extends PrismaClient implements OnModuleInit, OnApplicationShutdown {
   constructor() {
     const databaseUrl = process.env.DATABASE_URL;
     super(databaseUrl ? { datasourceUrl: withServerLimits(databaseUrl) } : {});
@@ -36,7 +36,8 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.$connect();
   }
 
-  async onModuleDestroy(): Promise<void> {
+  /** 맨 마지막 단계에서 끊는다 — 먼저 끊으면 처리 중인 요청과 실행기의 잠금 놓기가 연결을 다시 열고, 그 연결은 아무도 닫지 않는다. */
+  async onApplicationShutdown(): Promise<void> {
     await this.$disconnect();
   }
 }
