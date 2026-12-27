@@ -1,6 +1,7 @@
 import { Controller, Get, Query } from '@nestjs/common';
 
 import { Contract } from '../../common/contract';
+import type { PageMeta } from '../../common/pagination';
 import { LotStatusEventQuery, LotStatusEventService } from './lot-status-event.service';
 import { LotStatusEventView } from './lot-status-event-view';
 
@@ -15,7 +16,7 @@ export class LotStatusEventController {
 
   @Get()
   @Contract('GET /trace/lot-status-events')
-  list(@Query() query: LotStatusEventQuery): Promise<{ items: LotStatusEventView[] }> {
+  list(@Query() query: LotStatusEventQuery): Promise<{ items: LotStatusEventView[]; page?: PageMeta }> {
     return this.events.list(query);
   }
 }

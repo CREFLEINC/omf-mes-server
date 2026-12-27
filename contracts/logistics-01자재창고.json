@@ -12682,7 +12682,7 @@
      "trace"
     ],
     "summary": "LOT 상태 변경이력 조회 — 서버 구현 기준 전이 13종 전건",
-    "description": "결정 10 「현재 1행 + 변경이력 1:N」을 되살린 전용 이력(2026-08-30). 원본 설계 상태 전이 9종(C4·C5·C6·C7·C8·C9·C10·C14·C15)과 서버 구현 전이 C17·C18·C19·C20을 합친 13종을 사건별 행으로 낸다 — 기존 GET /quality/lot-hold-events(보류 등록·해제 2종만)를 대체하는 상위 자원이다. 저장 테이블은 데이터 모델 담당에게 통지한다 — 기다리지 않는다(data-model-boundary.md). 근거: W-03-01 §5-1·§5-2 · W-01-02 · M-01-08",
+    "description": "결정 10 「현재 1행 + 변경이력 1:N」을 되살린 전용 이력(2026-08-30). 원본 설계 상태 전이 9종(C4·C5·C6·C7·C8·C9·C10·C14·C15)과 서버 구현 전이 C17·C18·C19·C20을 합친 13종을 사건별 행으로 낸다 — 기존 GET /quality/lot-hold-events(보류 등록·해제 2종만)를 대체하는 상위 자원이다. 저장 테이블은 데이터 모델 담당에게 통지한다 — 기다리지 않는다(data-model-boundary.md). 근거: W-03-01 §5-1·§5-2 · W-01-02 · M-01-08 쪽을 나눠 준다 — lotId 를 주고 page·size 를 모두 비우면 그 LOT 의 이력을 한 번에 준다(옛 화면). lotId 가 없으면 늘 쪽을 나눈다. 정렬은 changedAt 내림차순이다.",
     "parameters": [
      {
       "name": "occurredFrom",
@@ -12740,6 +12740,29 @@
       },
       "description": "「이력으로 찾기」의 판정유형 축\n\n서버 구현 기준: 질의는 아직 C17~C20을 받지 않고 400으로 거부한다. 응답 행에는 C17~C20이 실릴 수 있다(통보 218).",
       "x-code-key": "CD-LOT-STATUS-HISTORY-EVENT-TRANSITION"
+     },
+     {
+      "name": "page",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "minimum": 1
+      },
+      "example": 1,
+      "description": "쪽 번호 — 기본 1"
+     },
+     {
+      "name": "size",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 200
+      },
+      "example": 50,
+      "description": "쪽 크기 — 기본 50 · 최대 200"
      }
     ],
     "security": [
@@ -12763,6 +12786,10 @@
            "items": {
             "$ref": "#/components/schemas/LotStatusHistoryEvent"
            }
+          },
+          "page": {
+           "$ref": "#/components/schemas/PageMeta",
+           "description": "쪽을 나눈 응답에만 있다"
           }
          }
         }
