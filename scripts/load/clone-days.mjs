@@ -8,6 +8,7 @@
 //   · id 칸(…_id · id · …_by) 의 값이 1,000,000~1,999,999 면 + k × 1,000,000 — 기준정보 id 는 그대로
 //   · 날짜는 k 일, 시각은 k × 24시간 앞으로
 //   · 고유 색인에 든 글자 칸은 끝에 「~k」, uuid 칸은 k 를 섞은 새 값 — 번호·키가 겹치지 않게.
+//     LOT 번호에 든 날짜는 복제한 날로 바꾼다 — 실제처럼 날짜로 갈리고, 끝에 표시를 붙이지 않는다
 //     코드 칸(app.code_t · …_code)은 그대로 — 같은 색인의 id 칸이 옮겨져 겹치지 않는다(겹치면 복제가 멈춘다)
 //   · 완제품 LOT 잔고(제품 창고의 PRODUCTION LOT)는 수량 0 — 견본 하루는 출하가 50건뿐이라 그대로 두면 쌓이기만 한다.
 //     출하된 것으로 본다(사용자 결정). 실제 출하도 잔고 행을 0 으로 남기고 LOT 상태는 바꾸지 않는다
@@ -32,8 +33,13 @@ const EXPIRING = { 'app.idempotency_record': 'expires_at' };
 /** 잔고 행(alias)이 완제품 LOT 인가 — 제품 창고(불량 창고 아님)에 있는 PRODUCTION LOT. */
 const finishedLot = (alias) => `EXISTS (SELECT 1 FROM trace.lot l JOIN mdm.warehouse w ON w.warehouse_id = ${alias}.warehouse_id
      WHERE l.lot_id = ${alias}.lot_id AND l.lot_type_code = 'PRODUCTION' AND w.warehouse_type_code = 'PRODUCT' AND NOT w.is_defect)`;
+/** LOT 번호 속 견본 날짜(생산 `YYYYMMDD` · 자재 라벨 `|YYMMDD|`)를 복제한 날로. 날짜가 없는 번호는 끝에 「~k」. */
+const DATED_LOT_NO = `(SELECT CASE WHEN moved <> lot_no THEN moved ELSE left(lot_no, 90) || '~' || k END
+    FROM (SELECT business_date AS d FROM loadtest.template) t,
+         LATERAL (SELECT replace(replace(lot_no, to_char(d, 'YYYYMMDD'), to_char(d - k, 'YYYYMMDD')), to_char(d, '|YYMMDD|'), to_char(d - k, '|YYMMDD|')) AS moved) m)`;
 // 표·칸마다 따로 옮기는 식 — 복제한 날의 완제품 LOT 은 출하된 것으로 본다(check() 가 이 몫을 알려진 차이로 센다).
 const OVERRIDES = {
+  'trace.lot': { lot_no: DATED_LOT_NO },
   'inventory.inventory_balance': Object.fromEntries(['on_hand_qty', 'reserved_qty', 'picked_qty', 'blocked_qty']
     .map((column) => [column, `CASE WHEN ${finishedLot('src')} THEN 0 ELSE ${column} END`])),
 };

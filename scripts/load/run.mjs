@@ -23,6 +23,9 @@ const SCENARIOS = {
   triple: { factor: 3, seconds: Number(process.env.LOAD_SECONDS ?? 300), writers: 3 },
 };
 const TZ_OFFSET = '+07:00'; // PL11 Asia/Ho_Chi_Minh
+const PENDING_COUNTS = '/app/pending-counts?iqcPlantIds=1&inboundFinalizePlantId=1';
+/** 관리웹에서 자주 여는 16화면이 처음 열릴 때 보내는 요청 — 실제 화면을 열어 적었다(2026-12-26). 화면이 바뀌면 다시 적는다. */
+const SCREENS = JSON.parse(readFileSync(new URL('./screens.json', import.meta.url), 'utf8'));
 // 클라이언트에는 시간 제한이 없다 — 실행기가 끝나지 않는 것만 막는다. 넘으면 상태 0(시간 초과)으로 센다.
 const REQUEST_TIMEOUT_MS = 120_000;
 
@@ -104,8 +107,14 @@ function context() {
   const pdas = rows(sql(`SELECT terminal_id FROM mdm.terminal WHERE terminal_code LIKE 'LD-PDA-%' ORDER BY terminal_code`)).map(([id]) => Number(id));
   const warehouses = rows(sql(`SELECT warehouse_id FROM mdm.warehouse WHERE plant_id = ${plantId} AND warehouse_code IN ('WH10', 'WH21', 'WH31')`)).map(([id]) => Number(id));
   const workers = rows(sql(`SELECT worker_no FROM mdm.worker WHERE plant_id = ${plantId} AND is_active ORDER BY worker_no LIMIT 300`)).map(([no]) => no);
+  const openOrders = new Map(rows(sql(`SELECT t.terminal_id, max(w.work_order_id) FROM mdm.terminal t JOIN mdm.equipment e ON e.equipment_id = t.equipment_id
+      JOIN production.work_order w ON w.production_line_id = e.production_line_id AND w.status_code = 'RELEASED' WHERE t.terminal_code LIKE 'LD-POP-E-%' GROUP BY 1`)).map(([t, w]) => [Number(t), Number(w)]));
+  // 자기 라인에 배포된 W/O 가 없는 단말도 작업 중으로 본다 — 같은 화면이라 읽는 비용이 같다.
+  const released = rows(sql(`SELECT work_order_id FROM production.work_order WHERE status_code = 'RELEASED' ORDER BY 1 DESC LIMIT 200`)).map(([id]) => Number(id));
+  pops.forEach((pop, index) => { if (pop.equipmentId && !openOrders.has(pop.terminalId)) openOrders.set(pop.terminalId, released[index % released.length]); });
+  const popWarehouses = new Map(rows(sql(`SELECT terminal_id, warehouse_id FROM mdm.terminal WHERE terminal_code LIKE 'LD-POP-WH%'`)).map(([t, w]) => [Number(t), Number(w)]));
   const [[planOffset]] = rows(sql(`SELECT GREATEST(coalesce(max(plan_date) - DATE '${today}', 0), 0) + 1 FROM planning.production_plan`));
-  return { plantId: Number(plantId), today, pops, pdas, warehouses, workers, planOffset: Number(planOffset) };
+  return { openOrders, popWarehouses, plantId: Number(plantId), today, pops, pdas, warehouses, workers, planOffset: Number(planOffset) };
 }
 
 const addDays = (date, days) => new Date(Date.parse(`${date}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
@@ -122,8 +131,28 @@ function popHome(ctx, pop, token) {
       http('GET /production/work-orders (POP 대기 수)', `/production/work-orders?open=true&statusCode=RELEASED${mine}${tail}&size=1`, { token }),
       http('GET /production/work-orders (POP 오늘 끝)', `/production/work-orders?updatedSince=${encodeURIComponent(midnight)}&statusCode=COMPLETED%2CCLOSED${mine}${tail}&size=1`, { token }),
     ]);
-    await http('GET /production/work-orders (POP 목록)', `/production/work-orders?open=true&statusCode=IN_PROGRESS${mine}${tail}&size=6&withProgress=true`, { token });
+    await http('GET /production/work-orders (POP 목록)', `/production/work-orders?open=true&statusCode=IN_PROGRESS${mine}${tail}&size=30&withProgress=true`, { token });
+    const early = `&plannedStartFrom=${encodeURIComponent(midnight)}&plannedStartTo=${encodeURIComponent(new Date(Date.parse(midnight) + 86_400_000).toISOString())}`;
+    await Promise.all([
+      http('GET /production/work-orders (POP 오늘 대기)', `/production/work-orders?open=true&statusCode=RELEASED${mine}${early}${tail}&size=1`, { token }),
+      http('GET /production/work-orders (POP 이전 진행)', `/production/work-orders?open=true&statusCode=IN_PROGRESS${mine}&plannedStartTo=${encodeURIComponent(midnight)}${tail}&size=1`, { token }),
+    ]);
   };
+}
+
+/** 생산 POP 은 작업 화면(자재 투입·실적)을 열어 두면 10초마다 그 W/O 가 취소됐는지 본다. */
+function popWorkWatch(workOrderId, token) {
+  return () => http('GET /production/work-orders/{id}/watch (POP 10초)', `/production/work-orders/${workOrderId}/watch`, { token });
+}
+
+/** 창고 POP 홈(터치) — 60초마다 재고 요약 네 가지와 피킹 요청. */
+function warehouseHome(ctx, warehouseId, token) {
+  return () => Promise.all([
+    http('GET /inventory/balances (창고 홈 · 품목 수)', `/inventory/balances?groupBy=ITEM&warehouseId=${warehouseId}&page=1&size=1`, { token }),
+    http('GET /inventory/balances (창고 홈 · 보류)', `/inventory/balances?groupBy=ITEM&warehouseId=${warehouseId}&heldOnly=true&page=1&size=1`, { token }),
+    http('GET /inventory/material-stocks (창고 홈)', `/inventory/material-stocks?plantId=${ctx.plantId}&warehouseId=${warehouseId}&page=1&size=1`, { token }),
+    http('GET /logistics/picking-orders (창고 홈)', `/logistics/picking-orders?statusCode=REGISTERED&warehouseId=${warehouseId}&page=1&size=100`, { token }),
+  ]);
 }
 
 /** 클라이언트는 그 단말에 열리는 화면의 건수만 부른다 — 자재 LOT 라벨(P-01-01) · 분할 LOT 라벨(P-01-02 · 창고 POP 만). */
@@ -166,8 +195,13 @@ function runPop(ctx, pop, token, factor, { startupWithin } = {}) {
       await popStartup(ctx, pop, token, ctx.workers[Math.floor(Math.random() * ctx.workers.length)]);
     }
     const opts = { immediate: false };
+    const working = ctx.openOrders.get(pop.terminalId);
+    const warehouse = ctx.popWarehouses.get(pop.terminalId);
+    const onWork = working !== undefined && pop.terminalId % 10 < 7; // 열 대 중 일곱 대는 작업 화면
     await Promise.all([
-      every(60_000 / factor, popHome(ctx, pop, token), opts),
+      onWork ? every(10_000 / factor, popWorkWatch(working, token), opts)
+        : warehouse ? every(60_000 / factor, warehouseHome(ctx, warehouse, token), opts)
+          : every(60_000 / factor, popHome(ctx, pop, token), opts),
       every(60_000 / factor, popCounts(ctx, pop, token), opts),
       every(600_000 / factor, () => http('GET /mdm/shifts', '/mdm/shifts?page=1&size=50', { token }), opts),
     ]);
@@ -175,103 +209,29 @@ function runPop(ctx, pop, token, factor, { startupWithin } = {}) {
 }
 
 // ── PDA ─────────────────────────────────────────────────────────────────────────────
-const runPda = (token, factor) => every(60_000 / factor, () => http('GET /app/terminal-work-counts', '/app/terminal-work-counts', { token }));
+const runPda = (token, factor, index) => Promise.all([
+  every(60_000 / factor, () => http('GET /app/terminal-work-counts', '/app/terminal-work-counts', { token })),
+  index % 4 === 0 ? every(5_000 / factor, () => Promise.all([
+    http('GET /logistics/putaway-tasks (PDA 5초)', '/logistics/putaway-tasks?statusCode=PENDING&size=100', { token }),
+    http('GET /logistics/putaway-pending-lots (PDA 5초)', '/logistics/putaway-pending-lots?page=1&size=200', { token }),
+  ])) : null,
+]);
 
 // ── 관리웹 ───────────────────────────────────────────────────────────────────────────
-function adminShell(cookie) {
-  return () => parallel([
-    () => http('GET /quality/inspection-requests (대기 수)', '/quality/inspection-requests?inspectionTypeCode=IQC&pendingOnly=true&size=1', { cookie }),
-    () => http('GET /quality/inspection-requests (대기 수)', '/quality/inspection-requests?inspectionTypeCode=PQC&pendingOnly=true&size=1', { cookie }),
-    () => http('GET /quality/inspection-requests (대기 수)', '/quality/inspection-requests?inspectionTypeCode=OQC&pendingOnly=true&size=1', { cookie }),
-    () => http('GET /app/approval-requests (내 차례)', '/app/approval-requests?myTurnOnly=true&size=1', { cookie }),
-    () => http('GET /app/approval-requests (내가 올림)', '/app/approval-requests?requestedByMe=true&statusCode=PENDING&size=1', { cookie }),
-    () => http('GET /app/notifications/unread-count', '/app/notifications/unread-count', { cookie }),
-  ]);
-}
+/** `{today}` · `{today-14}` · `{monthStart}` 를 시험하는 날짜로 바꾼다. */
+const dated = (url, today) => url.replaceAll('{monthStart}', `${today.slice(0, 8)}01`)
+  .replace(/\{today([+-]\d+)?\}/g, (_, days) => addDays(today, Number(days ?? 0)));
 
-const itemLookups = (cookie, list) => [...new Set((list?.items ?? []).map((row) => row.itemId).filter(Boolean))]
-  .map((itemId) => () => http('GET /mdm/items/{id}', `/mdm/items/${itemId}`, { cookie }));
-
-function adminScreens(ctx, cookie, statusCodes) {
-  const monthStart = `${ctx.today.slice(0, 8)}01`;
-  return [
-    async function workOrderProgress() {
-      await http('GET /mdm/code-values', '/mdm/code-values?codeGroupCode=WORK_ORDER_STATUS&includeInactive=true&size=100', { cookie });
-      const from = encodeURIComponent(`${addDays(ctx.today, -14)}T00:00:00${TZ_OFFSET}`);
-      const to = encodeURIComponent(`${addDays(ctx.today, 15)}T00:00:00${TZ_OFFSET}`);
-      const list = await http('GET /production/work-orders (W/O 진척 화면)', `/production/work-orders?plannedStartFrom=${from}&plannedStartTo=${to}&statusCode=${encodeURIComponent(statusCodes)}&sort=plannedStartAt,asc&size=50&withProgress=true&withSummary=true`, { cookie });
-      await parallel([
-        () => http('GET /mdm/production-lines', '/mdm/production-lines?includeInactive=true&size=200', { cookie }),
-        () => http('GET /mdm/shifts', '/mdm/shifts?includeInactive=true&page=1&size=200', { cookie }),
-        () => http('GET /mdm/processes', '/mdm/processes?includeInactive=true&size=200', { cookie }),
-        ...itemLookups(cookie, list),
-      ]);
-      const row = list?.items?.[Math.floor(Math.random() * (list?.items?.length ?? 0))];
-      if (!row) return;
-      await parallel([
-        () => http('GET /production/work-orders/{id}', `/production/work-orders/${row.workOrderId}?withProgress=true`, { cookie }),
-        () => http('GET /production/work-sessions', `/production/work-sessions?workOrderId=${row.workOrderId}&includeEnded=true&withWorkers=true`, { cookie }),
-        () => http('GET /production/production-results', `/production/production-results?workOrderId=${row.workOrderId}&size=100`, { cookie }),
-      ]);
-    },
-    async function productionOrders() {
-      const list = await http('GET /planning/production-orders', `/planning/production-orders?sort=plannedStartDate,asc&page=1&size=20&plantId=${ctx.plantId}`, { cookie });
-      await parallel([
-        ...['ACTION_REQUIRED', 'RELEASE_PENDING', 'BEFORE_PLAN', 'RELEASED', 'CANCELLED', null].map((state) => () => http(
-          'GET /planning/production-orders (상태별 수)',
-          `/planning/production-orders?${state ? `worklistState=${state}&` : ''}size=1&plantId=${ctx.plantId}`, { cookie },
-        )),
-        () => http('GET /mdm/plants', '/mdm/plants', { cookie }),
-        () => http('GET /mdm/uoms', '/mdm/uoms?includeInactive=true', { cookie }),
-        () => http('GET /mdm/code-values', '/mdm/code-values?codeGroupCode=ITEM_TYPE&includeInactive=true&size=100', { cookie }),
-        ...itemLookups(cookie, list),
-      ]);
-    },
-    async function lotStatus() {
-      await parallel([
-        () => http('GET /mdm/code-values', '/mdm/code-values?codeGroupCode=LOT_TYPE&includeInactive=true&size=100', { cookie }),
-        () => http('GET /mdm/code-values', '/mdm/code-values?codeGroupCode=LOT_STATUS&includeInactive=true&size=100', { cookie }),
-        () => http('GET /mdm/warehouses', '/mdm/warehouses?includeInactive=true', { cookie }),
-      ]);
-      await parallel([
-        () => http('GET /quality/lot-statuses', '/quality/lot-statuses?lotTypeCode=PRODUCTION&sort=latestTransitionDesc&size=20', { cookie }),
-        () => http('GET /quality/lot-status-summary', '/quality/lot-status-summary?lotTypeCode=PRODUCTION', { cookie }),
-      ]);
-    },
-    async function stockStatus() {
-      await parallel([
-        () => http('GET /mdm/warehouses', '/mdm/warehouses?includeInactive=true', { cookie }),
-        () => http('GET /mdm/items', '/mdm/items?includeInactive=true', { cookie }),
-        () => http('GET /mdm/uoms', '/mdm/uoms?includeInactive=true', { cookie }),
-      ]);
-      const warehouseId = ctx.warehouses[Math.floor(Math.random() * ctx.warehouses.length)];
-      await parallel([
-        () => http('GET /inventory/balances', `/inventory/balances?warehouseId=${warehouseId}`, { cookie }),
-        () => http('GET /inventory/counts', '/inventory/counts?inProgressOnly=true&page=1&size=100', { cookie }),
-      ]);
-    },
-    async function inspectionResults() {
-      const from = encodeURIComponent(`${ctx.today}T00:00:00${TZ_OFFSET}`);
-      const to = encodeURIComponent(`${ctx.today}T23:59:59${TZ_OFFSET}`);
-      await parallel([
-        () => http('GET /quality/inspection-results', `/quality/inspection-results?inspectedFrom=${from}&inspectedTo=${to}&finalRoundOnly=true&sort=inspectedAt,desc&size=50`, { cookie }),
-        () => http('GET /mdm/code-values', '/mdm/code-values?codeGroupCode=QUALITY_INSPECTION_TYPE&includeInactive=true&size=100', { cookie }),
-        () => http('GET /mdm/items', '/mdm/items?includeInactive=true', { cookie }),
-        () => http('GET /mdm/processes', '/mdm/processes?includeInactive=true', { cookie }),
-      ]);
-    },
-  ].map((screen) => ({ screen, monthStart }));
-}
-
-function runAdmin(ctx, cookie, factor, statusCodes, index) {
-  const screens = adminScreens(ctx, cookie, statusCodes);
-  const monthStart = screens[0].monthStart;
-  let turn = index;
+/** 열 사람이 16화면을 차례로 — 사람마다 1분에 한 화면. 두 번 돌려도 여는 순서와 횟수가 같다. */
+let turn = 0;
+function runAdmin(ctx, cookie, factor) {
   return Promise.all([
-    every(60_000 / factor, adminShell(cookie)),
-    every(60_000 / factor, () => http('GET /app/dashboard-summary', `/app/dashboard-summary?dateFrom=${monthStart}&dateTo=${ctx.today}`, { cookie })),
-    // 사람이 2분에 한 번꼴로 화면을 연다 — 다섯 화면을 돌아가며.
-    every(120_000 / factor, async () => { await screens[turn % screens.length].screen(); turn += 1; }),
+    every(60_000 / factor, () => http('GET /app/pending-counts', PENDING_COUNTS, { cookie })),
+    every(60_000 / factor, async () => {
+      const screen = SCREENS[turn % SCREENS.length];
+      turn += 1;
+      await parallel(screen.urls.map((url) => () => http(`화면 ${url.split('?')[0].replace(/\/\d+/g, '/{id}')}`, dated(url, ctx.today), { cookie })));
+    }),
   ]);
 }
 
@@ -349,7 +309,7 @@ async function main() {
   const scenario = SCENARIOS[scenarioName];
   if (!scenario || !label) throw new Error('쓰는 법: node scripts/load/run.mjs normal|rush|triple <이름>');
   const ctx = context();
-  const serverPid = Number(execFileSync('lsof', ['-tiTCP:3196', '-sTCP:LISTEN'], { encoding: 'utf8' }).trim().split('\n')[0]);
+  const serverPid = Number(execFileSync('lsof', [`-tiTCP:${new URL(API).port}`, '-sTCP:LISTEN'], { encoding: 'utf8' }).trim().split('\n')[0]);
   await drainDb();
   const cookies = [];
   for (let i = 0; i < ADMINS; i += 1) cookies.push(await login());
@@ -362,8 +322,6 @@ async function main() {
     const response = await fetch(`${API}/mdm/terminals/${pop.terminalId}/accessible-screens`, { headers: { authorization: `Bearer ${tokens.get(pop.terminalId)}` } });
     pop.screens = (await response.json()).screenCodes ?? [];
   }
-  const codes = await http('setup', '/mdm/code-values?codeGroupCode=WORK_ORDER_STATUS&includeInactive=true&size=100', { cookie: cookies[0] });
-  const statusCodes = codes.items.map((code) => code.code).filter((code) => code !== 'CANCELLED').join(',');
   samples.clear();
   failures.clear();
 
@@ -383,13 +341,14 @@ async function main() {
   } else {
     for (const pop of ctx.pops) clients.push(runPop(ctx, pop, tokens.get(pop.terminalId), scenario.factor));
   }
-  for (const id of ctx.pdas) clients.push(runPda(tokens.get(id), scenario.factor));
-  cookies.forEach((cookie, index) => clients.push(runAdmin(ctx, cookie, scenario.factor, statusCodes, index)));
+  ctx.pdas.forEach((id, index) => clients.push(runPda(tokens.get(id), scenario.factor, index)));
+  for (const cookie of cookies) clients.push(runAdmin(ctx, cookie, scenario.factor));
 
   await sleep(scenario.seconds * 1000);
   running = false;
   writer.stop();
   const endedAt = new Date().toISOString();
+  const [[dbCalls, dbMs, dbBlocks]] = rows(sql(`SELECT sum(calls)::bigint, round(sum(total_exec_time)::numeric), sum(shared_blks_hit + shared_blks_read)::bigint FROM perf.pg_stat_statements WHERE dbid = (SELECT oid FROM pg_database WHERE datname = 'omf_mes')`));
   const statements = topStatements();
   const cpuSamples = cpu.stop();
   // 서버는 1분마다 요약을 쓴다 — 창 끝 몫까지 나오게 기다린다.
@@ -407,6 +366,7 @@ async function main() {
   const result = {
     label, scenario: scenarioName, startedAt, endedAt, seconds: scenario.seconds, dbSize, lots: Number(lots),
     requests: total, perSecond: Math.round((total / scenario.seconds) * 10) / 10,
+    dbTotals: { calls: Number(dbCalls), ms: Number(dbMs), blocks: Number(dbBlocks) },
     failures: Object.fromEntries(failures), routes, writes, statements,
     cpu: { apiAvg: avg('api'), apiPeak: peak('api'), dbAvg: avg('db'), dbPeak: peak('db'), apiRssMb: peak('rssMb') },
     writer: writer.output().trim().split('\n').slice(-3),
