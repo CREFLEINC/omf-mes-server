@@ -13379,6 +13379,7 @@
   },
   "/logistics/replenishment-items": {
    "get": {
+    "x-screens": ["W-02-12"],
     "tags": [
      "logistics"
     ],
@@ -13508,6 +13509,7 @@
     }
    },
    "post": {
+    "x-screens": ["W-02-12"],
     "tags": [
      "logistics"
     ],
@@ -13600,6 +13602,7 @@
     }
    ],
    "put": {
+    "x-screens": ["W-02-12"],
     "tags": [
      "logistics"
     ],
@@ -13696,6 +13699,7 @@
     }
    },
    "delete": {
+    "x-screens": ["W-02-12"],
     "tags": [
      "logistics"
     ],
@@ -13757,6 +13761,7 @@
   },
   "/logistics/replenishment-settings": {
    "get": {
+    "x-screens": ["W-02-12"],
     "tags": [
      "logistics"
     ],
@@ -13846,6 +13851,7 @@
     }
    ],
    "put": {
+    "x-screens": ["W-02-12"],
     "tags": [
      "logistics"
     ],
@@ -13945,6 +13951,7 @@
     }
    ],
    "post": {
+    "x-screens": ["W-02-12"],
     "tags": [
      "logistics"
     ],
@@ -14023,6 +14030,7 @@
   },
   "/logistics/replenishment-requests": {
    "post": {
+    "x-screens": ["W-02-12"],
     "tags": [
      "logistics"
     ],
@@ -14223,6 +14231,7 @@
   },
   "/logistics/replenishment-requests/arrivals": {
    "get": {
+    "x-screens": ["W-02-12"],
     "tags": [
      "logistics"
     ],
@@ -14395,6 +14404,7 @@
     }
    ],
    "post": {
+    "x-screens": ["W-02-12"],
     "tags": [
      "logistics"
     ],
@@ -14547,6 +14557,7 @@
   },
   "/logistics/replenishment-runs": {
    "get": {
+    "x-screens": ["W-02-12"],
     "tags": [
      "logistics"
     ],
@@ -20703,6 +20714,7 @@
     }
    ],
    "put": {
+    "x-screens": ["W-02-12"],
     "tags": [
      "logistics"
     ],
@@ -20802,6 +20814,7 @@
     }
    ],
    "get": {
+    "x-screens": ["W-02-12"],
     "tags": [
      "logistics"
     ],
