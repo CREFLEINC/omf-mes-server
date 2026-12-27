@@ -6,7 +6,7 @@ import { assertUpdated } from '../../common/optimistic-lock';
 import { PagedResponse, pagedResponse } from '../../common/pagination';
 import { MATERIAL_STOCK_TYPES } from '../../core/erp-warehouse/fg-location';
 import { PrismaService } from '../../prisma/prisma.service';
-import { Editability, ReferenceQuery, Referrer, assertCodeValues, countReferences, givenCode, nextPlantCode, optional, optionalText, referencePage, referenceWhere } from '../../common/master';
+import { Editability, ReferenceQuery, Referrer, assertCodeValues, countReferences, givenCode, nextPlantCode, optional, optionalText, referencePage, referenceWhere, referenceEditability } from '../../common/master';
 
 /**
  * ⛔ 설비 그룹의 저장처는 `mdm.production_line` 이다 — `mdm.equipment_group` 이 아니다.
@@ -145,11 +145,7 @@ export class EquipmentGroupService {
     return {
       equipmentGroup: view(row),
       // 그룹 코드를 «글자»로 부르는 자리는 계약에 0곳이라 FK 건수가 곧 답이다.
-      editability: {
-        codeEditable: referenceCount === 0,
-        reason: referenceCount === 0 ? 'EDITABLE' : 'REFERENCED',
-        referenceCount,
-      },
+      editability: referenceEditability(referenceCount),
       memberEquipmentCount,
       versionNo: row.version_no,
     };

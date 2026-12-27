@@ -55,13 +55,9 @@ import { HandoverAlertSettingService } from './notification/handover-alert-setti
 import { HandoverAlertTypeController } from './notification/handover-alert-type.controller';
 import { NotificationEventController } from './notification/notification-event.controller';
 import { NotificationController } from './notification/notification.controller';
-import { NotificationPreviewController } from './notification/notification-preview.controller';
-import { NotificationPreviewService } from './notification/notification-preview.service';
 import { NotificationSettingController } from './notification/notification-setting.controller';
 import { NotificationSettingService } from './notification/notification-setting.service';
 import { NotificationQueryService } from './notification/notification-query.service';
-import { NotificationSubscriptionController } from './notification/notification-subscription.controller';
-import { NotificationSubscriptionService } from './notification/notification-subscription.service';
 import { NotificationWriteController } from './notification/notification-write.controller';
 import { NotificationWriteService } from './notification/notification-write.service';
 import { OperationPolicyController } from './policy/operation-policy.controller';
@@ -109,7 +105,6 @@ import { TerminalWorkCountService } from './terminal-work/terminal-work-count.se
     NotificationDispatchController,
     NotificationEventController,
     NotificationController,
-    NotificationPreviewController,
     NotificationSettingController,
     HandoverAlertTypeController,
     HandoverAlertSettingController,
@@ -119,7 +114,6 @@ import { TerminalWorkCountService } from './terminal-work/terminal-work-count.se
     LabelTargetController,
     MobileReleaseController,
     PopReleaseController,
-    NotificationSubscriptionController,
     NotificationWriteController,
     ApprovalRouteController,
     ApprovalRequestController,
@@ -154,14 +148,12 @@ import { TerminalWorkCountService } from './terminal-work/terminal-work-count.se
     NoticeService,
     NotificationDispatchService,
     NotificationQueryService,
-    NotificationPreviewService,
     NotificationSettingService,
     HandoverAlertSettingService,
     TerminalWorkCountService,
     PendingCountsService,
     ToolLabelTargetService,
     LocationLabelTargetService,
-    NotificationSubscriptionService,
     NotificationWriteService,
     ApprovalRouteService,
     ApprovalRequestService,

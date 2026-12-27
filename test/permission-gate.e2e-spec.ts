@@ -31,9 +31,9 @@ import { PrismaService } from '../src/prisma/prisma.service';
  */
 @Controller()
 class GateProbeController {
-  /** 계약이 403 을 선언하고 권한이 도출된 자리 — `W-CO-11` 하나만 요구한다. */
-  @Get('app/notification-subscriptions')
-  @Contract('GET /app/notification-subscriptions')
+  /** 계약이 403 을 선언하고 권한이 등록된 자리 — `W-CO-11`·`W-CO-14` 중 하나를 요구한다. */
+  @Get('app/notification-settings/recipient-candidates')
+  @Contract('GET /app/notification-settings/recipient-candidates')
   gated(): unknown {
     return { items: [] };
   }
@@ -128,7 +128,7 @@ describe('권한 게이트 (e2e)', () => {
 
   it('⛔ 권한이 없으면 403 이다', async () => {
     const response = await request(app.getHttpServer())
-      .get('/api/app/notification-subscriptions')
+      .get('/api/app/notification-settings/recipient-candidates')
       .set('Cookie', cookie)
       .expect(403);
 
@@ -151,7 +151,7 @@ describe('권한 게이트 (e2e)', () => {
     await grant('W-CO-11');
 
     await request(app.getHttpServer())
-      .get('/api/app/notification-subscriptions')
+      .get('/api/app/notification-settings/recipient-candidates')
       .set('Cookie', cookie)
       .expect(200);
   });

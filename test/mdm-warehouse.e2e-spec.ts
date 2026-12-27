@@ -16,6 +16,7 @@ import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { hashPassword } from '../src/auth/password';
+import { countReferencesMany } from '../src/common/master';
 import { WAREHOUSE_REFERRERS } from '../src/mdm/logistics/warehouse.service';
 import { commonCodeTable } from '../src/integration/erp/apply/common-code.apply';
 import { PrismaService } from '../src/prisma/prisma.service';
@@ -173,6 +174,31 @@ describe('창고 마스터 (e2e)', () => {
       reason: 'REFERENCED',
       referenceCount: 1,
     });
+  });
+
+  it('사용 건수는 1,000건까지만 센다 — 서버가 만든 위치 2곳을 뺀 뒤에도 1,000건을 채워 세고, 넘으면 넘었다고 알린다', async () => {
+    const { id } = await createWarehouse(`${PREFIX}-CAP`);
+    const typeCode = await firstCode('LOCATION_TYPE');
+    const add = (from: number, count: number) => prisma.location.createMany({
+      data: Array.from({ length: count }, (_, i) => ({
+        warehouse_id: id, location_code: `${PREFIX}-CAP-${from + i}`, location_name: '상한', location_type_code: typeCode,
+      })),
+    });
+    const read = async () => {
+      const { body: detail } = await request(app.getHttpServer()).get(`/api/mdm/warehouses/${id}`).set('Cookie', cookie).expect(200);
+      expect(validator('GET /mdm/warehouses/{warehouseId}')(detail)).toBe(true);
+      return detail.editability;
+    };
+
+    await add(1, 1_000);
+    expect(await read()).toEqual({ codeEditable: false, reason: 'REFERENCED', referenceCount: 1_000 });
+    await add(1_001, 9);
+    expect(await read()).toEqual({ codeEditable: false, reason: 'REFERENCED', referenceCount: 1_000, referenceCountCapped: true });
+
+    // 여러 행을 한 번에 셀 때는 행마다 따로 멈춘다 — 한 행이 상한을 다 써 버리면 다른 행이 「참조 0」이 된다.
+    const other = await createWarehouse(`${PREFIX}-CAP2`);
+    const counts = await countReferencesMany(prisma, WAREHOUSE_REFERRERS, [BigInt(id), BigInt(other.id)]);
+    expect([counts.get(BigInt(id)), counts.get(BigInt(other.id))]).toEqual([1_001, 2]);
   });
 
   describe('창고 위치 코드(locationPrefix · omf-all-around#292)', () => {

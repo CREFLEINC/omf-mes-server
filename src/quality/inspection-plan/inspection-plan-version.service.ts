@@ -11,6 +11,7 @@ import {
   countReferences,
   optional,
   toDateString,
+  referenceEditability,
 } from '../../common/master';
 import { assertUpdated } from '../../common/optimistic-lock';
 import { AQL_SAMPLING, isAqlValue, isInspectionLevel } from '../../core/quality/aql';
@@ -167,11 +168,7 @@ export class InspectionPlanVersionService {
     );
     return {
       inspectionPlanVersion: view(row),
-      editability: {
-        codeEditable: referenceCount === 0,
-        reason: referenceCount === 0 ? 'EDITABLE' : 'REFERENCED',
-        referenceCount,
-      },
+      editability: referenceEditability(referenceCount),
       defectCodes: await readPlanDefectCodes(this.prisma, row.inspection_plan_id),
       versionNo: row.version_no,
     };
