@@ -1,12 +1,12 @@
-import { Controller, Get, Query, Req } from '@nestjs/common';
+import { Controller, Get, ParseIntPipe, Query, Req } from '@nestjs/common';
 import type { Request } from 'express';
 
 import { Contract } from '../../common/contract';
 import { requireTerminal } from '../../logistics/product-lot-split/product-lot-split-view';
 import { LocationStockZoneList } from './location-stock-zones';
-import { LocationStockQuery, LocationStockResponse, LocationStockService } from './location-stock.service';
+import { LocationStockQuery, LocationStockResponse, LocationStockService, StockedLocations } from './location-stock.service';
 
-/** 위치별 재고 — 창고 POP 재고 조회(P-06-02)만 읽는다. */
+/** 위치별 재고 — 창고 POP 재고 조회(P-06-02)만 읽는다. 재고가 있는 위치 번호는 관리웹이 읽는다. */
 @Controller('inventory')
 export class LocationStockController {
   constructor(private readonly stocks: LocationStockService) {}
@@ -22,5 +22,11 @@ export class LocationStockController {
   zones(@Req() request: Request, @Query() query: Pick<LocationStockQuery, 'warehouseId' | 'q'>): Promise<LocationStockZoneList> {
     requireTerminal(request);
     return this.stocks.zones(query);
+  }
+
+  @Get('stocked-locations')
+  @Contract('GET /inventory/stocked-locations')
+  stockedLocations(@Query('warehouseId', ParseIntPipe) warehouseId: number): Promise<StockedLocations> {
+    return this.stocks.stockedLocations(warehouseId);
   }
 }

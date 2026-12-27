@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE } from '../../common/errors';
 import { PageMeta, PageRequest, pageRequest } from '../../common/pagination';
+import { branchIds } from '../../mdm/logistics/location-hierarchy';
 import { localDate } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
 import { MaterialItemRow, materialItemsQuery } from '../material-stock/material-items-query';
@@ -31,12 +32,12 @@ import { unpickedRequestQty } from './unpicked-request';
  */
 
 export interface BalanceQuery {
-  plantId?: number; warehouseId?: number; itemId?: number; lotId?: number; locationId?: number;
+  plantId?: number; warehouseId?: number; itemId?: number; lotId?: number; locationId?: number; scopeLocationId?: number;
   inboundLotId?: number; inboundLotNo?: string; lotNo?: string;
   groupBy?: string;
   qualityStatusCode?: string; inventoryStatusCode?: string;
   ownershipTypeCode?: string; mesCategoryCode?: string;
-  includeZero?: boolean | string; heldOnly?: boolean | string;
+  includeZero?: boolean | string; heldOnly?: boolean | string; blockedOnly?: boolean | string;
   itemTypeCode?: string[] | string; actionPendingOnly?: boolean | string;
   expiryDateTo?: string; expiryWithinDays?: number;
   lastTransactionDateFrom?: string; lastTransactionDateTo?: string;
@@ -224,6 +225,7 @@ export class InventoryBalanceService {
    */
   private async filtersOf(query: BalanceQuery, terminalPlantId?: bigint): Promise<BalanceFilters> {
     const queryPlantId = assertId('plantId', query.plantId);
+    const scopeLocationId = assertId('scopeLocationId', query.scopeLocationId);
     // pick 을 앞에 둔다 — 질의의 plantId(number) 타입이 뒤에서 덮이지 않게.
     const scope = {
       ...pick(query, 'inboundLotNo'),
@@ -232,6 +234,7 @@ export class InventoryBalanceService {
       itemId: assertId('itemId', query.itemId),
       lotId: assertId('lotId', query.lotId),
       locationId: assertId('locationId', query.locationId),
+      ...(scopeLocationId === undefined ? {} : { locationIds: await branchIds(this.prisma, scopeLocationId) }),
       inboundLotId: assertId('inboundLotId', query.inboundLotId),
     };
     assertScoped(scope);
@@ -259,6 +262,7 @@ export class InventoryBalanceService {
       plantId,
       includeZero: bool(query.includeZero),
       heldOnly: bool(query.heldOnly),
+      blockedOnly: bool(query.blockedOnly),
       itemTypeCode: list(query.itemTypeCode),
       actionPendingOnly: bool(query.actionPendingOnly),
       ...(query.expiryDateTo === undefined

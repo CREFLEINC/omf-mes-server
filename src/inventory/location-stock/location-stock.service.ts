@@ -20,6 +20,9 @@ export interface LocationStockResponse extends PagedResponse<LocationStockView> 
   summary: { locationCount: number; lotCount: number };
 }
 
+/** 계약 `StockedLocations`. */
+export interface StockedLocations { locationIds: number[]; inTransitLocationIds: number[] }
+
 @Injectable()
 export class LocationStockService {
   constructor(
@@ -50,7 +53,7 @@ export class LocationStockService {
     const choice = query.stock ?? 'ALL';
     const [stocks, stocked] = await Promise.all([
       choice === 'EMPTY' ? [] : this.balances.arrivedByLocation({ plantId, warehouseId: query.warehouseId, qualityStatusCode: query.qualityStatusCode }),
-      choice === 'STOCKED' ? new Set<number>() : this.stockedLocations(query.warehouseId),
+      choice === 'STOCKED' ? new Set<number>() : this.stockedLocations(query.warehouseId).then((found) => new Set(found.locationIds)),
     ]);
     const byLocation = new Map<number | null, BalanceView[]>();
     for (const stock of stocks) {
@@ -65,13 +68,16 @@ export class LocationStockService {
     });
   }
 
-  /** 도착한 재고가 있는 위치 — 품질을 가리지 않는다. */
-  private async stockedLocations(warehouseId: number): Promise<Set<number>> {
-    const rows = await this.prisma.inventory_balance.findMany({
-      where: { warehouse_id: warehouseId, on_hand_qty: { not: 0 }, inventory_status_code: { not: 'IN_TRANSIT' } },
-      distinct: ['location_id'],
-      select: { location_id: true },
-    });
-    return new Set(rows.map((row) => Number(row.location_id)));
+  /** 도착한 재고가 있는 위치와 이동 중 재고가 있는 위치 — 품질을 가리지 않는다. */
+  async stockedLocations(warehouseId: number): Promise<StockedLocations> {
+    const [row] = await this.prisma.$queryRaw<{ arrived: bigint[] | null; in_transit: bigint[] | null }[]>`
+      SELECT array_agg(s.location_id ORDER BY s.location_id) FILTER (WHERE s.arrived) AS arrived,
+             array_agg(s.location_id ORDER BY s.location_id) FILTER (WHERE s.in_transit) AS in_transit
+        FROM (SELECT b.location_id, bool_or(b.inventory_status_code <> 'IN_TRANSIT') AS arrived,
+                     bool_or(b.inventory_status_code = 'IN_TRANSIT') AS in_transit
+                FROM inventory.inventory_balance b
+               WHERE b.warehouse_id = ${BigInt(warehouseId)} AND b.on_hand_qty <> 0
+               GROUP BY b.location_id) s`;
+    return { locationIds: (row.arrived ?? []).map(Number), inTransitLocationIds: (row.in_transit ?? []).map(Number) };
   }
 }
