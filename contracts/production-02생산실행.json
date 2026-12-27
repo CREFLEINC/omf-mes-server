@@ -11770,7 +11770,7 @@
      },
      "totalCapped": {
       "type": "boolean",
-      "description": "전체 건수를 total 까지만 세었고 실제로는 더 있다 — LOT·자재 투입·적치 지시 목록은 10,000건까지만 센다. 다 세었으면 키가 없다"
+      "description": "전체 건수를 total 까지만 세었고 실제로는 더 있다 — LOT·자재 투입·적치 지시 목록은 10,000건까지만 센다. 반납 W/O 찾기(GET /production/material-returns/work-orders)는 기간 없이 부르면 최근 출고부터 읽다가 볼 쪽을 채우면 멈춘다(그때 total 은 읽은 만큼이고 뒤쪽을 볼수록 늘어난다). 다 세었으면 키가 없다"
      }
     },
     "required": [
