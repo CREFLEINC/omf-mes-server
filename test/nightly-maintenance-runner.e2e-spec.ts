@@ -93,6 +93,7 @@ describe('새벽 유지 작업 — 보관 정리 (e2e)', () => {
     await prisma.notification_event.deleteMany({ where: { aggregate_type_code: PREFIX } });
     await prisma.idempotency_record.deleteMany({ where: { request_fingerprint: PREFIX } });
     await prisma.client_event.deleteMany({ where: { app_version: PREFIX } });
+    await prisma.table_size_daily.deleteMany({ where: { table_name: PREFIX } });
     await prisma.production_order.deleteMany({ where: { production_order_no: PREFIX } });
     await prisma.item.deleteMany({ where: { item_code: PREFIX } });
     await prisma.plant.deleteMany({ where: { plant_code: { startsWith: `${PREFIX}-` } } });
@@ -210,6 +211,25 @@ describe('새벽 유지 작업 — 보관 정리 (e2e)', () => {
     expect(left).toEqual([{ route: '/in' }]);
   });
 
+  it('표 크기 — 표마다 한 줄을 적고 월별 칸은 부모 표로 합친다 · 400일 지난 기록은 지운다', async () => {
+    const size = (age: string) => prisma.$executeRaw`
+      INSERT INTO app.table_size_daily (measured_at, table_name, total_bytes, live_rows, dead_rows)
+      VALUES (now() - ${age}::interval, ${PREFIX}, 1, 1, 0)`;
+    await size('401 days');
+    await size('399 days');
+    // 앞 검사들의 회차가 적은 줄을 치운다.
+    await prisma.table_size_daily.deleteMany({ where: { table_name: { startsWith: 'audit.audit_event' } } });
+
+    const reports = await runOnce();
+
+    expect(reportOf(reports, 'recordTableSizes')?.failure).toBeUndefined();
+    expect(await prisma.table_size_daily.count({ where: { table_name: PREFIX } })).toBe(1);
+    const rows = await prisma.table_size_daily.findMany({ where: { table_name: { startsWith: 'audit.audit_event' } } });
+    const [{ bytes }] = await prisma.$queryRaw<{ bytes: bigint }[]>`
+      SELECT sum(pg_total_relation_size(inhrelid))::bigint AS bytes FROM pg_inherits WHERE inhparent = 'audit.audit_event'::regclass`;
+    expect(rows.map((row) => [row.table_name, Number(row.total_bytes)])).toEqual([['audit.audit_event', Number(bytes)]]);
+  });
+
   it('알림 — 180일 지난 이벤트를 알림·Zalo 와 함께 지우고, 보내는 중인 Zalo 가 걸린 것·경계 안쪽은 남긴다', async () => {
     const oldPlain = await event(EVENT_OUT);
     const oldSent = await event(EVENT_OUT, 'SENT');
@@ -244,7 +264,7 @@ describe('새벽 유지 작업 — 보관 정리 (e2e)', () => {
     const reports = await runOnce(3);
 
     // toEqual 은 배열의 undefined 칸을 건너뛰어 길이를 보지 않는다 — null 로 바꿔 단계 수까지 본다.
-    expect(reports.map((r) => r.failure ?? null)).toEqual([null, null, null, null, null]);
+    expect(reports.map((r) => r.failure ?? null)).toEqual([null, null, null, null, null, null]);
     expect(await idempotencyLeft(keys)).toEqual([]);
     expect(await messagesLeft(messageIds)).toEqual([]);
     expect(await eventsLeft(eventIds)).toEqual([]);

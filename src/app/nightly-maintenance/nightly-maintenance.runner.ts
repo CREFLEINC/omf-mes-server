@@ -8,6 +8,7 @@ import { ensureMonthPartitions } from './month-partitions';
 import {
   PURGE_BATCH_SIZE, Proceed, StepOutcome, purgeClientEvents, purgeExpiredIdempotency, purgeInboundMessages, purgeNotifications,
 } from './retention-purge';
+import { recordTableSizes } from './table-sizes';
 
 export const NIGHTLY_MAINTENANCE_LEASE = 'nightly-maintenance';
 /** 60초 주기 — 창에 든 뒤 1분 안에 돈다. 다른 러너와 같은 골격이다. */
@@ -27,6 +28,7 @@ const STEPS: readonly (readonly [string, (prisma: PrismaService, batchSize: numb
   ['purgeNotifications', purgeNotifications],
   ['purgeInboundMessages', purgeInboundMessages],
   ['purgeClientEvents', purgeClientEvents],
+  ['recordTableSizes', recordTableSizes],
 ];
 
 export interface StepReport extends StepOutcome {
