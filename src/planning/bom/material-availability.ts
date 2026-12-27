@@ -38,10 +38,10 @@ export interface MaterialAvailabilityLine {
  * 생산계획 화면의 BOM 구성 자재 가용 수량·부족 판정(omf-all-around#320). 저장하지 않는다.
  *
  * 필요 수량은 배포와 «같은 함수»(`materialRequirements` → `stockUomLines`)로 재고 단위까지 낸다 — 배포 확인의
- * 출고 기준 소요량과 어긋나지 않게. 가용은 피킹이 집을 수 있는 잔액 합(`availableQty`)이고, 다른 계획의
- * 출고 예정은 빼지 않는다(이슈 결정 3). 창고는 공장의 자재창고와 생산창고(`plantProductionWarehouses`), 그리고 재공창고다 —
+ * 출고 기준 소요량과 어긋나지 않게. 가용은 피킹이 집을 수 있는 잔액 합(`availableQty`)이다. 창고는 공장의 자재창고와 생산창고(`plantProductionWarehouses`), 그리고 재공창고다 —
  * 재공에 있는 반제품은 출고 없이 바로 투입되므로 쓸 수 있는 양이다(사용자 결정 2026-12-08).
- * 같은 창고들에서 앞선 W/O 출고 요청이 아직 가져가지 않은 양은 따로 싣는다 — 판정에는 넣지 않는다(사용자 결정 2026-12-15).
+ * 같은 창고들에서 앞선 W/O 출고 요청이 아직 가져가지 않은 양은 가용에서 빼지 않고 따로 싣되, 판정은 그만큼 빼고 한다 —
+ * 이미 다른 W/O 몫이라 쓸 수 없다(사용자 결정 2026-12-28).
  */
 export async function materialAvailability(
   client: Prisma.TransactionClient,
@@ -107,6 +107,7 @@ export async function materialAvailability(
       // 재생재는 신재 필요량의 90% 까지 신재 가용에 더한다(사용자 결정 2026-12-16 · 피킹이 대신 내준다).
       const regrind = stockQty === null ? ZERO : Prisma.Decimal.min(regrindStock.get(component.component_item_id) ?? ZERO, regrindLimit(stockQty));
       const free = (available.get(component.component_item_id) ?? ZERO).plus(regrind);
+      const plannedIssue = planned.get(component.component_item_id) ?? ZERO;
       return {
         bomComponentId: request.bomComponentId,
         quantity: request.quantity,
@@ -118,8 +119,8 @@ export async function materialAvailability(
         stockUomCode: uomCode(conversion.stockUomId),
         requiredStockQty: stockQty?.toNumber() ?? null,
         availableQty: free.toNumber(),
-        plannedIssueQty: (planned.get(component.component_item_id) ?? ZERO).toNumber(),
-        statusCode: stockQty === null ? 'NOT_COMPARABLE' : free.gte(stockQty) ? 'ENOUGH' : 'SHORT',
+        plannedIssueQty: plannedIssue.toNumber(),
+        statusCode: stockQty === null ? 'NOT_COMPARABLE' : free.minus(plannedIssue).gte(stockQty) ? 'ENOUGH' : 'SHORT',
       };
     }),
   };
