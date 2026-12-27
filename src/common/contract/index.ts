@@ -1,4 +1,4 @@
-export { collectContractBindings } from './contract-bindings';
+export { collectBoundHandlers, collectContractBindings } from './contract-bindings';
 export type { ContractBinding } from './contract-bindings';
 export { buildContractDocument, servedOperations } from './contract-document';
 export type { ContractDocument } from './contract-document';

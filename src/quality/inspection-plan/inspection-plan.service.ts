@@ -1,6 +1,7 @@
 import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
+import { TerminalQualityReadScope, terminalQualityWorkOrderWhere } from '../../auth/terminal-quality-read-scope';
 import { ContractException, ERROR_CODE, ErrorItem } from '../../common/errors';
 import {
   Editability,
@@ -20,7 +21,6 @@ import { PagedResponse, pagedResponse } from '../../common/pagination';
 import { NumberingService } from '../../core/numbering';
 import { itemPlantWhere, plantCodeOf } from '../../mdm/item/item-plant';
 import { PrismaService } from '../../prisma/prisma.service';
-import { TerminalQualityReadScope, terminalQualityWorkOrderWhere } from '../../auth/terminal-quality-read-scope';
 import { InspectionLevelCode } from '../inspection-level/inspection-level-rules';
 import { writeItemLevelInTx } from '../inspection-level/item-level-write';
 import { PlanDefectCodeView, assertPlanDefectCodes, readPlanDefectCodes, replacePlanDefectCodes } from './inspection-plan-defect-codes';

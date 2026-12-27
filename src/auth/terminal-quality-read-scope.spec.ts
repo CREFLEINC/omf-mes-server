@@ -3,7 +3,6 @@ import type { Request } from 'express';
 import { PrismaService } from '../prisma/prisma.service';
 import { TerminalContext } from './terminal-context';
 import {
-  TERMINAL_QUALITY_READ_OPERATIONS,
   assertTerminalQualityReadScope,
   currentTerminalQualityReadScope,
 } from './terminal-quality-read-scope';
@@ -37,18 +36,6 @@ const popInspection = { OR: [
 ] };
 
 describe('terminal quality read scope', () => {
-  it('contains only the sixteen client quality/repair GETs with exact channels', () => {
-    // +2 — PQC 패널이 작성중 회차·측정치를 되살린다(omf-all-around#107 · 장부 P-49).
-    // +2 — 시리얼 OQC 스캔·의뢰의 시리얼 판정(omf-all-around#68 · 장부 P-101).
-    // +1 — 생산 창고 OQC 스캔(P-04-11 · 사용자 결정 2026-12-16). +1 — 채울 LOT 찾기(2026-12-25).
-    expect(Object.keys(TERMINAL_QUALITY_READ_OPERATIONS)).toHaveLength(16);
-    expect(TERMINAL_QUALITY_READ_OPERATIONS['GET /quality/inspection-results']).toEqual(['POP']);
-    expect(TERMINAL_QUALITY_READ_OPERATIONS['GET /quality/inspection-requests']).toEqual(['POP']);
-    expect(TERMINAL_QUALITY_READ_OPERATIONS['GET /quality/defect-records']).toEqual(['MOBILE']);
-    expect(TERMINAL_QUALITY_READ_OPERATIONS['GET /quality/inspection-plans']).toBeUndefined();
-    expect(TERMINAL_QUALITY_READ_OPERATIONS['GET /quality/nonconformances']).toBeUndefined();
-  });
-
   it('requires a POP inspection request to be a mapped W/O request or a same-plant OQC request', async () => {
     const db = prisma();
     const req = request({}, { inspectionRequestId: '42' });
@@ -74,8 +61,6 @@ describe('terminal quality read scope', () => {
     (db.serial_number.findUnique as jest.Mock).mockResolvedValueOnce({ lot: { plant_id: 4n } });
     await expect(assertTerminalQualityReadScope(db, request({}, { serialNo: 'SN-2' }),
       'GET /quality/oqc-serials/{serialNo}', terminal('POP'))).rejects.toMatchObject({ status: 401 });
-    await expect(assertTerminalQualityReadScope(db, request({}, { serialNo: 'SN-1' }),
-      'GET /quality/oqc-serials/{serialNo}', terminal('MOBILE'))).rejects.toMatchObject({ status: 401 });
   });
 
   it('opens POP serial judgments of one visible inspection request only (#68 · 장부 P-101)', async () => {
@@ -113,8 +98,6 @@ describe('terminal quality read scope', () => {
     });
     await expect(assertTerminalQualityReadScope(db, request(),
       'GET /quality/inspection-results', terminal('POP'))).rejects.toMatchObject({ status: 401 });
-    await expect(assertTerminalQualityReadScope(db, request({ inspectionRequestId: '42' }),
-      'GET /quality/inspection-results', terminal('MOBILE'))).rejects.toMatchObject({ status: 401 });
   });
 
   it('requires a MOBILE defect LOT in the same plant and leaves shared defect codes global', async () => {

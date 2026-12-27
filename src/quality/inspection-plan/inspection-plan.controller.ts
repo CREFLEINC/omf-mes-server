@@ -15,7 +15,8 @@ import {
 import type { Request, Response } from 'express';
 
 import { currentSession } from '../../auth/session-resolver.service';
-import { currentTerminalQualityReadScope } from '../../auth/terminal-quality-read-scope';
+import { TerminalAccess } from '../../auth/terminal-access';
+import { assertTerminalQualityReadScope, currentTerminalQualityReadScope } from '../../auth/terminal-quality-read-scope';
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
 import { runIdempotent, runVersioned } from '../../common/master';
@@ -46,6 +47,7 @@ export class InspectionPlanController {
 
   @Get(':inspectionPlanId')
   @Contract('GET /quality/inspection-plans/{inspectionPlanId}')
+  @TerminalAccess(['POP'], assertTerminalQualityReadScope)
   async get(
     @Req() request: Request,
     @Param('inspectionPlanId', ParseIntPipe) inspectionPlanId: number,

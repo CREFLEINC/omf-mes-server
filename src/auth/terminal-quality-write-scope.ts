@@ -11,18 +11,6 @@ const LOT_OQC_CANCEL = 'POST /quality/lot-oqc-inspections/{inspectionResultId}:c
 /** 창고 PDA 보류 등록 취소(사용자 결정 2026-12-25). */
 const LOT_HOLD_CANCEL = 'POST /quality/lot-holds/{lotHoldId}:cancel';
 
-export const TERMINAL_QUALITY_WRITE_OPERATIONS: Readonly<Record<string, readonly ('POP' | 'MOBILE')[]>> = {
-  'POST /quality/inspection-results': ['POP'],
-  // ⭐ P-02-14 자재 불량 등록(장부 P-52) — 기록과, 고르면 그 LOT 의 보류.
-  'POST /quality/defect-records': ['POP'],
-  // 창고 PDA 도 건다 — 파손되거나 잘못 온 자재를 창고 작업자가 바로 막는다(사용자 결정 2026-12-25).
-  'POST /quality/lot-holds': ['POP', 'MOBILE'],
-  // 생산 창고 OQC(P-04-11 · 사용자 결정 2026-12-16).
-  'POST /quality/lot-oqc-inspections': ['POP'],
-  [LOT_OQC_CANCEL]: ['POP'],
-  [LOT_HOLD_CANCEL]: ['MOBILE'],
-};
-
 /** POP 이 남길 수 있는 불량 기록 원천 — 자재 불량 하나다. 검사 불량은 검사 화면의 몫이다. */
 const POP_DEFECT_SOURCE = 'MATERIAL';
 const SUSPECT = 'INSPECTION_PENDING';
@@ -46,7 +34,6 @@ export function currentTerminalQualityWorkerId(request: Request): bigint | undef
 export async function assertTerminalQualityWriteScope(
   prisma: PrismaService, request: Request, key: string, terminal: TerminalContext,
 ): Promise<void> {
-  if (!TERMINAL_QUALITY_WRITE_OPERATIONS[key]?.includes(terminal.terminalTypeCode as 'POP' | 'MOBILE')) throw denied();
   const workerNo = request.headers['x-worker-no'];
   const correlationId = request.headers['idempotency-key'];
   if (typeof workerNo !== 'string' || !workerNo.trim() || typeof correlationId !== 'string' || !correlationId.trim()) {

@@ -6,15 +6,6 @@ import { oaOnly, oaPlantIds } from '../core/inspection-sheet';
 import { PrismaService } from '../prisma/prisma.service';
 import type { TerminalContext } from './terminal-context';
 
-/** POP 제품 검사표 입력(P-02-15 · omf-all-around#89 · 장부 P-102). */
-export const TERMINAL_INSPECTION_SHEET_OPERATIONS: Readonly<Record<string, readonly ('POP' | 'MOBILE')[]>> = {
-  'POST /quality/inspection-sheets:open-by-serial': ['POP'],
-  'GET /quality/inspection-sheets/{inspectionSheetId}': ['POP'],
-  'PUT /quality/inspection-sheets/{inspectionSheetId}/header': ['POP'],
-  'PUT /quality/inspection-sheets/{inspectionSheetId}/steps/{stepCode}': ['POP'],
-  'PUT /quality/inspection-sheets/{inspectionSheetId}/ngs': ['POP'],
-};
-
 const WORKER = Symbol('terminalInspectionSheetWorkerId');
 
 export function currentTerminalInspectionSheetWorkerId(request: Request): bigint | undefined {
@@ -31,7 +22,6 @@ export async function assertTerminalInspectionSheetScope(
   key: string,
   terminal: TerminalContext,
 ): Promise<void> {
-  if (!TERMINAL_INSPECTION_SHEET_OPERATIONS[key] || terminal.terminalTypeCode !== 'POP') throw denied();
   const workerNo = request.headers['x-worker-no'];
   if (typeof workerNo !== 'string' || !workerNo.trim()) throw denied();
   if (!key.startsWith('GET ')) {

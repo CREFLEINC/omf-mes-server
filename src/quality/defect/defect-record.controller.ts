@@ -2,12 +2,13 @@ import { Body, Controller, Get, HttpStatus, Post, Query, Req, UnauthorizedExcept
 import type { Request } from 'express';
 
 import { currentSession } from '../../auth/session-resolver.service';
+import { TerminalAccess } from '../../auth/terminal-access';
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
 import { runCreateIdempotent } from '../../common/master';
 import { currentTerminal } from '../../auth/terminal-context';
-import { currentTerminalQualityReadScope } from '../../auth/terminal-quality-read-scope';
-import { currentTerminalQualityWorkerId } from '../../auth/terminal-quality-write-scope';
+import { assertTerminalQualityReadScope, currentTerminalQualityReadScope } from '../../auth/terminal-quality-read-scope';
+import { assertTerminalQualityWriteScope, currentTerminalQualityWorkerId } from '../../auth/terminal-quality-write-scope';
 import { PagedResponse } from '../../common/pagination';
 import { DefectDistributionQuery, DefectDistributionService } from './defect-distribution.service';
 import { DefectRecordListQuery, DefectRecordService } from './defect-record.service';
@@ -31,6 +32,8 @@ export class DefectRecordController {
 
   @Post()
   @Contract('POST /quality/defect-records')
+  // ⭐ P-02-14 자재 불량 등록(장부 P-52) — 기록과, 고르면 그 LOT 의 보류.
+  @TerminalAccess(['POP'], assertTerminalQualityWriteScope)
   create(@Req() request: Request, @Body() body: DefectRecordCreate): Promise<DefectRecordView> {
     // ⭐ POP(P-02-14 · 장부 P-52)은 단말 범위 가드가 사번으로 정한 작업자가 기록 주체다.
     const workerId = currentTerminal(request) === undefined ? undefined : currentTerminalQualityWorkerId(request);
@@ -45,6 +48,7 @@ export class DefectRecordController {
 
   @Get()
   @Contract('GET /quality/defect-records')
+  @TerminalAccess(['MOBILE'], assertTerminalQualityReadScope)
   list(@Req() request: Request, @Query() query: DefectRecordListQuery): Promise<PagedResponse<DefectRecordView>> {
     return this.records.list(query, currentTerminalQualityReadScope(request));
   }

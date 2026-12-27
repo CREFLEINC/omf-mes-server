@@ -1,6 +1,8 @@
 import { Controller, Get, ParseIntPipe, Query, Req } from '@nestjs/common';
 import type { Request } from 'express';
 
+import { TerminalAccess } from '../../auth/terminal-access';
+import { assertTerminalInventoryScope } from '../../auth/terminal-inventory-scope';
 import { Contract } from '../../common/contract';
 import { requireTerminal } from '../../logistics/product-lot-split/product-lot-split-view';
 import { LocationStockZoneList } from './location-stock-zones';
@@ -13,12 +15,15 @@ export class LocationStockController {
 
   @Get('location-stocks')
   @Contract('GET /inventory/location-stocks')
+  // 창고가 지정된 POP 만 — 재고 조회 화면의 위치별 보기(사용자 승인 2026-12-26).
+  @TerminalAccess(['POP'], assertTerminalInventoryScope)
   list(@Req() request: Request, @Query() query: LocationStockQuery): Promise<LocationStockResponse> {
     return this.stocks.list(query, requireTerminal(request).plantId);
   }
 
   @Get('location-stock-zones')
   @Contract('GET /inventory/location-stock-zones')
+  @TerminalAccess(['POP'], assertTerminalInventoryScope)
   zones(@Req() request: Request, @Query() query: Pick<LocationStockQuery, 'warehouseId' | 'q'>): Promise<LocationStockZoneList> {
     requireTerminal(request);
     return this.stocks.zones(query);

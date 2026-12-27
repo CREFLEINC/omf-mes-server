@@ -1,7 +1,8 @@
 import { Controller, Get, Query, Req } from '@nestjs/common';
 import type { Request } from 'express';
 
-import { currentTerminalInventoryScope } from '../../auth/terminal-inventory-scope';
+import { TerminalAccess } from '../../auth/terminal-access';
+import { assertTerminalInventoryScope, currentTerminalInventoryScope } from '../../auth/terminal-inventory-scope';
 import { Contract } from '../../common/contract';
 import { PagedResponse } from '../../common/pagination';
 import { TransactionLineListService, TransactionLineQuery } from './transaction-line-list.service';
@@ -13,6 +14,8 @@ export class TransactionLineListController {
 
   @Get()
   @Contract('GET /inventory/transaction-lines')
+  // 창고가 지정된 POP 만 — 재고 조회 화면이 LOT 줄에서 최근 입출고를 펼쳐 본다(재고 조회 화면 개선 · 사용자 승인 2026-12-26).
+  @TerminalAccess(['POP'], assertTerminalInventoryScope)
   list(@Req() request: Request, @Query() query: TransactionLineQuery): Promise<PagedResponse<unknown>> {
     return this.lines.list(query, currentTerminalInventoryScope(request)?.plantId);
   }

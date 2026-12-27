@@ -24,13 +24,18 @@ function isConstructor(value: unknown): value is Constructor {
  * **DB 없이** 셀 수 있다. 커버리지 계수기가 DB 가용성에 매이면 계수기를 못 믿게 된다.
  */
 export async function collectContractBindings(root: string): Promise<ContractBinding[]> {
+  return (await collectBoundHandlers(root)).map(({ method: _method, ...binding }) => binding);
+}
+
+/** 바인딩이 붙은 메서드까지 — 같은 핸들러에 달린 다른 표시(예: `@TerminalAccess`)를 함께 볼 때 쓴다. */
+export async function collectBoundHandlers(root: string): Promise<Array<ContractBinding & { method: object }>> {
   const files = readdirSync(root, { recursive: true, encoding: 'utf8' })
     .filter((name) => name.endsWith('.controller.ts'))
     // 계수기 자신을 시험하는 픽스처는 실제 계수에 섞지 않는다.
     .filter((name) => !name.split(/[\\/]/).some((segment) => segment.startsWith('__')))
     .sort();
 
-  const bindings: ContractBinding[] = [];
+  const bindings: Array<ContractBinding & { method: object }> = [];
   for (const file of files) {
     const absolute = join(root, file);
     const module = (await import(absolute)) as Record<string, unknown>;
@@ -54,6 +59,7 @@ export async function collectContractBindings(root: string): Promise<ContractBin
             key,
             handler: `${exported.name}.${name}`,
             source: relative(root, absolute),
+            method,
           });
         }
       }

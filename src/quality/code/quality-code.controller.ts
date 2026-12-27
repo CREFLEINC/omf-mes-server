@@ -16,6 +16,8 @@ import {
 import type { Request, Response } from 'express';
 
 import { currentSession } from '../../auth/session-resolver.service';
+import { TerminalAccess } from '../../auth/terminal-access';
+import { assertTerminalQualityReadScope } from '../../auth/terminal-quality-read-scope';
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
 import { runIdempotent, runVersioned } from '../../common/master';
@@ -35,6 +37,8 @@ export class DefectCodeController {
 
   @Get()
   @Contract('GET /quality/defect-codes')
+  // POP 은 P-02-14 자재 불량 등록이 고른다(장부 P-52).
+  @TerminalAccess(['POP', 'MOBILE'], assertTerminalQualityReadScope)
   list(@Query() query: DefectCodeQuery): Promise<PagedResponse<unknown>> {
     return this.defectCodes.list(query);
   }

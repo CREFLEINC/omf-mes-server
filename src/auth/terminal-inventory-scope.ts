@@ -7,25 +7,6 @@ import { TerminalContext } from './terminal-context';
 
 type TerminalType = 'POP' | 'MOBILE';
 
-/** Only inventory operations reached by a terminal caller. Writes are deliberately enumerated. */
-export const TERMINAL_INVENTORY_OPERATIONS: Readonly<Record<string, readonly TerminalType[]>> = {
-  // POP 은 창고가 지정된 단말만 — 창고 POP 의 재고 조회 화면(P-06-02 · 사용자 결정 2026-12-02)이 읽는다.
-  'GET /inventory/balances': ['POP', 'MOBILE'],
-  // 창고가 지정된 POP 만 — 재고 조회 화면이 완제품별 자재 재고를 본다(omf-mes-client#2758 · 사용자 결정 2026-12-25).
-  'GET /inventory/material-stocks': ['POP'],
-  // 창고가 지정된 POP 만 — 재고 조회 화면이 LOT 줄에서 최근 입출고를 펼쳐 본다(재고 조회 화면 개선 · 사용자 승인 2026-12-26).
-  'GET /inventory/transaction-lines': ['POP'],
-  // 창고가 지정된 POP 만 — 재고 조회 화면의 위치별 보기(사용자 승인 2026-12-26).
-  'GET /inventory/location-stocks': ['POP'],
-  'GET /inventory/location-stock-zones': ['POP'],
-  'GET /inventory/counts': ['MOBILE'],
-  // PDA 재고실사 화면이 실사 전체의 진행 건수(`summary`)를 읽는다(omf-mes-client#2815).
-  'GET /inventory/counts/{inventoryCountId}': ['MOBILE'],
-  'GET /inventory/counts/{inventoryCountId}/lines': ['MOBILE'],
-  'PUT /inventory/counts/{inventoryCountId}/lines': ['MOBILE'],
-  'POST /inventory/adjustments': ['MOBILE'],
-};
-
 export interface TerminalInventoryScope {
   readonly plantId: bigint;
   readonly terminalId: bigint;
@@ -49,9 +30,6 @@ export function currentTerminalInventoryScope(request: Request): TerminalInvento
 export async function assertTerminalInventoryScope(
   prisma: PrismaService, request: Request, key: string, terminal: TerminalContext,
 ): Promise<void> {
-  const allowed = TERMINAL_INVENTORY_OPERATIONS[key];
-  if (!allowed || !allowed.includes(terminal.terminalTypeCode as TerminalType)) throw denied();
-
   const query = request.query as Record<string, unknown>;
   const body = object(request.body);
   const plantId = terminal.plantId;

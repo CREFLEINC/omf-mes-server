@@ -13,8 +13,9 @@ import {
 import { JwtService } from '@nestjs/jwt';
 import type { Request } from 'express';
 
+import { TerminalAccess } from '../../auth/terminal-access';
 import { currentTerminal } from '../../auth/terminal-context';
-import { currentTerminalQualityReadScope } from '../../auth/terminal-quality-read-scope';
+import { assertTerminalQualityReadScope, currentTerminalQualityReadScope } from '../../auth/terminal-quality-read-scope';
 import { resolveTerminalId } from '../../auth/terminal-token';
 import { Contract } from '../../common/contract';
 import { FAMILY_CONFLICT_CODE, IdempotencyService } from '../../common/idempotency';
@@ -52,6 +53,7 @@ export class RepairExecutionController {
 
   @Get()
   @Contract('GET /production/repair-executions')
+  @TerminalAccess(['MOBILE'], assertTerminalQualityReadScope)
   list(@Req() request: Request, @Query() query: RepairExecutionListQuery): Promise<PagedResponse<RepairExecutionView>> {
     return this.queries.list(query, currentTerminalQualityReadScope(request)?.plantId);
   }

@@ -15,8 +15,9 @@ import {
 import type { Request, Response } from 'express';
 
 import { currentSession } from '../../auth/session-resolver.service';
+import { TerminalAccess } from '../../auth/terminal-access';
 import { currentTerminal } from '../../auth/terminal-context';
-import { currentTerminalQualityWorkerId } from '../../auth/terminal-quality-write-scope';
+import { assertTerminalQualityWriteScope, currentTerminalQualityWorkerId } from '../../auth/terminal-quality-write-scope';
 import { Contract } from '../../common/contract';
 import { ContractException, ERROR_CODE, field } from '../../common/errors';
 import { FAMILY_CONFLICT_CODE, IdempotencyService } from '../../common/idempotency';
@@ -109,6 +110,8 @@ export class LotHoldController {
    */
   @Post('lot-holds')
   @Contract('POST /quality/lot-holds')
+  // 창고 PDA 도 건다 — 파손되거나 잘못 온 자재를 창고 작업자가 바로 막는다(사용자 결정 2026-12-25).
+  @TerminalAccess(['POP', 'MOBILE'], assertTerminalQualityWriteScope)
   create(@Req() request: Request, @Body() body: LotHoldCreate): Promise<LotHoldView[]> {
     // ⭐ POP(P-02-14 · 장부 P-52) — 단말 범위 가드가 사번으로 정한 작업자가 주체다.
     const workerId = currentTerminal(request) === undefined ? undefined : currentTerminalQualityWorkerId(request);
@@ -144,6 +147,7 @@ export class LotHoldController {
   /** 잘못 건 보류의 등록 취소(사용자 결정 2026-12-25) — 창고 PDA 에서, 건 작업자 본인만. */
   @Post('lot-holds/:lotHoldId\\:cancel')
   @Contract('POST /quality/lot-holds/{lotHoldId}:cancel')
+  @TerminalAccess(['MOBILE'], assertTerminalQualityWriteScope)
   @HttpCode(HttpStatus.OK)
   cancel(@Req() request: Request, @Param('lotHoldId', ParseIntPipe) lotHoldId: number): Promise<LotHoldView> {
     const workerId = currentTerminal(request) === undefined ? undefined : currentTerminalQualityWorkerId(request);

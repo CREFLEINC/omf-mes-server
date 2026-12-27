@@ -1,6 +1,7 @@
 import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
+import { TERMINAL_OQC_PLAN_VERSION, TerminalQualityReadScope, terminalInspectionRequestWhere } from '../../auth/terminal-quality-read-scope';
 import { ContractException, ERROR_CODE, ErrorItem } from '../../common/errors';
 import {
   Editability,
@@ -16,7 +17,6 @@ import {
 import { assertUpdated } from '../../common/optimistic-lock';
 import { AQL_SAMPLING, isAqlValue, isInspectionLevel } from '../../core/quality/aql';
 import { PrismaService } from '../../prisma/prisma.service';
-import { TERMINAL_OQC_PLAN_VERSION, TerminalQualityReadScope, terminalInspectionRequestWhere } from '../../auth/terminal-quality-read-scope';
 import { REVISION_STATUS } from '../../planning/revision-status';
 import { siteToday } from '../../planning/routing/routing.service';
 import { PlanDefectCodeView, readPlanDefectCodes } from './inspection-plan-defect-codes';
