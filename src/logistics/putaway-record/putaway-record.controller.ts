@@ -1,6 +1,8 @@
 import { Controller, Get, Query, Req } from '@nestjs/common';
 import type { Request } from 'express';
 
+import { TerminalAccess } from '../../auth/terminal-access';
+import { assertTerminalLogisticsScope } from '../../auth/terminal-logistics-scope';
 import { Contract } from '../../common/contract';
 import { PagedResponse } from '../../common/pagination';
 import { PutawayRecordView } from './putaway-record.query';
@@ -13,6 +15,8 @@ export class PutawayRecordController {
 
   @Get()
   @Contract('GET /logistics/putaway-records')
+  // 적치 기록(피처 011 · M-01-14) — 결과는 서비스가 단말 공장·단말·사번 작업자로 좁힌다. 질의에 id 가 없다.
+  @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
   list(@Req() request: Request, @Query() query: PutawayRecordQuery): Promise<PagedResponse<PutawayRecordView>> {
     return this.records.list(request, query);
   }

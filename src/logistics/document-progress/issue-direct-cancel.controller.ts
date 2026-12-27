@@ -1,6 +1,8 @@
 import { Body, Controller, HttpCode, HttpStatus, Param, ParseIntPipe, Post, Req } from '@nestjs/common';
 import type { Request } from 'express';
 
+import { TerminalAccess } from '../../auth/terminal-access';
+import { assertTerminalLogisticsScope } from '../../auth/terminal-logistics-scope';
 import { Contract } from '../../common/contract';
 import { ContractException, ERROR_CODE } from '../../common/errors';
 import { IdempotencyService } from '../../common/idempotency';
@@ -20,6 +22,7 @@ export class IssueDirectCancelController {
 
   @Post(':goodsIssueId\\:cancel')
   @Contract(OPERATION)
+  @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
   @HttpCode(HttpStatus.OK)
   cancel(
     @Req() request: Request,

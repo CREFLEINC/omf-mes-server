@@ -1,3 +1,5 @@
+import { TerminalAccess } from '../../auth/terminal-access';
+import { assertTerminalLogisticsScope } from '../../auth/terminal-logistics-scope';
 import { logisticsWriteActorOf } from '../logistics-write-actor';
 import { Body, Controller, HttpStatus, Post, Req } from '@nestjs/common';
 import type { Request } from 'express';
@@ -24,6 +26,7 @@ export class RecycleEntryController {
    */
   @Post()
   @Contract('POST /logistics/recycle-entries')
+  @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
   create(@Req() request: Request, @Body() body: RecycleEntryCreate): Promise<RecycleEntryView> {
     const context = contextOf(request);
     return runCreateIdempotent(this.idempotency, request, HttpStatus.CREATED, (transact) =>

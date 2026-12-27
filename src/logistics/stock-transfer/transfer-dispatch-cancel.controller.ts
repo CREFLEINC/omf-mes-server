@@ -1,6 +1,8 @@
 import { Body, Controller, HttpCode, HttpStatus, Param, ParseIntPipe, Post, Req } from '@nestjs/common';
 import type { Request } from 'express';
 
+import { TerminalAccess } from '../../auth/terminal-access';
+import { assertTerminalLogisticsScope } from '../../auth/terminal-logistics-scope';
 import { Contract } from '../../common/contract';
 import { ContractException, ERROR_CODE } from '../../common/errors';
 import { IdempotencyService } from '../../common/idempotency';
@@ -20,6 +22,8 @@ export class TransferDispatchCancelController {
 
   @Post(':stockTransferId\\:cancel')
   @Contract(OPERATION)
+  // 받기 전에 잘못 보낸 이동을 보낸 창고의 PDA 가 결재 없이 취소한다(사용자 결정 2026-12-25 · PDA 출고 취소와 같은 기준).
+  @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
   @HttpCode(HttpStatus.OK)
   cancel(
     @Req() request: Request,

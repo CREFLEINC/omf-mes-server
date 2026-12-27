@@ -1,3 +1,5 @@
+import { TerminalAccess } from '../../auth/terminal-access';
+import { assertTerminalLogisticsScope, logisticsAppUserId } from '../../auth/terminal-logistics-scope';
 import { logisticsWriteActorOf } from '../logistics-write-actor';
 import {
   Body,
@@ -15,7 +17,6 @@ import {
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 
-import { logisticsAppUserId } from '../../auth/terminal-logistics-scope';
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
 import { runCreateIdempotent, runIdempotent } from '../../common/master';
@@ -51,6 +52,7 @@ export class StockTransferController {
 
   @Get()
   @Contract('GET /logistics/stock-transfers')
+  @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
   list(@Req() request: Request, @Query() query: StockTransferQuery): Promise<PagedResponse<StockTransferView>> {
     return this.queries.list(query, terminalListScope(request));
   }
@@ -72,6 +74,7 @@ export class StockTransferController {
    */
   @Post()
   @Contract('POST /logistics/stock-transfers')
+  @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
   async create(
     @Req() request: Request,
     @Res({ passthrough: true }) response: Response,
@@ -93,6 +96,7 @@ export class StockTransferController {
    */
   @Post(':stockTransferId\\:arrive')
   @Contract('POST /logistics/stock-transfers/{stockTransferId}:arrive')
+  @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
   @HttpCode(HttpStatus.OK)
   arrive(
     @Req() request: Request,
@@ -107,6 +111,7 @@ export class StockTransferController {
   /** ⛔ 자식 컬렉션 GET 이라 ETag 를 안 붙인다(계약 원문 — 잠그는 단위는 부모다). */
   @Get(':stockTransferId/lines')
   @Contract('GET /logistics/stock-transfers/{stockTransferId}/lines')
+  @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
   async lines(
     @Param('stockTransferId', ParseIntPipe) stockTransferId: number,
   ): Promise<{ items: StockTransferLineView[] }> {

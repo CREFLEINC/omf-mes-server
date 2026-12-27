@@ -1,7 +1,9 @@
 import { Body, Controller, Get, HttpStatus, Param, ParseIntPipe, Post, Query, Req } from '@nestjs/common';
 import type { Request } from 'express';
 
+import { TerminalAccess } from '../../auth/terminal-access';
 import { currentTerminal } from '../../auth/terminal-context';
+import { assertTerminalLogisticsScope } from '../../auth/terminal-logistics-scope';
 import { Contract } from '../../common/contract';
 import { ContractException, ERROR_CODE } from '../../common/errors';
 import { PagedResponse } from '../../common/pagination';
@@ -22,6 +24,8 @@ export class PutawayDirectController {
 
   @Get('putaway-pending-lots')
   @Contract('GET /logistics/putaway-pending-lots')
+  // 지시 없는 적치(피처 009) — LOT 은 단말 공장으로 서비스가 판정한다(다른 공장 LOT 은 이유 OTHER_PLANT 로 답한다).
+  @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
   list(@Req() request: Request, @Query() query: PendingLotQuery): Promise<PagedResponse<PendingLotListItem>> {
     const plantId = plantOf(request, query.plantId);
     if (plantId === null) {
@@ -32,12 +36,14 @@ export class PutawayDirectController {
 
   @Get('putaway-pending-lots\\:lookup')
   @Contract('GET /logistics/putaway-pending-lots:lookup')
+  @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
   lookup(@Req() request: Request, @Query('lotNo') lotNo: string, @Query('plantId') plantId?: number): Promise<PendingLotLookup> {
     return this.queries.lookup(plantOf(request, plantId), lotNo);
   }
 
   @Get('putaway-pending-lots/:lotId/location-check')
   @Contract('GET /logistics/putaway-pending-lots/{lotId}/location-check')
+  @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
   locationCheck(
     @Req() request: Request, @Param('lotId', ParseIntPipe) lotId: number, @Query('locationCode') locationCode: string,
   ): Promise<LocationCheckView> {
@@ -46,12 +52,14 @@ export class PutawayDirectController {
 
   @Post('putaway-pending-lots/:lotId\\:putaway')
   @Contract(PUTAWAY)
+  @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
   putaway(@Req() request: Request, @Param('lotId', ParseIntPipe) lotId: number, @Body() body: PutawayDirectBody): Promise<PutawayDirectResult> {
     return this.writes.putaway(request, lotId, body, logisticsWriteActorOf(request, PUTAWAY), plantOf(request, undefined));
   }
 
   @Post('putaway-pending-lots/:lotId\\:putaway-temporary')
   @Contract(PUTAWAY_TEMPORARY)
+  @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
   putawayTemporary(@Req() request: Request, @Param('lotId', ParseIntPipe) lotId: number, @Body() body: PutawayTemporaryBody): Promise<PutawayDirectResult> {
     return this.writes.putawayTemporary(request, lotId, body, logisticsWriteActorOf(request, PUTAWAY_TEMPORARY), plantOf(request, undefined));
   }

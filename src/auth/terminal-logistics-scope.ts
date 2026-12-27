@@ -9,10 +9,9 @@ import {
   requestInBusinessUnitWhere,
 } from '../logistics/shipment-request/shipment-request-scope';
 import { PrismaService } from '../prisma/prisma.service';
-import { TerminalContext } from './terminal-context';
 import { currentSession } from './session-resolver.service';
+import { TerminalContext } from './terminal-context';
 
-type TerminalType = 'POP' | 'MOBILE';
 const ATTACHED_WORKER = Symbol('terminalLogisticsWorker');
 export function currentTerminalLogisticsWorkerId(request: Request): bigint | undefined {
   return (request as Request & { [ATTACHED_WORKER]?: bigint })[ATTACHED_WORKER];
@@ -23,109 +22,9 @@ export function logisticsAppUserId(request: Request): number {
   throw denied();
 }
 
-/** Contract operation keys reached by the POP and mobile clients. */
-export const TERMINAL_LOGISTICS_OPERATIONS: Readonly<Record<string, readonly TerminalType[]>> = {
-  // ⭐ POP 을 더한다 — P-01-02(출고 QR 발행)가 출고번호로 전표를 찾아 들어간다(사용자 결정 U3).
-  //    공장 강제는 컨트롤러가 단말의 `plantId` 를 목록 질의에 넘겨 이미 걸린다.
-  'GET /logistics/goods-issues': ['POP', 'MOBILE'],
-  'GET /logistics/goods-issues/{goodsIssueId}': ['POP'],
-  'GET /logistics/goods-issues/{goodsIssueId}/lines': ['POP', 'MOBILE'],
-  'GET /logistics/inbound-receipt-lines/{inboundReceiptLineId}/variances': ['MOBILE'],
-  // 입하 LOT 조회·받기·해제·공급사 LOT·마감·마감 취소(피처 005 §2·§3) — PDA M-01-01·M-01-03.
-  'GET /logistics/inbound-lots': ['MOBILE'],
-  'GET /logistics/inbound-lots/{inboundLotId}': ['MOBILE'],
-  'POST /logistics/inbound-lots:receive': ['MOBILE'],
-  'POST /logistics/inbound-lots/{inboundLotId}:unregister-lots': ['MOBILE'],
-  'POST /logistics/inbound-lots/{inboundLotId}:close-receipt': ['MOBILE'],
-  'POST /logistics/inbound-lots/{inboundLotId}:reopen-receipt': ['MOBILE'],
-  'PATCH /logistics/inbound-lots/{inboundLotId}/lots/supplier-lot-no': ['MOBILE'],
-  'GET /logistics/inbound-receipts': ['POP', 'MOBILE'],
-  'GET /logistics/inbound-receipts/{inboundReceiptId}/lines': ['POP', 'MOBILE'],
-  // 자재 요청은 관리웹에서만 한다(사용자 결정 2026-12-26) — 아래에서 모두 거절한다. 목록에 남겨 두는 것은 옛 PDA 앱에 까닭을 알려 주기 위해서다.
-  'GET /logistics/material-issue-requests': ['MOBILE'],
-  'GET /logistics/material-issue-requests/free-stock': ['MOBILE'],
-  'POST /logistics/replenishment-requests': ['MOBILE'],
-  'POST /logistics/material-issue-requests/{materialIssueRequestId}:cancel': ['MOBILE'],
-  'GET /logistics/material-issue-requests/{materialIssueRequestId}': ['MOBILE'],
-  // POP 은 창고가 지정된 단말만 — 창고 POP 홈이 그 창고의 열린 출고 요청을 보인다(omf-mes-client#2758 · 사용자 결정 2026-12-25).
-  'GET /logistics/picking-orders': ['POP', 'MOBILE'],
-  // POP 은 창고 POP 「출고 요청」 탭(P-06-05)이 요청 하나를 펼쳐 본다 — 읽기만, 목록과 같은 범위(사용자 결정 2026-12-25).
-  'GET /logistics/picking-orders/{pickingOrderId}': ['POP', 'MOBILE'],
-  // PDA 입하가 공급사의 남은 품목을 품목 코드·이름째 읽는다(사용자 결정 2026-12-25) — 발주 목록처럼 공장으로만 거르고 단말 창고는 보지 않는다.
-  'GET /logistics/purchase-order-lines': ['MOBILE'],
-  'GET /logistics/purchase-orders': ['MOBILE'],
-  'GET /logistics/purchase-orders/{purchaseOrderId}': ['MOBILE'],
-  'GET /logistics/putaway-tasks': ['MOBILE'],
-  'GET /logistics/putaway-tasks/{putawayTaskId}': ['MOBILE'],
-  // 지시 없는 적치(피처 009) — LOT 은 단말 공장으로 서비스가 판정한다(다른 공장 LOT 은 이유 OTHER_PLANT 로 답한다).
-  'GET /logistics/putaway-pending-lots': ['MOBILE'],
-  'GET /logistics/putaway-pending-lots:lookup': ['MOBILE'],
-  'GET /logistics/putaway-pending-lots/{lotId}/location-check': ['MOBILE'],
-  'POST /logistics/putaway-pending-lots/{lotId}:putaway': ['MOBILE'],
-  'POST /logistics/putaway-pending-lots/{lotId}:putaway-temporary': ['MOBILE'],
-  // 적치 기록(피처 011 · M-01-14) — 결과는 서비스가 단말 공장·단말·사번 작업자로 좁힌다. 질의에 id 가 없다.
-  'GET /logistics/putaway-records': ['MOBILE'],
-  // POP 출하 완료 찾기(P-04-07 · 피처 010)도 같은 목록을 쓴다 — 공장은 컨트롤러가 단말 공장으로 건다.
-  'GET /logistics/shipment-requests': ['MOBILE', 'POP'],
-  'GET /logistics/shipment-requests:lookup': ['POP', 'MOBILE'],
-  // POP OQC 판정(P-04-06)의 머리·피킹 LOT 몫 — 단말 공장 지시서만(피처 010 검증 1회차).
-  'GET /logistics/shipment-requests/{shipmentRequestId}': ['POP'],
-  'POST /logistics/shipment-requests/{shipmentRequestId}:complete': ['POP'],
-  'GET /logistics/shipments': ['POP'],
-  'GET /logistics/shipments/{shipmentId}': ['POP'],
-  'GET /logistics/shopfloor-receipts': ['POP', 'MOBILE'],
-  'GET /logistics/shopfloor-receipts/{shopfloorReceiptId}': ['POP'],
-  'GET /logistics/stock-transfers': ['MOBILE'],
-  'GET /logistics/stock-transfers/{stockTransferId}/lines': ['MOBILE'],
-  // 창고 간 수불(관리웹 W-02-12) 조회 — 창고 POP 재고 조회(P-06-02)에서도 본다. 조회만, 창고가 지정된 POP 만(사용자 결정 2026-12-25).
-  'GET /logistics/warehouse-movements': ['POP'],
-  'GET /logistics/warehouse-movements/{itemId}': ['POP'],
-  'GET /logistics/warehouse-movement-documents': ['POP'],
-  'POST /logistics/goods-issues': ['MOBILE'],
-  'POST /logistics/goods-issues/{goodsIssueId}:cancel': ['MOBILE'],
-  'POST /logistics/goods-issues/{goodsIssueId}:scan-post': ['MOBILE'],
-  'POST /logistics/goods-receipts': ['MOBILE'],
-  'POST /logistics/inbound-receipt-lines/{inboundReceiptLineId}/variances': ['MOBILE'],
-  'POST /logistics/inbound-receipts': ['MOBILE'],
-  'POST /logistics/inbound-receipts:split': ['MOBILE'],
-  'POST /logistics/inbound-receipts:per-line': ['MOBILE'],
-  'POST /logistics/picking-orders/{pickingOrderId}/lines/{pickingLineId}:pick': ['MOBILE'],
-  'POST /logistics/picking-orders/{pickingOrderId}/lines/{pickingLineId}:unpick-lots': ['MOBILE'],
-  'POST /logistics/picking-orders/{pickingOrderId}:pick-item': ['MOBILE'],
-  // 생산창고 출고(피처 021 · M-01-16) — 통째 지시서 LOT 집기·집기 취소. 지시서는 단말 공장의 것만.
-  'POST /logistics/picking-orders/{pickingOrderId}:pick-lot': ['MOBILE'],
-  'POST /logistics/picking-orders/{pickingOrderId}:unpick-lot': ['MOBILE'],
-  'GET /logistics/picking-orders/{pickingOrderId}/completion-preview': ['MOBILE'],
-  'POST /logistics/picking-orders/{pickingOrderId}:complete': ['MOBILE'],
-  'POST /logistics/putaway-tasks/{putawayTaskId}:complete': ['MOBILE'],
-  'POST /logistics/putaway-tasks/{putawayTaskId}:complete-temporary': ['MOBILE'],
-  'POST /logistics/recycle-entries': ['MOBILE'],
-  'POST /logistics/shipment-requests/{shipmentRequestId}/lines/{shipmentRequestLineId}:pick': ['MOBILE'],
-  // 출하 공정 단순화(피처 010) — PDA LOT 통째 피킹. 소유는 지시서 이행 공장 = 단말 공장.
-  'POST /logistics/shipment-requests/{shipmentRequestId}/lines/{shipmentRequestLineId}:pick-lot': ['MOBILE'],
-  'POST /logistics/shipment-request-lots/{shipmentRequestLotId}:replace': ['MOBILE'],
-  'POST /logistics/shipment-request-lots/{shipmentRequestLotId}:unpick': ['MOBILE'],
-  'PUT /logistics/shipment-request-lots/{shipmentRequestLotId}/management-code': ['MOBILE'],
-  'POST /logistics/shopfloor-receipts': ['MOBILE'],
-  // 잘못 확정한 수령을 받은 창고의 PDA 가 결재 없이 취소한다(사용자 결정 2026-12-25 · PDA 출고 취소와 같은 기준).
-  'POST /logistics/shopfloor-receipts/{shopfloorReceiptId}:cancel': ['MOBILE'],
-  'POST /logistics/stock-transfers': ['MOBILE'],
-  'POST /logistics/stock-transfers/{stockTransferId}:arrive': ['MOBILE'],
-  // 받기 전에 잘못 보낸 이동을 보낸 창고의 PDA 가 결재 없이 취소한다(사용자 결정 2026-12-25 · PDA 출고 취소와 같은 기준).
-  'POST /logistics/stock-transfers/{stockTransferId}:cancel': ['MOBILE'],
-  // 같은 창고 안 위치 이동(M-01-10) — PDA 는 «자기에게 지정된 창고» 안에서만 옮긴다(사용자 결정 2026-12-09).
-  'POST /logistics/location-moves': ['MOBILE'],
-  // 생산 LOT 수량 분리(피처 013) — 공장은 서비스가 단말 공장으로 건다(다른 공장 LOT 은 404). 본문 lotId·locationId 는 아래 본문 검사.
-  'GET /logistics/product-lot-splits:lookup': ['POP'],
-  'POST /logistics/product-lot-splits': ['POP'],
-  'GET /logistics/product-lot-splits': ['POP', 'MOBILE'],
-  'POST /logistics/product-lot-splits/{productLotSplitId}:confirm': ['MOBILE'],
-};
-
 export async function assertTerminalLogisticsScope(
   prisma: PrismaService, request: Request, key: string, terminal: TerminalContext,
 ): Promise<void> {
-  if (!TERMINAL_LOGISTICS_OPERATIONS[key]?.includes(terminal.terminalTypeCode as TerminalType)) throw denied();
   const plant = terminal.plantId;
   const q = request.query as Record<string, unknown>;
   const b = object(request.body);

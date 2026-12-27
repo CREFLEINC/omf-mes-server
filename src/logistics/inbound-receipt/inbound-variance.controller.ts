@@ -1,3 +1,5 @@
+import { TerminalAccess } from '../../auth/terminal-access';
+import { assertTerminalLogisticsScope } from '../../auth/terminal-logistics-scope';
 import { logisticsWriteActorOf } from '../logistics-write-actor';
 import {
   Body,
@@ -27,6 +29,7 @@ export class InboundVarianceController {
 
   @Get(':inboundReceiptLineId/variances')
   @Contract('GET /logistics/inbound-receipt-lines/{inboundReceiptLineId}/variances')
+  @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
   async list(
     @Param('inboundReceiptLineId', ParseIntPipe) inboundReceiptLineId: number,
   ): Promise<{ items: InboundVarianceView[] }> {
@@ -35,6 +38,7 @@ export class InboundVarianceController {
 
   @Post(':inboundReceiptLineId/variances')
   @Contract('POST /logistics/inbound-receipt-lines/{inboundReceiptLineId}/variances')
+  @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
   create(
     @Req() request: Request,
     @Param('inboundReceiptLineId', ParseIntPipe) inboundReceiptLineId: number,

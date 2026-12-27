@@ -1,8 +1,9 @@
 import { Body, Controller, Get, HttpCode, HttpStatus, Param, ParseIntPipe, Post, Query, Req, UnauthorizedException } from '@nestjs/common';
 import type { Request } from 'express';
 
-import { currentTerminalLogisticsWorkerId } from '../../auth/terminal-logistics-scope';
 import { runDocumentIssueWriteWithRetry } from '../../app/document-issue/document-issue-sequence';
+import { TerminalAccess } from '../../auth/terminal-access';
+import { assertTerminalLogisticsScope, currentTerminalLogisticsWorkerId } from '../../auth/terminal-logistics-scope';
 import { Contract } from '../../common/contract';
 import { FAMILY_CONFLICT_CODE, IdempotencyService } from '../../common/idempotency';
 import { idempotencyContextOf, runIdempotent } from '../../common/master';
@@ -29,6 +30,8 @@ export class ProductLotSplitController {
 
   @Get('product-lot-splits\\:lookup')
   @Contract('GET /logistics/product-lot-splits:lookup')
+  // 생산 LOT 수량 분리(피처 013) — 공장은 서비스가 단말 공장으로 건다(다른 공장 LOT 은 404). 본문 lotId·locationId 는 범위 검사가 본다.
+  @TerminalAccess(['POP'], assertTerminalLogisticsScope)
   lookup(@Req() request: Request, @Query('lotNo') lotNo: string | undefined): Promise<ProductLotSplitLookup> {
     return this.queries.lookup(lotNo, requireTerminal(request));
   }
@@ -36,6 +39,7 @@ export class ProductLotSplitController {
   /** 분리 — 발행 회차가 다른 요청과 부딪히면 트랜잭션째 다시 돈다(`runDocumentIssueWriteWithRetry`). */
   @Post('product-lot-splits')
   @Contract('POST /logistics/product-lot-splits')
+  @TerminalAccess(['POP'], assertTerminalLogisticsScope)
   @HttpCode(HttpStatus.OK)
   async split(@Req() request: Request, @Body() body: ProductLotSplitBody): Promise<ProductLotSplitResult> {
     const actor = splitActorOf(request, SPLIT);
@@ -49,6 +53,7 @@ export class ProductLotSplitController {
   /** PDA 분리 확인(M-04-05) — 두 라벨이 그 분리의 짝이면 확인한다. */
   @Post('product-lot-splits/:productLotSplitId\\:confirm')
   @Contract('POST /logistics/product-lot-splits/{productLotSplitId}:confirm')
+  @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
   @HttpCode(HttpStatus.OK)
   confirm(
     @Req() request: Request,
@@ -61,6 +66,7 @@ export class ProductLotSplitController {
 
   @Get('product-lot-splits')
   @Contract('GET /logistics/product-lot-splits')
+  @TerminalAccess(['POP', 'MOBILE'], assertTerminalLogisticsScope)
   list(@Req() request: Request, @Query() query: ProductLotSplitListQuery): Promise<ProductLotSplitPage> {
     return this.queries.list(query, requireTerminal(request));
   }

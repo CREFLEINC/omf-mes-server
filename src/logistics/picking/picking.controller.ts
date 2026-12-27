@@ -1,3 +1,5 @@
+import { TerminalAccess } from '../../auth/terminal-access';
+import { assertTerminalLogisticsScope } from '../../auth/terminal-logistics-scope';
 import { logisticsWriteActorOf } from '../logistics-write-actor';
 import {
   Body,
@@ -48,12 +50,16 @@ export class PickingController {
 
   @Get()
   @Contract('GET /logistics/picking-orders')
+  // POP 은 창고가 지정된 단말만 — 창고 POP 홈이 그 창고의 열린 출고 요청을 보인다(omf-mes-client#2758 · 사용자 결정 2026-12-25).
+  @TerminalAccess(['POP', 'MOBILE'], assertTerminalLogisticsScope)
   list(@Req() request: Request, @Query() query: PickingOrderQuery): Promise<PagedResponse<PickingOrderView>> {
     return this.queries.list(query, terminalListScope(request));
   }
 
   @Get(':pickingOrderId')
   @Contract('GET /logistics/picking-orders/{pickingOrderId}')
+  // POP 은 창고 POP 「출고 요청」 탭(P-06-05)이 요청 하나를 펼쳐 본다 — 읽기만, 목록과 같은 범위(사용자 결정 2026-12-25).
+  @TerminalAccess(['POP', 'MOBILE'], assertTerminalLogisticsScope)
   get(
     @Param('pickingOrderId', ParseIntPipe) pickingOrderId: number,
   ): Promise<PickingOrderDetail> {
@@ -68,6 +74,7 @@ export class PickingController {
    */
   @Post(':pickingOrderId/lines/:pickingLineId\\:pick')
   @Contract('POST /logistics/picking-orders/{pickingOrderId}/lines/{pickingLineId}:pick')
+  @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
   // 계약 응답이 200 이다 — Nest 의 `@Post` 기본값 201 을 되돌린다.
   @HttpCode(HttpStatus.OK)
   pick(
@@ -92,6 +99,7 @@ export class PickingController {
   /** 소포장 빼기(사용자 결정 2026-12-21 · R2) — 잘못 집은 것을 출고 전에 바로잡는다. If-Match 는 `:pick` 처럼 선택이다. */
   @Post(':pickingOrderId/lines/:pickingLineId\\:unpick-lots')
   @Contract('POST /logistics/picking-orders/{pickingOrderId}/lines/{pickingLineId}:unpick-lots')
+  @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
   @HttpCode(HttpStatus.OK)
   unpickLots(
     @Req() request: Request,
@@ -113,6 +121,7 @@ export class PickingController {
   /** 품목 단위 지시서의 LOT 집기(사용자 결정 2026-12-26) — 줄을 고르지 않는다. 나중에 들어온 LOT 도 집는다. */
   @Post(':pickingOrderId\\:pick-item')
   @Contract('POST /logistics/picking-orders/{pickingOrderId}:pick-item')
+  @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
   @HttpCode(HttpStatus.OK)
   pickItem(
     @Req() request: Request,
@@ -126,6 +135,8 @@ export class PickingController {
   /** 통째 지시서 LOT 통째 집기(피처 021 · PDA M-01-16). 온라인 전용 — 화면이 오프라인 대기열에 넣지 않는다(FR-018). */
   @Post(':pickingOrderId\\:pick-lot')
   @Contract('POST /logistics/picking-orders/{pickingOrderId}:pick-lot')
+  // 생산창고 출고(피처 021 · M-01-16) — 통째 지시서 LOT 집기·집기 취소. 지시서는 단말 공장의 것만.
+  @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
   @HttpCode(HttpStatus.OK)
   pickLot(
     @Req() request: Request,
@@ -139,6 +150,7 @@ export class PickingController {
   /** 집기 취소(피처 021 R-5) — 추천 줄은 집은 양만 0, 추천 밖 줄은 지운다. */
   @Post(':pickingOrderId\\:unpick-lot')
   @Contract('POST /logistics/picking-orders/{pickingOrderId}:unpick-lot')
+  @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
   @HttpCode(HttpStatus.OK)
   unpickLot(
     @Req() request: Request,
@@ -152,6 +164,7 @@ export class PickingController {
   /** 출고 완료 미리보기(피처 021 R-6) — 나갈 LOT·품목 요청/출고/초과/부족·막힘·token. */
   @Get(':pickingOrderId/completion-preview')
   @Contract('GET /logistics/picking-orders/{pickingOrderId}/completion-preview')
+  @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
   preview(@Param('pickingOrderId', ParseIntPipe) pickingOrderId: number): Promise<CompletionPreview> {
     return this.completions.preview(pickingOrderId);
   }
@@ -159,6 +172,7 @@ export class PickingController {
   /** 출고 완료(피처 021 FR-011~FR-017) — 지시서 한 번. 온라인 전용(FR-018). */
   @Post(':pickingOrderId\\:complete')
   @Contract('POST /logistics/picking-orders/{pickingOrderId}:complete')
+  @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
   @HttpCode(HttpStatus.OK)
   async complete(
     @Req() request: Request,

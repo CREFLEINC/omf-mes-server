@@ -1,8 +1,9 @@
 import { Body, Controller, Get, HttpCode, HttpStatus, Param, ParseIntPipe, Patch, Post, Put, Query, Req } from '@nestjs/common';
 import type { Request } from 'express';
 
+import { TerminalAccess } from '../../auth/terminal-access';
 import { currentTerminal } from '../../auth/terminal-context';
-import { logisticsAppUserId } from '../../auth/terminal-logistics-scope';
+import { assertTerminalLogisticsScope, logisticsAppUserId } from '../../auth/terminal-logistics-scope';
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
 import { runIdempotent } from '../../common/master';
@@ -51,6 +52,8 @@ export class InboundLotController {
 
   @Get('inbound-lots')
   @Contract('GET /logistics/inbound-lots')
+  // 입하 LOT 조회·받기·해제·공급사 LOT·마감·마감 취소(피처 005 §2·§3) — PDA M-01-01·M-01-03.
+  @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
   list(@Req() request: Request, @Query() query: InboundLotQuery): Promise<PagedResponse<InboundLotView>> {
     // 단말은 자기 공장만 — 범위 검사가 다른 공장 `plantId` 를 이미 막았다.
     const terminal = currentTerminal(request);
@@ -59,12 +62,14 @@ export class InboundLotController {
 
   @Get('inbound-lots/:inboundLotId')
   @Contract('GET /logistics/inbound-lots/{inboundLotId}')
+  @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
   get(@Param('inboundLotId', ParseIntPipe) inboundLotId: number): Promise<InboundLotDetailView> {
     return this.queries.get(inboundLotId);
   }
 
   @Post('inbound-lots\\:receive')
   @Contract(RECEIVE)
+  @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
   receive(@Req() request: Request, @Body() body: InboundLotReceive): Promise<InboundLotReceiveResult> {
     const actor = logisticsWriteActorOf(request, RECEIVE);
     return this.receives.receive(request, body, actor, currentTerminal(request)?.plantId);
@@ -73,6 +78,7 @@ export class InboundLotController {
   @Post('inbound-lots/:inboundLotId\\:unregister-lots')
   @HttpCode(HttpStatus.OK)
   @Contract(UNREGISTER)
+  @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
   unregister(
     @Req() request: Request,
     @Param('inboundLotId', ParseIntPipe) inboundLotId: number,
@@ -84,6 +90,7 @@ export class InboundLotController {
 
   @Patch('inbound-lots/:inboundLotId/lots/supplier-lot-no')
   @Contract(SUPPLIER_LOT_NO)
+  @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
   setSupplierLotNo(
     @Req() request: Request,
     @Param('inboundLotId', ParseIntPipe) inboundLotId: number,
@@ -96,6 +103,7 @@ export class InboundLotController {
   @Post('inbound-lots/:inboundLotId\\:close-receipt')
   @HttpCode(HttpStatus.OK)
   @Contract(CLOSE_RECEIPT)
+  @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
   closeReceipt(
     @Req() request: Request,
     @Param('inboundLotId', ParseIntPipe) inboundLotId: number,
@@ -107,6 +115,7 @@ export class InboundLotController {
   @Post('inbound-lots/:inboundLotId\\:reopen-receipt')
   @HttpCode(HttpStatus.OK)
   @Contract(REOPEN_RECEIPT)
+  @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
   reopenReceipt(
     @Req() request: Request,
     @Param('inboundLotId', ParseIntPipe) inboundLotId: number,

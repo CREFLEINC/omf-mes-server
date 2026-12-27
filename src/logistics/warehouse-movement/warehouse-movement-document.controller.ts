@@ -1,5 +1,7 @@
 import { Controller, Get, Query } from '@nestjs/common';
 
+import { TerminalAccess } from '../../auth/terminal-access';
+import { assertTerminalLogisticsScope } from '../../auth/terminal-logistics-scope';
 import { Contract } from '../../common/contract';
 import { MovementDocumentQuery, WarehouseMovementDocumentQueryService } from './warehouse-movement-document-query.service';
 
@@ -10,6 +12,7 @@ export class WarehouseMovementDocumentController {
 
   @Get()
   @Contract('GET /logistics/warehouse-movement-documents')
+  @TerminalAccess(['POP'], assertTerminalLogisticsScope)
   list(@Query() query: MovementDocumentQuery): ReturnType<WarehouseMovementDocumentQueryService['list']> {
     return this.documents.list(query);
   }
