@@ -13,6 +13,8 @@ import {
   optional,
   referencePage,
   referenceWhere,
+  referenceCountOf,
+  referenceEditability,
 } from '../../common/master';
 import { assertUpdated } from '../../common/optimistic-lock';
 import { PagedResponse, pagedResponse } from '../../common/pagination';
@@ -46,6 +48,7 @@ interface DefectCodeView {
   isActive: boolean;
   /** `withUsage` 목록에만 — 상세의 `editability.referenceCount` 와 연결 공정 조회를 코드마다 따로 묻지 않게(사용자 결정 2026-12-26). */
   referenceCount?: number;
+  referenceCountCapped?: true;
   processes?: MappingView[];
 }
 
@@ -110,7 +113,7 @@ export class DefectCodeService {
     ]);
     return rows.map((row) => ({
       ...view(row),
-      referenceCount: counts.get(row.defect_code_id) ?? 0,
+      ...referenceCountOf(counts.get(row.defect_code_id) ?? 0),
       processes: mappings.filter((mapping) => mapping.defect_code_id === row.defect_code_id).map(mappingView),
     }));
   }
@@ -122,11 +125,7 @@ export class DefectCodeService {
     const referenceCount = await countReferences(this.prisma, DEFECT_CODE_REFERRERS, row.defect_code_id);
     return {
       defectCode: view(row),
-      editability: {
-        codeEditable: referenceCount === 0,
-        reason: referenceCount === 0 ? 'EDITABLE' : 'REFERENCED',
-        referenceCount,
-      },
+      editability: referenceEditability(referenceCount),
       versionNo: row.version_no,
     };
   }

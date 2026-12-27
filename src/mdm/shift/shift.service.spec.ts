@@ -97,6 +97,12 @@ describe('ShiftService', () => {
     expect(tx.shift.updateMany).toHaveBeenCalledTimes(1);
   });
 
+  it('상한을 넘게 쓰인 교대의 오류 문구는 「1,000건 넘게」다', async () => {
+    const { service } = setup(1_001);
+    await expect(service.update(1, 7, 3, { shiftCode: 'NX', shiftName: '야간', startTime: '20:00:00', endTime: '08:00:00' }))
+      .rejects.toMatchObject({ response: { errors: [expect.objectContaining({ message: expect.stringContaining('(1,000건 넘게)') })] } });
+  });
+
   it('그 사이 누가 먼저 고쳤으면(0행) 409 다', async () => {
     const { tx, service } = setup();
     tx.shift.updateMany.mockResolvedValueOnce({ count: 0 });

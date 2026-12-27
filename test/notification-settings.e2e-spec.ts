@@ -1,7 +1,7 @@
 /**
  * 부서×이벤트 알림 설정(W-CO-11 · omf-all-around#160 · 장부 P-92).
  *
- * 행이 없으면 끔·끔·0명·판 1 로 읽고 GET 은 행을 만들지 않는다. 저장은 기존 구독 PUT 과 같은 순서다.
+ * 행이 없으면 끔·끔·0명·판 1 로 읽고 GET 은 행을 만들지 않는다.
  */
 import { INestApplication } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';

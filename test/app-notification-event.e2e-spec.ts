@@ -15,12 +15,6 @@ import { PrismaService } from '../src/prisma/prisma.service';
 
 const PREFIX = `E2E_I28_EVENT_${randomUUID().slice(0, 8)}`;
 const PATH = '/api/app/notification-events';
-const REMOVED_EVENTS = [
-  'MOLD_RECOMMENDED_SHOTS_EXCEEDED',
-  'CALIBRATION_EXPIRY_APPROACHING',
-  'PURCHASE_ORDER_CHANGE_RECEIVED',
-  'INTEGRATION_FAILED',
-];
 
 function responseValidator(): ValidateFunction {
   const contract = JSON.parse(
@@ -44,7 +38,6 @@ describe('알림 이벤트 정본 (I-28)', () => {
   let userId: bigint;
   let roleId: bigint;
   let occurrenceId: bigint;
-  let legacySubscriptionId: bigint;
   const validateResponse = responseValidator();
 
   beforeAll(async () => {
@@ -81,20 +74,9 @@ describe('알림 이벤트 정본 (I-28)', () => {
       },
     });
     occurrenceId = occurrence.notification_event_id;
-    const legacy = await prisma.notification_subscription.create({
-      data: {
-        app_user_id: userId,
-        event_type_code: `${PREFIX}_LEGACY`,
-        channel_code: 'IN_APP',
-      },
-    });
-    legacySubscriptionId = legacy.notification_subscription_id;
   });
 
   afterAll(async () => {
-    await prisma.notification_subscription.delete({
-      where: { notification_subscription_id: legacySubscriptionId },
-    });
     await prisma.notification_event.delete({ where: { notification_event_id: occurrenceId } });
     await prisma.user_role.deleteMany({ where: { app_user_id: userId } });
     await prisma.role_permission.deleteMany({ where: { role_id: roleId } });
@@ -144,30 +126,7 @@ describe('알림 이벤트 정본 (I-28)', () => {
     });
   });
 
-  it.each(REMOVED_EVENTS)(
-    'SC-010 뺀 코드 %s 는 기존 구독 조회에 안 나오고 저장은 400 이다',
-    async (eventCode) => {
-      // ⚠ 기존 구독 GET 은 목록에 없는 코드를 빈 목록으로 돌려준다(계약에 400 이 없다 · 동작 보존).
-      const listed = await request(app.getHttpServer())
-        .get('/api/app/notification-subscriptions')
-        .query({ eventCode })
-        .set('Cookie', cookie)
-        .expect(200);
-      expect(listed.body).toEqual({ items: [] });
-
-      const saved = await request(app.getHttpServer())
-        .put('/api/app/notification-subscriptions')
-        .query({ eventCode })
-        .set('Cookie', cookie)
-        .set('Idempotency-Key', randomUUID())
-        .set('If-Match', '1')
-        .send({ recipients: [] })
-        .expect(400);
-      expect(saved.body.errors.map((e: { field: string }) => e.field)).toEqual(['eventCode']);
-    },
-  );
-
-  it('발생 이력과 기존 사용자별 구독의 임의 코드를 이벤트 정본에 섞지 않는다', async () => {
+  it('발생 이력의 임의 코드를 이벤트 정본에 섞지 않는다', async () => {
     const response = await request(app.getHttpServer()).get(PATH).set('Cookie', cookie).expect(200);
 
     expect(response.body.items).toHaveLength(6);
