@@ -116,4 +116,27 @@ describe('서버 DB 연결 제한 (e2e)', () => {
       await service.$disconnect();
     }
   });
+
+  it('서버를 닫으면 DB 연결이 남지 않는다 — 실행기가 닫히면서 잠금을 놓아도 다시 열지 않는다', async () => {
+    const name = `close-${String(process.pid)}`;
+    const original = process.env.DATABASE_URL as string;
+    const url = new URL(original);
+    url.searchParams.set('application_name', name);
+    process.env.DATABASE_URL = url.toString();
+    const opened = async (): Promise<number> => {
+      const [row] = await prisma.$queryRaw<{ n: number }[]>`SELECT count(*)::int AS n FROM pg_stat_activity WHERE application_name = ${name}`;
+      return row.n;
+    };
+    try {
+      const other = (await Test.createTestingModule({ imports: [AppModule] }).compile()).createNestApplication();
+      await other.init();
+      await other.get(PrismaService).$queryRaw`SELECT 1`;
+      expect(await opened()).toBeGreaterThan(0);
+
+      await other.close();
+      expect(await opened()).toBe(0);
+    } finally {
+      process.env.DATABASE_URL = original;
+    }
+  });
 });
