@@ -13,6 +13,7 @@ import { issueWorkDate } from '../src/core/calendar/issue-work-date';
 import { localDate, zonedToUtc } from '../src/planning/production-plan/plan-window';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { Place, ReplenishmentFixture } from './support/replenishment-fixture';
+import { expectOnceAfterFailure } from './support/resend-after-failure';
 import { contractValidator } from './support/wip-lot-fixture';
 
 const PREFIX = `MRD${randomUUID().slice(0, 6)}`;
@@ -352,6 +353,18 @@ describe('W/O별 자재 준비 (e2e)', () => {
         ['lines[4].workOrderId', 'INVALID'],
         ['lines[5].itemId', 'INVALID'],
       ]);
+    });
+
+    it('저장이 실패하면 요청이 남지 않고, 같은 키로 다시 보내면 요청 한 장만 생긴다', async () => {
+      await fx.stock(w.MAT, 'Y', 10);
+      const key = randomUUID();
+      const send = () => request(app.getHttpServer()).post(REQUESTS).set('Cookie', fx.replenishmentCookie).set('Idempotency-Key', key)
+        .send({ plantId: Number(fx.ids.p1), productionDateFrom: d1, productionDateTo: d2, lines: [{ productionWarehouseId: Number(w.PROD.warehouseId), itemId: Number(fx.items.Y), requestedQty: 2, carryUnitCount: null, workOrderId: null }] });
+
+      const done = await expectOnceAfterFailure(prisma, send, 201);
+
+      expect(done.body).toEqual({ issueRequestNos: [expect.any(String)], requestedItemCount: 1 });
+      expect((await madeOf(done.body.issueRequestNos[0])).material_issue_request_line.map((l) => l.requested_qty.toNumber())).toEqual([2]);
     });
 
     it('쓸 수 있는 양이 모두 0 이면 409 · 기간 400 · 권한 403', async () => {
