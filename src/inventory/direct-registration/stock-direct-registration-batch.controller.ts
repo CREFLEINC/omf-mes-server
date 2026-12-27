@@ -4,7 +4,7 @@ import type { Request } from 'express';
 import { currentSession } from '../../auth/session-resolver.service';
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
-import { runIdempotent } from '../../common/master';
+import { runCreateIdempotent } from '../../common/master';
 import { BatchInput, BatchLineView } from './stock-direct-registration-batch-rules';
 import { StockDirectRegistrationBatchService, StockDirectRegistrationBatchView } from './stock-direct-registration-batch.service';
 
@@ -31,7 +31,7 @@ export class StockDirectRegistrationBatchController {
   @Contract('POST /inventory/stock-direct-registration-batches')
   create(@Req() request: Request, @Body() body: BatchInput): Promise<StockDirectRegistrationBatchView> {
     const appUserId = userOf(request);
-    return runIdempotent(this.idempotency, request, HttpStatus.CREATED, () => this.batches.create(body, appUserId));
+    return runCreateIdempotent(this.idempotency, request, HttpStatus.CREATED, (transact) => this.batches.create(body, appUserId, transact));
   }
 
   @Get('stock-direct-registration-batches/:stockDirectRegistrationBatchId')

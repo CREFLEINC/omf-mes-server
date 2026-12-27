@@ -11,6 +11,7 @@ import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { hashPassword } from '../src/auth/password';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { expectOnceAfterFailure } from './support/resend-after-failure';
 import { seedRoute } from './approval-request.fixture';
 
 const LOGIN_ID = 'e2e-sdb-probe';
@@ -74,11 +75,11 @@ describe('재고 직접 등록 엑셀 묶음 — 검사 · 등록 (e2e)', () => 
 
   const fieldsOf = (result: LineResult) => result.errors.map((error) => `${error.field}:${error.code}`);
 
-  function register(body: Record<string, unknown>): request.Test {
+  function register(body: Record<string, unknown>, key = randomUUID()): request.Test {
     return request(app.getHttpServer())
       .post('/api/inventory/stock-direct-registration-batches')
       .set('Cookie', cookie)
-      .set('Idempotency-Key', randomUUID())
+      .set('Idempotency-Key', key)
       .send({ plantId, itemTypeCodes: MATERIAL_TAB, ...body });
   }
 
@@ -288,6 +289,13 @@ describe('재고 직접 등록 엑셀 묶음 — 검사 · 등록 (e2e)', () => 
 
   const batchRows = (batchId: number) => prisma.stock_direct_registration.findMany({
     where: { stock_direct_registration_batch_id: BigInt(batchId) }, orderBy: { stock_direct_registration_id: 'asc' },
+  });
+
+  it('⭐ 저장이 실패하면 묶음과 등록 줄이 남지 않고, 같은 키로 다시 보내면 한 번만 등록한다', async () => {
+    if (routeIds.length === 0) routeIds.push(await seedRoute(prisma, APPROVAL_TYPE, [approverUserId]));
+    const key = randomUUID();
+
+    await expectOnceAfterFailure(prisma, () => register({ lines: [line(), line()], reasonCode: 'OPENING_STOCK' }, key), 201, leftovers);
   });
 
   it('묶음 승인은 줄마다 LOT·검사 생략 기록·원장·잔고를 한 건 등록 반영과 똑같이 남긴다', async () => {

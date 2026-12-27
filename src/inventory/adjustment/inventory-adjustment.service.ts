@@ -8,6 +8,7 @@ import {
   ErrorItem,
   field,
 } from '../../common/errors';
+import type { WriteTransaction } from '../../common/master';
 import { assertUpdated } from '../../common/optimistic-lock';
 import { ApprovalService } from '../../core/approval';
 import { DocumentStateService } from '../../core/document-state';
@@ -45,6 +46,11 @@ export interface PostAdjustmentRequest {
   occurredAt: string;
 }
 
+export interface InventoryAdjustmentCreated {
+  detail: InventoryAdjustmentDetail;
+  versionNo: number;
+}
+
 /** 채번이 부딪히는 것은 사용자가 고칠 수 없는 값이라 다시 뽑는다(출고·이동과 같은 판정). */
 const NUMBER_RETRY = 3;
 const STATUS_COLUMN = 'inventory.inventory_adjustment.status_code';
@@ -68,7 +74,8 @@ export class InventoryAdjustmentService {
   async create(
     input: InventoryAdjustmentCreate,
     actor: InventoryWriteActor,
-  ): Promise<{ detail: InventoryAdjustmentDetail; versionNo: number }> {
+    transact: WriteTransaction<InventoryAdjustmentCreated>,
+  ): Promise<InventoryAdjustmentCreated> {
     const dimensions = await assertCreatable(this.prisma, input);
     await refreshStaleCountBooks(this.prisma, input);
     const terminalAudit = actor.terminalAudit;
@@ -82,7 +89,7 @@ export class InventoryAdjustmentService {
         //    조정 헤더에는 business_date 칸이 없다(결정 — 통보 135).
         const periodDate = siteToday();
         const adjustmentNo = await this.numbering.next('INVENTORY_ADJUSTMENT', null, periodDate);
-        const id = await this.prisma.$transaction(async (tx) => {
+        return await transact(async (tx) => {
           const createdId = await this.write(tx, input, dimensions, adjustmentNo, actor);
           if (terminalPost !== undefined && terminalAudit !== undefined) {
             await this.postWithin(tx, Number(createdId), 1, terminalPost, actor);
@@ -91,9 +98,8 @@ export class InventoryAdjustmentService {
               targetId: createdId, eventTypeCode: 'HOPPER_MEASUREMENT_POST',
             });
           }
-          return createdId;
+          return this.queries.get(Number(createdId), tx);
         }, TRANSACTION_OPTIONS);
-        return this.queries.get(Number(id));
       } catch (error) {
         if (!isDuplicateNo(error)) throw error;
         if (attempt >= NUMBER_RETRY) {

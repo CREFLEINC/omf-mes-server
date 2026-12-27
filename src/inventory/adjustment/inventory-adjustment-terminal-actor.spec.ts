@@ -75,13 +75,14 @@ function fixture(options: { auditFails?: boolean; workerActive?: boolean; termin
     return {};
   });
   Object.defineProperty(service, 'postWithin', { value: postWithin });
-  return { service, prisma, tx, queries, postWithin, events, committed, auditCreate };
+  const create = (input: typeof INPUT | object) => service.create(input as never, ACTOR, (work) => prisma.$transaction(work));
+  return { create, prisma, tx, queries, postWithin, events, committed, auditCreate };
 }
 
 describe('terminal hopper adjustment atomic worker audit', () => {
   it('creates, posts and records the actual worker/terminal/key in one transaction', async () => {
-    const { service, tx, queries, events, committed, auditCreate } = fixture();
-    const result = await service.create(INPUT, ACTOR);
+    const { create, tx, queries, events, committed, auditCreate } = fixture();
+    const result = await create(INPUT);
     expect(events).toEqual(['adjustment', 'post', 'audit']);
     expect(committed).toEqual(events);
     expect(tx.inventory_adjustment.create.mock.calls[0][0].data).toMatchObject({
@@ -94,13 +95,13 @@ describe('terminal hopper adjustment atomic worker audit', () => {
       after_value: expect.objectContaining({ workerId: '8', workerNo: '900028',
         plantId: '61', operationKey: 'POST /inventory/adjustments' }),
     }) });
-    expect(queries.get).toHaveBeenCalledWith(71);
+    expect(queries.get).toHaveBeenCalledWith(71, tx);
     expect(result.versionNo).toBe(2);
   });
 
   it('rolls back the business result when audit insertion fails', async () => {
-    const { service, committed, queries, events } = fixture({ auditFails: true });
-    await expect(service.create(INPUT, ACTOR)).rejects.toThrow('audit insert failed');
+    const { create, committed, queries, events } = fixture({ auditFails: true });
+    await expect(create(INPUT)).rejects.toThrow('audit insert failed');
     expect(events).toEqual(['adjustment', 'post', 'audit']);
     expect(committed).toEqual([]);
     expect(queries.get).not.toHaveBeenCalled();
@@ -108,17 +109,17 @@ describe('terminal hopper adjustment atomic worker audit', () => {
 
   it.each([{ workerActive: false }, { terminalActive: false }])(
     'rejects a worker or terminal no longer active in the plant', async (option) => {
-      const { service, committed, auditCreate } = fixture(option);
-      await expect(service.create(INPUT, ACTOR)).rejects.toMatchObject({ status: 401 });
+      const { create, committed, auditCreate } = fixture(option);
+      await expect(create(INPUT)).rejects.toMatchObject({ status: 401 });
       expect(committed).toEqual([]);
       expect(auditCreate).not.toHaveBeenCalled();
     },
   );
 
   it('does not let a terminal post an arbitrary reason or omit fixed moments', async () => {
-    const { service, prisma } = fixture();
-    await expect(service.create({ ...INPUT, reasonCode: 'COUNT_ERROR' }, ACTOR)).rejects.toMatchObject({ status: 400 });
-    await expect(service.create({ ...INPUT, businessDate: undefined }, ACTOR)).rejects.toMatchObject({ status: 400 });
+    const { create, prisma } = fixture();
+    await expect(create({ ...INPUT, reasonCode: 'COUNT_ERROR' })).rejects.toMatchObject({ status: 400 });
+    await expect(create({ ...INPUT, businessDate: undefined })).rejects.toMatchObject({ status: 400 });
     expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 });

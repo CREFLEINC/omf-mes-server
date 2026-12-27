@@ -110,15 +110,16 @@ export class InventoryAdjustmentQueryService {
   /** 없으면 404 다(계약 선언). */
   async get(
     inventoryAdjustmentId: number,
+    db: Prisma.TransactionClient = this.prisma,
   ): Promise<{ detail: InventoryAdjustmentDetail; versionNo: number }> {
-    const row = await this.prisma.inventory_adjustment.findUnique({
+    const row = await db.inventory_adjustment.findUnique({
       where: { inventory_adjustment_id: inventoryAdjustmentId },
     });
     if (!row) throw new NotFoundException('없는 재고 조정입니다.');
     return {
       detail: {
         inventoryAdjustment: inventoryAdjustmentView(row),
-        lines: await this.linesOf(inventoryAdjustmentId),
+        lines: await this.linesOf(inventoryAdjustmentId, db),
       },
       versionNo: row.version_no,
     };
@@ -134,8 +135,11 @@ export class InventoryAdjustmentQueryService {
     return this.linesOf(inventoryAdjustmentId);
   }
 
-  private async linesOf(inventoryAdjustmentId: number): Promise<InventoryAdjustmentLineView[]> {
-    const rows = await this.prisma.inventory_adjustment_line.findMany({
+  private async linesOf(
+    inventoryAdjustmentId: number,
+    db: Prisma.TransactionClient = this.prisma,
+  ): Promise<InventoryAdjustmentLineView[]> {
+    const rows = await db.inventory_adjustment_line.findMany({
       where: { inventory_adjustment_id: inventoryAdjustmentId },
       orderBy: { line_no: 'asc' },
     });

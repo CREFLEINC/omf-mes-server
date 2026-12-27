@@ -13,6 +13,7 @@ import { hashPassword } from '../src/auth/password';
 import { IF_WO_CLOSE } from '../src/core/outbox';
 import { linkMessageKey } from '../src/inventory/direct-registration/stock-direct-registration-rules';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { expectOnceAfterFailure } from './support/resend-after-failure';
 import { seedRoute } from './approval-request.fixture';
 import { failedDayBundle } from './support/failed-day-bundle';
 
@@ -266,15 +267,21 @@ describe('재고 직접 등록 — 상신 · 결재 · 반영 (e2e)', () => {
     expect(skipped.map((inspection) => inspection.inspection_type_code)).toEqual(['IQC']);
   });
 
+  it('⭐ 저장이 실패하면 등록과 결재 요청이 남지 않고, 같은 키로 다시 보내면 한 번만 등록한다', async () => {
+    const key = randomUUID();
+
+    await expectOnceAfterFailure(prisma, () => register({ quantity: 10 }, key), 201);
+  });
+
   function body(over: Record<string, unknown>): Record<string, unknown> {
     return { lotTypeCode: 'MATERIAL', itemId, warehouseId, locationId, quantity: 1, reasonCode: 'OPENING_STOCK', ...over };
   }
 
-  function register(over: Record<string, unknown>): request.Test {
+  function register(over: Record<string, unknown>, key = randomUUID()): request.Test {
     return request(app.getHttpServer())
       .post('/api/inventory/stock-direct-registrations')
       .set('Cookie', cookie)
-      .set('Idempotency-Key', randomUUID())
+      .set('Idempotency-Key', key)
       .send(body(over));
   }
 

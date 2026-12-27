@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 
 import { ContractException } from '../../common/errors';
+import type { StockDirectRegistrationCreate } from './stock-direct-registration-rules';
 import { StockDirectRegistrationService } from './stock-direct-registration.service';
 
 type Row = Record<string, unknown>;
@@ -88,8 +89,9 @@ function setup(seed: { row?: Partial<Row>; lastApproval?: string | null; itemTyp
     if (!onApproved) throw new Error('마지막 승인 후처리가 등록되지 않았습니다.');
     return onApproved(tx, 11n, 7n, APPROVED_AT);
   };
+  const create = (input: StockDirectRegistrationCreate) => service.create(input, 7, (work) => prisma.$transaction(work as never) as never);
   return {
-    service, approvals, lots, posting, numbering, lotUpdates, lotCreates, postedUpdates, rowUpdates, rowCreates, inspectionRequests, approve,
+    service, create, approvals, lots, posting, numbering, lotUpdates, lotCreates, postedUpdates, rowUpdates, rowCreates, inspectionRequests, approve,
     createLots: tx.lot.createManyAndReturn,
   };
 }
@@ -108,8 +110,8 @@ async function codeOf(promise: Promise<unknown>): Promise<string | undefined> {
 
 describe('재고 직접 등록 서비스 (omf-all-around#376)', () => {
   it('등록 — 등록 기록과 결재 요청을 한 트랜잭션에서 만든다', async () => {
-    const { service, approvals, rowUpdates } = setup({});
-    await service.create({ lotTypeCode: 'MATERIAL', itemId: 1, quantity: 100, warehouseId: 3, locationId: 31, reasonCode: 'OTHER' }, 7);
+    const { create, approvals, rowUpdates } = setup({});
+    await create({ lotTypeCode: 'MATERIAL', itemId: 1, quantity: 100, warehouseId: 3, locationId: 31, reasonCode: 'OTHER' });
     expect(approvals.request).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
       approvalTypeCode: 'STOCK_DIRECT_REGISTRATION', targetTypeCode: 'STOCK_DIRECT_REGISTRATION', targetId: 11n, reason: '기타',
     }));
@@ -192,8 +194,8 @@ describe('재고 직접 등록 서비스 (omf-all-around#376)', () => {
   });
 
   it('등록 — 검사 생략 기록 번호를 트랜잭션 밖에서 미리 받아 등록 행에 둔다(omf-all-around#383)', async () => {
-    const { service, numbering, rowCreates } = setup({});
-    await service.create({ lotTypeCode: 'MATERIAL', itemId: 1, quantity: 100, warehouseId: 3, locationId: 31, reasonCode: 'OTHER' }, 7);
+    const { create, numbering, rowCreates } = setup({});
+    await create({ lotTypeCode: 'MATERIAL', itemId: 1, quantity: 100, warehouseId: 3, locationId: 31, reasonCode: 'OTHER' });
     expect(numbering.next).toHaveBeenCalledWith('INSPECTION_REQUEST', 2n, expect.any(String));
     expect(rowCreates[0]).toMatchObject({ inspection_request_no: 'INSPECTION_REQUEST-1' });
   });
