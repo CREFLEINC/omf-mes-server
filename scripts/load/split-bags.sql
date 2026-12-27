@@ -75,6 +75,12 @@ SELECT old.legal_entity_id, old.business_unit_id, old.plant_id, m.warehouse_id, 
                             (b.to_warehouse_id, b.to_location_id, CASE WHEN b.used THEN 0 ELSE b.bag_qty END)) m (warehouse_id, location_id, qty);
 UPDATE inventory.inventory_balance b SET on_hand_qty = 0 FROM parents p WHERE b.inventory_balance_id = p.balance_id;
 
+-- 3일 지난 입하 · 봉지 LOT 은 라벨을 찍었다.
+INSERT INTO app.document_issue_log (document_type_code, target_type_code, target_id, lot_id, issue_seq, issued_worker_id, issued_at, print_outcome_code, print_reported_at, print_reported_worker_id)
+SELECT 'MATERIAL_LOT_LABEL', 'LOT', l.lot_id, l.lot_id, 1, w.worker_id, l.created_at + interval '1 minute', 'SUCCEEDED', l.created_at + interval '2 minutes', w.worker_id
+  FROM trace.lot l, (SELECT worker_id FROM mdm.worker ORDER BY worker_id LIMIT 1) w
+ WHERE l.source_type_code IN ('INBOUND_RECEIPT_LINE', 'PICKING_SPLIT') AND l.created_at < now() - interval '3 days' ORDER BY l.lot_id;
+
 RESET session_replication_role;
-VACUUM ANALYZE trace.lot, trace.lot_relation, inventory.inventory_balance, inventory.inventory_transaction, inventory.inventory_transaction_line;
+VACUUM ANALYZE trace.lot, trace.lot_relation, inventory.inventory_balance, inventory.inventory_transaction, inventory.inventory_transaction_line, app.document_issue_log;
 SELECT count(*) AS "나눈 입하 LOT", (SELECT count(*) FROM bags) AS "봉지 LOT", pg_size_pretty(pg_database_size(current_database())) AS "DB 크기" FROM parents;
