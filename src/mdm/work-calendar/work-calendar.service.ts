@@ -5,7 +5,7 @@ import { ContractException, ERROR_CODE, ErrorItem } from '../../common/errors';
 import { assertUpdated } from '../../common/optimistic-lock';
 import { PagedResponse, pagedResponse } from '../../common/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
-import { Editability, ReferenceQuery, Referrer, assertCodeValues, countReferences, optional, referencePage, referenceWhere, toDateString } from '../../common/master';
+import { Editability, ReferenceQuery, Referrer, assertCodeValues, countReferences, optional, referencePage, referenceWhere, toDateString, referenceEditability } from '../../common/master';
 
 /** 캘린더를 FK 로 가리키는 자리. e2e 가 `pg_constraint` 로 대조한다. */
 export const WORK_CALENDAR_REFERRERS: readonly Referrer[] = [
@@ -121,11 +121,7 @@ export class WorkCalendarService {
     ]);
     return {
       workCalendar: view(row),
-      editability: {
-        codeEditable: referenceCount === 0,
-        reason: referenceCount === 0 ? 'EDITABLE' : 'REFERENCED',
-        referenceCount,
-      },
+      editability: referenceEditability(referenceCount),
       applicationCount,
       versionNo: row.version_no,
     };

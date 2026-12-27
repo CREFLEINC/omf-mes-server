@@ -21206,8 +21206,12 @@
        "integer",
        "null"
       ],
-      "description": "reason=NOT_COUNTABLE 이면 null",
+      "description": "reason=NOT_COUNTABLE 이면 null. 1,000건까지만 센다 — 넘으면 1000 이고 referenceCountCapped 가 함께 온다",
       "example": 3
+     },
+     "referenceCountCapped": {
+      "type": "boolean",
+      "description": "referenceCount 까지만 세었고 실제로는 더 있다. 다 세었으면 키가 없다"
      }
     }
    },
@@ -26461,7 +26465,11 @@
      "referenceCount": {
       "type": "integer",
       "example": 0,
-      "description": "이 코드를 가리키는 건수 — 상세 editability.referenceCount 와 같은 셈. withUsage=true 인 목록에만 싣는다"
+      "description": "이 코드를 가리키는 건수 — 상세 editability.referenceCount 와 같은 셈(1,000건까지만 센다). withUsage=true 인 목록에만 싣는다"
+     },
+     "referenceCountCapped": {
+      "type": "boolean",
+      "description": "referenceCount 까지만 세었고 실제로는 더 있다. 다 세었으면 키가 없다. withUsage=true 인 목록에만 싣는다"
      },
      "processes": {
       "type": "array",

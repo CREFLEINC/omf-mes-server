@@ -11,6 +11,7 @@ import {
   optional,
   referencePage,
   referenceWhere,
+  referenceEditability,
 } from '../../common/master';
 import { assertUpdated } from '../../common/optimistic-lock';
 import { PagedResponse, pagedResponse } from '../../common/pagination';
@@ -99,11 +100,7 @@ export class RoleService {
 
     return {
       role: view(row),
-      editability: {
-        codeEditable: referenceCount === 0,
-        reason: referenceCount === 0 ? 'EDITABLE' : 'REFERENCED',
-        referenceCount,
-      },
+      editability: referenceEditability(referenceCount),
       assignedUserCount,
       versionNo: row.version_no,
     };

@@ -7,7 +7,7 @@ import { PagedResponse, pagedResponse } from '../../common/pagination';
 import { DocumentStateService } from '../../core/document-state';
 import { PrismaService } from '../../prisma/prisma.service';
 import { assertProcessInPlant } from '../process/process-plant';
-import { Editability, ReferenceQuery, Referrer, assertCodeValues, countReferences, givenCode, nextPlantCode, optional, optionalText, referencePage, referenceWhere, toDateString } from '../../common/master';
+import { Editability, ReferenceQuery, Referrer, assertCodeValues, countReferences, givenCode, nextPlantCode, optional, optionalText, referencePage, referenceWhere, toDateString, referenceCountOf, referenceEditability } from '../../common/master';
 
 /** 설비를 FK 로 가리키는 자리 전부 — 스물두 곳이다. e2e 가 `pg_constraint` 로 대조한다. */
 export const EQUIPMENT_REFERRERS: readonly Referrer[] = [
@@ -158,12 +158,8 @@ export class EquipmentService {
       equipment: view(row),
       // 라벨이 먼저다 — QR 에 든 코드가 현장에 붙어 있으면 참조가 0이어도 잠근다(사용자 결정 2026-12-26 · 금형과 같다).
       editability: labelIssueCount > 0
-        ? { codeEditable: false, reason: 'LABEL_ISSUED', referenceCount }
-        : {
-          codeEditable: referenceCount === 0,
-          reason: referenceCount === 0 ? 'EDITABLE' : 'REFERENCED',
-          referenceCount,
-        },
+        ? { codeEditable: false, reason: 'LABEL_ISSUED', ...referenceCountOf(referenceCount) }
+        : referenceEditability(referenceCount),
       hierarchy,
       versionNo: row.version_no,
     };
