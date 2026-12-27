@@ -1,4 +1,7 @@
 /**
+ * ⛔ 새 줄을 더하지 않는다 — 새 오퍼레이션의 화면은 계약의 `x-screens` 에 적는다(`operation-permissions.ts`). 여기 남은 줄은
+ * 그 오퍼레이션을 고칠 때 계약으로 옮긴다.
+ *
  * 요구서 §3 이 짝지어 주지 않은 자리. **각 줄에 근거를 적는다.**
  *
  * §3 은 화면 «액션»을 적으므로 상세 조회·하위 자원·상태 전이가 빠진다. 그 자리를 여기
@@ -40,15 +43,7 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   // 생산 창고 예정·부족 — 부족 탭(W-02-11)과 보충 요청(W-02-10)이 같은 값을 본다. 생산 창고 보충(W-02-12 · 피처 004)의
   // 「생산 창고 쓸 수 있는 양」·「자재 창고 남은 수량」도 이 값이다(FR-037).
   'GET /logistics/material-issue-requests/planned-stock': ['W-02-10', 'W-02-11', 'W-02-12'],
-  // 생산 창고 보충(W-02-12 · 피처 004 · omf-all-around#230) — 이 화면이 관리 품목·실행 시각을 소유한다.
-  'GET /logistics/replenishment-items': ['W-02-12'],
-  'POST /logistics/replenishment-items': ['W-02-12'],
-  'PUT /logistics/replenishment-items/{replenishmentItemId}': ['W-02-12'],
-  'DELETE /logistics/replenishment-items/{replenishmentItemId}': ['W-02-12'],
-  'POST /logistics/replenishment-requests': ['W-02-12'],
-  'GET /logistics/replenishment-requests/arrivals': ['W-02-12'],
-  'GET /logistics/replenishment-runs': ['W-02-12'],
-  'POST /logistics/replenishment-requests/arrivals/{goodsIssueId}:receive': ['W-02-12'],
+  // 생산 창고 보충(W-02-12 · 피처 004 · omf-all-around#230).
   'POST /logistics/shopfloor-receipts:bulk': ['W-02-12'],
   // 이동 중 재고(사용자 결정 2026-12-21) — 생산 창고 보충 화면에서 수령을 취소하고 남은 이동 중 수량을 처리한다.
   'POST /logistics/shopfloor-receipts/{shopfloorReceiptId}:cancel': ['W-02-12'],
@@ -79,13 +74,6 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   'GET /logistics/material-readiness/items': ['W-02-12'],
   'POST /logistics/material-readiness/requests': ['W-02-12'],
   'POST /logistics/material-issue-requests/{materialIssueRequestId}:close-remaining': ['W-02-12'],
-  'GET /logistics/replenishment-settings': ['W-02-12'],
-  'PUT /logistics/replenishment-settings/warehouses/{warehouseId}': ['W-02-12'],
-  'POST /logistics/replenishment-settings/warehouses/{warehouseId}:run': ['W-02-12'],
-  // 자동 보충 켜고 끄기 — 실행 시각과 같은 설정 행이다(사용자 결정 2026-12-10 · 권한은 W-02-12).
-  'PUT /logistics/replenishment-settings/warehouses/{warehouseId}/auto': ['W-02-12'],
-  // 창고별 기록(실행 · 설정 변경) — 그 화면의 기록 창이다.
-  'GET /logistics/replenishment-settings/warehouses/{warehouseId}/history': ['W-02-12'],
   // 출고 요청 0시 자동 배포 켜고 끄기(사용자 결정 2026-12-10) — 출고 요청 현황(W-02-11)은 상태만 보고, 바꾸는 것은 생산 창고 보충 화면이다.
   'GET /logistics/material-issue-release-settings': ['W-02-11', 'W-02-12'],
   'PUT /logistics/material-issue-release-settings/plants/{plantId}': ['W-02-12'],
