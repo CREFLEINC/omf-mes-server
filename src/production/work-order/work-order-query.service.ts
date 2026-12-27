@@ -143,19 +143,11 @@ export class WorkOrderQueryService {
     skip: number,
     take: number,
   ): Promise<{ rows: WorkOrderRow[]; total: number }> {
-    // Prisma cannot order by a ratio of an aggregate and a parent column. Filter the complete
-    // bounded-period population first, aggregate active result rows once, then slice the order.
+    // 비율로는 Prisma 가 정렬하지 못한다 — 기간(92일 이하) 안의 W/O 를 저장된 양품 합과 함께 읽어 줄 세우고, 그 쪽만 다시 읽는다.
     const candidates = await tx.work_order.findMany({
-      where, select: { work_order_id: true, order_qty: true },
+      where, select: { work_order_id: true, order_qty: true, work_order_result_total: { select: { good_qty: true } } },
     });
-    if (candidates.length === 0) return { rows: [], total: 0 };
-    const groups = await tx.production_result.groupBy({
-      by: ['work_order_id'],
-      where: { work_order_id: { in: candidates.map((row) => row.work_order_id) }, ...ACTIVE_RESULT_WHERE },
-      _sum: { good_qty: true },
-    });
-    const goodQtyByWorkOrder = new Map(groups.map((row) => [row.work_order_id, row._sum.good_qty]));
-    const orderedIds = achievementOrderedIds(candidates, goodQtyByWorkOrder, direction);
+    const orderedIds = achievementOrderedIds(candidates, direction);
     const pageIds = orderedIds.slice(skip, skip + take);
     if (pageIds.length === 0) return { rows: [], total: candidates.length };
     const fetched = await tx.work_order.findMany({

@@ -192,13 +192,12 @@ describe('work-order-list-where', () => {
     it('필터된 전체 집합의 실적합/지시량으로 정렬하고 동률은 ID순이다', () => {
       const decimal = (value: number) => new Prisma.Decimal(value);
       const candidates = [
-        { work_order_id: 3n, order_qty: decimal(100) },
-        { work_order_id: 1n, order_qty: decimal(10) },
-        { work_order_id: 2n, order_qty: decimal(20) },
+        { work_order_id: 3n, order_qty: decimal(100), work_order_result_total: { good_qty: decimal(50) } },
+        { work_order_id: 1n, order_qty: decimal(10), work_order_result_total: { good_qty: decimal(5) } },
+        { work_order_id: 2n, order_qty: decimal(20), work_order_result_total: null },
       ];
-      const good = new Map<bigint, Prisma.Decimal | null>([[3n, decimal(50)], [1n, decimal(5)]]);
-      expect(achievementOrderedIds(candidates, good, 'desc')).toEqual([1n, 3n, 2n]);
-      expect(achievementOrderedIds(candidates, good, 'asc')).toEqual([2n, 1n, 3n]);
+      expect(achievementOrderedIds(candidates, 'desc')).toEqual([1n, 3n, 2n]);
+      expect(achievementOrderedIds(candidates, 'asc')).toEqual([2n, 1n, 3n]);
     });
   });
 });
