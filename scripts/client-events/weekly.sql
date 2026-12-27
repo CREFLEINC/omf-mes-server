@@ -21,3 +21,15 @@ SELECT app_code, regexp_replace(route, '/\d+', '/{id}', 'g') AS route, message, 
   FROM app.client_event
  WHERE received_at > now() - interval '7 days' AND kind_code = 'SCREEN_ERROR'
  GROUP BY 1, 2, 3 ORDER BY 4 DESC LIMIT 20;
+
+\echo '4. 7일 동안 많이 자란 표 15개 (색인 포함 · 줄 수는 어림값)'
+WITH latest AS (
+  SELECT * FROM app.table_size_daily WHERE measured_at = (SELECT max(measured_at) FROM app.table_size_daily)
+), before AS (
+  SELECT * FROM app.table_size_daily
+   WHERE measured_at = (SELECT min(measured_at) FROM app.table_size_daily WHERE measured_at > now() - interval '8 days')
+)
+SELECT l.table_name, pg_size_pretty(l.total_bytes) AS size, pg_size_pretty(l.total_bytes - coalesce(b.total_bytes, 0)) AS grown,
+       l.live_rows, l.live_rows - coalesce(b.live_rows, 0) AS rows_added, l.dead_rows
+  FROM latest l LEFT JOIN before b USING (table_name)
+ ORDER BY l.total_bytes - coalesce(b.total_bytes, 0) DESC, l.total_bytes DESC LIMIT 15;
