@@ -1,7 +1,7 @@
 import type { Request } from 'express';
 
-import { PrismaService } from '../prisma/prisma.service';
-import { TerminalContext } from './terminal-context';
+import { TerminalContext } from '../../auth/terminal-context';
+import { PrismaService } from '../../prisma/prisma.service';
 import {
   assertTerminalQualityReadScope,
   currentTerminalQualityReadScope,

@@ -2,8 +2,8 @@ import { Controller, Get, Param, Req } from '@nestjs/common';
 import type { Request } from 'express';
 
 import { TerminalAccess } from '../../auth/terminal-access';
-import { assertTerminalQualityReadScope, currentTerminalQualityReadScope } from '../../auth/terminal-quality-read-scope';
 import { Contract } from '../../common/contract';
+import { assertTerminalQualityReadScope, currentTerminalQualityReadScope } from '../terminal-access/terminal-quality-read-scope';
 import { OqcSerialQueryService } from './oqc-serial-query.service';
 
 /** 시리얼 OQC 스캔 조회(omf-all-around#68 · 장부 P-89). POP 은 단말 공장의 시리얼·의뢰만. */

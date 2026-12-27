@@ -18,12 +18,12 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import type { Request, Response } from 'express';
 
 import { TerminalAccess } from '../../auth/terminal-access';
-import { assertTerminalMaintenanceReadScope } from '../../auth/terminal-maintenance-read-scope';
-import { assertTerminalMaintenanceScope } from '../../auth/terminal-maintenance-scope';
 import { ATTACHMENT_UPLOAD_OPTIONS } from '../../common/attachment-storage';
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
 import { ifMatchVersion, setEtag } from '../../common/optimistic-lock';
+import { assertTerminalMaintenanceReadScope } from '../terminal-access/terminal-maintenance-read-scope';
+import { assertTerminalMaintenanceScope } from '../terminal-access/terminal-maintenance-scope';
 import {
   BreakdownComplete,
   BreakdownHandlingService,

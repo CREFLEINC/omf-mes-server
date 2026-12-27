@@ -4,7 +4,7 @@ import type { Request } from 'express';
 import type { TerminalWorkerAuditActor } from '../audit/terminal-worker-audit';
 import { currentSession } from '../auth/session-resolver.service';
 import { currentTerminal } from '../auth/terminal-context';
-import { currentTerminalMaintenanceWorkerId } from '../auth/terminal-maintenance-scope';
+import { currentTerminalMaintenanceWorkerId } from './terminal-access/terminal-maintenance-scope';
 
 export type MaintenanceWriteActor =
   | { appUserId: number; terminalAudit?: never }

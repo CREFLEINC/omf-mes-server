@@ -1,10 +1,10 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
-import { TerminalQualityReadScope, terminalInspectionRequestWhere } from '../../auth/terminal-quality-read-scope';
 import { omitEmpty } from '../../common/http/omit-empty';
 import { SHIPMENT_REQUEST_LINE } from '../../logistics/shipment-request/shipment-progress';
 import { PrismaService } from '../../prisma/prisma.service';
+import { TerminalQualityReadScope, terminalInspectionRequestWhere } from '../terminal-access/terminal-quality-read-scope';
 
 /** 생략(`SKIPPED`)만 뺀다 — 완료된 의뢰도 재검 회차에서 같은 시리얼을 다시 찍는다(Q4). */
 const REQUEST_STATUS_CODES = ['REQUESTED', 'IN_PROGRESS', 'COMPLETED'];

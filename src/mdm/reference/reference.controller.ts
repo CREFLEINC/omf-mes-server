@@ -1,10 +1,10 @@
 import { Controller, Get, Query } from '@nestjs/common';
 
 import { TerminalAccess } from '../../auth/terminal-access';
-import { assertTerminalMdmReadScope } from '../../auth/terminal-mdm-read-scope';
 import { Contract } from '../../common/contract';
 import { PagedResponse } from '../../common/pagination';
 import { ReferenceQuery } from '../../common/master';
+import { assertTerminalMdmReadScope } from '../terminal-access/terminal-mdm-read-scope';
 import { ReferenceService } from './reference.service';
 
 /**

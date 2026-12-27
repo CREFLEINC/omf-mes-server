@@ -1,7 +1,7 @@
 import type { Request } from 'express';
 
-import { PrismaService } from '../prisma/prisma.service';
-import type { TerminalContext } from './terminal-context';
+import type { TerminalContext } from '../../auth/terminal-context';
+import { PrismaService } from '../../prisma/prisma.service';
 import { assertTerminalQualityWriteScope, currentTerminalQualityWorkerId } from './terminal-quality-write-scope';
 
 const terminal: TerminalContext = {

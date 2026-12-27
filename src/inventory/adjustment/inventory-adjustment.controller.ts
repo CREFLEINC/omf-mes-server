@@ -17,13 +17,13 @@ import type { Request, Response } from 'express';
 
 import { currentSession } from '../../auth/session-resolver.service';
 import { TerminalAccess } from '../../auth/terminal-access';
-import { assertTerminalInventoryScope } from '../../auth/terminal-inventory-scope';
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
 import { runCreateIdempotent, runIdempotent, runVersioned } from '../../common/master';
 import { ifMatchVersion, setEtag } from '../../common/optimistic-lock';
 import { PagedResponse } from '../../common/pagination';
 import { inventoryWriteActorOf } from '../inventory-write-actor';
+import { assertTerminalInventoryScope } from '../terminal-access/terminal-inventory-scope';
 import {
   InventoryAdjustmentQuery,
   InventoryAdjustmentQueryService,

@@ -1,9 +1,9 @@
 import { HttpStatus } from '@nestjs/common';
 import type { Request } from 'express';
 
-import { ContractException, ERROR_CODE } from '../common/errors';
-import { PrismaService } from '../prisma/prisma.service';
-import { TerminalContext } from './terminal-context';
+import { TerminalContext } from '../../auth/terminal-context';
+import { ContractException, ERROR_CODE } from '../../common/errors';
+import { PrismaService } from '../../prisma/prisma.service';
 
 /**
  * 단말이 내려받을 수 있는 출력물(D5). ⛔ 자기 공장 소유 대상인지는 `assertOwnedTarget` 이

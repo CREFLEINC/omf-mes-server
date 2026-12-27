@@ -1,9 +1,9 @@
 import { Controller, Get, Query } from '@nestjs/common';
 
 import { TerminalAccess } from '../../auth/terminal-access';
-import { assertTerminalMdmReadScope } from '../../auth/terminal-mdm-read-scope';
 import { Contract } from '../../common/contract';
 import { PrismaService } from '../../prisma/prisma.service';
+import { assertTerminalMdmReadScope } from '../terminal-access/terminal-mdm-read-scope';
 
 interface ItemTextQuery {
   itemIds?: number[];

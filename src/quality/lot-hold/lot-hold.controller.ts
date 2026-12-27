@@ -17,7 +17,6 @@ import type { Request, Response } from 'express';
 import { currentSession } from '../../auth/session-resolver.service';
 import { TerminalAccess } from '../../auth/terminal-access';
 import { currentTerminal } from '../../auth/terminal-context';
-import { assertTerminalQualityWriteScope, currentTerminalQualityWorkerId } from '../../auth/terminal-quality-write-scope';
 import { Contract } from '../../common/contract';
 import { ContractException, ERROR_CODE, field } from '../../common/errors';
 import { FAMILY_CONFLICT_CODE, IdempotencyService } from '../../common/idempotency';
@@ -25,6 +24,7 @@ import { runIdempotent, runVersioned } from '../../common/master';
 import { setEtag } from '../../common/optimistic-lock';
 import { PagedResponse, pageRequest } from '../../common/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
+import { assertTerminalQualityWriteScope, currentTerminalQualityWorkerId } from '../terminal-access/terminal-quality-write-scope';
 import {
   LotHoldEventFilters,
   LotHoldEventRow,

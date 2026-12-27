@@ -1,8 +1,8 @@
 import type { Request } from 'express';
 
-import { PrismaService } from '../prisma/prisma.service';
+import { assertTerminalMdmReadScope } from '../../mdm/terminal-access/terminal-mdm-read-scope';
+import { PrismaService } from '../../prisma/prisma.service';
 import { assertTerminalMaintenanceReadScope } from './terminal-maintenance-read-scope';
-import { assertTerminalMdmReadScope } from './terminal-mdm-read-scope';
 
 const pop = { terminalId: 1n, terminalCode: 'POP-1', plantId: 3n, terminalTypeCode: 'POP', equipmentId: 5n };
 const bare = { ...pop, equipmentId: null };

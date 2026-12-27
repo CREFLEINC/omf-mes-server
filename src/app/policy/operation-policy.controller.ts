@@ -15,12 +15,12 @@ import type { Request, Response } from 'express';
 
 import { currentSession } from '../../auth/session-resolver.service';
 import { TerminalAccess } from '../../auth/terminal-access';
-import { assertTerminalAppReadScope } from '../../auth/terminal-app-read-scope';
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
 import { runIdempotent, runVersioned } from '../../common/master';
 import { setEtag } from '../../common/optimistic-lock';
 import { PagedResponse } from '../../common/pagination';
+import { assertTerminalAppReadScope } from '../terminal-access/terminal-app-read-scope';
 import { EffectiveView, PolicyCode, assertWritable } from './operation-policy-rules';
 import {
   EffectiveQuery,

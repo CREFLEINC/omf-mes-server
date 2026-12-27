@@ -1,10 +1,10 @@
 import type { Request } from 'express';
 
-import { PrismaService } from '../prisma/prisma.service';
-import { outOfTerminalScope } from './terminal-access';
-import type { TerminalContext } from './terminal-context';
-import { NEIGHBOR_EQUIPMENT } from './terminal-production-scope';
-import { positiveId } from './terminal-query';
+import { outOfTerminalScope } from '../../auth/terminal-access';
+import type { TerminalContext } from '../../auth/terminal-context';
+import { NEIGHBOR_EQUIPMENT } from '../../auth/terminal-production-scope';
+import { positiveId } from '../../auth/terminal-query';
+import { PrismaService } from '../../prisma/prisma.service';
 
 export async function assertTerminalMaintenanceReadScope(
   prisma: PrismaService, request: Request, key: string, terminal: TerminalContext,

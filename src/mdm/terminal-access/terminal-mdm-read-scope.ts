@@ -1,12 +1,12 @@
 import type { Request } from 'express';
 
-import { PrismaService } from '../prisma/prisma.service';
-import { outOfTerminalScope } from './terminal-access';
-import type { TerminalContext } from './terminal-context';
-import { assertTerminalEquipment } from './terminal-maintenance-read-scope';
-import { assertMobileInputTerminal } from './terminal-mobile-input-scope';
-import { IN_SERVICE } from './terminal-production-scope';
-import { forceQuery, nonempty, positiveId, requirePlantQuery } from './terminal-query';
+import { outOfTerminalScope } from '../../auth/terminal-access';
+import type { TerminalContext } from '../../auth/terminal-context';
+import { assertMobileInputTerminal } from '../../auth/terminal-mobile-input-scope';
+import { IN_SERVICE } from '../../auth/terminal-production-scope';
+import { forceQuery, nonempty, positiveId, requirePlantQuery } from '../../auth/terminal-query';
+import { assertTerminalEquipment } from '../../maintenance/terminal-access/terminal-maintenance-read-scope';
+import { PrismaService } from '../../prisma/prisma.service';
 
 export async function assertTerminalMdmReadScope(
   prisma: PrismaService, request: Request, key: string, terminal: TerminalContext,

@@ -3,11 +3,11 @@ import type { Request } from 'express';
 
 import { currentSession } from '../../auth/session-resolver.service';
 import { TerminalAccess } from '../../auth/terminal-access';
-import { assertTerminalAppWriteScope } from '../../auth/terminal-app-write-scope';
 import { currentTerminal } from '../../auth/terminal-context';
 import { Contract } from '../../common/contract';
 import type { components } from '../../contracts/app';
 import { PrismaService } from '../../prisma/prisma.service';
+import { assertTerminalAppWriteScope } from '../terminal-access/terminal-app-write-scope';
 
 type ClientEventBatch = components['schemas']['ClientEventBatch'];
 

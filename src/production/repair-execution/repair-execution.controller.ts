@@ -16,13 +16,13 @@ import type { Request } from 'express';
 import { TerminalAccess } from '../../auth/terminal-access';
 import { currentTerminal } from '../../auth/terminal-context';
 import { assertTerminalMobileProductionScope } from '../../auth/terminal-mobile-production-scope';
-import { assertTerminalQualityReadScope, currentTerminalQualityReadScope } from '../../auth/terminal-quality-read-scope';
 import { resolveTerminalId } from '../../auth/terminal-token';
 import { Contract } from '../../common/contract';
 import { FAMILY_CONFLICT_CODE, IdempotencyService } from '../../common/idempotency';
 import { runIdempotent } from '../../common/master';
 import type { PagedResponse } from '../../common/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
+import { assertTerminalQualityReadScope, currentTerminalQualityReadScope } from '../../quality/terminal-access/terminal-quality-read-scope';
 import {
   RepairExecutionReturn,
   RepairExecutionReturnService,

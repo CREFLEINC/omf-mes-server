@@ -1,6 +1,6 @@
 import type { Request } from 'express';
 
-import { PrismaService } from '../prisma/prisma.service';
+import { PrismaService } from '../../prisma/prisma.service';
 import { assertTerminalMaintenanceScope } from './terminal-maintenance-scope';
 
 describe('mobile breakdown photo scope', () => {
