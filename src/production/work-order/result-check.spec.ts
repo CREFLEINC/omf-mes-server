@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 import { checkResult } from './result-check';
 
 jest.mock('./wip-reconcile-load', () => ({ wipReconcileOf: () => null }));
-jest.mock('../../core/material-issue/work-order-issues', () => ({ workOrderIssueLines: () => [], cancelPendingLotNos: () => [] }));
+jest.mock('../../core/material-issue/work-order-issues', () => ({ workOrderIssueLines: () => [], cancelPendingLotNosMany: async () => new Map() }));
 jest.mock('./in-process-inputs', () => ({ inProcessInputLines: () => [] }));
 jest.mock('./release-plan', () => ({
   bomComponentsMany: () => [[1n, 3n].map((id) => ({ component_item_id: id, required_qty: new Prisma.Decimal(1), uom_id: id === 1n ? 4n : 5n }))],

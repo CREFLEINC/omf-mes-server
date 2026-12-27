@@ -2,7 +2,7 @@ import { NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { StockUomTable, loadStockUomTable } from '../../core/bom';
-import { cancelPendingLotNos, workOrderIssueLines } from '../../core/material-issue/work-order-issues';
+import { cancelPendingLotNosMany, workOrderIssueLines } from '../../core/material-issue/work-order-issues';
 import {
   MaterialGroup, ProducedLot, RETURN_TOLERANCE_PCT, ReconcileBlocker, ReconcileLot, ReconcileRow, WIP_LOT_TYPE, WORK_ORDER_LOT_SOURCE, reconcileBlockers, reconcileRows,
   allocationOrigin, wipAutoDeduction, wipQuantitySql, wipReconcileBlocker,
@@ -85,7 +85,7 @@ export async function loadFinalCloseFacts(db: Db, workOrderId: bigint, resultDel
   const { results, slots, producedTotal } = await loadResults(db, workOrderId);
   const [inputs, issues, issuedLots, fills, wipReconcile, cancelPending] = await Promise.all([
     loadInputs(db, workOrderId), loadIssues(db, workOrderId), loadIssuedLots(db, workOrderId), loadFills(db, workOrderId), wipReconcileOf(db, workOrderId),
-    cancelPendingLotNos(db, workOrderId),
+    cancelPendingLotNosMany(db, [workOrderId]).then((rows) => rows.get(workOrderId) ?? []),
   ]);
   const wipTarget = wipReconcile?.target === true;
   const table = await loadStockUomTable(db, [...inputs, ...issues].map((row) => row.itemId), today);
