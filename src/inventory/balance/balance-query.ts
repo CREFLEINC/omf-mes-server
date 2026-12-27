@@ -326,33 +326,13 @@ const INBOUND_LOT_JOIN = `
       -- 분할 LOT 은 입하 LOT 칸이 비어 있다 — 조상의 입하 LOT 을 보인다(피처 008).
       LEFT JOIN trace.inbound_lot il ON il.inbound_lot_id = ${inboundLotOfSql('g')}`;
 
-/**
- * 잔액 · LOT · 보류로 먼저 묶고, 묶은 줄에 마스터를 붙인다. 품목은 언제나 키이고, 창고 · 위치는 줄 안에서
- * 하나일 때만 이름을 싣던 칸이라 접힌 id 로 붙이면 같은 값이 나온다.
- */
-export function balanceRowsQuery(groupBy: GroupBy, filters: BalanceFilters): BuiltQuery {
-  const c = conditionsOf(groupBy, filters, true);
+/** 잔액 · LOT · 보류로 먼저 묶은 줄. */
+function groupedRows(groupBy: GroupBy, where: string): string {
   const keys = GROUP_KEYS[groupBy];
-  const byLot = groupBy === 'LOT';
-  const sql = `
-    SELECT ${keys.map((key) => key.replace('b.', 'g.')).join(', ')},
-           ${foldedOuter(groupBy)},
-           i.item_code,
-           i.item_name,
-           i.erp_spec,
-           g.lot_no,
-           g.lot_created_at,${byLot ? INBOUND_LOT_OUTER : ''}
-           w.warehouse_name,
-           loc.location_code,
-           loc.location_name,
-           loc.alias_name AS location_alias_name,
-           g.inventory_balance_id, g.uom_id, g.on_hand_qty, g.reserved_qty, g.picked_qty, g.blocked_qty, g.available_qty,
-           g.in_transit_qty,
-           g.last_transaction_at, g.earliest_expiry_date, g.manufactured_at, g.held_lot_count
-      FROM (
+  return `
         SELECT ${[...keys, ...foldedInner(groupBy)].join(',\n               ')},
                CASE WHEN min(b.lot_id) = max(b.lot_id) THEN min(l.lot_no) END AS lot_no,
-               CASE WHEN min(b.lot_id) = max(b.lot_id) THEN min(l.created_at) END AS lot_created_at,${byLot ? INBOUND_LOT_INNER : ''}
+               CASE WHEN min(b.lot_id) = max(b.lot_id) THEN min(l.created_at) END AS lot_created_at,${groupBy === 'LOT' ? INBOUND_LOT_INNER : ''}
                CASE WHEN count(*) = 1 THEN min(b.inventory_balance_id) END AS inventory_balance_id,
                min(b.uom_id) AS uom_id,
                ${ON_HAND_SUM} AS on_hand_qty,
@@ -366,12 +346,83 @@ export function balanceRowsQuery(groupBy: GroupBy, filters: BalanceFilters): Bui
                max(l.manufactured_at) AS manufactured_at,
                count(DISTINCT b.lot_id) FILTER (WHERE hh.held IS NOT NULL)::int AS held_lot_count
           ${FROM}
-         WHERE ${c.where}
-         GROUP BY ${keys.join(', ')}
+         WHERE ${where}
+         GROUP BY ${keys.join(', ')}`;
+}
+
+/** 묶은 줄(`g`)에 마스터를 붙인다. 품목은 언제나 키이고, 창고 · 위치는 줄 안에서 하나일 때만 이름을 싣던 칸이라 접힌 id 로 붙이면 같은 값이 나온다. */
+function withMasters(groupBy: GroupBy, rows: string): string {
+  const byLot = groupBy === 'LOT';
+  return `
+    SELECT ${GROUP_KEYS[groupBy].map((key) => key.replace('b.', 'g.')).join(', ')},
+           ${foldedOuter(groupBy)},
+           i.item_code,
+           i.item_name,
+           i.erp_spec,
+           g.lot_no,
+           g.lot_created_at,${byLot ? INBOUND_LOT_OUTER : ''}
+           w.warehouse_name,
+           loc.location_code,
+           loc.location_name,
+           loc.alias_name AS location_alias_name,
+           g.inventory_balance_id, g.uom_id, g.on_hand_qty, g.reserved_qty, g.picked_qty, g.blocked_qty, g.available_qty,
+           g.in_transit_qty,
+           g.last_transaction_at, g.earliest_expiry_date, g.manufactured_at, g.held_lot_count
+      FROM (${rows}
       ) g
       JOIN mdm.item i ON i.item_id = g.item_id
       LEFT JOIN mdm.warehouse w ON w.warehouse_id = g.warehouse_id
       LEFT JOIN mdm.location loc ON loc.location_id = g.location_id${byLot ? INBOUND_LOT_JOIN : ''}`;
+}
+
+export function balanceRowsQuery(groupBy: GroupBy, filters: BalanceFilters): BuiltQuery {
+  const c = conditionsOf(groupBy, filters, true);
+  return { sql: withMasters(groupBy, groupedRows(groupBy, c.where)), params: c.params };
+}
+
+/** 화면이 견주던 글자 순서(`localeCompare`)와 같은 정렬 규칙 — DB 기본(libc)은 기호의 순서가 다르다. */
+const TEXT = 'COLLATE "und-x-icu"';
+/** 서버의 시각은 밀리초까지다 — 그 아래만 다른 두 줄은 같은 시각으로 본다. */
+const instant = (column: string): string => `date_trunc('milliseconds', ${column})`;
+
+const SORT_SQL: Record<BalanceSortField, string> = {
+  itemCode: `i.item_code ${TEXT}`,
+  lotNo: `g.lot_no ${TEXT}`,
+  locationCode: `loc.location_code ${TEXT}`,
+  onHandQty: 'g.on_hand_qty',
+  availableQty: 'g.available_qty',
+  earliestExpiryDate: 'g.earliest_expiry_date',
+  manufacturedAt: instant('g.manufactured_at'),
+  lotCreatedAt: instant('g.lot_created_at'),
+  lastTransactionAt: instant('g.last_transaction_at'),
+};
+
+/** ⛔ `inventory-balance.service.ts` 의 `sorter` 와 같은 순서다 — 재고 없는 줄을 섞는 조회는 아직 그쪽이 정렬한다. */
+function orderSql(sort: BalanceSort | undefined): string {
+  return [
+    ...(sort === undefined ? [] : [`${SORT_SQL[sort.field]} ${sort.descending ? 'DESC' : 'ASC'} NULLS LAST`]),
+    `i.item_code ${TEXT}`, `coalesce(g.lot_no, '') ${TEXT}`, `coalesce(loc.location_code, '') ${TEXT}`,
+    'g.item_id', 'g.ownership_type_code COLLATE "C"', 'g.owner_partner_id', 'g.lot_id', 'g.warehouse_id', 'g.location_id',
+  ].join(', ');
+}
+
+/**
+ * 한 쪽만 — 정렬하고 자른 «뒤»에 이름을 붙인다. 줄마다 전체 줄 수(`total`)를 싣고, 그 쪽에 줄이 없으면 `item_id` 가 빈 한 줄이다.
+ */
+export function balancePageQuery(
+  groupBy: GroupBy, filters: BalanceFilters, sort: BalanceSort | undefined, page: { skip: number; take: number },
+): BuiltQuery {
+  const c = conditionsOf(groupBy, filters, true);
+  c.params.push(page.take, page.skip);
+  const shown = `
+        SELECT g.*, row_number() OVER (ORDER BY ${orderSql(sort)}) AS row_no
+          FROM grouped g JOIN mdm.item i ON i.item_id = g.item_id LEFT JOIN mdm.location loc ON loc.location_id = g.location_id
+         ORDER BY row_no LIMIT $${c.params.length - 1}::int OFFSET $${c.params.length}::bigint`;
+  const sql = `
+    WITH grouped AS MATERIALIZED (${groupedRows(groupBy, c.where)})
+    SELECT t.total, r.* FROM (SELECT count(*)::int AS total FROM grouped) t
+      LEFT JOIN (${withMasters(groupBy, shown).replace('SELECT ', 'SELECT g.row_no, ')}) r ON true
+     ORDER BY r.row_no`;
   return { sql, params: c.params };
 }
 

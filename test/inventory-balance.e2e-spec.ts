@@ -199,6 +199,43 @@ describe('재고 잔액 (e2e)', () => {
     }
   });
 
+  it('쪽은 DB 가 정렬해 자른다 — 어느 열로 정렬해도 재고 없는 줄을 섞는 조회(서버가 정렬)와 순서 · 건수가 같다', async () => {
+    const { inventory_balance_id: _id, available_qty: _generated, ...axes } = await prisma.inventory_balance.findFirstOrThrow({ where: { lot_id: BigInt(lotA) } });
+    const codes = ['A-02', 'A02', 'a-01', 'A_01', 'A-1', 'A 3'];
+    const places = await Promise.all(codes.map((code) => prisma.location.create({ data: {
+      warehouse_id: axes.warehouse_id, location_code: `${PREFIX}-${code}`, location_name: code, location_type_code: 'BIN',
+    } })));
+    const lots = [lotA, lotB, noExpiryLot, null];
+    await prisma.inventory_balance.createMany({ data: places.map((place, n) => {
+      const lot = lots[n % lots.length];
+      return {
+        ...axes, location_id: place.location_id, lot_id: lot === null ? null : BigInt(lot), on_hand_qty: 1 + (n % 3),
+        // 밀리초 아래만 다른 시각은 같은 시각이다.
+        last_transaction_at: new Date(Date.UTC(2026, 3, 1, 2) + (n % 2)),
+      };
+    }) });
+    await prisma.$executeRaw`UPDATE inventory.inventory_balance SET last_transaction_at = last_transaction_at + (location_id % 7) * interval '100 microseconds'
+      WHERE location_id = ANY(${places.map((place) => place.location_id)}::bigint[])`;
+    try {
+      const fields = ['itemCode', 'lotNo', 'locationCode', 'onHandQty', 'availableQty', 'earliestExpiryDate', 'manufacturedAt', 'lotCreatedAt', 'lastTransactionAt'];
+      // 재고에 거는 조건이 있으면 재고 없는 줄이 하나도 섞이지 않는다 — 두 조회의 줄이 같다.
+      const scope = `plantId=${plantId}&ownershipTypeCode=OWNED&size=4`;
+      for (const groupBy of ['LOT', 'LOCATION']) {
+        for (const sort of ['', ...fields.flatMap((field) => [`&sort=${field},asc`, `&sort=${field},desc`])]) {
+          for (const page of [1, 2, 9]) {
+            const query = `${scope}&groupBy=${groupBy}${sort}&page=${page}`;
+            const [inDb, inServer] = [await list(query), await list(`${query}&includeUnstocked=true`)];
+            expect({ query, items: inDb.items, page: inDb.page }).toEqual({ query, items: inServer.items, page: inServer.page });
+          }
+        }
+      }
+      expect((await list(`${scope}&groupBy=LOCATION&page=9`)).page.total).toBe(9);
+    } finally {
+      await prisma.inventory_balance.deleteMany({ where: { location_id: { in: places.map((place) => place.location_id) } } });
+      await prisma.location.deleteMany({ where: { location_id: { in: places.map((place) => place.location_id) } } });
+    }
+  });
+
   it('최근 입출고 기간 — 줄의 lastTransactionAt 을 공장 현지 날짜로 거르고, 목록 · 건수 · 요약이 같다', async () => {
     const saved = await prisma.inventory_balance.findMany({ where: { item_id: BigInt(itemId) } });
     // A · N 은 하노이 4월 1일 23:59, B 는 하노이 4월 2일 0시(UTC 로는 셋 다 4월 1일).

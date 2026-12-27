@@ -2,7 +2,7 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE } from '../../common/errors';
-import { PageMeta, pageRequest } from '../../common/pagination';
+import { PageMeta, PageRequest, pageRequest } from '../../common/pagination';
 import { localDate } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
 import { MaterialItemRow, materialItemsQuery } from '../material-stock/material-items-query';
@@ -14,6 +14,7 @@ import {
   GroupBy,
   SORT_FIELDS,
   assertScoped,
+  balancePageQuery,
   balanceRowsQuery,
   balanceSummaryQuery,
   hasStockCondition,
@@ -130,6 +131,12 @@ const SORT_KEYS: Record<BalanceSortField, SortKey> = {
   lastTransactionAt: { of: (r) => r.lastTransactionAt, text: true },
 };
 
+interface BalancePage {
+  shown: SortableRow[];
+  total: number;
+  unstockedCount: number;
+}
+
 type RawRow = Record<string, unknown> & { manufactured_at: Date | null };
 
 /** 재고 없는 줄의 소유 구분 — 「자사 재고가 0」이라는 줄이다(전기가 자사 재고에 쓰는 값). */
@@ -145,19 +152,11 @@ export class InventoryBalanceService {
     const sort = assertSort(query.sort);
     const page = pageRequest({ page: loose(query.page), size: loose(query.size) });
 
-    const rowsQuery = balanceRowsQuery(groupBy, filters);
     const summaryQuery = balanceSummaryQuery(groupBy, filters);
-    const [raw, summaryRows] = await Promise.all([
-      this.prisma.$queryRawUnsafe<RawRow[]>(rowsQuery.sql, ...rowsQuery.params),
+    const [{ shown, total, unstockedCount }, summaryRows] = await Promise.all([
+      bool(query.includeUnstocked) === true ? this.pageWithUnstocked(filters, groupBy, sort, page) : this.page(filters, groupBy, sort, page),
       this.prisma.$queryRawUnsafe<RawRow[]>(summaryQuery.sql, ...summaryQuery.params),
     ]);
-
-    const items = raw.map((row) => view(row, groupBy));
-    const unstocked = bool(query.includeUnstocked) === true ? await this.unstocked(filters, groupBy, items) : [];
-    items.push(...unstocked);
-    items.sort(sorter(sort));
-
-    const shown = items.slice(page.skip, page.skip + page.take);
     // 쪽에 실리는 품목만 센다 — 이 값은 정렬 · 요약에 쓰지 않는다.
     const unpicked = groupBy === 'ITEM' && shown.length > 0
       ? await unpickedRequestQty(this.prisma, { plantId: filters.plantId, warehouseId: filters.warehouseId, itemIds: [...new Set(shown.map((row) => BigInt(row.itemId)))] })
@@ -166,7 +165,7 @@ export class InventoryBalanceService {
     const s = summaryRows[0] ?? {};
     return {
       summary: {
-        itemCount: int(s.item_count) + unstocked.length,
+        itemCount: int(s.item_count) + unstockedCount,
         lotCount: int(s.lot_count),
         onHandQty: num(s.on_hand_qty),
         availableQty: num(s.available_qty),
@@ -179,9 +178,25 @@ export class InventoryBalanceService {
         ...stripSortOnly(row),
         unpickedRequestQty: unpicked === null ? null : (unpicked.get(BigInt(row.itemId))?.toNumber() ?? 0),
       })),
-      page: { page: page.page, size: page.size, total: items.length },
+      page: { page: page.page, size: page.size, total },
       expiryUnknownCount: int(s.expiry_unknown_count),
     };
+  }
+
+  private async page(filters: BalanceFilters, groupBy: GroupBy, sort: BalanceSort | undefined, page: PageRequest): Promise<BalancePage> {
+    const built = balancePageQuery(groupBy, filters, sort, page);
+    const raw = await this.prisma.$queryRawUnsafe<RawRow[]>(built.sql, ...built.params);
+    return { shown: raw.filter((row) => row.item_id !== null).map((row) => view(row, groupBy)), total: int(raw[0]?.total), unstockedCount: 0 };
+  }
+
+  /** 재고 없는 줄은 잔액 줄에 나온 품목을 모두 알아야 정해진다 — 다 읽어 섞고 정렬한 뒤 자른다. */
+  private async pageWithUnstocked(filters: BalanceFilters, groupBy: GroupBy, sort: BalanceSort | undefined, page: PageRequest): Promise<BalancePage> {
+    const built = balanceRowsQuery(groupBy, filters);
+    const items = (await this.prisma.$queryRawUnsafe<RawRow[]>(built.sql, ...built.params)).map((row) => view(row, groupBy));
+    const unstocked = await this.unstocked(filters, groupBy, items);
+    items.push(...unstocked);
+    items.sort(sorter(sort));
+    return { shown: items.slice(page.skip, page.skip + page.take), total: items.length, unstockedCount: unstocked.length };
   }
 
   /**
