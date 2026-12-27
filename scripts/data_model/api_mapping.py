@@ -32,7 +32,6 @@ RESOURCE_TABLES: dict[str, list[str]] = {
         "app.notification_department_setting",
         "app.notification_department_recipient",
     ],
-    "/app/notification-subscriptions": ["app.notification_subscription"],
     "/app/notification-events": ["app.notification_event", "app.notification"],
     "/app/notifications": ["app.notification", "app.notification_event"],
     "/app/notices": ["app.notice", "app.notice_acknowledgement"],

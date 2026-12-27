@@ -170,23 +170,19 @@ describe('ContractValidator', () => {
         expect(roleId(value)).toEqual([]);
       });
 
-      /**
-       * ⛔ 본문 `userId` 도 계약이 `format: int64` 로 적었지만 «여기서» 막지 않는다 —
-       * I-28 이 자기 `RANGE` 규칙을 들고 있고 그 자리는 미결이다(R-11 · 통보 210).
-       */
-      it('본문 int64 는 막지 않는다 — I-28 의 RANGE 를 덮지 않는다', () => {
-        const key = 'POST /app/notification-subscriptions/recipients:preview';
+      /** ⛔ 본문도 계약이 `format: int64` 로 적었지만 여기서는 경로·질의만 막는다(통보 210). */
+      it('본문 int64 는 막지 않는다', () => {
+        const key = 'PUT /app/notification-settings/{departmentId}/{eventCode}';
+        const recipients = (recipientUserIds: unknown[]) =>
+          validator.validate(key, {
+            params: { departmentId: '1', eventCode: 'WORK_SESSION_STARTED' },
+            body: { enabled: true, zaloEnabled: false, recipientUserIds },
+          });
         // 키가 살아 있는지 «먼저» 못 박는다 — 없는 키면 validate 가 빈 배열을 돌려줘
         // 아래 단언이 반증 불가가 된다.
-        expect(
-          validator.validate(key, { body: { recipients: [{ recipientTypeCode: '없는값' }] } }),
-        ).toMatchObject([{ field: 'recipients[0].recipientTypeCode' }]);
+        expect(recipients(['문자'])).toMatchObject([{ field: 'recipientUserIds[0]' }]);
 
-        expect(
-          validator.validate(key, {
-            body: { recipients: [{ recipientTypeCode: 'USER', userId: 2 ** 63 }] },
-          }),
-        ).toEqual([]);
+        expect(recipients([2 ** 63])).toEqual([]);
       });
     });
   });

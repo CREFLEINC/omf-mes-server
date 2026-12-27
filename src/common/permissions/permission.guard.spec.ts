@@ -24,7 +24,7 @@ import { PermissionGuard } from './permission.guard';
 
 describe('권한 가드 (단위)', () => {
   /** 계약이 403 을 선언하고 권한이 등록된 실재 키. */
-  const GATED = 'GET /app/notification-subscriptions';
+  const GATED = 'GET /app/notification-settings';
   /** 계약이 403 을 선언하지 «않은» 실재 키. */
   const UNGATED = 'GET /app/sessions/current';
 

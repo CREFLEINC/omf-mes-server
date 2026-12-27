@@ -106,7 +106,11 @@ describe('역할·기능 권한 (e2e)', () => {
       JOIN pg_namespace n ON n.oid = r.relnamespace
       WHERE c.contype = 'f' AND tn.nspname = 'app' AND t.relname = 'role'
     `);
-    const actual = rows.map((row) => `${row.table}.${row.column}`).sort();
+    // 옛 알림 구독은 2026-12-27 에 없앴다. 표는 다음 릴리스에서 지우므로 FK 만 남아 있다.
+    const actual = rows
+      .map((row) => `${row.table}.${row.column}`)
+      .filter((name) => name !== 'app.notification_subscription_recipient.role_id')
+      .sort();
     expect(ROLE_REFERRERS.map(([t, c]) => `${t}.${c}`).sort()).toEqual(actual);
   });
 
