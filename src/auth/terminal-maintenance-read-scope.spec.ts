@@ -1,6 +1,7 @@
 import type { Request } from 'express';
 
 import { PrismaService } from '../prisma/prisma.service';
+import { assertTerminalMaintenanceReadScope } from './terminal-maintenance-read-scope';
 import { assertTerminalReadScope } from './terminal-read-policy';
 
 const pop = { terminalId: 1n, terminalCode: 'POP-1', plantId: 3n, terminalTypeCode: 'POP', equipmentId: 5n };
@@ -18,7 +19,7 @@ const prisma = {
 } as unknown as PrismaService;
 
 const read = (terminal: typeof pop | typeof bare, key: string, query: Record<string, unknown>, params: Record<string, string> = {}) =>
-  assertTerminalReadScope(prisma, { query, params } as unknown as Request, key, terminal);
+  (key.startsWith('GET /mdm/') ? assertTerminalReadScope : assertTerminalMaintenanceReadScope)(prisma, { query, params } as unknown as Request, key, terminal);
 
 describe('작업 전 점검 게이트의 설비 읽기 — POP 단말 범위', () => {
   const gate = [

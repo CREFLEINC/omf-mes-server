@@ -2,6 +2,7 @@ import { Body, Controller, Get, Param, Post, Query, Req } from "@nestjs/common";
 import type { Request } from "express";
 
 import { TerminalAccess } from "../../auth/terminal-access";
+import { assertTerminalMaintenanceReadScope } from "../../auth/terminal-maintenance-read-scope";
 import { assertTerminalMaintenanceScope } from "../../auth/terminal-maintenance-scope";
 import { Contract } from "../../common/contract";
 import {
@@ -23,6 +24,7 @@ export class InspectionController {
 
   @Get()
   @Contract("GET /maintenance/inspections")
+  @TerminalAccess(["POP", "MOBILE"], assertTerminalMaintenanceReadScope)
   list(@Query() query: InspectionQuery): Promise<InspectionList> {
     return this.queries.list(query);
   }
