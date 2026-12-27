@@ -169,7 +169,7 @@ describe('현재 생산 LOT 조회 (e2e)', () => {
     const terminal = await prisma.terminal.create({ data: {
       terminal_code: `${PREFIX}-POP`, plant_id: ids.plant, terminal_type_code: 'POP', status_code: 'RUNNING',
     } });
-    // 단말이 W/O 를 읽으려면 W/O 공정에서 작업을 시작할 수 있어야 한다(`terminal-read-policy.ts`).
+    // 단말이 W/O 를 읽으려면 W/O 공정에서 작업을 시작할 수 있어야 한다(`terminal-work-order-read-scope.ts`).
     await prisma.terminal_process.create({ data: { terminal_id: terminal.terminal_id, process_id: ids.process, can_start_work: true } });
     token = app.get(JwtService).sign({
       sub: Number(terminal.terminal_id), typ: 'terminal', tv: terminal.token_version,

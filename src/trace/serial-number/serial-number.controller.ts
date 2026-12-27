@@ -3,6 +3,7 @@ import { JwtService } from '@nestjs/jwt';
 import type { Request } from 'express';
 
 import { TerminalAccess } from '../../auth/terminal-access';
+import { assertTerminalLotReadScope } from '../../auth/terminal-lot-read-scope';
 import { assertTerminalProductionScope } from '../../auth/terminal-production-scope';
 import { Contract } from '../../common/contract';
 import { FAMILY_CONFLICT_CODE } from '../../common/idempotency';
@@ -33,6 +34,7 @@ export class SerialNumberController {
 
   @Get()
   @Contract('GET /trace/serial-numbers')
+  @TerminalAccess(['POP'], assertTerminalLotReadScope)
   list(@Query() query: SerialNumberListQuery): Promise<PagedResponse<SerialNumberView>> {
     return this.serialNumbers.list(query);
   }

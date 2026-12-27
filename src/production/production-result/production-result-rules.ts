@@ -119,7 +119,7 @@ export async function assertWorkOrderUom(tx: Prisma.TransactionClient, workOrder
   if (uom.uom_id !== BigInt(uomId)) throw one(field('uomId', ERROR_CODE.INVALID, `실적 단위는 W/O 단위(${uom.uom_code})여야 합니다.`));
 }
 
-/** 기기와 서버의 시계 차이 여유 — 단말 조회 규칙(`auth/terminal-read-policy.ts`)과 같은 5분이다. */
+/** 기기와 서버의 시계 차이 여유 — 단말 조회 규칙(`terminal-work-order-read-scope.ts`)과 같은 5분이다. */
 const CLOCK_SKEW_MS = 5 * 60_000;
 
 export const RESULT_TIME_MESSAGES = {

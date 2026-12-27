@@ -1,6 +1,6 @@
 import type { Request } from 'express';
 
-import { assertTerminalReadScope } from './terminal-read-policy';
+import { assertTerminalWorkOrderReadScope } from './terminal-work-order-read-scope';
 
 const pop = { terminalId: 1n, terminalCode: 'POP-1', plantId: 3n, terminalTypeCode: 'POP', equipmentId: 5n };
 const popWithoutEquipment = { ...pop, equipmentId: null };
@@ -20,7 +20,7 @@ const prisma = {
 };
 
 const read = (terminal: typeof pop | typeof popWithoutEquipment, query: Record<string, unknown>) =>
-  assertTerminalReadScope(prisma as never, request(query), KEY, terminal);
+  assertTerminalWorkOrderReadScope(prisma as never, request(query), KEY, terminal);
 
 describe('POP MES W/O 목록 범위', () => {
   it('설비 없는 POP 도 열린 W/O 목록을 본다 — 설비를 걸지 않을 때', async () => {
@@ -98,7 +98,7 @@ describe('POP MES W/O 단건 범위 — 범위 밖 까닭이 W/O 상태뿐이면
           : { status_code: 'CLOSED', released_at: new Date(), completed_at: null, closed_at: new Date() }),
     },
   };
-  const detail = (terminal: typeof pop, workOrderId: string) => assertTerminalReadScope(detailPrisma as never,
+  const detail = (terminal: typeof pop, workOrderId: string) => assertTerminalWorkOrderReadScope(detailPrisma as never,
     { query: {}, params: { workOrderId } } as unknown as Request, DETAIL, terminal);
   const message = (text: string) => ({ status: 401, errors: [expect.objectContaining({ message: text })] });
 
@@ -143,8 +143,8 @@ describe('POP 반납 처리(P-02-16) — 「반납 가능」 단말은 마감 �
     },
   };
   const list = (terminal: typeof pop, query: Record<string, unknown>) =>
-    assertTerminalReadScope(returnPrisma as never, request(query), KEY, terminal);
-  const detail = (terminal: typeof pop, workOrderId: string) => assertTerminalReadScope(returnPrisma as never,
+    assertTerminalWorkOrderReadScope(returnPrisma as never, request(query), KEY, terminal);
+  const detail = (terminal: typeof pop, workOrderId: string) => assertTerminalWorkOrderReadScope(returnPrisma as never,
     { query: {}, params: { workOrderId } } as unknown as Request, DETAIL, terminal);
 
   it('목록 statusCode=CLOSED&finalized=false&fieldReturn=true — 반납 가능 단말은 열고, 아닌 단말은 401 · fieldReturn 없으면 017 그대로 401', async () => {
@@ -190,7 +190,7 @@ describe('POP 반납 처리(P-02-16) — 「반납 가능」 단말은 마감 �
 describe('단말 LOT 목록 — 번호로 집는 묶음 조회', () => {
   const readLots = async (query: Record<string, unknown>) => {
     const request = { query, params: {} } as unknown as Request;
-    await assertTerminalReadScope({} as never, request, 'GET /trace/lots', { terminalId: 1n, terminalCode: 'PDA-1', plantId: 3n, terminalTypeCode: 'MOBILE', equipmentId: null });
+    await assertTerminalWorkOrderReadScope({} as never, request, 'GET /trace/lots', { terminalId: 1n, terminalCode: 'PDA-1', plantId: 3n, terminalTypeCode: 'MOBILE', equipmentId: null });
     return request.query;
   };
 

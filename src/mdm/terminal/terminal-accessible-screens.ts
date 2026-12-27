@@ -60,7 +60,7 @@ export const POP_SCREEN_REQUIREMENTS: readonly PopScreenRequirement[] = [
   { code: 'P-01-03', flag: null },
   // ⭐ W/O 목록(작업 시작) — 작업 시작·자재 투입·실적 입력 중 «하나라도» 켠 단말에 보인다(피처 017 FR-001 · T056,
   //    사용자 결정 2026-11-30). 키오스크에서 투입만·실적만 켠 단말이 W/O 를 고를 길이 이 화면뿐이라서다.
-  //    W/O 단위 조회(`terminal-read-policy.ts` 의 `ownWorkOrder`)·목록(`workOrderListWhere`)도 같은 세 플래그다.
+  //    W/O 단위 조회(`terminal-work-order-read-scope.ts` 의 `ownWorkOrder`)·목록(`workOrderListWhere`)도 같은 세 플래그다.
   //    ⛔ 「작업 시작」·중단(`:hold`·`:resume`) 저장은 여전히 `can_start_work` 만 받는다
   //    (`terminal-production-scope.ts` 의 `ownWorkOrder`).
   { code: 'P-02-01', flag: ['can_start_work', 'can_input_material', 'can_input_result'] },

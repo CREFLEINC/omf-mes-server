@@ -4,6 +4,7 @@ import type { Request } from 'express';
 import { currentSession } from '../../../auth/session-resolver.service';
 import { TerminalAccess } from '../../../auth/terminal-access';
 import { assertTerminalMaterialReturnScope, materialReturnActorOf } from '../../../auth/terminal-material-return-scope';
+import { assertTerminalWorkOrderReadScope } from '../../../auth/terminal-work-order-read-scope';
 import { Contract } from '../../../common/contract';
 import { FAMILY_CONFLICT_CODE } from '../../../common/idempotency';
 import { PrismaService } from '../../../prisma/prisma.service';
@@ -80,6 +81,8 @@ export class CloseAdjustmentController {
 
   @Get(':workOrderId/close-adjustments')
   @Contract('GET /production/work-orders/{workOrderId}/close-adjustments')
+  // 「작업 이력」의 탭(사용자 결정 2026-12-09) — 그 W/O 의 반납(마감 조정)·툴 사용실적. `workHistory=true` 로만 읽는다.
+  @TerminalAccess(['POP'], assertTerminalWorkOrderReadScope)
   list(@Param('workOrderId', ParseIntPipe) workOrderId: number, @Query('kind') kind?: string): Promise<{ items: CloseAdjustmentView[] }> {
     return this.adjustments.list(workOrderId, kind);
   }

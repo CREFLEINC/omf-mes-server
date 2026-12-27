@@ -3,9 +3,8 @@ import { HttpStatus } from '@nestjs/common';
 import { ContractException, ERROR_CODE, MessageLocale } from '../common/errors';
 import { OPERATION_PERMISSIONS } from '../common/permissions/operation-permissions';
 import { PERMISSIONS } from '../common/permissions/permissions';
+import type { TerminalType } from './terminal-access';
 import { SCREEN_NAME_VI } from './terminal-screen-names-vi';
-
-type TerminalType = 'POP' | 'MOBILE' | 'TRACKING_SYSTEM';
 
 /**
  * 화면 코드 머리가 단말 유형을 말한다 — `P-` 는 POP, `M-` 는 PDA 화면이다(권한 목록 · 화면 코드 = 권한 코드).
