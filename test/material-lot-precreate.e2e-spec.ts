@@ -361,8 +361,8 @@ describe('피처 014 S3 — 자재 관리 LOT P/O 미리 생성 (e2e)', () => {
     await makeOrder(ids.itemJ, '2026-11-01', [250]);
     // 기본값 없는 품목의 P/O — 미출력 탭을 아직 열지 않았다.
     await makeOrder(ids.itemB2, '2026-11-01', [70, 40]);
-    // 기본 정보(W-06-25)만 있는 조합 — 할 일이 없어 맨 뒤에 선다.
-    await prisma.supplier_item_default.create({ data: { plant_id: ids.plant, supplier_id: ids.supplier, item_id: ids.itemN, lot_qty: 100 } });
+    // 발행 묶음만 남은 조합 — 할 일이 없어 맨 뒤에 선다.
+    await makeIdleBatch(ids.supplier, ids.itemN);
     const lotsBefore = await prisma.lot.count({ where: { plant_id: ids.plant } });
     const all = await popGet(PAIRS).query({ plantId: Number(ids.plant), size: 200 }).expect(200);
     expectShape('/logistics/material-lot-pairs', all.body);
@@ -394,11 +394,11 @@ describe('피처 014 S3 — 자재 관리 LOT P/O 미리 생성 (e2e)', () => {
   });
 
   it('Q16b FR-010 세 칸 — 공급사 목록(조합 셋을 공급사로 묶음·발행 이력 없는 공급사도·찾기·할 일 먼저·쪽, 합 = pairs 합, 만들지 않음)·pairs 공급사 거르기·출력됨·IQC·최근 발행', async () => {
-    // 공급사 S0 — P/O 만 있음(할 일 있음, 발행 이력 없음). 공급사 R — 기본 정보만(할 일 없음, 코드가 S 보다 앞).
+    // 공급사 S0 — P/O 만 있음(할 일 있음, 발행 이력 없음). 공급사 R — 발행 묶음만(할 일 없음, 코드가 S 보다 앞).
     ids.supplier0 = (await prisma.partner.create({ data: { partner_code: `${PREFIX}-S0`, partner_name: `${PREFIX} 둘째공급사` } })).partner_id;
     ids.supplierR = (await prisma.partner.create({ data: { partner_code: `${PREFIX}-R`, partner_name: `${PREFIX} 한가한공급사` } })).partner_id;
     await makeOrder(ids.itemJ, '2026-11-02', [120], ids.supplier0);
-    await prisma.supplier_item_default.create({ data: { plant_id: ids.plant, supplier_id: ids.supplierR, item_id: ids.itemN, lot_qty: 100 } });
+    await makeIdleBatch(ids.supplierR, ids.itemN);
     await prisma.item.update({ where: { item_id: ids.itemJ }, data: { inspection_required: true } });
     const lotsBefore = await prisma.lot.count({ where: { plant_id: ids.plant } });
 
@@ -845,6 +845,13 @@ describe('피처 014 S3 — 자재 관리 LOT P/O 미리 생성 (e2e)', () => {
       .send({ documentTypeCode: 'MATERIAL_LOT_LABEL', targets: [{ targetTypeCode: 'LOT', targetId: lotId }] }).expect(201);
   }
 
+  /** LOT 을 다 처리해 발행 묶음만 남은 조합 — 묶음은 지우는 코드가 없어 목록에 계속 선다. */
+  async function makeIdleBatch(supplier: bigint, item: bigint): Promise<void> {
+    await prisma.material_lot_batch.create({
+      data: { plant_id: ids.plant, supplier_id: supplier, item_id: item, lot_qty: 100, lot_count: 1, created_channel_code: 'WEB' },
+    });
+  }
+
   async function makeOrder(item: bigint, orderDate: string, quantities: number[], supplier = ids.supplier): Promise<{ orderId: bigint; lineIds: bigint[] }> {
     seq += 1;
     const order = await prisma.purchase_order.create({
@@ -949,7 +956,6 @@ describe('피처 014 S3 — 자재 관리 LOT P/O 미리 생성 (e2e)', () => {
       `DELETE FROM logistics.purchase_order_line WHERE purchase_order_id IN (SELECT purchase_order_id FROM logistics.purchase_order WHERE plant_id IN (${plants}))`,
       `DELETE FROM logistics.purchase_order WHERE plant_id IN (${plants})`,
       `DELETE FROM trace.material_lot_batch WHERE plant_id IN (${plants})`,
-      `DELETE FROM mdm.supplier_item_default WHERE plant_id IN (${plants})`,
       `DELETE FROM app.notification WHERE notification_event_id IN (SELECT notification_event_id FROM app.notification_event WHERE aggregate_type_code = 'INBOUND_RECEIPT' AND aggregate_id IN (${receipts}))`,
       `DELETE FROM app.notification_event WHERE aggregate_type_code = 'INBOUND_RECEIPT' AND aggregate_id IN (${receipts})`,
       `DELETE FROM audit.audit_event WHERE terminal_id IN (SELECT terminal_id FROM mdm.terminal WHERE terminal_code LIKE '${PREFIX}%')`,
