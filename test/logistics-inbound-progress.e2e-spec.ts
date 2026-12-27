@@ -342,6 +342,74 @@ describe('입고 관리 허브 — 발주 하나의 LOT 진행 (e2e · 장부 P-
       expect(await nos({ sort: 'purchaseOrderNo,desc', inboundStage: 'LABEL' })).toEqual({ nos: ['4'], total: 1 });
     });
 
+    it('⭐ 목록의 묶음 수는 발주 상세의 LOT 판정과 같다 — 끝난 발주만 {} 이고, 다 받았어도 남은 일이 있으면 센다', async () => {
+      const q = `${PREFIX}-T-`;
+      /** 전량 입고한 LOT — 적치 방식과 적치 지시만 다르다. */
+      const received = async (no: string, mode: string | null, taskStatus: string | null) => {
+        const [lineId] = await makeOrder(`T-${no}`, ['plainItem']);
+        const { lotId } = await registerLot('plainItem', lineId, 8);
+        const receipt = await prisma.goods_receipt.create({
+          data: {
+            goods_receipt_no: `${q}${no}`, receipt_type_code: 'MATERIAL', plant_id: ids.plant, warehouse_id: ids.warehouse,
+            receipt_datetime: new Date(`${DAY}T05:00:00.000Z`), status_code: 'POSTED',
+            goods_receipt_line: {
+              create: {
+                line_no: 1, item_id: ids.plainItem, lot_id: BigInt(lotId), receipt_qty: 8, uom_id: ids.uom, quality_status_code: 'NORMAL',
+                inventory_status_code: 'AVAILABLE', destination_location_id: ids.location, putaway_mode_code: mode,
+              },
+            },
+          },
+          include: { goods_receipt_line: true },
+        });
+        if (taskStatus !== null) {
+          await prisma.putaway_task.create({
+            data: {
+              putaway_task_no: `${q}${no}`, item_id: ids.plainItem, lot_id: BigInt(lotId), task_qty: 8, uom_id: ids.uom, from_location_id: ids.location,
+              status_code: taskStatus, goods_receipt_line_id: receipt.goods_receipt_line[0].goods_receipt_line_id,
+            },
+          });
+        }
+        return { lotId, receiptId: receipt.goods_receipt_id };
+      };
+      await received('1', 'DESIGNATED', null);
+      await received('2', 'TEMPORARY', null);
+      await received('3', null, 'PENDING');
+      await received('4', null, 'COMPLETED_TEMPORARY');
+      await received('5', null, 'COMPLETED');
+      const parent = await prisma.lot.findUniqueOrThrow({ where: { lot_id: BigInt((await received('6', 'DESIGNATED', null)).lotId) } });
+      await prisma.lot.create({
+        data: {
+          lot_no: `${parent.lot_no}-S1`, item_id: parent.item_id, lot_type_code: parent.lot_type_code, plant_id: parent.plant_id, initial_qty: 2,
+          uom_id: parent.uom_id, source_type_code: 'LOT_SPLIT', source_id: parent.lot_id, parent_lot_id: parent.lot_id, status_code: 'DEFECTIVE',
+        },
+      });
+      // 입고를 취소하면 다시 받을 양이 생긴다.
+      const cancelled = await received('7', 'DESIGNATED', null);
+      await prisma.goods_receipt.update({ where: { goods_receipt_id: cancelled.receiptId }, data: { status_code: 'CANCELLED' } });
+      // 최종 마감한 입하 LOT 이라도 창고에 안 넣은 LOT(반품 등)은 「적치」다.
+      const { lotId: closedLot, lineId: closedLine } = await registerLot('plainItem', (await makeOrder('T-8', ['plainItem']))[0], 5);
+      const inboundLot = await prisma.inbound_lot.create({
+        data: {
+          inbound_lot_no: `${q}8`, item_id: ids.plainItem, plant_id: ids.plant, supplier_id: ids.supplier, uom_id: ids.uom,
+          status_code: 'FINALIZED', erp_send_mode_code: 'ON_FINALIZE', receiving_date: new Date(`${DAY}T00:00:00.000Z`),
+          inbound_receipt_line_id: BigInt(closedLine), received_closed_at: new Date(`${DAY}T04:00:00.000Z`),
+          finalized_at: new Date(`${DAY}T06:00:00.000Z`),
+        },
+      });
+      await prisma.lot.update({ where: { lot_id: BigInt(closedLot) }, data: { inbound_lot_id: inboundLot.inbound_lot_id } });
+
+      const items = (await list({ q, sort: 'purchaseOrderNo,asc', size: 50 }).expect(200)).body.items as { purchaseOrderId: number; inboundStageCounts: object }[];
+      expect(items.map((item) => item.inboundStageCounts)).toEqual([
+        {}, { PUTAWAY: 1 }, { PUTAWAY: 1 }, { PUTAWAY: 1 }, {}, { PUTAWAY: 1 }, { PUTAWAY: 1 }, { PUTAWAY: 1 },
+      ]);
+      for (const item of items) {
+        const open = (await progress(BigInt(item.purchaseOrderId))).filter((row) => !['COMPLETED', 'CANCELLED'].includes(row.stageCode));
+        expect(item.inboundStageCounts).toEqual(open.length === 0 ? {} : { PUTAWAY: open.length });
+      }
+      expect((await stageCounts({ q }).expect(200)).body.counts).toEqual({ LABEL: 0, INSPECTION: 0, HELD: 0, RECEIPT: 0, PUTAWAY: 6 });
+      expect((await list({ q, inboundStage: 'PUTAWAY' }).expect(200)).body.page.total).toBe(6);
+    });
+
     it('⛔ sort 가 열·방향 밖이면 400 sort INVALID 다', async () => {
       const response = await list({ q: Q, sort: 'orderDate,sideways' }).expect(400);
       expect(response.body.errors).toEqual([expect.objectContaining({ field: 'sort', code: 'INVALID' })]);
@@ -599,6 +667,7 @@ describe('입고 관리 허브 — 발주 하나의 LOT 진행 (e2e · 장부 P-
       `UPDATE logistics.inbound_receipt_line SET lot_id = NULL WHERE lot_id IN (${lots})`,
       `DELETE FROM trace.lot WHERE parent_lot_id IN (${lots})`,
       `DELETE FROM trace.lot WHERE plant_id IN (${plants})`,
+      `DELETE FROM trace.inbound_lot WHERE plant_id IN (${plants})`,
       `DELETE FROM logistics.inbound_receipt_line WHERE inbound_receipt_id IN (SELECT inbound_receipt_id FROM logistics.inbound_receipt WHERE inbound_receipt_no LIKE '${PREFIX}%')`,
       `DELETE FROM logistics.inbound_receipt WHERE inbound_receipt_no LIKE '${PREFIX}%'`,
       `DELETE FROM logistics.purchase_order_line WHERE purchase_order_id IN (SELECT purchase_order_id FROM logistics.purchase_order WHERE purchase_order_no LIKE '${PREFIX}%')`,
