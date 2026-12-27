@@ -6,6 +6,8 @@ import { filter } from '../../common/master';
 import { PagedResponse, pageRequest, pagedResponse } from '../../common/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
 import { codeList } from '../count/inventory-count-query.service';
+import { countLineBooks } from './count-book';
+import { REGISTERED } from './inventory-adjustment-rules';
 import {
   InventoryAdjustmentDetail,
   InventoryAdjustmentLineView,
@@ -100,7 +102,7 @@ export class InventoryAdjustmentQueryService {
       rows.map((row) => ({
         ...inventoryAdjustmentView(row),
         approvalStatusCode: row.approval_request?.status_code ?? null,
-        ...(query.withLines === true ? { lines: row.inventory_adjustment_line.map(inventoryAdjustmentLineView) } : {}),
+        ...(query.withLines === true ? { lines: row.inventory_adjustment_line.map((line) => inventoryAdjustmentLineView(line)) } : {}),
       })),
       total,
       page,
@@ -119,7 +121,7 @@ export class InventoryAdjustmentQueryService {
     return {
       detail: {
         inventoryAdjustment: inventoryAdjustmentView(row),
-        lines: await this.linesOf(inventoryAdjustmentId, db),
+        lines: await this.linesOf(inventoryAdjustmentId, row.status_code, db),
       },
       versionNo: row.version_no,
     };
@@ -129,21 +131,27 @@ export class InventoryAdjustmentQueryService {
   async lines(inventoryAdjustmentId: number): Promise<InventoryAdjustmentLineView[]> {
     const exists = await this.prisma.inventory_adjustment.findUnique({
       where: { inventory_adjustment_id: inventoryAdjustmentId },
-      select: { inventory_adjustment_id: true },
+      select: { status_code: true },
     });
     if (!exists) throw new NotFoundException('없는 재고 조정입니다.');
-    return this.linesOf(inventoryAdjustmentId);
+    return this.linesOf(inventoryAdjustmentId, exists.status_code);
   }
 
   private async linesOf(
     inventoryAdjustmentId: number,
+    statusCode: string,
     db: Prisma.TransactionClient = this.prisma,
   ): Promise<InventoryAdjustmentLineView[]> {
     const rows = await db.inventory_adjustment_line.findMany({
       where: { inventory_adjustment_id: inventoryAdjustmentId },
       orderBy: { line_no: 'asc' },
     });
-    return rows.map(inventoryAdjustmentLineView);
+    const books = await countLineBooks(db, statusCode === REGISTERED
+      ? rows.flatMap((row) => (row.inventory_count_line_id === null ? [] : [row.inventory_count_line_id]))
+      : []);
+    return rows.map((row) => inventoryAdjustmentLineView(
+      row, row.inventory_count_line_id === null ? undefined : books.get(row.inventory_count_line_id),
+    ));
   }
 }
 

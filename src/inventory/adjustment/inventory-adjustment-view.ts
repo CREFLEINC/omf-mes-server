@@ -1,5 +1,7 @@
 import { Prisma } from '@prisma/client';
 
+import type { CountLineBook } from './count-book';
+
 /**
  * 계약 `InventoryAdjustment`·`InventoryAdjustmentLine` 으로 옮기는 자리. 등록·치환·전기 PR
  * 이 그대로 재사용한다.
@@ -41,6 +43,9 @@ export interface InventoryAdjustmentLineView {
   uomId: number;
   reasonCode: string;
   inventoryCountLineId: number | null;
+  /** 등록 상태 전표의 실사 줄에만 — 반영 뒤에는 재고가 계속 움직여 뜻이 없다. */
+  countedQty?: number;
+  movedQtyAfterCount?: number;
 }
 
 export interface InventoryAdjustmentDetail {
@@ -62,7 +67,10 @@ export function inventoryAdjustmentView(row: InventoryAdjustmentRow): InventoryA
   };
 }
 
-export function inventoryAdjustmentLineView(row: InventoryAdjustmentLineRow): InventoryAdjustmentLineView {
+export function inventoryAdjustmentLineView(
+  row: InventoryAdjustmentLineRow,
+  book?: Pick<CountLineBook, 'counted' | 'moved'>,
+): InventoryAdjustmentLineView {
   return {
     inventoryAdjustmentLineId: Number(row.inventory_adjustment_line_id),
     inventoryAdjustmentId: Number(row.inventory_adjustment_id),
@@ -74,6 +82,7 @@ export function inventoryAdjustmentLineView(row: InventoryAdjustmentLineRow): In
     uomId: Number(row.uom_id),
     reasonCode: row.reason_code,
     inventoryCountLineId: id(row.inventory_count_line_id),
+    ...(book === undefined ? {} : { countedQty: Number(book.counted), movedQtyAfterCount: Number(book.moved) }),
   };
 }
 

@@ -143,7 +143,7 @@ export class InventoryAdjustmentUpdateService {
         where: { inventory_adjustment_id: inventoryAdjustmentId },
         orderBy: { line_no: 'asc' },
       });
-      return { items: rows.map(inventoryAdjustmentLineView), versionNo: after.version_no };
+      return { items: rows.map((row) => inventoryAdjustmentLineView(row)), versionNo: after.version_no };
     });
   }
 

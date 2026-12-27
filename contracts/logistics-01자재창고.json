@@ -27834,6 +27834,14 @@
       "description": "증감 수량. 음수가 올 수 있다",
       "example": -2
      },
+     "countedQty": {
+      "type": "number",
+      "description": "실사 차이로 만든 줄의 실사 수량(센 수량). 등록 상태 전표의 상세 · 라인 조회에서만 싣는다 — 목록과 줄 치환 응답 · 반영했거나 취소한 전표 · 실사와 상관없는 줄에는 없다"
+     },
+     "movedQtyAfterCount": {
+      "type": "number",
+      "description": "센 시각 뒤 그 재고가 실물로 움직인 수량의 합 — 나가면 음수. 다른 재고 조정은 넣지 않는다. 화면은 「센 수량 9 · 그 뒤 −3 · 반영 뒤 6」처럼 보인다. countedQty 와 함께 실린다"
+     },
      "uomId": {
       "type": "integer",
       "format": "int64",
