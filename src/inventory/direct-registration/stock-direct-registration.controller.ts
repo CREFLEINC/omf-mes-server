@@ -18,7 +18,7 @@ import type { Request, Response } from 'express';
 import { currentSession } from '../../auth/session-resolver.service';
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
-import { runIdempotent } from '../../common/master';
+import { runCreateIdempotent, runIdempotent } from '../../common/master';
 import { ifMatchVersion, setEtag } from '../../common/optimistic-lock';
 import { PagedResponse } from '../../common/pagination';
 import {
@@ -74,8 +74,8 @@ export class StockDirectRegistrationController {
     @Body() body: StockDirectRegistrationCreate,
   ): Promise<DetailBody> {
     const appUserId = userOf(request);
-    const result = await runIdempotent(this.idempotency, request, HttpStatus.CREATED, () =>
-      this.registrations.create(body, appUserId),
+    const result = await runCreateIdempotent<StockDirectRegistrationDetailView>(this.idempotency, request, HttpStatus.CREATED, (transact) =>
+      this.registrations.create(body, appUserId, transact),
     );
     return answer(response, result);
   }

@@ -85,12 +85,13 @@ function stub(options: { status?: string; reasonCodes?: string[] } = {}) {
       return 'MIR-20260907-0001';
     },
   };
-  return {
-    service: new MaterialIssueRequestService(
+  const service = new MaterialIssueRequestService(
       prisma as unknown as PrismaService,
       numbering as unknown as NumberingService,
       { notify: async () => undefined } as unknown as PickingHandoverNotifier,
-    ),
+  );
+  return {
+    create: (input: MaterialIssueRequestCreate) => service.create(input, 3, (work) => prisma.$transaction(work as never) as never),
     created,
     periods,
   };
@@ -119,18 +120,18 @@ async function errorsOf(work: Promise<unknown>): Promise<ErrorItem[]> {
 
 describe('자재 출고요청 발행', () => {
   it('lines 가 비면 400 LINE_REQUIRED', async () => {
-    const { service } = stub();
+    const { create } = stub();
 
-    const errors = await errorsOf(service.create(body({ lines: [] }), 3));
+    const errors = await errorsOf(create(body({ lines: [] })));
 
     expect(errors[0]).toMatchObject({ field: 'lines', code: 'LINE_REQUIRED' });
   });
 
   it('requestedQty 가 0 이면 400 RANGE', async () => {
-    const { service } = stub();
+    const { create } = stub();
 
     const errors = await errorsOf(
-      service.create(body({ lines: [{ itemId: 10, requestedQty: 0, uomId: 20 }] }), 3),
+      create(body({ lines: [{ itemId: 10, requestedQty: 0, uomId: 20 }] })),
     );
 
     // 오류가 짚는 자리는 배열 안이다 — 화면이 그 줄을 붉힌다.
@@ -138,9 +139,9 @@ describe('자재 출고요청 발행', () => {
   });
 
   it('reasonCode 는 필수가 아니다', async () => {
-    const { service, created } = stub();
+    const { create, created } = stub();
 
-    const detail = await service.create(body(), 3);
+    const detail = await create(body());
 
     expect(created.header).toMatchObject({ reason_code: null, status_code: 'REGISTERED' });
     // 주체는 세션 계정이다(R-12) · 라인 번호는 서버가 1..M 으로 매긴다.
@@ -150,19 +151,19 @@ describe('자재 출고요청 발행', () => {
   });
 
   it('reasonCode 값이 목록 밖이면 400', async () => {
-    const { service } = stub({ reasonCodes: ['URGENT_WO_RESPONSE'] });
+    const { create } = stub({ reasonCodes: ['URGENT_WO_RESPONSE'] });
 
-    const errors = await errorsOf(service.create(body({ reasonCode: 'NO_SUCH' }), 3));
+    const errors = await errorsOf(create(body({ reasonCode: 'NO_SUCH' })));
 
     expect(errors[0]).toMatchObject({ field: 'reasonCode', code: 'INVALID' });
-    await expect(service.create(body({ reasonCode: 'URGENT_WO_RESPONSE' }), 3)).resolves.toBeDefined();
+    await expect(create(body({ reasonCode: 'URGENT_WO_RESPONSE' }))).resolves.toBeDefined();
   });
 
   it('취소된 W/O 면 400 STATE_LOCKED', async () => {
     for (const status of ['CANCELLED', 'CLOSED']) {
-      const { service } = stub({ status });
+      const { create } = stub({ status });
 
-      const errors = await errorsOf(service.create(body(), 3));
+      const errors = await errorsOf(create(body()));
 
       expect(errors[0]).toMatchObject({ field: 'workOrderId', code: 'STATE_LOCKED' });
     }
@@ -170,22 +171,22 @@ describe('자재 출고요청 발행', () => {
 
   it('COMPLETED 인 W/O 에는 요청이 선다', async () => {
     // 마감 전이라 정정 출고가 선다 — 거부하면 업무를 없앤다(R-13).
-    const { service, created } = stub({ status: 'COMPLETED' });
+    const { create, created } = stub({ status: 'COMPLETED' });
 
-    await service.create(body(), 3);
+    await create(body());
 
     expect(created.header).toMatchObject({ work_order_id: 5 });
   });
 
   it('businessDate 는 형식만 본다', async () => {
-    const { service } = stub();
+    const { create } = stub();
 
-    const errors = await errorsOf(service.create(body({ businessDate: '2026-13-39' }), 3));
+    const errors = await errorsOf(create(body({ businessDate: '2026-13-39' })));
     expect(errors[0]).toMatchObject({ field: 'businessDate', code: 'INVALID' });
 
     // ⛔ 형식이 맞으면 그대로 채번의 기간 축이 되고 «저장은 안 된다» — 담을 칸이 없다(C-8).
     const passing = stub();
-    await passing.service.create(body({ businessDate: '2026-09-07' }), 3);
+    await passing.create(body({ businessDate: '2026-09-07' }));
     expect(passing.periods).toEqual(['2026-09-07']);
     expect(Object.keys(passing.created.header)).not.toContain('business_date');
   });

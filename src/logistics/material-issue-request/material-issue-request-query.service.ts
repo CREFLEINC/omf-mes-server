@@ -119,11 +119,11 @@ export class MaterialIssueRequestQueryService {
   }
 
   /** 행마다 파생 값과 창고 보충 칸(피처 004) — 동적 부족·출고 전표는 한 쪽을 한 번에 읽는다. */
-  private async views(rows: DerivedRow[]): Promise<MaterialIssueRequestView[]> {
-    const shortages = await lineShortages(this.prisma, rows);
-    const issues = await replenishmentGoodsIssues(this.prisma, replenishmentIds(rows));
-    const completed = await issueCompletedDates(this.prisma, rows);
-    const demand = await demandWorkOrders(this.prisma, rows.map((row) => row.material_issue_request_id));
+  private async views(rows: DerivedRow[], db: Prisma.TransactionClient = this.prisma): Promise<MaterialIssueRequestView[]> {
+    const shortages = await lineShortages(db, rows);
+    const issues = await replenishmentGoodsIssues(db, replenishmentIds(rows));
+    const completed = await issueCompletedDates(db, rows);
+    const demand = await demandWorkOrders(db, rows.map((row) => row.material_issue_request_id));
     return rows.map((row) => {
       const derived = derive(row, shortages);
       return {
@@ -220,32 +220,32 @@ export class MaterialIssueRequestQueryService {
   }
 
   /** 발행 응답의 `requests` — 만든 요청들을 목록과 같은 모양으로(한 질의). */
-  async headers(ids: number[]): Promise<MaterialIssueRequestView[]> {
-    const rows = await this.prisma.material_issue_request.findMany({
+  async headers(ids: number[], db: Prisma.TransactionClient = this.prisma): Promise<MaterialIssueRequestView[]> {
+    const rows = await db.material_issue_request.findMany({
       where: { material_issue_request_id: { in: ids } },
       include: DERIVED_INCLUDE,
       orderBy: { material_issue_request_id: 'asc' },
     });
-    return this.views(rows);
+    return this.views(rows, db);
   }
 
   /** 없으면 404 다(계약 선언 · 출고 상세 선례). */
-  async get(materialIssueRequestId: number): Promise<MaterialIssueRequestDetail> {
-    const row = await this.prisma.material_issue_request.findUnique({
+  async get(materialIssueRequestId: number, db: Prisma.TransactionClient = this.prisma): Promise<MaterialIssueRequestDetail> {
+    const row = await db.material_issue_request.findUnique({
       where: { material_issue_request_id: materialIssueRequestId },
       include: DERIVED_INCLUDE,
     });
     if (!row) throw new NotFoundException('없는 출고 요청입니다.');
-    const lines = await this.prisma.material_issue_request_line.findMany({
+    const lines = await db.material_issue_request_line.findMany({
       where: { material_issue_request_id: materialIssueRequestId },
       orderBy: { line_no: 'asc' },
     });
-    const [shortages, issues] = await Promise.all([lineShortages(this.prisma, [row]), replenishmentGoodsIssues(this.prisma, replenishmentIds([row]))]);
+    const [shortages, issues] = await Promise.all([lineShortages(db, [row]), replenishmentGoodsIssues(db, replenishmentIds([row]))]);
     const derived = derive(row, shortages);
     // 통째 요청(피처 021 FR-021) — 줄 아래 LOT 줄과 요청의 출고 완료 기록.
-    const whole = row.whole_lot ? await wholeLotDetail(this.prisma, row.material_issue_request_id) : null;
-    const completed = await issueCompletedDates(this.prisma, [row]);
-    const demand = await demandWorkOrders(this.prisma, [row.material_issue_request_id]);
+    const whole = row.whole_lot ? await wholeLotDetail(db, row.material_issue_request_id) : null;
+    const completed = await issueCompletedDates(db, [row]);
+    const demand = await demandWorkOrders(db, [row.material_issue_request_id]);
     return {
       materialIssueRequest: {
         ...materialIssueRequestView(row, derived), ...replenishmentFields(row, derived.displayStatus, issues.get(row.material_issue_request_id), true),

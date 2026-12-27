@@ -25,6 +25,7 @@ import { ISSUE_REQUEST_REGISTERED } from '../src/logistics/material-issue-reques
 import { parseIfMatch } from '../src/common/optimistic-lock';
 import { MaterialIssueFixture } from './support/material-issue-fixture';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { expectOnceAfterFailure } from './support/resend-after-failure';
 import { ISSUE_REGISTERED } from '../src/production/work-order/material-issue';
 
 const LOGIN_ID = 'e2e-mir-probe';
@@ -312,6 +313,12 @@ describe('자재 출고요청 조회 3건 + 발행 (e2e)', () => {
       bomComponentId: Number(ids.bomComponentB),
       issuedQty: 0,
     });
+  });
+
+  it('⭐ 저장이 실패하면 요청이 남지 않고, 같은 키로 다시 보내면 한 번만 만든다', async () => {
+    const [key, body] = [randomUUID(), createBody()];
+
+    await expectOnceAfterFailure(prisma, () => post(body, key), 201);
   });
 
   it('같은 Idempotency-Key 재전송이 요청을 두 벌 만들지 않는다', async () => {
@@ -845,13 +852,21 @@ describe('추가 출고 요청 — 생산 창고 공장 (e2e)', () => {
     const lineId = await fx.line('P1', `${code}-L`, await fx.department(`${code}-D`, Object.values(warehouses)));
     return { lineId, warehouses };
   }
-  const post = (body: Record<string, unknown>) =>
+  const post = (body: Record<string, unknown>, key = randomUUID()) =>
     request(app.getHttpServer())
       .post('/api/logistics/material-issue-requests')
       .set('Cookie', fx.cookie)
-      .set('Idempotency-Key', randomUUID())
+      .set('Idempotency-Key', key)
       .send({ businessDate: '2026-11-04', occurredAt: '2026-11-04T03:00:00.000Z', ...body });
   const lineOf = (item: 'X' | 'Y' | 'Z' | 'W', qty: number) => ({ itemId: Number(fx.items[item]), requestedQty: qty, uomId: Number(fx.ids.uom) });
+
+  it('⭐ 생산 창고 요청도 저장이 실패하면 남지 않고, 같은 키로 다시 보내면 한 번만 만든다', async () => {
+    const { lineId } = await setup({ A: [['X', 100]] });
+    const workOrderId = Number(await fx.workOrder({ plantKey: 'P1', lineId, operation: 'X20', productionDate: fx.nextWeekday('P1', 1) }));
+    const key = randomUUID();
+
+    await expectOnceAfterFailure(prisma, () => post({ workOrderId, reasonCode: 'SHORTAGE_SUPPLEMENT', lines: [lineOf('X', 20)] }, key), 201);
+  });
 
   it('US4-7 긴급 대응 사유로 예정을 넘으면 409(가져갈 수 있음) → 확인하면 만들고, 다음 주 요청에 부족 20(자재창고에도 없음) · 이력', async () => {
     const { lineId, warehouses } = await setup({ A: [['X', 100]] });

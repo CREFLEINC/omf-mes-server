@@ -2,6 +2,7 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE, field } from '../../common/errors';
+import type { WriteTransaction } from '../../common/master';
 import { DocumentStateService } from '../../core/document-state';
 import { availableQty, lockPairs, pairKey, plannedLines } from '../../core/material-issue/planned-stock';
 import { MaterialIssueReleaser } from '../../core/material-issue/release-request';
@@ -56,16 +57,20 @@ export class PlannedManualRequestCreator {
     this.releaser = new MaterialIssueReleaser(documentState, pickingNotices);
   }
 
-  async create(input: MaterialIssueRequestCreate, appUserId: number, plantId: bigint): Promise<PlannedCreateResult> {
+  async create(
+    input: MaterialIssueRequestCreate, appUserId: number, plantId: bigint, transact: WriteTransaction<PlannedCreateResult>,
+  ): Promise<PlannedCreateResult> {
     const plan = await this.prepare(input, plantId);
     const count = plan.warehouseIds.length;
     const requestNos = await this.numbering.nextMany('MATERIAL_ISSUE_REQUEST', plantId, input.businessDate, count);
     const pickingNos = await this.numbering.nextMany('PICKING_ORDER', plantId, input.businessDate, count);
-    const ids = await this.prisma.$transaction((tx) => this.write(tx, input, appUserId, plan, requestNos, pickingNos));
-    const rows = await this.prisma.material_issue_request.findMany({ where: { material_issue_request_id: { in: ids } }, orderBy: { material_issue_request_id: 'asc' } });
-    const lines = await this.prisma.material_issue_request_line.findMany({ where: { material_issue_request_id: ids[0] }, orderBy: { line_no: 'asc' } });
-    const views = rows.map((row) => materialIssueRequestView(row));
-    return { materialIssueRequest: views[0], lines: lines.map((line) => materialIssueRequestLineView(line)), requests: views };
+    return transact(async (tx) => {
+      const ids = await this.write(tx, input, appUserId, plan, requestNos, pickingNos);
+      const rows = await tx.material_issue_request.findMany({ where: { material_issue_request_id: { in: ids } }, orderBy: { material_issue_request_id: 'asc' } });
+      const lines = await tx.material_issue_request_line.findMany({ where: { material_issue_request_id: ids[0] }, orderBy: { line_no: 'asc' } });
+      const views = rows.map((row) => materialIssueRequestView(row));
+      return { materialIssueRequest: views[0], lines: lines.map((line) => materialIssueRequestLineView(line)), requests: views };
+    });
   }
 
   /** 트랜잭션 밖 — 후보 창고 D(또는 고른 창고)·공장 오늘·보충 행. */

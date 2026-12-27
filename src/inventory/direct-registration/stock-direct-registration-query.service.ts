@@ -205,10 +205,12 @@ export class StockDirectRegistrationQueryService {
     return { items: rows.map(view), page: { page, size, total: Number(total) }, statusCounts };
   }
 
-  async get(id: bigint | number, actorId: number | null = null): Promise<StockDirectRegistrationDetailView> {
-    const [row] = await this.rows(Prisma.sql`WHERE r.stock_direct_registration_id = ${BigInt(id)}`, actorId);
+  async get(
+    id: bigint | number, actorId: number | null = null, db: Prisma.TransactionClient = this.prisma,
+  ): Promise<StockDirectRegistrationDetailView> {
+    const [row] = await this.rows(Prisma.sql`WHERE r.stock_direct_registration_id = ${BigInt(id)}`, actorId, db);
     if (row === undefined) throw new NotFoundException('없는 재고 직접 등록입니다.');
-    const lots = row.status_code !== 'POSTED' ? [] : await this.prisma.lot.findMany({
+    const lots = row.status_code !== 'POSTED' ? [] : await db.lot.findMany({
       where: { source_type_code: STOCK_DIRECT_REGISTRATION_SOURCE, source_id: row.stock_direct_registration_id },
       select: { lot_id: true, lot_no: true },
       orderBy: { lot_id: 'asc' },
@@ -216,7 +218,7 @@ export class StockDirectRegistrationQueryService {
     return { ...view(row), lots: lots.map((lot) => ({ lotId: Number(lot.lot_id), lotNo: lot.lot_no })) };
   }
 
-  private rows(tail: Prisma.Sql, actorId: number | null): Promise<Row[]> {
+  private rows(tail: Prisma.Sql, actorId: number | null, db: Prisma.TransactionClient = this.prisma): Promise<Row[]> {
     /* 지금 차례 = 결재 중 요청에서 아직 판정 없는 가장 앞 단계. 그 단계 결재자가 보는 사람이면 참. */
     const canDecide = actorId === null ? Prisma.sql`FALSE` : Prisma.sql`EXISTS (
       SELECT 1 FROM app.approval_request ar
@@ -225,7 +227,7 @@ export class StockDirectRegistrationQueryService {
          AND s.decision_code IS NULL AND s.approver_id = ${BigInt(actorId)}
          AND s.step_no = (SELECT min(s2.step_no) FROM app.approval_step s2
                            WHERE s2.approval_request_id = ar.approval_request_id AND s2.decision_code IS NULL))`;
-    return this.prisma.$queryRaw<Row[]>`
+    return db.$queryRaw<Row[]>`
       SELECT r.stock_direct_registration_id, r.registration_no, r.stock_direct_registration_batch_id, sb.batch_no,
              r.plant_id, r.lot_type_code,
              r.item_id, i.item_code, i.item_name, r.qty, r.uom_id, u.uom_code,

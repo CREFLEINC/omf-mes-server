@@ -2,6 +2,7 @@ import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { ConflictException, ContractException } from '../../common/errors';
+import type { WriteTransaction } from '../../common/master';
 import { ApprovalService } from '../../core/approval';
 import { NumberingService } from '../../core/numbering';
 import { siteToday } from '../../planning/routing/routing.service';
@@ -56,7 +57,9 @@ export class StockDirectRegistrationBatchService {
   }
 
   /** 등록 + 결재 상신. 한 줄이라도 틀리거나 결재선이 없으면 아무것도 남기지 않는다. */
-  async create(input: BatchInput, appUserId: number): Promise<StockDirectRegistrationBatchView> {
+  async create(
+    input: BatchInput, appUserId: number, transact: WriteTransaction<StockDirectRegistrationBatchView>,
+  ): Promise<StockDirectRegistrationBatchView> {
     const checked = await checkBatch(this.prisma, input);
     const lineErrors = checked.lines.flatMap((line) =>
       line.errors.map((error) => ({ ...error, field: `lines[${line.index}].${error.field ?? ''}` })));
@@ -70,11 +73,10 @@ export class StockDirectRegistrationBatchService {
       const inspectionRequestNos = await this.numbering.nextMany(INSPECTION_REQUEST, checked.plantId, today, count);
       const approvalRequestNo = await this.numbering.next('APPROVAL_REQUEST', null, today);
       try {
-        const id = await this.prisma.$transaction(
-          (tx) => this.insert(tx, checked, { batchNo, registrationNos, inspectionRequestNos, approvalRequestNo }, appUserId),
-          { timeout: 30_000, maxWait: 5_000 },
-        );
-        return await this.get(id, appUserId);
+        return await transact(async (tx) => {
+          const id = await this.insert(tx, checked, { batchNo, registrationNos, inspectionRequestNos, approvalRequestNo }, appUserId);
+          return this.get(id, appUserId, tx);
+        }, { timeout: 30_000, maxWait: 5_000 });
       } catch (error) {
         if (!isDuplicateNo(error)) throw error;
         if (attempt >= NUMBER_RETRY) throw new ConflictException('user', '등록 번호를 매기지 못했습니다. 다시 시도해 주세요.');
@@ -133,14 +135,16 @@ export class StockDirectRegistrationBatchService {
     return batchId;
   }
 
-  async get(id: bigint | number, actorId: number | null = null): Promise<StockDirectRegistrationBatchView> {
+  async get(
+    id: bigint | number, actorId: number | null = null, db: Prisma.TransactionClient = this.prisma,
+  ): Promise<StockDirectRegistrationBatchView> {
     const canDecide = actorId === null ? Prisma.sql`FALSE` : Prisma.sql`EXISTS (
       SELECT 1 FROM app.approval_step s
        WHERE s.approval_request_id = ar.approval_request_id AND ar.status_code = 'PENDING'
          AND s.decision_code IS NULL AND s.approver_id = ${BigInt(actorId)}
          AND s.step_no = (SELECT min(s2.step_no) FROM app.approval_step s2
                            WHERE s2.approval_request_id = ar.approval_request_id AND s2.decision_code IS NULL))`;
-    const [row] = await this.prisma.$queryRaw<BatchRow[]>`
+    const [row] = await db.$queryRaw<BatchRow[]>`
       SELECT b.stock_direct_registration_batch_id, b.batch_no, b.plant_id, b.item_type_codes, b.reason_code, b.remarks,
              b.line_count, b.status_code, b.approval_request_id, ar.status_code AS approval_status_code,
              ${canDecide} AS can_decide, b.created_at, au.user_name AS created_by_name, b.posted_at

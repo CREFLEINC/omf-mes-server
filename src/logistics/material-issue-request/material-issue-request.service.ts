@@ -2,7 +2,7 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE, ErrorItem, field, one } from '../../common/errors';
-import { assertCodeValues } from '../../common/master';
+import { assertCodeValues, type WriteTransaction } from '../../common/master';
 import { loadStockUomTable, toStockUom } from '../../core/bom';
 import { fitToPackage, itemPackages, settleFitToAllocation, shortageByLine, type PackageFit } from '../../core/material-issue/package-rounding';
 import { usesProductionWarehouses } from '../../core/material-issue/source-warehouse';
@@ -68,12 +68,13 @@ export class MaterialIssueRequestService {
   async create(
     requested: MaterialIssueRequestCreate,
     appUserId: number,
+    transact: WriteTransaction<PlannedCreateResult>,
   ): Promise<PlannedCreateResult> {
     const { plantId, responsibleWorkerId } = await this.assertCreatable(requested);
     const inStock = await this.inStockUom(requested, plantId);
     // 생산 창고를 쓰는 공장은 생산 창고 → 생산 현장 요청이다(FR-011). 아니면 이 기능 전 경로 그대로(FR-009a).
     if (this.planned !== undefined && (await usesProductionWarehouses(this.prisma, plantId))) {
-      return this.planned.create(inStock, appUserId, plantId);
+      return this.planned.create(inStock, appUserId, plantId, transact);
     }
     const { input: fittedInput, fits: fitted } = await this.fittedToPackage(inStock, plantId);
     if (fittedInput.destinationLocationId == null) {
@@ -100,8 +101,10 @@ export class MaterialIssueRequestService {
       ...fittedInput,
       lines: fittedInput.lines.map((line, index) => ({ ...line, requestedQty: fits[index].requestedQty.toNumber() })),
     };
-    const detail = await this.prisma.$transaction((tx) => this.write(tx, input, fits, no, picking, appUserId));
-    return { ...detail, requests: [detail.materialIssueRequest] };
+    return transact(async (tx) => {
+      const detail = await this.write(tx, input, fits, no, picking, appUserId);
+      return { ...detail, requests: [detail.materialIssueRequest] };
+    });
   }
 
   /**

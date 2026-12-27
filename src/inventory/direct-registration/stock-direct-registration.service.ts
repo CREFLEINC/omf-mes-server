@@ -2,6 +2,7 @@ import { Injectable, NotFoundException, OnModuleInit } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { ConflictException, ERROR_CODE, field, one } from '../../common/errors';
+import type { WriteTransaction } from '../../common/master';
 import { assertUpdated } from '../../common/optimistic-lock';
 import { ApprovalService } from '../../core/approval';
 import { InventoryPostingService } from '../../core/inventory-posting';
@@ -60,7 +61,9 @@ export class StockDirectRegistrationService implements OnModuleInit {
   }
 
   /** 등록 + 결재 상신. 결재선이 없으면 등록도 남기지 않는다(한 트랜잭션). */
-  async create(input: StockDirectRegistrationCreate, appUserId: number): Promise<StockDirectRegistrationDetailView> {
+  async create(
+    input: StockDirectRegistrationCreate, appUserId: number, transact: WriteTransaction<StockDirectRegistrationDetailView>,
+  ): Promise<StockDirectRegistrationDetailView> {
     const checked = await checkRegistration(this.prisma, input, siteToday());
     const today = siteToday();
     for (let attempt = 0; ; attempt += 1) {
@@ -69,7 +72,7 @@ export class StockDirectRegistrationService implements OnModuleInit {
       const approvalRequestNo = await this.numbering.next('APPROVAL_REQUEST', null, today);
       const inspectionRequestNo = await this.numbering.next(INSPECTION_REQUEST, checked.plantId, today);
       try {
-        const id = await this.prisma.$transaction(async (tx) => {
+        return await transact(async (tx) => {
           const row = await tx.stock_direct_registration.create({
             data: {
               registration_no: registrationNo,
@@ -82,9 +85,8 @@ export class StockDirectRegistrationService implements OnModuleInit {
             select: { stock_direct_registration_id: true },
           });
           await this.requestApproval(tx, row.stock_direct_registration_id, checked, approvalRequestNo, appUserId);
-          return row.stock_direct_registration_id;
+          return this.queries.get(row.stock_direct_registration_id, appUserId, tx);
         });
-        return await this.queries.get(id, appUserId);
       } catch (error) {
         if (!isDuplicateNo(error)) throw error;
         if (attempt >= NUMBER_RETRY) throw new ConflictException('user', '등록 번호를 매기지 못했습니다. 다시 시도해 주세요.');

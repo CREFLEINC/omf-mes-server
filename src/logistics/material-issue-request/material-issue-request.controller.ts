@@ -15,10 +15,11 @@ import type { Request } from 'express';
 import { currentSession } from '../../auth/session-resolver.service';
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
-import { runIdempotent } from '../../common/master';
+import { runCreateIdempotent } from '../../common/master';
 import { PagedResponse } from '../../common/pagination';
 import { MaterialIssueRequestQuery, MaterialIssueRequestQueryService } from './material-issue-request-query.service';
 import { MaterialIssueRequestDetail, MaterialIssueRequestView } from './material-issue-request-view';
+import { PlannedCreateResult } from './manual-request-planned';
 import { MaterialIssueRequestCreate, MaterialIssueRequestService } from './material-issue-request.service';
 import { FreeStockQuery, FreeStockRow, FreeStockService } from './free-stock.service';
 import { PlannedStockQuery, PlannedStockService } from './planned-stock.service';
@@ -91,11 +92,13 @@ export class MaterialIssueRequestController {
   ): Promise<unknown> {
     const appUserId = userOf(request);
     // 응답은 조회와 같은 모양(이름·화면 값)이다 — 만든 뒤 조회 서비스로 다시 읽는다(피처 003 · W-02-10).
-    return runIdempotent(this.idempotency, request, HttpStatus.CREATED, async () => {
-      const created = await this.requests.create(body, appUserId);
-      const ids = created.requests.map((row) => row.materialIssueRequestId);
-      return { ...(await this.queries.get(ids[0])), requests: await this.queries.headers(ids) };
-    });
+    return runCreateIdempotent<PlannedCreateResult>(this.idempotency, request, HttpStatus.CREATED, (transact) =>
+      this.requests.create(body, appUserId, (work, options) => transact(async (tx) => {
+        const created = await work(tx);
+        const ids = created.requests.map((row) => row.materialIssueRequestId);
+        return { ...(await this.queries.get(ids[0], tx)), requests: await this.queries.headers(ids, tx) };
+      }, options)),
+    );
   }
 }
 

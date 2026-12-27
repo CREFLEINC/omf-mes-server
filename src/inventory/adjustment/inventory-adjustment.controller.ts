@@ -18,7 +18,7 @@ import type { Request, Response } from 'express';
 import { currentSession } from '../../auth/session-resolver.service';
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
-import { runIdempotent, runVersioned } from '../../common/master';
+import { runCreateIdempotent, runIdempotent, runVersioned } from '../../common/master';
 import { ifMatchVersion, setEtag } from '../../common/optimistic-lock';
 import { PagedResponse } from '../../common/pagination';
 import { inventoryWriteActorOf } from '../inventory-write-actor';
@@ -36,7 +36,7 @@ import {
   InventoryAdjustmentLineCreate,
 } from './inventory-adjustment-rules';
 import { InventoryAdjustmentUpdateService } from './inventory-adjustment-update.service';
-import { InventoryAdjustmentService, PostAdjustmentRequest } from './inventory-adjustment.service';
+import { InventoryAdjustmentCreated, InventoryAdjustmentService, PostAdjustmentRequest } from './inventory-adjustment.service';
 
 /**
  * 재고 조정 7건 전부. 화면은 재고 현황 관리 `W-01-07` 이 소유한다(재고조정 `W-01-12` 탭을 합쳤다 · omf-all-around#394).
@@ -80,8 +80,8 @@ export class InventoryAdjustmentController {
     @Res({ passthrough: true }) response: Response,
     @Body() body: InventoryAdjustmentCreate,
   ): Promise<InventoryAdjustmentDetail> {
-    const result = await runIdempotent(this.idempotency, request, HttpStatus.CREATED, () =>
-      this.adjustments.create(body, inventoryWriteActorOf(request, 'POST /inventory/adjustments')),
+    const result = await runCreateIdempotent<InventoryAdjustmentCreated>(this.idempotency, request, HttpStatus.CREATED, (transact) =>
+      this.adjustments.create(body, inventoryWriteActorOf(request, 'POST /inventory/adjustments'), transact),
     );
     setEtag(response, result.versionNo);
     return result.detail;
