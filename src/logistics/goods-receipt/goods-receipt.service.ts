@@ -5,7 +5,7 @@ import { InventoryPostingService } from '../../core/inventory-posting';
 import { NumberingService } from '../../core/numbering';
 import { IF_GOODS_RECEIPT, OutboxService, outboxMessageKey } from '../../core/outbox';
 import { ConflictException, ContractException, ERROR_CODE, ErrorItem } from '../../common/errors';
-import { assertCodeValues } from '../../common/master';
+import { type WriteTransaction, assertCodeValues } from '../../common/master';
 import { PagedResponse, pageRequest, pagedResponse } from '../../common/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
 import { recordTerminalWorkerAudit } from '../../audit/terminal-worker-audit';
@@ -90,22 +90,25 @@ export class GoodsReceiptService {
     );
   }
 
-  async get(goodsReceiptId: number): Promise<{ detail: GoodsReceiptDetail; versionNo: number }> {
-    const row = await this.prisma.goods_receipt.findUnique({
+  /** 등록은 커밋 전에 응답을 만드느라 자기 트랜잭션을 넘긴다. */
+  async get(
+    goodsReceiptId: number, db: Prisma.TransactionClient = this.prisma,
+  ): Promise<{ detail: GoodsReceiptDetail; versionNo: number }> {
+    const row = await db.goods_receipt.findUnique({
       where: { goods_receipt_id: goodsReceiptId },
     });
     if (!row) throw new NotFoundException('없는 입고 전표입니다.');
     return {
       detail: {
-        goodsReceipt: receiptView(row, (await this.erpQueued([row.goods_receipt_id])).has(row.goods_receipt_id)),
-        lines: await this.lines(goodsReceiptId),
+        goodsReceipt: receiptView(row, (await this.erpQueued([row.goods_receipt_id], db)).has(row.goods_receipt_id)),
+        lines: await this.lines(goodsReceiptId, db),
       },
       versionNo: row.version_no,
     };
   }
 
-  async lines(goodsReceiptId: number): Promise<GoodsReceiptLineView[]> {
-    const rows = await this.prisma.goods_receipt_line.findMany({
+  async lines(goodsReceiptId: number, db: Prisma.TransactionClient = this.prisma): Promise<GoodsReceiptLineView[]> {
+    const rows = await db.goods_receipt_line.findMany({
       where: { goods_receipt_id: goodsReceiptId },
       include: LINE_INCLUDE,
       orderBy: { line_no: 'asc' },
@@ -121,7 +124,9 @@ export class GoodsReceiptService {
     return assertNotPurchaseInbound(this.prisma, input);
   }
 
-  async create(input: GoodsReceiptRequest, actorOrUser: LogisticsWriteActor | number): Promise<GoodsReceiptDetail> {
+  async create(
+    input: GoodsReceiptRequest, actorOrUser: LogisticsWriteActor | number, transact: WriteTransaction<GoodsReceiptDetail>,
+  ): Promise<GoodsReceiptDetail> {
     const actor: LogisticsWriteActor = typeof actorOrUser === 'number' ? { appUserId: actorOrUser } : actorOrUser;
     await this.assertWritable(input);
 
@@ -136,7 +141,7 @@ export class GoodsReceiptService {
         for (let line = 0; line < input.lines.length; line += 1) {
           putawayNos.push(await this.numbering.next('PUTAWAY_TASK', plantId, input.businessDate));
         }
-        const goodsReceiptId = await this.prisma.$transaction(async (tx) => {
+        return await transact(async (tx) => {
           await assertInboundLotsWithin(tx, input);
           const posted = await withProductReceiptStatuses(tx, input);
           const id = await postReceipt(tx, this.posting, posted, actor.appUserId, receiptNo, putawayNos);
@@ -155,9 +160,8 @@ export class GoodsReceiptService {
           if (actor.terminalAudit !== undefined) await recordTerminalWorkerAudit(tx, {
             actor: actor.terminalAudit, targetTypeCode: 'GOODS_RECEIPT', targetId: id, eventTypeCode: 'CREATE',
           });
-          return id;
+          return (await this.get(Number(id), tx)).detail;
         });
-        return (await this.get(Number(goodsReceiptId))).detail;
       } catch (error) {
         if (!isDuplicateNo(error)) throw error;
         if (attempt >= NUMBER_RETRY) {
@@ -168,9 +172,9 @@ export class GoodsReceiptService {
   }
 
   /** ERP 송신 대기열에 적재된 입고 — 적재이지 전송이 아니다(계약 `erpMessageQueued`). */
-  private async erpQueued(goodsReceiptIds: bigint[]): Promise<Set<bigint>> {
+  private async erpQueued(goodsReceiptIds: bigint[], db: Prisma.TransactionClient = this.prisma): Promise<Set<bigint>> {
     if (goodsReceiptIds.length === 0) return new Set();
-    const rows = await this.prisma.integration_message.findMany({
+    const rows = await db.integration_message.findMany({
       where: {
         interface_code: IF_GOODS_RECEIPT,
         target_type_code: GOODS_RECEIPT_TARGET,

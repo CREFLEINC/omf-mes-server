@@ -82,6 +82,17 @@ function fake(seed: { duplicateNo?: boolean; duplicateTarget?: string; auditFail
         recorded.updated.push(args);
         return Promise.resolve({});
       },
+      findUniqueOrThrow: () =>
+        Promise.resolve({
+          recycle_entry_id: ENTRY_ID,
+          item_id: BigInt(ITEM_ID),
+          recycle_qty: new Prisma.Decimal('12.5'),
+          uom_id: BigInt(UOM_ID),
+          warehouse_id: BigInt(WAREHOUSE_ID),
+          destination_location_id: BigInt(LOCATION_ID),
+          processed_at: new Date(AT),
+          lot: { lot_id: LOT_ID, lot_no: LOT_NO },
+        }),
     },
   } as unknown as Prisma.TransactionClient;
 
@@ -250,19 +261,6 @@ describe('RecycleEntryService — 번호는 트랜잭션 밖에서 뽑는다', (
           return Promise.resolve(0);
         },
       },
-      recycle_entry: {
-        findUniqueOrThrow: () =>
-          Promise.resolve({
-            recycle_entry_id: ENTRY_ID,
-            item_id: BigInt(ITEM_ID),
-            recycle_qty: new Prisma.Decimal('12.5'),
-            uom_id: BigInt(UOM_ID),
-            warehouse_id: BigInt(WAREHOUSE_ID),
-            destination_location_id: BigInt(LOCATION_ID),
-            processed_at: new Date(AT),
-            lot: { lot_id: LOT_ID, lot_no: LOT_NO },
-          }),
-      },
       $transaction: (work: (client: Prisma.TransactionClient) => Promise<unknown>) => {
         recorded.order.push('$transaction');
         return work(tx);
@@ -276,13 +274,16 @@ describe('RecycleEntryService — 번호는 트랜잭션 밖에서 뽑는다', (
       },
     } as unknown as NumberingService;
 
-    return { service: new RecycleEntryService(prisma, posting, numbering, lots), recorded };
+    const service = new RecycleEntryService(prisma, posting, numbering, lots);
+    const create = (body: Parameters<typeof service.create>[0]) =>
+      service.create(body, { workerNo: 'W-1', appUserId: USER_ID }, (work) => prisma.$transaction(work));
+    return { create, recorded };
   }
 
   it('9. 호출 **순서**가 「건 → LOT → 건 UPDATE → 전기」다 — `lot.source_id` 가 건 id 다', async () => {
     const harness = stub();
 
-    await harness.service.create(input(), { workerNo: 'W-1', appUserId: USER_ID });
+    await harness.create(input());
 
     expect(harness.recorded.order).toEqual([
       'numbering.next',
@@ -298,10 +299,7 @@ describe('RecycleEntryService — 번호는 트랜잭션 밖에서 뽑는다', (
   it('10. 채번이 `$transaction` 을 **열기 전**이다 · 기간 축은 본문 `businessDate` 다', async () => {
     const harness = stub();
 
-    await harness.service.create(input({ businessDate: '2026-08-12' }), {
-      workerNo: 'W-1',
-      appUserId: USER_ID,
-    });
+    await harness.create(input({ businessDate: '2026-08-12' }));
 
     // 안에서 부르면 한 요청이 커넥션을 둘 쥐어 풀 고갈 시 `P2024` 로 죽는다(I-2 R-2).
     const { order } = harness.recorded;
@@ -319,9 +317,7 @@ describe('RecycleEntryService — 번호는 트랜잭션 밖에서 뽑는다', (
     async (duplicateTarget) => {
       const harness = stub({ duplicateNo: true, duplicateTarget });
 
-      const caught = await harness.service
-        .create(input(), { workerNo: 'W-1', appUserId: USER_ID })
-        .catch((error: unknown) => error);
+      const caught = await harness.create(input()).catch((error: unknown) => error);
 
       expect(caught).toBeInstanceOf(ConflictException);
       expect(harness.recorded.order.filter((step) => step === 'numbering.next')).toHaveLength(4);

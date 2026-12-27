@@ -1,4 +1,5 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
+import type { Prisma } from '@prisma/client';
 
 import { PagedResponse, pageRequest, pagedResponse } from '../../common/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -111,24 +112,27 @@ export class ShipmentQueryService {
   /**
    * 상세 — 라인과 LOT 배분을 함께 내린다(계약 「genealogy 종결점이다」).
    * ⛔ 없는 id 는 404 다(계약이 그 응답만 선언했다 · 403 은 0건).
+   * 등록은 커밋 전에 응답을 만드느라 자기 트랜잭션을 넘긴다.
    */
-  async get(shipmentId: number): Promise<{ view: ShipmentDetailView; versionNo: number }> {
-    const row = await this.prisma.shipment.findUnique({
+  async get(
+    shipmentId: number, db: Prisma.TransactionClient = this.prisma,
+  ): Promise<{ view: ShipmentDetailView; versionNo: number }> {
+    const row = await db.shipment.findUnique({
       where: { shipment_id: BigInt(shipmentId) },
     });
     if (row === null) throw new NotFoundException('없는 출하입니다.');
-    const lines = await this.prisma.shipment_line.findMany({
+    const lines = await db.shipment_line.findMany({
       where: { shipment_id: row.shipment_id },
       orderBy: { line_no: 'asc' },
     });
-    const allocations = await this.prisma.$queryRawUnsafe<AllocationQueryRow[]>(
+    const allocations = await db.$queryRawUnsafe<AllocationQueryRow[]>(
       ALLOCATION_SQL,
       shipmentId,
     );
     // ⭐ 판정은 공용 함수 하나다 — 배분 목록(P-04-01·P-04-02)과 «같은 값»이어야 한다(I-22 R-10).
     //    ⛔ 여기서 다시 판정하면 같은 배분의 `oqcPassed` 가 두 화면에서 갈린다.
     const passed = await oqcPassedByLine(
-      this.prisma,
+      db,
       allocations.map((allocation) => allocation.shipment_request_line_id),
     );
     const byLine = new Map<string, AllocationQueryRow[]>();
@@ -144,7 +148,7 @@ export class ShipmentQueryService {
         ),
       ),
     );
-    const facts = (await shipmentHistoryFacts(this.prisma, [row.shipment_id])).get(String(row.shipment_id));
+    const facts = (await shipmentHistoryFacts(db, [row.shipment_id])).get(String(row.shipment_id));
     return { view: shipmentDetailView(row, views, facts), versionNo: row.version_no };
   }
 

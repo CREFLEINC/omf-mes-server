@@ -4,7 +4,7 @@ import type { Request } from 'express';
 
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
-import { runIdempotent } from '../../common/master';
+import { runCreateIdempotent } from '../../common/master';
 import { RecycleEntryView } from './recycle-entry-view';
 import { RecycleEntryContext, RecycleEntryService } from './recycle-entry.service';
 import { RecycleEntryCreate } from './recycle-posting';
@@ -26,8 +26,8 @@ export class RecycleEntryController {
   @Contract('POST /logistics/recycle-entries')
   create(@Req() request: Request, @Body() body: RecycleEntryCreate): Promise<RecycleEntryView> {
     const context = contextOf(request);
-    return runIdempotent(this.idempotency, request, HttpStatus.CREATED, () =>
-      this.entries.create(body, context),
+    return runCreateIdempotent(this.idempotency, request, HttpStatus.CREATED, (transact) =>
+      this.entries.create(body, context, transact),
     );
   }
 }

@@ -2,6 +2,7 @@ import { HttpException, INestApplication } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 
 import { GoodsReceiptService } from '../../src/logistics/goods-receipt/goods-receipt.service';
+import { PrismaService } from '../../src/prisma/prisma.service';
 import { GoodsReceiptCreate } from '../../src/logistics/goods-receipt/receipt-posting';
 
 /**
@@ -15,7 +16,7 @@ export async function legacyGoodsReceipt(
   const token = [cookie].flat()[0].split(';')[0].split('=').slice(1).join('=');
   const { sub } = app.get(JwtService).decode<{ sub: number }>(token);
   try {
-    const detail = await app.get(GoodsReceiptService).create(body as GoodsReceiptCreate, Number(sub));
+    const detail = await app.get(GoodsReceiptService).create(body as GoodsReceiptCreate, Number(sub), (work) => app.get(PrismaService).$transaction(work));
     return { status: 201, body: JSON.parse(JSON.stringify(detail)) };
   } catch (error) {
     if (!(error instanceof HttpException)) throw error;
