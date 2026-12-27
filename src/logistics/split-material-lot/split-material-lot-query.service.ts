@@ -315,11 +315,16 @@ export function splitLabelRowsSql(plantId: bigint, warehouseIds: readonly bigint
          WHERE k.src = ${PICKING_SPLIT_SOURCE} AND l.row_kind = 'SPLIT' AND gil.lot_id = l.lot_id AND ${ISSUED_OUT_SQL}
          ORDER BY gi.issued_at DESC, gil.goods_issue_line_id DESC LIMIT 1
       ) bag_issue ON true
-      LEFT JOIN logistics.goods_issue_line gil
-        ON gil.goods_issue_line_id = CASE WHEN k.src = ${GOODS_ISSUE_SPLIT_SOURCE} THEN k.src_id ELSE bag_issue.goods_issue_line_id END
+      -- 출고 줄 · 피킹 줄도 표를 통째로 읽지 않게 하나씩 찾는다(위 OFFSET 0 과 같은 까닭).
+      LEFT JOIN LATERAL (
+        SELECT x.* FROM logistics.goods_issue_line x
+         WHERE x.goods_issue_line_id = CASE WHEN k.src = ${GOODS_ISSUE_SPLIT_SOURCE} THEN k.src_id ELSE bag_issue.goods_issue_line_id END OFFSET 0
+      ) gil ON true
       LEFT JOIN logistics.goods_issue gi ON gi.goods_issue_id = gil.goods_issue_id
-      LEFT JOIN logistics.picking_line pl
-        ON pl.picking_line_id = CASE WHEN k.src = ${PICKING_SPLIT_SOURCE} THEN k.src_id ELSE gil.picking_line_id END
+      LEFT JOIN LATERAL (
+        SELECT x.* FROM logistics.picking_line x
+         WHERE x.picking_line_id = CASE WHEN k.src = ${PICKING_SPLIT_SOURCE} THEN k.src_id ELSE gil.picking_line_id END OFFSET 0
+      ) pl ON true
       LEFT JOIN logistics.picking_order po ON po.picking_order_id = pl.picking_order_id
       -- 닫힌 피킹이 지운 라인의 소포장(선반 재고 · 사용자 결정 2026-12-21)은 재고가 있는 창고로 본다.
       JOIN mdm.warehouse sw ON sw.warehouse_id = COALESCE(gi.source_warehouse_id, po.warehouse_id,

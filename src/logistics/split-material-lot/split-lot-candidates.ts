@@ -58,7 +58,7 @@ export function issuedSplitLotsSql(window: Window): Prisma.Sql {
                WHERE h.transition_code = ${PICKING_SPLIT_MERGED.transitionCode} AND ${within('h.changed_at', window)}
       )
       SELECT t.lot_id FROM touched t
-      UNION SELECT c.parent_lot_id FROM touched t JOIN trace.lot c ON c.lot_id = t.lot_id WHERE c.parent_lot_id IS NOT NULL`;
+      UNION SELECT (SELECT c.parent_lot_id FROM trace.lot c WHERE c.lot_id = t.lot_id) FROM touched t`;
 }
 
 /** 「찍음」의 출고일 폭 — UTC 하루 경계(출고 목록 `issuedAtWhere` 와 같다). 기본은 오늘까지 최근 7일이다. */
