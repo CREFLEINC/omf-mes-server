@@ -2,6 +2,7 @@ import { Controller, Get, HttpStatus, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
 
 import { loginRequired } from '../../auth/authentication.guard';
+import { noQueryScope, TerminalAccess } from '../../auth/terminal-access';
 import { currentTerminal } from '../../auth/terminal-context';
 import { Contract } from '../../common/contract';
 import { ContractException, ERROR_CODE } from '../../common/errors';
@@ -12,6 +13,7 @@ import { openPopInstaller, readLatestPopManifest } from './pop-release-storage';
 export class PopReleaseController {
   @Get('latest')
   @Contract('GET /app/pop-releases/latest')
+  @TerminalAccess(['POP'], noQueryScope)
   async latest(@Req() request: Request): Promise<components['schemas']['PopRelease']> {
     const { fileName: _fileName, ...release } = await this.latestManifest(request);
     return release;
@@ -19,6 +21,7 @@ export class PopReleaseController {
 
   @Get('latest/installer')
   @Contract('GET /app/pop-releases/latest/installer')
+  @TerminalAccess(['POP'], noQueryScope)
   async installer(@Req() request: Request, @Res() response: Response): Promise<void> {
     const manifest = await this.latestManifest(request);
     const { stream, sizeBytes } = await openPopInstaller(manifest);

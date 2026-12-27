@@ -2,6 +2,7 @@ import { Controller, Get, HttpStatus, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
 
 import { loginRequired } from '../../auth/authentication.guard';
+import { noQueryScope, TerminalAccess } from '../../auth/terminal-access';
 import { currentTerminal } from '../../auth/terminal-context';
 import { Contract } from '../../common/contract';
 import { ContractException, ERROR_CODE } from '../../common/errors';
@@ -12,6 +13,7 @@ import { openReleaseApk, readLatestManifest } from './mobile-release-storage';
 export class MobileReleaseController {
   @Get('latest')
   @Contract('GET /app/mobile-releases/latest')
+  @TerminalAccess(['MOBILE'], noQueryScope)
   async latest(@Req() request: Request): Promise<components['schemas']['MobileRelease']> {
     const { fileName: _fileName, ...release } = await this.latestManifest(request);
     return release;
@@ -19,6 +21,7 @@ export class MobileReleaseController {
 
   @Get('latest/apk')
   @Contract('GET /app/mobile-releases/latest/apk')
+  @TerminalAccess(['MOBILE'], noQueryScope)
   async apk(@Req() request: Request, @Res() response: Response): Promise<void> {
     const manifest = await this.latestManifest(request);
     const { stream, sizeBytes } = await openReleaseApk(manifest);

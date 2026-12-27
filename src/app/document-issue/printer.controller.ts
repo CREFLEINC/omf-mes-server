@@ -2,6 +2,8 @@ import { Controller, Get, Query, Req } from "@nestjs/common";
 import { JwtService } from "@nestjs/jwt";
 import type { Request } from "express";
 
+import { TerminalAccess } from "../../auth/terminal-access";
+import { assertTerminalAppReadScope } from "../../auth/terminal-app-read-scope";
 import { resolveTerminalId } from "../../auth/terminal-token";
 import { Contract } from "../../common/contract";
 import { PrismaService } from "../../prisma/prisma.service";
@@ -21,6 +23,7 @@ export class PrinterController {
 
   @Get()
   @Contract("GET /app/printers")
+  @TerminalAccess(["POP"], assertTerminalAppReadScope)
   async list(
     @Req() request: Request,
     @Query() query: PrinterListQuery,

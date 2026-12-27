@@ -1,8 +1,8 @@
 import type { Request } from 'express';
 
 import { PrismaService } from '../prisma/prisma.service';
+import { assertTerminalAppWriteScope } from './terminal-app-write-scope';
 import { TerminalContext } from './terminal-context';
-import { assertTerminalAppWriteScope, TERMINAL_APP_WRITE_OPERATIONS } from './terminal-app-write-scope';
 
 const terminal: TerminalContext = {
   terminalId: 7n, terminalCode: 'POP-7', plantId: 3n,
@@ -28,14 +28,6 @@ function fixture() {
 }
 
 describe('POP document issue terminal scope', () => {
-  it('enumerates only issue, print report and client event writes', () => {
-    expect(Object.keys(TERMINAL_APP_WRITE_OPERATIONS)).toEqual([
-      'POST /app/client-events',
-      'POST /app/document-issues',
-      'POST /app/document-issues/{documentIssueLogId}:report-print',
-    ]);
-  });
-
   it('allows a mapped active worker only on an owned LOT', async () => {
     const { prisma, request, owned } = fixture();
     await expect(assertTerminalAppWriteScope(prisma, request,

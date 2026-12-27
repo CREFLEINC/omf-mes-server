@@ -2,6 +2,8 @@ import { Body, Controller, HttpCode, HttpStatus, Post, Req } from '@nestjs/commo
 import type { Request } from 'express';
 
 import { currentSession } from '../../auth/session-resolver.service';
+import { TerminalAccess } from '../../auth/terminal-access';
+import { assertTerminalAppWriteScope } from '../../auth/terminal-app-write-scope';
 import { currentTerminal } from '../../auth/terminal-context';
 import { Contract } from '../../common/contract';
 import type { components } from '../../contracts/app';
@@ -19,6 +21,7 @@ export class ClientEventController {
   @Post()
   @HttpCode(HttpStatus.ACCEPTED)
   @Contract('POST /app/client-events')
+  @TerminalAccess(['POP', 'MOBILE'], assertTerminalAppWriteScope)
   async record(@Req() request: Request, @Body() body: ClientEventBatch): Promise<void> {
     const sender = {
       app_code: body.appCode,

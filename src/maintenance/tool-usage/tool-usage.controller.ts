@@ -1,6 +1,8 @@
 import { Body, Controller, Get, Param, Post, Query, Req } from "@nestjs/common";
 import type { Request } from "express";
 
+import { TerminalAccess } from "../../auth/terminal-access";
+import { assertTerminalMaintenanceScope } from "../../auth/terminal-maintenance-scope";
 import { Contract } from "../../common/contract";
 import { IdempotencyService } from "../../common/idempotency";
 import {
@@ -32,6 +34,7 @@ export class ToolUsageController {
 
   @Post()
   @Contract("POST /maintenance/tool-usages")
+  @TerminalAccess(["POP"], assertTerminalMaintenanceScope)
   async create(
     @Req() request: Request,
     @Body() body: ToolUsageCreate,

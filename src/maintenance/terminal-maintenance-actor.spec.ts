@@ -1,7 +1,7 @@
 import type { Request } from 'express';
 
-import { assertTerminalMaintenanceScope } from '../auth/terminal-maintenance-scope';
 import { attachTerminal, type TerminalContext } from '../auth/terminal-context';
+import { assertTerminalMaintenanceScope } from '../auth/terminal-maintenance-scope';
 import { PrismaService } from '../prisma/prisma.service';
 import { breakdownWriteContext } from './breakdown/breakdown-write-context';
 

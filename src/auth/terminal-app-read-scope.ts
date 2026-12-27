@@ -5,18 +5,6 @@ import { ContractException, ERROR_CODE } from '../common/errors';
 import { PrismaService } from '../prisma/prisma.service';
 import { TerminalContext } from './terminal-context';
 
-export const TERMINAL_APP_READ_OPERATIONS: Readonly<Record<string, readonly ('POP' | 'MOBILE')[]>> = {
-  'GET /app/document-issues': ['POP'],
-  'GET /app/document-issues/summary': ['POP'],
-  'GET /app/document-issues/{documentIssueLogId}/rendition': ['POP'],
-  'GET /app/printers': ['POP'],
-  // 라벨 발행 대상 목록(사용자 승인 2026-12-26) — 금형/설비는 서비스가 단말 공장으로 좁힌다.
-  'GET /app/tool-label-targets': ['POP'],
-  'GET /app/location-label-targets': ['POP'],
-  'GET /app/location-label-zones': ['POP'],
-  'GET /app/operation-policies/effective': ['POP'],
-};
-
 /**
  * 단말이 내려받을 수 있는 출력물(D5). ⛔ 자기 공장 소유 대상인지는 `assertOwnedTarget` 이
  * 따로 본다 — 이 목록은 「어떤 출력물이냐」만 가린다. 「라벨 발행 이력」(P-06-04)도 이 셋만 낸다.

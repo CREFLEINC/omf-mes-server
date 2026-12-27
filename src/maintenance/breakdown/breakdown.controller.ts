@@ -17,6 +17,8 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import type { Request, Response } from 'express';
 
+import { TerminalAccess } from '../../auth/terminal-access';
+import { assertTerminalMaintenanceScope } from '../../auth/terminal-maintenance-scope';
 import { ATTACHMENT_UPLOAD_OPTIONS } from '../../common/attachment-storage';
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
@@ -71,6 +73,7 @@ export class BreakdownController {
 
   @Post()
   @Contract('POST /maintenance/breakdowns')
+  @TerminalAccess(['MOBILE'], assertTerminalMaintenanceScope)
   create(
     @Req() request: Request,
     @Body() body: BreakdownCreate,
@@ -80,6 +83,7 @@ export class BreakdownController {
 
   @Post(':breakdownId/attachments')
   @Contract('POST /maintenance/breakdowns/{breakdownId}/attachments')
+  @TerminalAccess(['MOBILE'], assertTerminalMaintenanceScope)
   @HttpCode(HttpStatus.CREATED)
   @UseInterceptors(FileInterceptor('file', ATTACHMENT_UPLOAD_OPTIONS))
   uploadAttachment(

@@ -2,6 +2,9 @@ import { Body, Controller, Get, HttpCode, HttpStatus, Param, Post, Query, Req, R
 import { JwtService } from '@nestjs/jwt';
 import type { Request, Response } from 'express';
 
+import { TerminalAccess } from '../../auth/terminal-access';
+import { assertTerminalAppReadScope } from '../../auth/terminal-app-read-scope';
+import { assertTerminalAppWriteScope } from '../../auth/terminal-app-write-scope';
 import { currentTerminal } from '../../auth/terminal-context';
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
@@ -37,6 +40,7 @@ export class DocumentIssueController {
 
   @Post()
   @Contract('POST /app/document-issues')
+  @TerminalAccess(['POP'], assertTerminalAppWriteScope)
   @HttpCode(HttpStatus.CREATED)
   async create(@Req() request: Request, @Body() body: DocumentIssueCreateInput): Promise<DocumentIssueBatchResponse> {
     const context = await documentIssueWriteContext(request, this.jwt, this.prisma);
@@ -48,18 +52,21 @@ export class DocumentIssueController {
 
   @Get()
   @Contract('GET /app/document-issues')
+  @TerminalAccess(['POP'], assertTerminalAppReadScope)
   list(@Req() request: Request, @Query() query: DocumentIssueListQuery): Promise<PagedResponse<DocumentIssueView>> {
     return this.documentIssues.list(query, currentTerminal(request));
   }
 
   @Get('summary')
   @Contract('GET /app/document-issues/summary')
+  @TerminalAccess(['POP'], assertTerminalAppReadScope)
   summary(@Query() query: DocumentIssueSummaryQuery): Promise<DocumentIssueSummaryResponse> {
     return this.summaries.summary(query);
   }
 
   @Post(':documentIssueLogId\\:report-print')
   @Contract('POST /app/document-issues/{documentIssueLogId}:report-print')
+  @TerminalAccess(['POP'], assertTerminalAppWriteScope)
   @HttpCode(HttpStatus.OK)
   async reportPrint(
     @Req() request: Request,
@@ -81,6 +88,7 @@ export class DocumentIssueController {
 
   @Get(':documentIssueLogId/rendition')
   @Contract('GET /app/document-issues/{documentIssueLogId}/rendition')
+  @TerminalAccess(['POP'], assertTerminalAppReadScope)
   async rendition(
     @Param('documentIssueLogId') documentIssueLogId: number,
     @Query('format') format: string | undefined,

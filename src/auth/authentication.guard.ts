@@ -10,14 +10,12 @@ import { AuthCache } from './auth-cache';
 import { readSessionCookie } from './session-cookie';
 import { SessionResolver, attachSession } from './session-resolver.service';
 import { Session } from './session.types';
+import { TERMINAL_ACCESS, TerminalAccessRule, TerminalScope, TerminalType } from './terminal-access';
 import { TerminalContext, attachTerminal } from './terminal-context';
 import { TERMINAL_READ_OPERATIONS, assertTerminalReadScope } from './terminal-read-policy';
 import { TERMINAL_PRODUCTION_OPERATIONS, assertTerminalProductionScope } from './terminal-production-scope';
 import { TERMINAL_INVENTORY_OPERATIONS, assertTerminalInventoryScope } from './terminal-inventory-scope';
 import { TERMINAL_LOGISTICS_OPERATIONS, assertTerminalLogisticsScope } from './terminal-logistics-scope';
-import { TERMINAL_MAINTENANCE_OPERATIONS, assertTerminalMaintenanceScope } from './terminal-maintenance-scope';
-import { TERMINAL_APP_READ_OPERATIONS, assertTerminalAppReadScope } from './terminal-app-read-scope';
-import { TERMINAL_APP_WRITE_OPERATIONS, assertTerminalAppWriteScope } from './terminal-app-write-scope';
 import { TERMINAL_QUALITY_READ_OPERATIONS, assertTerminalQualityReadScope } from './terminal-quality-read-scope';
 import { TERMINAL_QUALITY_WRITE_OPERATIONS, assertTerminalQualityWriteScope } from './terminal-quality-write-scope';
 import { TERMINAL_MOBILE_PRODUCTION_OPERATIONS, assertTerminalMobileProductionScope } from './terminal-mobile-production-scope';
@@ -27,10 +25,6 @@ import { TERMINAL_MATERIAL_RETURN_OPERATIONS, assertTerminalMaterialReturnScope 
 import { TERMINAL_INSPECTION_SHEET_OPERATIONS, assertTerminalInspectionSheetScope } from './terminal-inspection-sheet-scope';
 import { withRequestWarehouse } from './terminal-request-warehouse';
 import { TerminalTokenRejected, bearerToken, resolveTerminalContext } from './terminal-token';
-import { TERMINAL_TRACKING_SYSTEM_OPERATIONS } from './terminal-tracking-system-scope';
-import { TERMINAL_WORK_OPERATIONS, assertTerminalWorkScope } from './terminal-work-scope';
-import { TERMINAL_MOBILE_RELEASE_OPERATIONS, assertTerminalMobileReleaseScope } from './terminal-mobile-release-scope';
-import { TERMINAL_POP_RELEASE_OPERATIONS, assertTerminalPopReleaseScope } from './terminal-pop-release-scope';
 import { TERMINAL_ACCESSIBLE_SCREENS_OPERATION, TERMINAL_REGISTRATION_OPERATION } from './terminal-registration-operation';
 import { wrongTerminalType } from './terminal-type-denied';
 
@@ -49,7 +43,7 @@ const ANONYMOUS = new Set(['POST /app/sessions']);
  * ⛔ 계약 검증 가드 «앞»에 선다. 뒤에 서면 인증 안 된 호출자가 401 대신 400 과 함께
  * 계약 스키마의 생김새를 돌려받는다.
  *
- * 단말 토큰은 명시된 오퍼레이션과 DB 자원 범위에만 허용한다. 관리자·미등록 경로는 세션 전용이다.
+ * 단말 토큰은 핸들러에 `@TerminalAccess` 를 단 오퍼레이션과 그 자원 범위에만 허용한다. 관리자·미등록 경로는 세션 전용이다.
  */
 @Injectable()
 export class AuthenticationGuard implements CanActivate {
@@ -123,20 +117,8 @@ export class AuthenticationGuard implements CanActivate {
       return true;
     }
 
-    const inventoryTypes = TERMINAL_INVENTORY_OPERATIONS[key];
-    // Logistics owns its full route-specific resource and query predicates,
-    // including the few GET keys formerly listed in the FR-004 read policy.
-    const terminalTypes = TERMINAL_LOGISTICS_OPERATIONS[key] ?? TERMINAL_QUALITY_READ_OPERATIONS[key]
-      ?? TERMINAL_READ_OPERATIONS[key]
-      ?? TERMINAL_PRODUCTION_OPERATIONS[key] ?? inventoryTypes
-      ?? TERMINAL_MAINTENANCE_OPERATIONS[key] ?? TERMINAL_APP_READ_OPERATIONS[key]
-      ?? TERMINAL_APP_WRITE_OPERATIONS[key] ?? TERMINAL_QUALITY_WRITE_OPERATIONS[key]
-      ?? TERMINAL_MOBILE_PRODUCTION_OPERATIONS[key] ?? TERMINAL_LOT_WRITE_OPERATIONS[key]
-      ?? TERMINAL_INSPECTION_SHEET_OPERATIONS[key] ?? TERMINAL_WORK_OPERATIONS[key]
-      ?? TERMINAL_MOBILE_RELEASE_OPERATIONS[key] ?? TERMINAL_POP_RELEASE_OPERATIONS[key]
-      ?? TERMINAL_MATERIAL_LOT_OPERATIONS[key] ?? TERMINAL_TRACKING_SYSTEM_OPERATIONS[key]
-      ?? TERMINAL_MATERIAL_RETURN_OPERATIONS[key];
-    if (!terminalTypes || !request.headers.authorization) throw loginRequired();
+    const rule = this.reflector.get<TerminalAccessRule | undefined>(TERMINAL_ACCESS, context.getHandler()) ?? listedRule(key);
+    if (!rule || !request.headers.authorization) throw loginRequired();
     let terminal;
     try {
       terminal = await this.resolveTerminal(request);
@@ -145,31 +127,34 @@ export class AuthenticationGuard implements CanActivate {
       throw terminalRejection(error);
     }
     if (!terminal) throw loginRequired();
-    if (!(terminalTypes as readonly string[]).includes(terminal.terminalTypeCode)) {
-      throw wrongTerminalType(key, terminalTypes, terminal.terminalTypeCode, messageLocale(request.headers['accept-language']));
+    if (!(rule.types as readonly string[]).includes(terminal.terminalTypeCode)) {
+      throw wrongTerminalType(key, rule.types, terminal.terminalTypeCode, messageLocale(request.headers['accept-language']));
     }
     terminal = withRequestWarehouse(terminal, request.headers['x-warehouse-id']);
-    if (TERMINAL_LOGISTICS_OPERATIONS[key]) await assertTerminalLogisticsScope(this.prisma, request, key, terminal);
-    else if (TERMINAL_QUALITY_READ_OPERATIONS[key]) await assertTerminalQualityReadScope(this.prisma, request, key, terminal);
-    else if (TERMINAL_READ_OPERATIONS[key]) await assertTerminalReadScope(this.prisma, request, key, terminal);
-    else if (TERMINAL_PRODUCTION_OPERATIONS[key]) await assertTerminalProductionScope(this.prisma, request, key, terminal);
-    else if (inventoryTypes) await assertTerminalInventoryScope(this.prisma, request, key, terminal);
-    else if (TERMINAL_MAINTENANCE_OPERATIONS[key]) await assertTerminalMaintenanceScope(this.prisma, request, key, terminal);
-    else if (TERMINAL_QUALITY_WRITE_OPERATIONS[key]) await assertTerminalQualityWriteScope(this.prisma, request, key, terminal);
-    else if (TERMINAL_MOBILE_PRODUCTION_OPERATIONS[key]) await assertTerminalMobileProductionScope(this.prisma, request, key, terminal);
-    else if (TERMINAL_LOT_WRITE_OPERATIONS[key]) await assertTerminalLotWriteScope(this.prisma, request, key, terminal);
-    else if (TERMINAL_INSPECTION_SHEET_OPERATIONS[key]) await assertTerminalInspectionSheetScope(this.prisma, request, key, terminal);
-    else if (TERMINAL_APP_READ_OPERATIONS[key]) await assertTerminalAppReadScope(this.prisma, request, key, terminal);
-    else if (TERMINAL_WORK_OPERATIONS[key]) assertTerminalWorkScope(request, key);
-    else if (TERMINAL_MOBILE_RELEASE_OPERATIONS[key]) assertTerminalMobileReleaseScope(request, key);
-    else if (TERMINAL_POP_RELEASE_OPERATIONS[key]) assertTerminalPopReleaseScope(request, key);
-    else if (TERMINAL_MATERIAL_LOT_OPERATIONS[key]) await assertTerminalMaterialLotScope(this.prisma, request, key, terminal);
-    else if (TERMINAL_TRACKING_SYSTEM_OPERATIONS[key]) { /* 공장 범위는 서비스가 건다. */ }
-    else if (TERMINAL_MATERIAL_RETURN_OPERATIONS[key]) await assertTerminalMaterialReturnScope(this.prisma, request, key, terminal);
-    else await assertTerminalAppWriteScope(this.prisma, request, key, terminal);
+    await rule.scope?.(this.prisma, request, key, terminal);
     attachTerminal(request, terminal);
     return true;
   }
+}
+
+/** 아직 핸들러 옆(`@TerminalAccess`)으로 옮기지 않은 표 — 앞의 것이 이긴다. 새 API 는 여기에 더하지 않는다. */
+const LISTED: ReadonlyArray<readonly [Readonly<Record<string, readonly TerminalType[]>>, TerminalScope]> = [
+  [TERMINAL_LOGISTICS_OPERATIONS, assertTerminalLogisticsScope],
+  [TERMINAL_QUALITY_READ_OPERATIONS, assertTerminalQualityReadScope],
+  [TERMINAL_READ_OPERATIONS, assertTerminalReadScope],
+  [TERMINAL_PRODUCTION_OPERATIONS, assertTerminalProductionScope],
+  [TERMINAL_INVENTORY_OPERATIONS, assertTerminalInventoryScope],
+  [TERMINAL_QUALITY_WRITE_OPERATIONS, assertTerminalQualityWriteScope],
+  [TERMINAL_MOBILE_PRODUCTION_OPERATIONS, assertTerminalMobileProductionScope],
+  [TERMINAL_LOT_WRITE_OPERATIONS, assertTerminalLotWriteScope],
+  [TERMINAL_INSPECTION_SHEET_OPERATIONS, assertTerminalInspectionSheetScope],
+  [TERMINAL_MATERIAL_LOT_OPERATIONS, assertTerminalMaterialLotScope],
+  [TERMINAL_MATERIAL_RETURN_OPERATIONS, assertTerminalMaterialReturnScope],
+];
+
+function listedRule(key: string): TerminalAccessRule | undefined {
+  const found = LISTED.find(([types]) => types[key] !== undefined);
+  return found && { types: found[0][key], scope: found[1] };
 }
 
 /** 서명은 맞는데 단말 사정(다른 기기에서 재발급 · 사용 중지)으로 끊긴 토큰은 그 까닭을, 그 밖은 「로그인이 필요합니다」를 낸다. */
