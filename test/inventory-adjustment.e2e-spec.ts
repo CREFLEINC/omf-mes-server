@@ -758,6 +758,114 @@ describe('재고 조정 7 오퍼레이션 (e2e)', () => {
     expect(await onHand(draft.locationId)).toBe(6);
   });
 
+  it('⭐ 세기 전 출고를 센 뒤 취소했으면 반영하지 않고, 다시 세면 반영한다', async () => {
+    const draft = await draftOnCount('M7', 9);
+    await undo(await move(draft.locationId, -3, BEFORE), LATER);
+
+    const refused = await post(draft.fixture).expect(400);
+    expect(refused.body.errors[0]).toMatchObject({ code: 'STATE_LOCKED', message: expect.stringContaining('알 수 없는 기록') });
+    expect((await headerOf(draft)).status_code).toBe('REGISTERED');
+    expect(await onHand(draft.locationId)).toBe(10);
+
+    await recount(draft, 9, 'COUNT_ERROR').expect(200);
+    await post(draft.fixture, (await headerOf(draft)).version_no).expect(200);
+    expect(await onHand(draft.locationId)).toBe(9);
+  });
+
+  it('⭐ 마감 때 뒤늦게 채운 소모는 실물이 언제 나갔는지 몰라 다시 세게 한다', async () => {
+    const draft = await draftOnCount('M8', 9);
+    await move(draft.locationId, -3, LATER, 'CLOSE_FILL');
+
+    const refused = await post(draft.fixture).expect(400);
+    expect(refused.body.errors[0].message).toContain('알 수 없는 기록');
+  });
+
+  it('⭐ 모자란 수량만큼 센 뒤 출고됐으면 두 번 빼지 않게 다시 세게 한다', async () => {
+    const draft = await draftOnCount('M9', 7);
+    await move(draft.locationId, -3, LATER);
+
+    const refused = await post(draft.fixture).expect(400);
+    expect(refused.body.errors[0].message).toContain('뒤늦게 출고');
+
+    await recount(draft, 7).expect(200);
+    expect((await headerOf(draft)).status_code).toBe('CANCELLED');
+    expect(await onHand(draft.locationId)).toBe(7);
+  });
+
+  it('⭐ 피킹만 하고 출고 확정하지 않은 수량이 있으면 반영하지 않는다', async () => {
+    const draft = await draftOnCount('M10', 7);
+    await prisma.inventory_balance.updateMany({ where: { location_id: BigInt(draft.locationId) }, data: { picked_qty: 3 } });
+
+    const refused = await post(draft.fixture).expect(400);
+    expect(refused.body.errors[0].message).toContain('출고 확정하지 않은 수량 3이');
+    expect(await onHand(draft.locationId)).toBe(10);
+
+    await prisma.inventory_balance.updateMany({ where: { location_id: BigInt(draft.locationId) }, data: { picked_qty: 0 } });
+    await post(draft.fixture).expect(200);
+    expect(await onHand(draft.locationId)).toBe(7);
+  });
+
+  it('⭐ 다시 세어야 하는 실사 차이는 새 전표로도 등록하지 않는다', async () => {
+    const draft = await draftOnCount('M11', 7);
+    await prisma.inventory_adjustment.update({
+      where: { inventory_adjustment_id: draft.fixture.inventoryAdjustmentId }, data: { status_code: 'CANCELLED' },
+    });
+    await move(draft.locationId, -3, LATER);
+
+    const refused = await create({
+      reasonCode: 'COUNT_VARIANCE', inventoryCountId: draft.inventoryCountId,
+      lines: [lineAt({ locationId: draft.locationId, adjustmentQty: -3, inventoryCountLineId: draft.inventoryCountLineId })],
+    }).expect(400);
+    expect(refused.body.errors[0].message).toContain('뒤늦게 출고');
+  });
+
+  it('⭐ 결재받은 뒤 정상 출고가 있으면 결재받은 수량 그대로 반영한다', async () => {
+    const draft = await approvedOnCount('M13', 9);
+    await move(draft.locationId, -3, LATER);
+    await post(draft.fixture, (await headerOf(draft)).version_no).expect(200);
+    expect(await onHand(draft.locationId)).toBe(6);
+  });
+
+  it('⭐ 결재받은 뒤 다른 조정이 같은 부족분을 고쳤으면 전표를 취소하고, 새 전표로 다시 결재받아 반영한다', async () => {
+    const draft = await approvedOnCount('M14', 7);
+    await adjust(draft.locationId, -1);
+
+    const refused = await post(draft.fixture, (await headerOf(draft)).version_no).expect(400);
+    expect(refused.body.errors[0].message).toContain('결재받은 전표를 취소했습니다');
+    expect((await headerOf(draft)).status_code).toBe('CANCELLED');
+    expect(await onHand(draft.locationId)).toBe(9);
+    expect(await lockCodeOf(draft)).toBeNull();
+
+    // 첫 등록은 실사 줄의 차이를 새로 맞추고, 다시 등록하면 그 차이(-2)로 선다.
+    const again = (adjustmentQty: number) => create({
+      reasonCode: 'COUNT_VARIANCE', inventoryCountId: draft.inventoryCountId,
+      lines: [lineAt({ locationId: draft.locationId, adjustmentQty, inventoryCountLineId: draft.inventoryCountLineId })],
+    });
+    await again(-3).expect(400);
+    const made = await again(-2).expect(201);
+    const fixture = {
+      inventoryAdjustmentId: made.body.inventoryAdjustment.inventoryAdjustmentId, versionNo: Number(made.headers.etag), lineIds: [],
+    };
+    await decide('approve', (await requestApproval(fixture).expect(202)).body.approvalRequestId);
+    await post(fixture).expect(200);
+    expect(await onHand(draft.locationId)).toBe(7);
+  });
+
+  it('⭐ 결재받은 뒤 다시 세어야 하는 기록이 생기면 전표를 취소하고, 피킹만 남았으면 취소하지 않는다', async () => {
+    const late = await approvedOnCount('M15', 7);
+    await move(late.locationId, -3, LATER);
+    const refused = await post(late.fixture, (await headerOf(late)).version_no).expect(400);
+    expect(refused.body.errors[0].message).toContain('뒤늦게 출고');
+    expect((await headerOf(late)).status_code).toBe('CANCELLED');
+    await recount(late, 7).expect(200);
+    expect(Number((await countLineOf(late)).variance_qty)).toBe(0);
+
+    const picking = await approvedOnCount('M16', 9);
+    await prisma.inventory_balance.updateMany({ where: { location_id: BigInt(picking.locationId) }, data: { picked_qty: 3 } });
+    await post(picking.fixture, (await headerOf(picking)).version_no).expect(400);
+    expect((await headerOf(picking)).status_code).toBe('REGISTERED');
+  });
+
   it('반영과 출고가 동시에 들어와도 재고가 맞다', async () => {
     const draft = await draftOnCount('M12', 9);
     const [posted] = await Promise.all([post(draft.fixture), move(draft.locationId, -3, LATER)]);
@@ -1292,6 +1400,12 @@ describe('재고 조정 7 오퍼레이션 (e2e)', () => {
           ...(varianceReasonCode === undefined ? {} : { varianceReasonCode }),
         }],
       });
+  }
+
+  async function approvedOnCount(suffix: string, counted: number): Promise<CountDraft> {
+    const draft = await draftOnCount(suffix, counted);
+    await decide('approve', (await requestApproval(draft.fixture).expect(202)).body.approvalRequestId);
+    return draft;
   }
 
   const countLineOf = (draft: CountDraft) =>
