@@ -18,8 +18,10 @@ import type { Request, Response } from 'express';
 import { currentSession } from '../../auth/session-resolver.service';
 import { TerminalAccess } from '../../auth/terminal-access';
 import { currentTerminal } from '../../auth/terminal-context';
+import { assertTerminalLotReadScope } from '../../auth/terminal-lot-read-scope';
 import { assertTerminalLotWriteScope } from '../../auth/terminal-lot-write-scope';
 import { assertTerminalProductionScope } from '../../auth/terminal-production-scope';
+import { assertTerminalWorkOrderReadScope } from '../../auth/terminal-work-order-read-scope';
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
 import { runIdempotent, runVersioned } from '../../common/master';
@@ -75,12 +77,14 @@ export class LotController {
 
   @Get()
   @Contract('GET /trace/lots')
+  @TerminalAccess(['POP', 'MOBILE'], assertTerminalWorkOrderReadScope)
   list(@Query() query: LotQuery): Promise<PagedResponse<unknown>> {
     return this.lots.list(query);
   }
 
   @Get(':lotId')
   @Contract('GET /trace/lots/{lotId}')
+  @TerminalAccess(['POP', 'MOBILE'], assertTerminalLotReadScope)
   async get(
     @Param('lotId', ParseIntPipe) lotId: number,
     @Query('withProgress') withProgress: string | boolean | undefined,
@@ -125,6 +129,7 @@ export class LotController {
 
   @Get(':lotId/holds')
   @Contract('GET /trace/lots/{lotId}/holds')
+  @TerminalAccess(['MOBILE'], assertTerminalLotReadScope)
   listHolds(
     @Param('lotId', ParseIntPipe) lotId: number,
     @Query('activeOnly') activeOnly: string | boolean | undefined,

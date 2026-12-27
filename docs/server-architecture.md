@@ -183,7 +183,7 @@ inventory_transaction:  UNIQUE (idempotency_key, business_date)   ← 날짜가 
 | 오류 봉투 | `common/errors` | #91 |
 | 계약 요청 검증 · 커버리지 계수 | `common/contract` | #93 #94 #95 |
 | 기능 권한 117 | `common/permissions` | #92 |
-| 계정 인증 · 세션 | `auth/` | #97 #98 |
+| 계정 인증 · 세션 | `auth/` — 단말이 부르는 API 는 핸들러에 `@TerminalAccess(단말 유형, 범위 함수)` 를 단다. 범위 함수는 그 모듈의 `terminal-*-scope.ts` | #97 #98 |
 
 도메인 컨트롤러가 할 일은 **`@Contract` 한 줄**이다. 검증·오류·권한은 따라온다.
 

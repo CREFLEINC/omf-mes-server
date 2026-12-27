@@ -15,6 +15,7 @@ import { currentSession } from '../../auth/session-resolver.service';
 import { TerminalAccess } from '../../auth/terminal-access';
 import { currentTerminal } from '../../auth/terminal-context';
 import { assertTerminalProductionScope } from '../../auth/terminal-production-scope';
+import { assertTerminalWorkOrderReadScope } from '../../auth/terminal-work-order-read-scope';
 import { Contract } from '../../common/contract';
 import { FAMILY_CONFLICT_CODE, IdempotencyService } from '../../common/idempotency';
 import { runIdempotent } from '../../common/master';
@@ -44,6 +45,8 @@ export class ProductionResultController {
 
   @Get()
   @Contract('GET /production/production-results')
+  // POP 실적 정정(P-02-04·P-04-03)이 정정할 실적을 고른다 — 정정 POST 와 같은 플래그(「실적 입력」).
+  @TerminalAccess(['POP'], assertTerminalWorkOrderReadScope)
   list(@Query() query: ProductionResultListQuery): Promise<PagedResponse<ProductionResultView>> {
     return this.queries.list(query);
   }

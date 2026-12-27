@@ -6,6 +6,7 @@ import { currentSession } from '../../auth/session-resolver.service';
 import { TerminalAccess } from '../../auth/terminal-access';
 import { assertTerminalProductionScope } from '../../auth/terminal-production-scope';
 import { resolveTerminalId } from '../../auth/terminal-token';
+import { assertTerminalWorkOrderReadScope } from '../../auth/terminal-work-order-read-scope';
 import { Contract } from '../../common/contract';
 import { FAMILY_CONFLICT_CODE, IdempotencyService } from '../../common/idempotency';
 import { runIdempotent } from '../../common/master';
@@ -52,6 +53,8 @@ export class WorkSessionController {
 
   @Get()
   @Contract('GET /production/work-sessions')
+  // MOBILE — PDA 자재 투입(사용자 결정 2026-12-26)이 그 W/O 의 열린 세션·투입 기록·미리 판정을 읽는다.
+  @TerminalAccess(['POP', 'MOBILE'], assertTerminalWorkOrderReadScope)
   list(@Query() query: WorkSessionListQuery): Promise<PagedResponse<WorkSessionView & { workers?: WorkSessionWorkerView[] }>> {
     return this.queries.list(query);
   }

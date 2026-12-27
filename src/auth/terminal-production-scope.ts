@@ -293,7 +293,7 @@ export async function assertTerminalProductionScope(
  * 범위 밖인 까닭이 W/O 상태(배포 전·완료·마감·취소)뿐이면 그 까닭과 할 일을 알린다 — 단말 공장의 W/O 이고 이 단말이
  * 그 공정에 매핑돼 있을 때만이다(남의 공장·매핑 없는 W/O 의 상태를 알려 주지 않는다). 그 밖은 「범위 밖」 그대로다.
  * PDA 는 공정 배정이 없어 단말 공장의 W/O 면 알린다(자재 투입 · 사용자 결정 2026-12-26).
- * 저장 범위와 POP 의 W/O 단위 읽기(`terminal-read-policy.ts`)가 같이 쓴다 — 마감된 W/O 로 투입 화면을 열면 W/O 조회가
+ * 저장 범위와 POP 의 W/O 단위 읽기(`terminal-work-order-read-scope.ts`)가 같이 쓴다 — 마감된 W/O 로 투입 화면을 열면 W/O 조회가
  * 먼저 거절되므로, 그 자리에서도 「마감됐습니다」가 나와야 한다(피처 017 P-02-03).
  */
 export async function workOrderOutOfScope(

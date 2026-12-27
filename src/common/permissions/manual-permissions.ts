@@ -639,7 +639,7 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   // 넘김을 받을 수 있는 W/O — 넘김 등록 화면(최종 마감 구역 W-02-05 · POP 반납 처리 P-02-16)이 읽는다.
   'GET /production/work-orders/{workOrderId}/transfer-targets': ['W-02-05', 'P-02-16'],
   // 반제품 후보(피처 018 · omf-all-around#365) — 관리웹 최종 마감 구역의 반제품 투입 확인(W-02-05)과 POP 「반제품 목록에서 고르기」(P-02-03).
-  // POP 단말은 그 W/O 공정 매핑 can_input_material 로 연다(terminal-read-policy).
+  // POP 단말은 그 W/O 공정 매핑 can_input_material 로 연다(terminal-work-order-read-scope).
   'GET /production/work-orders/{workOrderId}/wip-candidates': ['W-02-05', 'P-02-03'],
   // 투입 미리 판정(사용자 결정 2026-12-16) — 투입 등록(POST material-consumptions)과 같은 사람.
   'GET /production/work-orders/{workOrderId}/input-check': ['P-02-03', 'P-02-11', 'P-02-12'],

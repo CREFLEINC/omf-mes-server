@@ -10,9 +10,8 @@ import { AuthCache } from './auth-cache';
 import { readSessionCookie } from './session-cookie';
 import { SessionResolver, attachSession } from './session-resolver.service';
 import { Session } from './session.types';
-import { TERMINAL_ACCESS, TerminalAccessRule, TerminalScope, TerminalType } from './terminal-access';
+import { TERMINAL_ACCESS, TerminalAccessRule } from './terminal-access';
 import { TerminalContext, attachTerminal } from './terminal-context';
-import { TERMINAL_READ_OPERATIONS, assertTerminalReadScope } from './terminal-read-policy';
 import { withRequestWarehouse } from './terminal-request-warehouse';
 import { TerminalTokenRejected, bearerToken, resolveTerminalContext } from './terminal-token';
 import { TERMINAL_ACCESSIBLE_SCREENS_OPERATION, TERMINAL_REGISTRATION_OPERATION } from './terminal-registration-operation';
@@ -107,7 +106,7 @@ export class AuthenticationGuard implements CanActivate {
       return true;
     }
 
-    const rule = this.reflector.get<TerminalAccessRule | undefined>(TERMINAL_ACCESS, context.getHandler()) ?? listedRule(key);
+    const rule = this.reflector.get<TerminalAccessRule | undefined>(TERMINAL_ACCESS, context.getHandler());
     if (!rule || !request.headers.authorization) throw loginRequired();
     let terminal;
     try {
@@ -125,16 +124,6 @@ export class AuthenticationGuard implements CanActivate {
     attachTerminal(request, terminal);
     return true;
   }
-}
-
-/** 아직 핸들러 옆(`@TerminalAccess`)으로 옮기지 않은 표 — 앞의 것이 이긴다. 새 API 는 여기에 더하지 않는다. */
-const LISTED: ReadonlyArray<readonly [Readonly<Record<string, readonly TerminalType[]>>, TerminalScope]> = [
-  [TERMINAL_READ_OPERATIONS, assertTerminalReadScope],
-];
-
-function listedRule(key: string): TerminalAccessRule | undefined {
-  const found = LISTED.find(([types]) => types[key] !== undefined);
-  return found && { types: found[0][key], scope: found[1] };
 }
 
 /** 서명은 맞는데 단말 사정(다른 기기에서 재발급 · 사용 중지)으로 끊긴 토큰은 그 까닭을, 그 밖은 「로그인이 필요합니다」를 낸다. */

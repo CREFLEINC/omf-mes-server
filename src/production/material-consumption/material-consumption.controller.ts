@@ -5,6 +5,7 @@ import { currentSession } from '../../auth/session-resolver.service';
 import { TerminalAccess } from '../../auth/terminal-access';
 import { currentTerminal } from '../../auth/terminal-context';
 import { assertTerminalProductionScope } from '../../auth/terminal-production-scope';
+import { assertTerminalWorkOrderReadScope } from '../../auth/terminal-work-order-read-scope';
 import { Contract } from '../../common/contract';
 import { FAMILY_CONFLICT_CODE, IdempotencyService } from '../../common/idempotency';
 import { runIdempotent } from '../../common/master';
@@ -38,6 +39,7 @@ export class MaterialConsumptionController {
 
   @Get()
   @Contract('GET /production/material-consumptions')
+  @TerminalAccess(['POP', 'MOBILE'], assertTerminalWorkOrderReadScope)
   list(@Query() query: MaterialConsumptionListQuery): Promise<PagedResponse<MaterialConsumptionView>> {
     return this.queries.list(query);
   }

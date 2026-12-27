@@ -3,8 +3,9 @@ import type { Request } from 'express';
 
 import { ContractException, ERROR_CODE, MessageLocale, messageLocale } from '../common/errors';
 import { PrismaService } from '../prisma/prisma.service';
-import { outOfTerminalScope, TerminalType } from './terminal-access';
+import { outOfTerminalScope } from './terminal-access';
 import { TerminalContext } from './terminal-context';
+import { assertTerminalLot } from './terminal-lot-read-scope';
 import { canReturnMaterial, isFieldReturnListQuery, isReturnableClosedQuery, returnProcessingWorkOrder } from './terminal-material-return-scope';
 import { assertMobileInputTerminal } from './terminal-mobile-input-scope';
 import { flagDenied, workOrderOutOfScope } from './terminal-production-scope';
@@ -34,36 +35,7 @@ const isFinishedStatusList = (value: unknown): boolean => {
   return codes.length > 0 && codes.every((code) => FINISHED_STATUSES.has(code));
 };
 
-/** Explicit terminal GETs; each additional FR-005 group is reviewed for resource scope. */
-export const TERMINAL_READ_OPERATIONS: Readonly<Record<string, readonly TerminalType[]>> = {
-  'GET /production/work-orders': ['POP', 'MOBILE', 'TRACKING_SYSTEM'],
-  // MOBILE — PDA 자재 투입(사용자 결정 2026-12-26)이 그 W/O 의 열린 세션·투입 기록·미리 판정을 읽는다. 범위는 아래 `mobileInputWorkOrder`.
-  'GET /production/work-sessions': ['POP', 'MOBILE'],
-  'GET /trace/lots': ['POP', 'MOBILE'],
-  // MOBILE — PDA 자재 투입의 금형 스캔(사용자 결정 2026-12-26)이 같은 설비 앞 작업 금형(`previousMoldId`)을 읽는다. 범위는 `mobileInputWorkOrder`.
-  'GET /production/work-orders/{workOrderId}': ['POP', 'MOBILE'],
-  'GET /production/work-orders/{workOrderId}/watch': ['POP', 'MOBILE'],
-  // 작업 기록 — POP 「작업 이력」(P-02-17)만 읽는다. 이력 범위의 W/O 만 연다(아래 case).
-  'GET /production/work-orders/{workOrderId}/work-log': ['POP'],
-  // 「작업 이력」의 탭(사용자 결정 2026-12-09) — 그 W/O 의 반납(마감 조정)·툴 사용실적. `workHistory=true` 로만 읽는다.
-  'GET /production/work-orders/{workOrderId}/close-adjustments': ['POP'],
-  'GET /maintenance/tool-usages': ['POP'],
-  // 반제품 후보(피처 018 FR-009b) — P-02-03 「반제품 목록에서 고르기」. 그 W/O 공정 매핑의 「자재 투입」(투입 POST 와 같은 플래그).
-  'GET /production/work-orders/{workOrderId}/wip-candidates': ['POP'],
-  // 투입 미리 판정(사용자 결정 2026-12-16) — P-02-03 이 스캔 직후 부른다. 범위는 투입 POST 와 같다(W/O 공정의 「자재 투입」 · 단말 공장 LOT).
-  'GET /production/work-orders/{workOrderId}/input-check': ['POP', 'MOBILE'],
-  // 실적 저장 전 초과 확인(사용자 결정 2026-12-21) — P-02-04 가 실적·정정 저장 직전에 부른다. 실적 목록과 같은 「실적 입력」 축.
-  'GET /production/work-orders/{workOrderId}/result-check': ['POP'],
-  'GET /trace/lots/{lotId}': ['POP', 'MOBILE'],
-  'GET /trace/lots/{lotId}/holds': ['MOBILE'],
-  'GET /trace/serial-numbers': ['POP'],
-  'GET /production/material-consumptions': ['POP', 'MOBILE'],
-  'GET /production/purges': ['POP'],
-  // POP 실적 정정(P-02-04·P-04-03)이 정정할 실적을 고른다 — 정정 POST 와 같은 플래그(「실적 입력」).
-  'GET /production/production-results': ['POP'],
-};
-
-export async function assertTerminalReadScope(
+export async function assertTerminalWorkOrderReadScope(
   prisma: PrismaService, request: Request, key: string, terminal: TerminalContext,
 ): Promise<void> {
   const query = request.query as Record<string, unknown>;
@@ -156,13 +128,6 @@ export async function assertTerminalReadScope(
     if (row) return;
     throw await workOrderOutOfScope(prisma, terminal, id);
   };
-  const ownLot = async (value: unknown): Promise<void> => {
-    const id = positiveId(value);
-    const row = id === null ? null : await prisma.lot.findFirst({
-      where: { lot_id: id, plant_id: plantId }, select: { lot_id: true },
-    });
-    if (!row) throw outOfTerminalScope();
-  };
   /**
    * PDA 자재 투입의 W/O 단위 읽기(사용자 결정 2026-12-26) — 생산 창고 PDA 가 단말 공장의 진행 중 W/O 를 읽는다.
    * PDA 는 공정 배정이 없다. 상태 조건은 POP(`ownWorkOrder`)과 같고, 범위 밖 까닭이 상태뿐이면 그것을 알린다.
@@ -249,20 +214,13 @@ export async function assertTerminalReadScope(
     case 'GET /production/work-orders/{workOrderId}/input-check':
       await (mobile ? mobileInputWorkOrder(request.params.workOrderId) : inputWorkOrder(request.params.workOrderId));
       // 빠진 lotId 는 계약 검증(뒤 가드)이 400 으로 막는다.
-      if (query.lotId !== undefined) await ownLot(query.lotId);
+      if (query.lotId !== undefined) await assertTerminalLot(prisma, terminal, query.lotId);
       break;
     case 'GET /trace/lots':
       if (!nonempty(query.lotNo) && !nonempty(query.q) && !nonempty(query.lotIds) && positiveId(query.itemId) === null
         && positiveId(query.workOrderId) === null) throw outOfTerminalScope();
       if (query.workOrderId !== undefined) await (workHistory ? historyWorkOrder(query.workOrderId) : ownWorkOrder(query.workOrderId));
       requirePlantQuery(request, plantId);
-      break;
-    case 'GET /trace/lots/{lotId}':
-    case 'GET /trace/lots/{lotId}/holds':
-      await ownLot(request.params.lotId);
-      break;
-    case 'GET /trace/serial-numbers':
-      await ownLot(query.lotId);
       break;
     default:
       throw outOfTerminalScope();

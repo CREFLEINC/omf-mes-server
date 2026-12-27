@@ -5,6 +5,7 @@ import { currentSession } from '../../auth/session-resolver.service';
 import { TerminalAccess } from '../../auth/terminal-access';
 import { currentTerminal } from '../../auth/terminal-context';
 import { assertTerminalProductionScope } from '../../auth/terminal-production-scope';
+import { assertTerminalWorkOrderReadScope } from '../../auth/terminal-work-order-read-scope';
 import { Contract } from '../../common/contract';
 import { FAMILY_CONFLICT_CODE, IdempotencyService } from '../../common/idempotency';
 import { runIdempotent } from '../../common/master';
@@ -25,6 +26,7 @@ export class MaterialPurgeController {
 
   @Get()
   @Contract('GET /production/purges')
+  @TerminalAccess(['POP'], assertTerminalWorkOrderReadScope)
   list(@Query() query: MaterialPurgeListQuery): Promise<PagedResponse<MaterialPurgeView>> {
     return this.purges.list(query);
   }

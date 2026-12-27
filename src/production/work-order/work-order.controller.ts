@@ -22,6 +22,7 @@ import { currentSession } from '../../auth/session-resolver.service';
 import { TerminalAccess } from '../../auth/terminal-access';
 import { currentTerminal } from '../../auth/terminal-context';
 import { assertTerminalProductionScope } from '../../auth/terminal-production-scope';
+import { assertTerminalWorkOrderReadScope } from '../../auth/terminal-work-order-read-scope';
 import { Contract } from '../../common/contract';
 import { messageLocale } from '../../common/errors';
 import { FAMILY_CONFLICT_CODE, IdempotencyService } from '../../common/idempotency';
@@ -83,12 +84,15 @@ export class WorkOrderController {
 
   @Get()
   @Contract('GET /production/work-orders')
+  @TerminalAccess(['POP', 'MOBILE', 'TRACKING_SYSTEM'], assertTerminalWorkOrderReadScope)
   list(@Req() request: Request, @Query() query: WorkOrderListQuery): Promise<WorkOrderListResponse> {
     return this.queries.list(query, currentTerminal(request));
   }
 
   @Get(':workOrderId')
   @Contract('GET /production/work-orders/{workOrderId}')
+  // MOBILE — PDA 자재 투입의 금형 스캔(사용자 결정 2026-12-26)이 같은 설비 앞 작업 금형(`previousMoldId`)을 읽는다.
+  @TerminalAccess(['POP', 'MOBILE'], assertTerminalWorkOrderReadScope)
   async detail(
     @Req() request: Request,
     @Param('workOrderId', ParseIntPipe) workOrderId: number,
@@ -106,6 +110,7 @@ export class WorkOrderController {
 
   @Get(':workOrderId/watch')
   @Contract('GET /production/work-orders/{workOrderId}/watch')
+  @TerminalAccess(['POP', 'MOBILE'], assertTerminalWorkOrderReadScope)
   @Header('Cache-Control', 'private, no-store')
   watch(@Param('workOrderId', ParseIntPipe) workOrderId: number): Promise<WorkOrderWatch> {
     return watchWorkOrder(this.prisma, workOrderId);
@@ -119,6 +124,8 @@ export class WorkOrderController {
 
   @Get(':workOrderId/work-log')
   @Contract('GET /production/work-orders/{workOrderId}/work-log')
+  // 작업 기록 — POP 「작업 이력」(P-02-17)만 읽는다. 이력 범위의 W/O 만 연다.
+  @TerminalAccess(['POP'], assertTerminalWorkOrderReadScope)
   workLogOf(@Param('workOrderId', ParseIntPipe) workOrderId: number) {
     return this.workLogs.workLog(workOrderId);
   }
@@ -268,6 +275,8 @@ export class WorkOrderController {
   /** 반제품 후보(피처 018 FR-009b) — POP 「반제품 목록에서 고르기」·관리웹 「반제품 투입 확인」이 같은 조건·정렬·셈을 본다. */
   @Get(':workOrderId/wip-candidates')
   @Contract('GET /production/work-orders/{workOrderId}/wip-candidates')
+  // 반제품 후보(피처 018 FR-009b) — P-02-03 「반제품 목록에서 고르기」. 그 W/O 공정 매핑의 「자재 투입」(투입 POST 와 같은 플래그).
+  @TerminalAccess(['POP'], assertTerminalWorkOrderReadScope)
   wipCandidatesOf(@Param('workOrderId', ParseIntPipe) workOrderId: number, @Query() query: WipCandidateQuery) {
     return wipCandidates(this.prisma, workOrderId, query);
   }
@@ -275,6 +284,8 @@ export class WorkOrderController {
   /** 투입 미리 판정(사용자 결정 2026-12-16) — POP 이 스캔 직후 부른다. 투입 등록과 같은 판정이고 저장하지 않는다. */
   @Get(':workOrderId/input-check')
   @Contract('GET /production/work-orders/{workOrderId}/input-check')
+  // 투입 미리 판정(사용자 결정 2026-12-16) — P-02-03 이 스캔 직후 부른다. 범위는 투입 POST 와 같다(W/O 공정의 「자재 투입」 · 단말 공장 LOT).
+  @TerminalAccess(['POP', 'MOBILE'], assertTerminalWorkOrderReadScope)
   inputCheck(
     @Req() request: Request,
     @Param('workOrderId', ParseIntPipe) workOrderId: number,
@@ -290,6 +301,8 @@ export class WorkOrderController {
   /** 실적 저장 전 확인(사용자 결정 2026-12-21 · 반제품 2026-12-22) — POP 이 실적·정정 저장 직전에 부른다. 저장하지 않는다. */
   @Get(':workOrderId/result-check')
   @Contract('GET /production/work-orders/{workOrderId}/result-check')
+  // 실적 저장 전 초과 확인(사용자 결정 2026-12-21) — P-02-04 가 실적·정정 저장 직전에 부른다. 실적 목록과 같은 「실적 입력」 축.
+  @TerminalAccess(['POP'], assertTerminalWorkOrderReadScope)
   resultCheck(
     @Param('workOrderId', ParseIntPipe) workOrderId: number,
     @Query('goodQty') goodQty: string,

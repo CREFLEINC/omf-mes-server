@@ -75,7 +75,7 @@ export async function assertTerminalMaterialReturnScope(
 
 /**
  * 단말 공정 매핑 「반납 가능」(`can_return_material`)이 하나라도 켜진 단말인가 — 반납 처리(P-02-16)를 연다.
- * 단말 단위 기능이다(공정마다 가르지 않는다 · 피처 020 spec FR-014). 마감 ∧ 최종 마감 전 W/O 읽기(`terminal-read-policy.ts`)와
+ * 단말 단위 기능이다(공정마다 가르지 않는다 · 피처 020 spec FR-014). 마감 ∧ 최종 마감 전 W/O 읽기(`terminal-work-order-read-scope.ts`)와
  * W/O 목록(`workOrderListWhere`)도 같은 축으로 본다(피처 020 계약 §7).
  */
 export async function canReturnMaterial(prisma: PrismaService, terminal: TerminalContext): Promise<boolean> {
@@ -88,7 +88,7 @@ export async function canReturnMaterial(prisma: PrismaService, terminal: Termina
 
 /**
  * 반납 처리(P-02-16) 단말이 소모 조정을 등록할 수 있는 W/O 인가 — 「반납 가능」 POP ∧ 단말 공장의 배포된 W/O(출고 LOT 조회와 같다).
- * 소모 조정 목록 읽기(`terminal-read-policy.ts`)가 등록과 같은 범위를 보게 한다 — 미착수 W/O 에서 넘긴 것도 다시 읽어 취소한다.
+ * 소모 조정 목록 읽기(`terminal-work-order-read-scope.ts`)가 등록과 같은 범위를 보게 한다 — 미착수 W/O 에서 넘긴 것도 다시 읽어 취소한다.
  */
 export async function returnProcessingWorkOrder(prisma: PrismaService, terminal: TerminalContext, value: unknown): Promise<boolean> {
   return (await findPlantWorkOrder(prisma, value, terminal)) !== null && await canReturnMaterial(prisma, terminal);

@@ -3,6 +3,7 @@ import type { Request } from "express";
 
 import { TerminalAccess } from "../../auth/terminal-access";
 import { assertTerminalMaintenanceScope } from "../../auth/terminal-maintenance-scope";
+import { assertTerminalWorkOrderReadScope } from "../../auth/terminal-work-order-read-scope";
 import { Contract } from "../../common/contract";
 import { IdempotencyService } from "../../common/idempotency";
 import {
@@ -28,6 +29,7 @@ export class ToolUsageController {
 
   @Get()
   @Contract("GET /maintenance/tool-usages")
+  @TerminalAccess(["POP"], assertTerminalWorkOrderReadScope)
   list(@Query() query: ToolUsageQuery): Promise<ToolUsageList> {
     return this.queries.list(query);
   }
