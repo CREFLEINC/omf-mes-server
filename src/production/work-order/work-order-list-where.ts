@@ -138,13 +138,12 @@ export function achievementSortDirection(query: WorkOrderListQuery): 'asc' | 'de
 }
 
 export function achievementOrderedIds(
-  candidates: Array<{ work_order_id: bigint; order_qty: Prisma.Decimal }>,
-  goodQtyByWorkOrder: ReadonlyMap<bigint, Prisma.Decimal | null>,
+  candidates: Array<{ work_order_id: bigint; order_qty: Prisma.Decimal; work_order_result_total: { good_qty: Prisma.Decimal } | null }>,
   direction: 'asc' | 'desc',
 ): bigint[] {
   return candidates.map((row) => ({ id: row.work_order_id,
     rate: row.order_qty.isZero() ? null
-      : (goodQtyByWorkOrder.get(row.work_order_id) ?? new Prisma.Decimal(0)).dividedBy(row.order_qty),
+      : (row.work_order_result_total?.good_qty ?? new Prisma.Decimal(0)).dividedBy(row.order_qty),
   })).sort((left, right) => {
     if (left.rate === null || right.rate === null) {
       if (left.rate !== right.rate) return left.rate === null ? 1 : -1;

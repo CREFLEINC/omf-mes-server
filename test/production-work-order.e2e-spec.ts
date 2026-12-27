@@ -708,6 +708,36 @@ describe('W/O 상세·4M 계획 배정 조회 (e2e)', () => {
       }
     });
 
+    it('목록 — 달성률 정렬은 정정된 원본 실적을 빼고 센 양품으로 줄 세운다', async () => {
+      const token = `WO-AR-${randomUUID().slice(0, 8)}`;
+      const make = (suffix: string) => prisma.work_order.create({ data: {
+        work_order_no: `${token}-${suffix}`, production_plan_id: ids.productionPlan, routing_operation_id: ids.routingOperation,
+        item_id: ids.item, uom_id: ids.uom, order_qty: 10, status_code: 'IN_PROGRESS', work_order_type_code: 'NORMAL', priority_no: 100,
+        planned_start_at: new Date('2026-10-05T00:00:00.000Z'),
+      } });
+      const [none, corrected, half] = [await make('NONE'), await make('CORRECTED'), await make('HALF')];
+      const result = (workOrder: bigint, sequence: number, goodQty: number, corrects: bigint | null = null) => prisma.production_result.create({ data: {
+        production_result_no: `${token}-${workOrder}-${sequence}`, work_order_id: workOrder, result_sequence: sequence, good_qty: goodQty, uom_id: ids.uom,
+        result_source_code: 'MANUAL', occurred_at: new Date('2026-10-05T02:00:00.000Z'), worker_id: ids.worker, shift_id: ids.shift,
+        status_code: 'CONFIRMED', idempotency_key: `${token}-${randomUUID()}`, corrects_production_result_id: corrects,
+      } });
+      try {
+        const original = await result(corrected.work_order_id, 1, 9);
+        await result(corrected.work_order_id, 2, 2, original.production_result_id);
+        await result(half.work_order_id, 1, 5);
+        const order = async (direction: string) => ((await request(app.getHttpServer()).get('/api/production/work-orders').set('Cookie', cookie)
+          .query({ q: token, sort: `achievementRate,${direction}`, plannedStartFrom: '2026-10-01T00:00:00Z', plannedStartTo: '2026-10-31T00:00:00Z' })
+          .expect(200)).body.items as { workOrderNo: string }[]).map((item) => item.workOrderNo.slice(token.length + 1));
+        expect(await order('desc')).toEqual(['HALF', 'CORRECTED', 'NONE']);
+        expect(await order('asc')).toEqual(['NONE', 'CORRECTED', 'HALF']);
+      } finally {
+        const orders = [none, corrected, half].map((row) => row.work_order_id);
+        await prisma.production_result.deleteMany({ where: { work_order_id: { in: orders }, corrects_production_result_id: { not: null } } });
+        await prisma.production_result.deleteMany({ where: { work_order_id: { in: orders } } });
+        await prisma.work_order.deleteMany({ where: { work_order_id: { in: orders } } });
+      }
+    });
+
     it('목록 — successorOfWorkOrderId 가 의존 표를 푼다', async () => {
       const response = await request(app.getHttpServer())
         .get(`/api/production/work-orders?successorOfWorkOrderId=${workOrderId}`)
