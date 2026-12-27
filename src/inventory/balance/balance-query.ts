@@ -152,9 +152,10 @@ export class Conditions {
  * ⚠ `lot` 은 LEFT JOIN 이다 — LOT 관리하지 않는 품목의 잔액에는 LOT 이 없다.
  * ⚠ 보류는 LOT 마다 한 번만 찾는다 — 행마다 찾으면 잔액 103만 줄에 103만 번이다(성능 #1395 3단계).
  */
+const LOT_JOIN = 'LEFT JOIN trace.lot l ON l.lot_id = b.lot_id';
 const FROM = `
     FROM inventory.inventory_balance b
-    LEFT JOIN trace.lot l ON l.lot_id = b.lot_id
+    ${LOT_JOIN}
     LEFT JOIN (
       SELECT DISTINCT h.lot_id, 1 AS held FROM trace.lot_hold h WHERE h.released_at IS NULL
     ) hh ON hh.lot_id = b.lot_id`;
@@ -163,9 +164,17 @@ const FROM = `
  * `FROM` 과 같은 줄이되 LOT 은 판정(`l.status_code`)만 준다 — 정상이 아닌 LOT 만 담은 색인(`ix_lot_not_normal`)을 붙이고 없으면 정상으로 본다.
  * 공장 전체를 더할 때 판정 하나를 보려고 LOT 표를 다 읽지 않는다. ⛔ 조건이 색인과 글자까지 같아야 색인을 탄다.
  */
-const FROM_JUDGED = FROM.replace('LEFT JOIN trace.lot l ON l.lot_id = b.lot_id', `
+const FROM_JUDGED = FROM.replace(LOT_JOIN, `
     LEFT JOIN (SELECT lot_id, status_code FROM trace.lot WHERE status_code <> '${LOT_NORMAL}') odd ON odd.lot_id = b.lot_id
     CROSS JOIN LATERAL (SELECT coalesce(odd.status_code, '${LOT_NORMAL}') AS status_code) l`);
+
+/**
+ * `FROM` 과 같은 줄이되 LOT 을 잔액 줄마다 번호로 찾는다(`OFFSET 0` 이 합치기를 막는다). 재고가 있는 줄만 볼 때 쓴다 —
+ * 그냥 붙이면 DB 가 지금까지 만든 LOT 을 모두 읽는 길을 골라, 재고가 그대로여도 날마다 느려진다.
+ */
+const FROM_STOCKED = FROM.replace(LOT_JOIN, 'LEFT JOIN LATERAL (SELECT * FROM trace.lot x WHERE x.lot_id = b.lot_id OFFSET 0) l ON true');
+/** 0 줄까지 보면 줄이 LOT 수만큼이라 한꺼번에 붙이는 편이 낫고, LOT 번호로 찾을 때는 LOT 을 먼저 짚어야 한다. */
+const fromOf = (filters: BalanceFilters): string => (filters.includeZero === true || filters.lotNo !== undefined ? FROM : FROM_STOCKED);
 
 /**
  * 집을 수 있는 잔액 행인가 — 출고 할당의 `PICKABLE_BALANCE`(정상 품질 · 가용 상태 · 풀리지 않은 LOT 보류 없음)와
@@ -288,7 +297,8 @@ function conditionsOf(groupBy: GroupBy, filters: BalanceFilters, withExpiry: boo
  * 최근 입출고 기간 · 보류만 — 잔액 행이 아니라 «묶은 줄»의 값(응답 `lastTransactionAt` · `blockedQty`)으로 거른다. 행으로 거르면 줄의 수량이 줄어든다.
  * 다른 조건이 다 걸린 뒤에 부른다 — 줄에 보이는 값과 같은 행들로 센다. 묶는 키에 NULL 이 있어(소유 거래처 · LOT) 잔액 id 로 고른다.
  */
-function addGroupedConditions(c: Conditions, groupBy: GroupBy, { moved, blockedOnly }: BalanceFilters): void {
+function addGroupedConditions(c: Conditions, groupBy: GroupBy, filters: BalanceFilters): void {
+  const { moved, blockedOnly } = filters;
   const where = c.where;
   const values: string[] = [];
   const kept: string[] = [];
@@ -307,7 +317,7 @@ function addGroupedConditions(c: Conditions, groupBy: GroupBy, { moved, blockedO
   c.raw(`b.inventory_balance_id IN (
      SELECT m.inventory_balance_id FROM (
        SELECT b.inventory_balance_id, ${values.join(', ')}
-         ${FROM}
+         ${fromOf(filters)}
         WHERE ${where}
        WINDOW grouped AS (PARTITION BY ${GROUP_KEYS[groupBy].join(', ')})
      ) m WHERE ${kept.join(' AND ')})`);
@@ -354,7 +364,7 @@ const INBOUND_LOT_JOIN = `
       LEFT JOIN trace.inbound_lot il ON il.inbound_lot_id = ${inboundLotOfSql('g')}`;
 
 /** 잔액 · LOT · 보류로 먼저 묶은 줄. */
-function groupedRows(groupBy: GroupBy, where: string): string {
+function groupedRows(groupBy: GroupBy, filters: BalanceFilters, where: string): string {
   const keys = GROUP_KEYS[groupBy];
   return `
         SELECT ${[...keys, ...foldedInner(groupBy)].join(',\n               ')},
@@ -372,7 +382,7 @@ function groupedRows(groupBy: GroupBy, where: string): string {
                min(l.expiry_date) AS earliest_expiry_date,
                max(l.manufactured_at) AS manufactured_at,
                count(DISTINCT b.lot_id) FILTER (WHERE hh.held IS NOT NULL)::int AS held_lot_count
-          ${FROM}
+          ${fromOf(filters)}
          WHERE ${where}
          GROUP BY ${keys.join(', ')}`;
 }
@@ -404,7 +414,7 @@ function withMasters(groupBy: GroupBy, rows: string): string {
 
 export function balanceRowsQuery(groupBy: GroupBy, filters: BalanceFilters): BuiltQuery {
   const c = conditionsOf(groupBy, filters, true);
-  return { sql: withMasters(groupBy, groupedRows(groupBy, c.where)), params: c.params };
+  return { sql: withMasters(groupBy, groupedRows(groupBy, filters, c.where)), params: c.params };
 }
 
 /** 화면이 견주던 글자 순서(`localeCompare`)와 같은 정렬 규칙 — DB 기본(libc)은 기호의 순서가 다르다. */
@@ -441,14 +451,16 @@ export function balancePageQuery(
 ): BuiltQuery {
   const c = conditionsOf(groupBy, filters, true);
   c.params.push(page.take, page.skip);
+  const order = orderSql(sort);
   const shown = `
-        SELECT g.*, row_number() OVER (ORDER BY ${orderSql(sort)}) AS row_no
+        SELECT g.*
           FROM grouped g JOIN mdm.item i ON i.item_id = g.item_id LEFT JOIN mdm.location loc ON loc.location_id = g.location_id
-         ORDER BY row_no LIMIT $${c.params.length - 1}::int OFFSET $${c.params.length}::bigint`;
+         ORDER BY ${order} LIMIT $${c.params.length - 1}::int OFFSET $${c.params.length}::bigint`;
+  // 순번은 자른 줄에만 매긴다 — 모든 줄에 매기면 몇 줄을 보이든 전부 정렬한다.
   const sql = `
-    WITH grouped AS MATERIALIZED (${groupedRows(groupBy, c.where)})
+    WITH grouped AS MATERIALIZED (${groupedRows(groupBy, filters, c.where)})
     SELECT t.total, r.* FROM (SELECT count(*)::int AS total FROM grouped) t
-      LEFT JOIN (${withMasters(groupBy, shown).replace('SELECT ', 'SELECT g.row_no, ')}) r ON true
+      LEFT JOIN (${withMasters(groupBy, shown).replace('SELECT ', `SELECT row_number() OVER (ORDER BY ${order}) AS row_no, `)}) r ON true
      ORDER BY r.row_no`;
   return { sql, params: c.params };
 }
@@ -468,7 +480,7 @@ export function balanceSummaryQuery(groupBy: GroupBy, filters: BalanceFilters): 
            ${IN_TRANSIT_SUM} AS in_transit_qty,
            count(DISTINCT CASE WHEN b.lot_id IS NOT NULL AND l.expiry_date IS NULL THEN b.lot_id END)::int
              AS expiry_unknown_count
-      ${FROM}
+      ${fromOf(filters)}
      WHERE ${c.where}`;
   return { sql, params: c.params };
 }

@@ -42,11 +42,24 @@ export async function movementCalendar(prisma: PrismaService, plantId: number): 
  * `late_before` 보다 먼저 보내고 받지 않았으면 지연이다(`lateWorkingDays` 를 날짜 하나로 바꾼 것 · 공장 근무일).
  * 재고 이동의 도착 확정은 한 번뿐이다 — 도착했으면 0 으로 받았거나 빠뜨린 줄도 받은 뒤다(더 받을 길이 없어 남은 양은 차이).
  * 줄 상태 — 받기 전에 남은 양이 있으면 이동 중 · 지연, 아니면 남은 양이나 분실이 있을 때 차이(다 처리한 받기 전 줄도).
+ * 가장 최근 수령(`receipt_id` · `receipt_version_no` · `variance_reason_code`)은 줄마다 따로 찾아 비싸다 — 상세만 `withReceipt` 로 켠다.
  */
-export function movementLines(range: MovementRange, lateBefore: string): Prisma.Sql {
+export function movementLines(range: MovementRange, lateBefore: string, { withReceipt = false } = {}): Prisma.Sql {
   const plantId = BigInt(range.plantId);
   const material = range.materialWarehouseId === undefined ? null : BigInt(range.materialWarehouseId);
   const production = range.productionWarehouseId === undefined ? null : BigInt(range.productionWarehouseId);
+  const receiptColumns = withReceipt
+    ? Prisma.sql`rc.shopfloor_receipt_id AS receipt_id, rc.version_no AS receipt_version_no, rc.variance_reason_code`
+    : Prisma.sql`NULL::bigint AS receipt_id, NULL::integer AS receipt_version_no, NULL::text AS variance_reason_code`;
+  const latestReceipt = withReceipt ? Prisma.sql`
+        -- 가장 최근 수령 — 그 id · 버전과 그때 적은 차이 사유. 나머지까지 나눠 받은 수령 전부는 상세가 따로 싣는다.
+        LEFT JOIN LATERAL (
+          SELECT sr.shopfloor_receipt_id, sr.version_no, srl.variance_reason_code
+            FROM logistics.shopfloor_receipt_line srl
+            JOIN logistics.shopfloor_receipt sr ON sr.shopfloor_receipt_id = srl.shopfloor_receipt_id
+           WHERE srl.goods_issue_line_id = gil.goods_issue_line_id AND sr.status_code <> 'CANCELLED'
+           ORDER BY sr.shopfloor_receipt_id DESC LIMIT 1
+        ) rc ON TRUE` : Prisma.empty;
   return Prisma.sql`
     WITH resolved AS (
       SELECT goods_issue_line_id, stock_transfer_line_id,
@@ -58,7 +71,7 @@ export function movementLines(range: MovementRange, lateBefore: string): Prisma.
     ), sent AS (
       SELECT 'GOODS_ISSUE' AS document_type_code, gi.goods_issue_id AS document_id, gil.goods_issue_line_id AS document_line_id, 'ISSUE' AS direction_code,
              tl.business_date, gil.item_id, gil.issue_qty AS sent_qty, gi.goods_issue_no AS document_no, gil.line_no, gi.version_no,
-             rc.shopfloor_receipt_id AS receipt_id, rc.version_no AS receipt_version_no, rc.variance_reason_code,
+             ${receiptColumns},
              CASE WHEN gi.in_transit THEN (
                SELECT SUM(srl.received_qty)
                  FROM logistics.shopfloor_receipt_line srl
@@ -74,14 +87,7 @@ export function movementLines(range: MovementRange, lateBefore: string): Prisma.
         JOIN mdm.warehouse fw ON fw.warehouse_id = tl.from_warehouse_id AND fw.warehouse_type_code = 'MATERIAL'
         JOIN mdm.warehouse tw ON tw.warehouse_id = tl.to_warehouse_id AND tw.warehouse_type_code = 'PRODUCTION'
         LEFT JOIN resolved r ON r.goods_issue_line_id = gil.goods_issue_line_id
-        -- 가장 최근 수령 — 그 id · 버전과 그때 적은 차이 사유. 나머지까지 나눠 받은 수령 전부는 상세가 따로 싣는다.
-        LEFT JOIN LATERAL (
-          SELECT sr.shopfloor_receipt_id, sr.version_no, srl.variance_reason_code
-            FROM logistics.shopfloor_receipt_line srl
-            JOIN logistics.shopfloor_receipt sr ON sr.shopfloor_receipt_id = srl.shopfloor_receipt_id
-           WHERE srl.goods_issue_line_id = gil.goods_issue_line_id AND sr.status_code <> 'CANCELLED'
-           ORDER BY sr.shopfloor_receipt_id DESC LIMIT 1
-        ) rc ON TRUE
+        ${latestReceipt}
        WHERE gi.status_code = 'POSTED' AND gi.cancelled_at IS NULL AND tw.plant_id = ${plantId}
          AND (${material}::bigint IS NULL OR fw.warehouse_id = ${material})
          AND (${production}::bigint IS NULL OR tw.warehouse_id = ${production})

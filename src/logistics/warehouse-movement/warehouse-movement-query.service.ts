@@ -107,19 +107,22 @@ export class WarehouseMovementQueryService {
     const page = pageRequest(query);
     const items = await this.items(query);
     const picked = query.resultCode === undefined ? Prisma.sql`TRUE` : Prisma.sql`m.result_code = ${query.resultCode}`;
-    const [rows, counts] = await Promise.all([
-      this.prisma.$queryRaw<ItemRow[]>`${items}
-        SELECT m.* FROM items m WHERE ${picked}
-         ORDER BY array_position(${[...RESULT_CODES]}::text[], m.result_code), m.item_code
-         LIMIT ${page.take} OFFSET ${page.skip}`,
-      this.prisma.$queryRaw<{ result_code: ResultCode; n: bigint }[]>`${items}
-        SELECT m.result_code, COUNT(*) AS n FROM items m GROUP BY m.result_code`,
-    ]);
+    // 전표 줄을 훑는 일이 거의 전부라 목록과 건수를 한 번에 낸다. 쪽이 비어도 건수 한 줄은 온다.
+    const rows = await this.prisma.$queryRaw<(ItemRow & { counts: Partial<Record<ResultCode, number>> | null })[]>`${items}, page AS (
+        SELECT m.*, row_number() OVER (ORDER BY array_position(${[...RESULT_CODES]}::text[], m.result_code), m.item_code) AS row_no
+          FROM items m WHERE ${picked}
+         ORDER BY row_no LIMIT ${page.take} OFFSET ${page.skip}
+      )
+      SELECT c.counts, p.*
+        FROM (SELECT jsonb_object_agg(n.result_code, n.n) AS counts
+                FROM (SELECT m.result_code, COUNT(*) AS n FROM items m GROUP BY m.result_code) n) c
+        LEFT JOIN page p ON TRUE
+       ORDER BY p.row_no`;
     const resultCounts = Object.fromEntries(RESULT_CODES.map((code) => [code, 0])) as Record<ResultCode, number>;
-    for (const row of counts) resultCounts[row.result_code] = Number(row.n);
+    Object.assign(resultCounts, rows[0]?.counts);
     const total = query.resultCode === undefined
       ? Object.values(resultCounts).reduce((sum, n) => sum + n, 0) : resultCounts[query.resultCode];
-    return { ...pagedResponse(rows.map(itemOf), total, page), resultCounts };
+    return { ...pagedResponse(rows.filter((row) => row.item_id !== null).map(itemOf), total, page), resultCounts };
   }
 
   /** 품목 한 줄 · 생산 창고 재고 흐름 · 전표 줄(보낸 업무일 · 전표 번호 순). */
@@ -132,7 +135,7 @@ export class WarehouseMovementQueryService {
     const [[row], stock, documents] = await Promise.all([
       this.prisma.$queryRaw<ItemRow[]>`${this.itemsSql({ ...query, itemId }, lateBefore)} SELECT m.* FROM items m`,
       movementStock(this.prisma, query, BigInt(itemId)),
-      this.prisma.$queryRaw<DocumentRow[]>`${movementLines(query, lateBefore)}
+      this.prisma.$queryRaw<DocumentRow[]>`${movementLines(query, lateBefore, { withReceipt: true })}
         SELECT l.*, cv.code_name AS reason_name
           FROM lines l
           LEFT JOIN mdm.code_group cg ON cg.group_code = 'VARIANCE_REASON' AND cg.is_active
@@ -184,8 +187,8 @@ export class WarehouseMovementQueryService {
 
   private itemsSql(query: MovementQuery, lateBefore: string): Prisma.Sql {
     const item = query.itemId === undefined ? Prisma.sql`TRUE` : Prisma.sql`l.item_id = ${BigInt(query.itemId)}`;
-    return Prisma.sql`${movementLines(query, lateBefore)}, items AS (
-      SELECT i.item_id, i.item_code, i.item_name, i.erp_spec, u.uom_code,
+    return Prisma.sql`${movementLines(query, lateBefore)}, totals AS (
+      SELECT l.item_id,
              COALESCE(SUM(l.sent_qty) FILTER (WHERE l.direction_code = 'ISSUE'), 0) AS issued_qty,
              COALESCE(SUM(l.received_qty) FILTER (WHERE l.direction_code = 'ISSUE'), 0) AS received_qty,
              COALESCE(SUM(l.in_transit_qty) FILTER (WHERE l.direction_code = 'ISSUE'), 0) AS issue_in_transit_qty,
@@ -198,10 +201,13 @@ export class WarehouseMovementQueryService {
                   WHEN SUM(l.in_transit_qty) > 0 THEN 'IN_TRANSIT'
                   ELSE 'MATCHED' END AS result_code
         FROM lines l
-        JOIN mdm.item i ON i.item_id = l.item_id
-        JOIN mdm.uom u ON u.uom_id = i.base_uom_id
        WHERE ${item}
-       GROUP BY i.item_id, i.item_code, i.item_name, i.erp_spec, u.uom_code
+       GROUP BY l.item_id
+    ), items AS MATERIALIZED (
+      SELECT t.*, i.item_code, i.item_name, i.erp_spec, u.uom_code
+        FROM totals t
+        JOIN mdm.item i ON i.item_id = t.item_id
+        JOIN mdm.uom u ON u.uom_id = i.base_uom_id
     )`;
   }
 }
