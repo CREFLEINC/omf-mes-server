@@ -6,7 +6,7 @@ import { currentTerminal } from '../../auth/terminal-context';
 import { materialLotWriteActorOf } from '../../auth/terminal-material-lot-scope';
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
-import { runIdempotent } from '../../common/master';
+import { runCreateIdempotent, runIdempotent } from '../../common/master';
 import { PagedResponse } from '../../common/pagination';
 import type { MaterialLotBatchActor } from '../../core/lot';
 import {
@@ -41,7 +41,7 @@ export class MaterialLotBatchController {
   @Contract('POST /logistics/material-lot-batches')
   create(@Req() request: Request, @Body() body: MaterialLotBatchCreate): Promise<MaterialLotBatchCreated> {
     const actor = materialLotWriteActorOf(request, 'POST /logistics/material-lot-batches');
-    return runIdempotent(this.idempotency, request, HttpStatus.CREATED, () => this.batches.create(body, actor));
+    return runCreateIdempotent(this.idempotency, request, HttpStatus.CREATED, (transact) => this.batches.create(body, actor, transact));
   }
 
   @Get('material-lot-batches')

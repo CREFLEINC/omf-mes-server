@@ -60,13 +60,13 @@ describe('출고 취소 후 원천 복원', () => {
         issueTypeCode: 'PRODUCTION', sourceDocumentTypeCode: 'PICKING_ORDER', sourceDocumentId: mine.orderId,
         sourceWarehouseId: Number(scene.wh), issuedAt: new Date().toISOString(), businessDate: fx.today, occurredAt: new Date().toISOString(), postImmediately: true,
         lines: [{ pickingLineId: Number(line.picking_line_id), itemId: Number(line.item_id), lotId: Number(line.lot_id), issueQty: 40, uomId: Number(line.uom_id), sourceLocationId: Number(line.location_id) }],
-      }, Number(fx.ids.user));
+      }, Number(fx.ids.user), (work) => db.$transaction(work));
       id = BigInt(res.detail.goodsIssue.goodsIssueId);
       if (otherIssue) await app.get(GoodsIssueService).create({
         issueTypeCode: 'PRODUCTION', sourceDocumentTypeCode: 'PICKING_ORDER', sourceDocumentId: mine.orderId,
         sourceWarehouseId: Number(scene.wh), issuedAt: new Date().toISOString(), businessDate: fx.today, occurredAt: new Date().toISOString(), postImmediately: true,
         lines: [{ pickingLineId: Number(line.picking_line_id), itemId: Number(line.item_id), lotId: Number(line.lot_id), issueQty: 20, uomId: Number(line.uom_id), sourceLocationId: Number(line.location_id) }],
-      }, Number(fx.ids.user));
+      }, Number(fx.ids.user), (work) => db.$transaction(work));
     }
     const issue = await db.goods_issue.findUniqueOrThrow({ where: { goods_issue_id: id } });
     const approval = await app.get(DocumentCancelService).requestCancel('GOODS_ISSUE', id, issue.version_no, '진단 취소', Number(fx.ids.user));
@@ -104,7 +104,7 @@ describe('출고 취소 후 원천 복원', () => {
         issueTypeCode: 'PRODUCTION', sourceDocumentTypeCode: 'PICKING_ORDER', sourceDocumentId: mine.orderId,
         sourceWarehouseId: Number(scene.wh), issuedAt: new Date().toISOString(), businessDate: fx.today, occurredAt: new Date().toISOString(), postImmediately: true,
         lines: [{ pickingLineId: Number(returned.picking_line_id), itemId: Number(returned.item_id), lotId: Number(returned.lot_id), issueQty: 40, uomId: Number(returned.uom_id), sourceLocationId: returned.location_id === null ? 0 : Number(returned.location_id) }],
-      }, Number(fx.ids.user));
+      }, Number(fx.ids.user), (work) => db.$transaction(work));
       expect(reissued.detail.goodsIssue.statusCode).toBe('POSTED');
       expect((await db.material_issue_request_line.findMany({ where: { material_issue_request_id: mine.request.material_issue_request_id } }))[0].issued_qty.toNumber()).toBe(otherIssue ? 60 : 40);
     }
@@ -176,7 +176,7 @@ describe('출고 취소 후 원천 복원', () => {
       issueTypeCode: 'PRODUCTION', sourceDocumentTypeCode: 'PICKING_ORDER', sourceDocumentId: orderId, sourceWarehouseId: Number(wh),
       issuedAt: now, businessDate: fx.today, occurredAt: now, postImmediately: true,
       lines: [{ pickingLineId: Number(line.picking_line_id), itemId: Number(line.item_id), lotId: Number(line.lot_id), issueQty: qty, uomId: Number(line.uom_id), sourceLocationId: Number(line.location_id) }],
-    }, Number(fx.ids.user));
+    }, Number(fx.ids.user), (work) => db.$transaction(work));
     return BigInt(made.detail.goodsIssue.goodsIssueId);
   };
   const pickLine = (orderId: number, lineId: bigint, pickedQty: number, expectedPickedQty: number, lotId: bigint) =>

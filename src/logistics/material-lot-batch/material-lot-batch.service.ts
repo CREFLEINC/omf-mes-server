@@ -1,13 +1,13 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 
 import { ConflictException, ContractException, ErrorItem, ERROR_CODE, field } from '../../common/errors';
+import type { WriteTransaction } from '../../common/master';
 import {
   issueMaterialLotBatchWithin,
   type MaterialLotBatchActor,
   type MaterialLotBatchInput,
   MATERIAL_LOT_BATCH_SOURCE,
 } from '../../core/lot';
-import { PrismaService } from '../../prisma/prisma.service';
 import { assertDay, assertInstant, isDuplicateLotNo } from '../../trace/lot/lot-rules';
 import type { MaterialLotWriteActor } from '../../auth/terminal-material-lot-scope';
 import { loadMaterialLotSummaries, type MaterialLotSummaryView } from './material-lot-view';
@@ -28,9 +28,9 @@ const NUMBER_RETRY = 3;
 /** 자재 관리 LOT 발행(POP P-01-01 · 웹 W-01-14). 채널은 호출자로 정한다 — 단말이면 POP, 계정이면 WEB. */
 @Injectable()
 export class MaterialLotBatchService {
-  constructor(private readonly prisma: PrismaService) {}
-
-  async create(body: MaterialLotBatchCreate, actor: MaterialLotWriteActor): Promise<MaterialLotBatchCreated> {
+  async create(
+    body: MaterialLotBatchCreate, actor: MaterialLotWriteActor, transact: WriteTransaction<MaterialLotBatchCreated>,
+  ): Promise<MaterialLotBatchCreated> {
     const errors: ErrorItem[] = [];
     assertDay('businessDate', body.businessDate, errors);
     assertInstant('occurredAt', body.occurredAt, errors);
@@ -41,7 +41,7 @@ export class MaterialLotBatchService {
 
     for (let attempt = 1; ; attempt += 1) {
       try {
-        return await this.prisma.$transaction(async (tx) => {
+        return await transact(async (tx) => {
           const created = await issueMaterialLotBatchWithin(tx, body, batchActor);
           const lots = await loadMaterialLotSummaries(tx, {
             source_type_code: MATERIAL_LOT_BATCH_SOURCE, source_id: created.batchId,

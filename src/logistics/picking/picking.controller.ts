@@ -15,7 +15,7 @@ import type { Request } from 'express';
 
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
-import { idempotencyContextOf, runIdempotent } from '../../common/master';
+import { idempotencyContextOf, runCreateIdempotent, runIdempotent } from '../../common/master';
 import { ifMatchVersion } from '../../common/optimistic-lock';
 import { PagedResponse } from '../../common/pagination';
 import { terminalListScope } from '../terminal-list-scope';
@@ -120,7 +120,7 @@ export class PickingController {
     @Body() body: PickingItemPick,
   ): Promise<PickingOrderDetail> {
     const actor = logisticsWriteActorOf(request, 'POST /logistics/picking-orders/{pickingOrderId}:pick-item');
-    return runIdempotent(this.idempotency, request, HttpStatus.OK, () => this.items.pickItem(pickingOrderId, body, actor), undefined, undefined, PICK_IDEMPOTENCY_OPTIONS);
+    return runCreateIdempotent(this.idempotency, request, HttpStatus.OK, (transact) => this.items.pickItem(pickingOrderId, body, actor, transact));
   }
 
   /** 통째 지시서 LOT 통째 집기(피처 021 · PDA M-01-16). 온라인 전용 — 화면이 오프라인 대기열에 넣지 않는다(FR-018). */

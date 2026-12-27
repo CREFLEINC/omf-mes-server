@@ -14,6 +14,7 @@ import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { expectOnceAfterFailure } from './support/resend-after-failure';
 import { contractValidator } from './support/wip-lot-fixture';
 import { ItemKey } from './support/material-issue-fixture';
 import { Place, ReplenishmentFixture } from './support/replenishment-fixture';
@@ -94,6 +95,17 @@ describe('품목 단위 피킹 (e2e)', () => {
     expect(overNeed.body.errors).toEqual([expect.objectContaining({ field: 'qty', code: 'RANGE', message: '남은 수량(65)보다 많이 집을 수 없습니다.' })]);
     expect(await balance(lot)).toMatchObject({ picked: 35 });
     expect((await linesOf(order)).map((line) => [line.planned_qty.toNumber(), line.picked_qty.toNumber()])).toEqual([[35, 35]]);
+  });
+
+  it('⭐ 저장이 실패하면 집은 양이 그대로이고, 같은 키로 다시 보내면 한 번만 집는다', async () => {
+    const lot = await fx.stock(mat, 'X', 60);
+    const order = await itemLevelOrder([{ item: 'X', qty: 100 }]);
+    const key = randomUUID();
+    const body = { ...moments(), lotNo: await lotNo(lot), qty: 20 };
+
+    await expectOnceAfterFailure(prisma, () => send(`picking-orders/${order}:pick-item`, body).set('Idempotency-Key', key), 200, () => balance(lot));
+
+    expect(await balance(lot)).toMatchObject({ picked: 20 });
   });
 
   it('재고 없이 낸 지시서에서 나중에 들어온 LOT 을 집는다', async () => {

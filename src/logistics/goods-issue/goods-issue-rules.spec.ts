@@ -367,21 +367,21 @@ function serviceStub(seed: Seed = {}) {
     {} as DocumentStateService,
     { next: async () => 'GI-20260504-0001' } as unknown as NumberingService,
   );
-  return { service, headers, lines, posted, updated, backfilled, gate: (): number => approvals };
+  const create = (body: GoodsIssueCreate) => service.create(body, 1, (work) => prisma.$transaction(work));
+  return { create, headers, lines, posted, updated, backfilled, gate: (): number => approvals };
 }
 
 describe('출고 등록', () => {
   it('등록 — line_no 는 서버가 1..N 으로 매긴다(본문의 goodsIssueLineId 는 무시된다)', async () => {
-    const { service, lines } = serviceStub();
+    const { create, lines } = serviceStub();
 
-    await service.create(
+    await create(
       input({
         lines: [
           line({ goodsIssueLineId: 555, pickingLineId: PICKING_LINE }),
           line({ goodsIssueLineId: 111 }),
         ],
       }),
-      1,
     );
 
     expect(lines.map((row) => row.line_no)).toEqual([1, 2]);
@@ -391,9 +391,9 @@ describe('출고 등록', () => {
   });
 
   it('등록 — 줄을 한 번에 만들고, 돌아온 순서와 상관없이 요청 순서대로 전기한다', async () => {
-    const { service, posted, backfilled } = serviceStub();
+    const { create, posted, backfilled } = serviceStub();
 
-    await service.create(input({ postImmediately: true, lines: [line({ issueQty: 3 }), line({ issueQty: 7 })] }), 1);
+    await create(input({ postImmediately: true, lines: [line({ issueQty: 3 }), line({ issueQty: 7 })] }));
 
     expect(posted[0].lines.map((row) => row.qty)).toEqual([3, 7]);
     // 스텁은 만든 줄을 거꾸로 돌려준다 — 그래도 첫 줄(901)이 첫 원장 줄(0)을 받는다.
@@ -401,9 +401,9 @@ describe('출고 등록', () => {
   });
 
   it('등록 — postImmediately 가 거짓이면 businessDate·occurredAt 을 저장하지 않는다', async () => {
-    const { service, headers, posted, updated } = serviceStub();
+    const { create, headers, posted, updated } = serviceStub();
 
-    const created = await service.create(input(), 1);
+    const created = await create(input());
 
     // 담을 칸이 아예 없다 — 원장을 안 지나면 저장할 표가 없다(§2-5).
     expect(Object.keys(headers[0])).not.toContain('business_date');
@@ -415,9 +415,9 @@ describe('출고 등록', () => {
   });
 
   it('등록 — postImmediately 가 참이면 같은 트랜잭션에서 전기하고 POSTED 로 만든다', async () => {
-    const { service, posted, updated, gate } = serviceStub();
+    const { create, posted, updated, gate } = serviceStub();
 
-    const created = await service.create(input({ postImmediately: true }), 1);
+    const created = await create(input({ postImmediately: true }));
 
     // 방금 만든 전표라 승인 요청이 있을 수 없다 — 게이트는 «부르되» 언제나 통과한다(문의 030 ③).
     expect(gate()).toBe(1);
@@ -432,17 +432,17 @@ describe('출고 등록', () => {
   });
 
   it('등록 — If-Match 가 실려도 400 을 내지 않는다(새 자원이라 대조할 버전이 없다)', async () => {
-    const { service, headers } = serviceStub();
+    const { create, headers } = serviceStub();
 
     // 가드는 「선택」인 채로 두고 서비스가 값을 «안 받는다» — 넘길 자리가 없으니 400 도 없다.
-    await expect(service.create(input(), 1)).resolves.toMatchObject({ versionNo: 1 });
+    await expect(create(input())).resolves.toMatchObject({ versionNo: 1 });
     expect(Object.keys(headers[0])).not.toContain('version_no');
   });
 
   it('등록 — 결과가 ③ 픽스처(insertRegisteredIssue)와 같은 모양이다', async () => {
-    const { service, headers, lines } = serviceStub();
+    const { create, headers, lines } = serviceStub();
 
-    await service.create(input({ reasonCode: 'IQC_FAIL' }), 1);
+    await create(input({ reasonCode: 'IQC_FAIL' }));
 
     // `test/logistics-goods-issue.e2e-spec.ts` 의 `insertRegisteredIssue()` 가 넣는 칸 —
     // 갈리면 PR ③⑤ 의 e2e 가 «실제 등록 결과»를 대표하지 못한다(I-4.md R-3).

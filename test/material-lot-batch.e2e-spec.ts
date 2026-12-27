@@ -14,6 +14,7 @@ import { SESSION_COOKIE } from '../src/auth/session-cookie';
 import { TOKEN_TYPE } from '../src/auth/session-resolver.service';
 import { PERMISSIONS } from '../src/common/permissions/permissions';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { expectOnceAfterFailure } from './support/resend-after-failure';
 
 const PREFIX = 'E5MB';
 const DAY = '2026-11-12';
@@ -120,6 +121,12 @@ describe('피처 005 S3 — 자재 관리 LOT 발행 (e2e)', () => {
     expect(lots.every((lot) => lot.package === null && lot.lotQty === 1)).toBe(true);
     const rows = await prisma.lot.findMany({ where: { lot_id: { in: lots.map((lot) => BigInt(lot.lotId)) } } });
     expect(rows.every((row) => row.uom_id === ids.kg && row.package_uom_id === null)).toBe(true);
+  });
+
+  it('⭐ 저장이 실패하면 LOT 이 남지 않고, 같은 키로 다시 보내면 한 번만 발행한다', async () => {
+    const [idempotencyKey, payload] = [key(), body()];
+
+    await expectOnceAfterFailure(prisma, () => popPost(BATCHES).set('Idempotency-Key', idempotencyKey).send(payload), 201);
   });
 
   it('US1-5 공급사 LOT SL-77 → 만든 3개 모두 SL-77', async () => {

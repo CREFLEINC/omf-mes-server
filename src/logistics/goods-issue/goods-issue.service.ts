@@ -8,6 +8,7 @@ import {
   ErrorItem,
   field,
 } from '../../common/errors';
+import type { WriteTransaction } from '../../common/master';
 import { assertUpdated } from '../../common/optimistic-lock';
 import { ApprovalService } from '../../core/approval';
 import { DocumentStateService } from '../../core/document-state';
@@ -56,6 +57,11 @@ const TRANSACTION_OPTIONS = { timeout: 15_000, maxWait: 5_000 };
 /** 멱등 기록 트랜잭션 — 출고 트랜잭션을 감싸므로 그보다 길어야 한다. 짧으면 출고은 커밋됐는데 응답이 500 이 된다(12-14 실측). */
 export const GOODS_ISSUE_IDEMPOTENCY_OPTIONS = { timeout: TRANSACTION_OPTIONS.timeout + 5_000, maxWait: 5_000 };
 
+export interface GoodsIssueCreated {
+  detail: GoodsIssueDetail;
+  versionNo: number;
+}
+
 /** 출고 쓰기. 조회 3건은 `GoodsIssueQueryService`, 라인 치환·상신은 PR ⑤ 가 얹는다. */
 @Injectable()
 export class GoodsIssueService {
@@ -74,7 +80,8 @@ export class GoodsIssueService {
   async create(
     input: GoodsIssueCreate,
     actorOrUser: LogisticsWriteActor | number,
-  ): Promise<{ detail: GoodsIssueDetail; versionNo: number }> {
+    transact: WriteTransaction<GoodsIssueCreated>,
+  ): Promise<GoodsIssueCreated> {
     const actor: LogisticsWriteActor = typeof actorOrUser === 'number' ? { appUserId: actorOrUser } : actorOrUser;
     const plantId = await assertCreatable(this.prisma, input);
     // 통째 지시서는 출고 완료(`:complete`)로만 나간다 — 화면이 만든 출고는 분할·수량 규칙이 다르다(피처 021 D-3).
@@ -89,10 +96,7 @@ export class GoodsIssueService {
         // ⛔ 기간 축은 클라이언트가 준 `businessDate` 그대로다 — 서버가 「오늘」로 다시 잡지
         //    않는다(공유계약 C-8 · CLAUDE.md).
         const issueNo = await this.numbering.next('GOODS_ISSUE', plantId, input.businessDate);
-        return await this.prisma.$transaction(
-          (tx) => this.write(tx, input, issueNo, actor),
-          TRANSACTION_OPTIONS,
-        );
+        return await transact((tx) => this.write(tx, input, issueNo, actor), TRANSACTION_OPTIONS);
       } catch (error) {
         if (!isDuplicateNo(error)) throw error;
         if (attempt >= NUMBER_RETRY) {

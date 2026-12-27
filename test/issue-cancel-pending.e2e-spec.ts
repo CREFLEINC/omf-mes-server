@@ -46,7 +46,7 @@ describe('출고 취소 대기 중 (e2e)', () => {
         issueTypeCode: 'PRODUCTION', sourceDocumentTypeCode: 'PICKING_ORDER', sourceDocumentId: mine.orderId, sourceWarehouseId: Number(scene.wh),
         issuedAt: now, businessDate: fx.today, occurredAt: now, postImmediately,
         lines: [{ pickingLineId: Number(line.picking_line_id), itemId: Number(line.item_id), lotId: Number(line.lot_id), issueQty: qty, uomId: Number(line.uom_id), sourceLocationId: Number(line.location_id) }],
-      }, Number(fx.ids.user)).then((made) => BigInt(made.detail.goodsIssue.goodsIssueId));
+      }, Number(fx.ids.user), (work) => db.$transaction(work)).then((made) => BigInt(made.detail.goodsIssue.goodsIssueId));
     };
     return { ...mine, issue, requestId: mine.request.material_issue_request_id };
   }
