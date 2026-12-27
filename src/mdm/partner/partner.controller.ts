@@ -2,6 +2,8 @@ import { Body, Controller, Get, Param, ParseIntPipe, Put, Query, Req, Res } from
 import type { Request, Response } from 'express';
 
 import { currentSession } from '../../auth/session-resolver.service';
+import { TerminalAccess } from '../../auth/terminal-access';
+import { assertTerminalMdmReadScope } from '../../auth/terminal-mdm-read-scope';
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
 import { runVersioned } from '../../common/master';
@@ -23,6 +25,7 @@ export class PartnerController {
 
   @Get()
   @Contract('GET /mdm/partners')
+  @TerminalAccess(['POP', 'MOBILE'], assertTerminalMdmReadScope)
   list(@Query() query: PartnerQuery): Promise<PagedResponse<unknown>> {
     return this.partners.list(query);
   }

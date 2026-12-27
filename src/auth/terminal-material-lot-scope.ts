@@ -38,7 +38,7 @@ export function materialLotWriteActorOf(request: Request, operationKey: string):
  * 자재 관리 LOT 발행(POP P-01-01 · 피처 005 §1). 공장 범위 — 질의·본문의 `plantId` 는 단말 공장이어야 하고,
  * 폐기할 LOT 은 모두 단말 공장의 것이어야 한다. 쓰기는 활성 작업자(`X-Worker-No`)와 멱등 키가 필요하다.
  * 발행 화면이 품목 단위 환산(보관 단위의 패키징당 수량)을 읽어 수량·포장을 채우므로 그것도 읽기로 연다.
- * 품목 단위 환산은 공장 축이 없는 마스터라 품목 조회(`terminal-read-policy.ts`)처럼 범위를 묻지 않는다.
+ * 품목 단위 환산은 공장 축이 없는 마스터라 품목 조회(`terminal-mdm-read-scope.ts`)처럼 범위를 묻지 않는다.
  */
 export async function assertTerminalMaterialLotScope(
   prisma: PrismaService, request: Request, key: string, terminal: TerminalContext,

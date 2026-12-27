@@ -1,5 +1,7 @@
 import { Controller, Get, Query } from '@nestjs/common';
 
+import { TerminalAccess } from '../../auth/terminal-access';
+import { assertTerminalMdmReadScope } from '../../auth/terminal-mdm-read-scope';
 import { Contract } from '../../common/contract';
 import { PrismaService } from '../../prisma/prisma.service';
 
@@ -15,6 +17,7 @@ export class ItemTextController {
 
   @Get()
   @Contract('GET /mdm/item-texts')
+  @TerminalAccess(['POP', 'MOBILE'], assertTerminalMdmReadScope)
   async list(@Query() { itemIds = [], itemCodes = [] }: ItemTextQuery) {
     const rows = await this.prisma.item.findMany({
       where: { OR: [{ item_id: { in: itemIds } }, { item_code: { in: itemCodes } }] },

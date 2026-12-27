@@ -5,11 +5,10 @@ import { ContractException, ERROR_CODE, MessageLocale, messageLocale } from '../
 import { PrismaService } from '../prisma/prisma.service';
 import { outOfTerminalScope, TerminalType } from './terminal-access';
 import { TerminalContext } from './terminal-context';
-import { assertTerminalEquipment } from './terminal-maintenance-read-scope';
 import { canReturnMaterial, isFieldReturnListQuery, isReturnableClosedQuery, returnProcessingWorkOrder } from './terminal-material-return-scope';
 import { assertMobileInputTerminal } from './terminal-mobile-input-scope';
-import { IN_SERVICE, flagDenied, workOrderOutOfScope } from './terminal-production-scope';
-import { forceQuery, nonempty, positiveId, requirePlantQuery } from './terminal-query';
+import { flagDenied, workOrderOutOfScope } from './terminal-production-scope';
+import { nonempty, positiveId, requirePlantQuery } from './terminal-query';
 import { workHistoryWorkOrderWhere } from './terminal-work-history-scope';
 
 /** POP 이 끝난(완료·마감) W/O 를 읽을 수 있는 `updatedSince` 의 한계 — 48시간(공장 하루 + 여유). */
@@ -37,14 +36,9 @@ const isFinishedStatusList = (value: unknown): boolean => {
 
 /** Explicit terminal GETs; each additional FR-005 group is reviewed for resource scope. */
 export const TERMINAL_READ_OPERATIONS: Readonly<Record<string, readonly TerminalType[]>> = {
-  // TRACKING_SYSTEM 은 flowtrack 이 PDA 검사자를 사번으로 확인하려고 단말 공장 작업자를 받는다(사용자 결정 2026-12-23).
-  'GET /mdm/workers': ['POP', 'MOBILE', 'TRACKING_SYSTEM'],
-  // MOBILE also reads its own row so registration can reject a non-MOBILE token before confirming (P-11).
-  'GET /mdm/terminals/{terminalId}': ['POP', 'MOBILE'],
   'GET /production/work-orders': ['POP', 'MOBILE', 'TRACKING_SYSTEM'],
   // MOBILE — PDA 자재 투입(사용자 결정 2026-12-26)이 그 W/O 의 열린 세션·투입 기록·미리 판정을 읽는다. 범위는 아래 `mobileInputWorkOrder`.
   'GET /production/work-sessions': ['POP', 'MOBILE'],
-  'GET /mdm/terminals/{terminalId}/processes': ['POP'],
   'GET /trace/lots': ['POP', 'MOBILE'],
   // MOBILE — PDA 자재 투입의 금형 스캔(사용자 결정 2026-12-26)이 같은 설비 앞 작업 금형(`previousMoldId`)을 읽는다. 범위는 `mobileInputWorkOrder`.
   'GET /production/work-orders/{workOrderId}': ['POP', 'MOBILE'],
@@ -60,29 +54,6 @@ export const TERMINAL_READ_OPERATIONS: Readonly<Record<string, readonly Terminal
   'GET /production/work-orders/{workOrderId}/input-check': ['POP', 'MOBILE'],
   // 실적 저장 전 초과 확인(사용자 결정 2026-12-21) — P-02-04 가 실적·정정 저장 직전에 부른다. 실적 목록과 같은 「실적 입력」 축.
   'GET /production/work-orders/{workOrderId}/result-check': ['POP'],
-  'GET /mdm/uoms': ['POP', 'MOBILE'],
-  'GET /mdm/items': ['POP', 'MOBILE'],
-  'GET /mdm/item-texts': ['POP', 'MOBILE'],
-  // ⭐ POP 도 읽는다 — P-06-01(창고 적재 위치 라벨 발행)이 창고를 고르고 그 위치를 뽑는다(장부
-  //    P-28). 범위 판정은 채널을 가리지 않는다: 창고 목록은 컨트롤러가 단말 공장으로 좁히고,
-  //    위치 목록은 아래 case 가 `warehouseId` 를 단말 공장 창고로 묶는다.
-  'GET /mdm/warehouses': ['POP', 'MOBILE'],
-  'GET /mdm/equipments/{equipmentId}/inspection-items': ['POP', 'MOBILE'],
-  'GET /mdm/locations': ['POP', 'MOBILE'],
-  // TRACKING_SYSTEM 은 마감 사유(`WORK_ORDER_COMPLETION_VARIANCE_REASON`)를 읽는다(flowtrack 연동 제안 §3-5).
-  'GET /mdm/code-values': ['POP', 'MOBILE', 'TRACKING_SYSTEM'],
-  'GET /mdm/items/{itemId}': ['POP', 'MOBILE'],
-  // POP 은 교대 시작 시각을 읽어, 교대가 바뀐 뒤에도 앞 사람 사번이 남아 있으면 「작업자 확인」을 띄운다.
-  'GET /mdm/shifts': ['POP'],
-  // MOBILE — PDA 자재 투입의 금형 스캔(사용자 결정 2026-12-26). 생산 창고 PDA 가 단말 공장의 금형을 읽는다.
-  'GET /mdm/molds': ['POP', 'MOBILE'],
-  'GET /mdm/molds/{moldId}': ['POP', 'MOBILE'],
-  'GET /mdm/partners': ['POP', 'MOBILE'],
-  // POP 은 같은 공장의 가동 설비 목록만 — 옆 설비의 W/O 를 찾아 대신 시작하는 현장 흐름(장부 P-123).
-  'GET /mdm/equipments': ['POP', 'MOBILE'],
-  'GET /mdm/locations/{locationId}': ['MOBILE'],
-  // PDA 제품 입고·적치가 스캔한 위치의 지정 품목을 본다 — 다른 품목 전용 위치에 넣지 않게(omf-all-around#293).
-  'GET /mdm/locations/{locationId}/items': ['MOBILE'],
   'GET /trace/lots/{lotId}': ['POP', 'MOBILE'],
   'GET /trace/lots/{lotId}/holds': ['MOBILE'],
   'GET /trace/serial-numbers': ['POP'],
@@ -208,15 +179,6 @@ export async function assertTerminalReadScope(
     if (!row) throw await workOrderOutOfScope(prisma, terminal, id);
   };
   switch (key) {
-    case 'GET /mdm/workers':
-      if (terminal.terminalTypeCode === 'POP' && !nonempty(query.workerNo)
-        && positiveId(query.plantId) !== plantId) throw outOfTerminalScope();
-      requirePlantQuery(request, plantId);
-      break;
-    case 'GET /mdm/terminals/{terminalId}':
-    case 'GET /mdm/terminals/{terminalId}/processes':
-      if (positiveId(request.params.terminalId) !== terminal.terminalId) throw outOfTerminalScope();
-      break;
     case 'GET /production/work-orders':
       if (terminal.terminalTypeCode === 'POP') {
         // 설비 없는 POP 도 목록을 본다(설비가 정해지지 않은 W/O 를 시작한다).
@@ -294,69 +256,6 @@ export async function assertTerminalReadScope(
         && positiveId(query.workOrderId) === null) throw outOfTerminalScope();
       if (query.workOrderId !== undefined) await (workHistory ? historyWorkOrder(query.workOrderId) : ownWorkOrder(query.workOrderId));
       requirePlantQuery(request, plantId);
-      break;
-    case 'GET /mdm/equipments/{equipmentId}/inspection-items': {
-      await assertTerminalEquipment(prisma, terminal, request.params.equipmentId, true);
-      break;
-    }
-    case 'GET /mdm/locations': {
-      // 라벨 스캔은 창고 없이 코드 한 건으로 찾는다(#292 · omf-all-around#468) — 공장 좁힘은 목록 서비스가 단말 공장으로 한다.
-      // 번호로 집는 조회(`locationIds`)도 같다 — 서비스가 단말 공장 위치만 낸다.
-      if (query.warehouseId === undefined && (nonempty(query.locationCode) || nonempty(query.locationIds))) break;
-      const warehouseId = positiveId(query.warehouseId);
-      const warehouse = warehouseId === null ? null : await prisma.warehouse.findFirst({
-        where: { warehouse_id: warehouseId, plant_id: plantId },
-        select: { warehouse_id: true },
-      });
-      if (!warehouse) throw outOfTerminalScope();
-      break;
-    }
-    case 'GET /mdm/locations/{locationId}':
-    case 'GET /mdm/locations/{locationId}/items': {
-      const locationId = positiveId(request.params.locationId);
-      const location = locationId === null ? null : await prisma.location.findFirst({
-        where: { location_id: locationId, warehouse: { plant_id: plantId } },
-        select: { location_id: true },
-      });
-      if (!location) throw outOfTerminalScope();
-      break;
-    }
-    case 'GET /mdm/molds':
-      if (mobile) await assertMobileInputTerminal(prisma, terminal);
-      requirePlantQuery(request, plantId);
-      break;
-    case 'GET /mdm/shifts': {
-      requirePlantQuery(request, plantId);
-      // 쓰지 않는 교대의 시각으로 확인 창이 뜨지 않게 — 단말은 사용 중인 교대만 읽는다. 공정이 있는 단말은 그 공정들의 교대만
-      // (조립 POP 에 사출 교대 시작 확인 창이 뜨지 않게 · 사용자 결정 2026-12-16), 공정이 없으면 공장 교대 전부다.
-      const processes = await prisma.terminal_process.findMany({
-        where: { terminal_id: terminal.terminalId }, select: { process: { select: { process_type_code: true } } },
-      });
-      const types = [...new Set(processes.map((row) => row.process.process_type_code))];
-      forceQuery(request, { includeInactive: undefined, processTypeCode: types.length === 0 ? undefined : types.join(',') });
-      break;
-    }
-    case 'GET /mdm/equipments':
-      requirePlantQuery(request, plantId);
-      if (terminal.terminalTypeCode === 'POP') forceQuery(request, { statusCode: IN_SERVICE, includeInactive: undefined });
-      break;
-    case 'GET /mdm/molds/{moldId}': {
-      if (mobile) await assertMobileInputTerminal(prisma, terminal);
-      const moldId = positiveId(request.params.moldId);
-      const mold = moldId === null ? null : await prisma.mold.findFirst({
-        where: { mold_id: moldId, plant_id: plantId },
-        select: { mold_id: true },
-      });
-      if (!mold) throw outOfTerminalScope();
-      break;
-    }
-    case 'GET /mdm/items':
-    case 'GET /mdm/item-texts':
-    case 'GET /mdm/items/{itemId}':
-    case 'GET /mdm/partners':
-    case 'GET /mdm/code-values':
-    case 'GET /mdm/uoms':
-    case 'GET /mdm/warehouses':
       break;
     case 'GET /trace/lots/{lotId}':
     case 'GET /trace/lots/{lotId}/holds':

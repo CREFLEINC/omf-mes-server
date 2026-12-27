@@ -1,7 +1,7 @@
 import type { Request } from 'express';
 
 import { PrismaService } from '../prisma/prisma.service';
-import { assertTerminalReadScope } from './terminal-read-policy';
+import { assertTerminalMdmReadScope } from './terminal-mdm-read-scope';
 
 const mobile = { terminalId: 1n, terminalCode: 'PDA-1', plantId: 3n, terminalTypeCode: 'MOBILE', equipmentId: null };
 
@@ -14,7 +14,7 @@ const prisma = {
 } as unknown as PrismaService;
 
 const read = (query: Record<string, unknown>) =>
-  assertTerminalReadScope(prisma, { query, params: {} } as unknown as Request, 'GET /mdm/locations', mobile);
+  assertTerminalMdmReadScope(prisma, { query, params: {} } as unknown as Request, 'GET /mdm/locations', mobile);
 
 describe('단말 위치 목록 — 창고 없이 위치 코드로 찾기(omf-all-around#468)', () => {
   it('⭐ 창고 없이 단말 공장 위치 코드로 찾는다 — PDA 재고 이동의 위치 라벨 스캔', async () => {
@@ -40,19 +40,5 @@ describe('단말 위치 목록 — 창고 없이 위치 코드로 찾기(omf-all
   it('창고를 주면 지금처럼 단말 공장 창고만 받는다 — 위치 코드가 같이 와도 창고로 판정한다', async () => {
     await expect(read({ warehouseId: '29' })).resolves.toBeUndefined();
     await expect(read({ warehouseId: '30', locationCode: 'WH29-A01' })).rejects.toMatchObject({ status: 401 });
-  });
-});
-
-describe('단말 LOT 목록 — 번호로 집는 묶음 조회', () => {
-  const readLots = async (query: Record<string, unknown>) => {
-    const request = { query, params: {} } as unknown as Request;
-    await assertTerminalReadScope(prisma, request, 'GET /trace/lots', mobile);
-    return request.query;
-  };
-
-  it('⭐ 단말 공장이 언제나 걸리고, 다른 공장을 적거나 조건이 없으면 막는다', async () => {
-    await expect(readLots({ lotIds: '7,8' })).resolves.toMatchObject({ lotIds: '7,8', plantId: 3 });
-    await expect(readLots({ lotIds: '7', plantId: '4' })).rejects.toMatchObject({ status: 401 });
-    await expect(readLots({})).rejects.toMatchObject({ status: 401 });
   });
 });

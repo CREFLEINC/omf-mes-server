@@ -14,6 +14,8 @@ import {
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 
+import { TerminalAccess } from '../../auth/terminal-access';
+import { assertTerminalMdmReadScope } from '../../auth/terminal-mdm-read-scope';
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
 import { runIdempotent, runVersioned } from '../../common/master';
@@ -36,6 +38,8 @@ export class EquipmentController {
 
   @Get()
   @Contract('GET /mdm/equipments')
+  // POP 은 같은 공장의 가동 설비 목록만 — 옆 설비의 W/O 를 찾아 대신 시작하는 현장 흐름(장부 P-123).
+  @TerminalAccess(['POP', 'MOBILE'], assertTerminalMdmReadScope)
   list(@Query() query: EquipmentQuery): Promise<PagedResponse<unknown>> {
     return this.equipments.list(query);
   }

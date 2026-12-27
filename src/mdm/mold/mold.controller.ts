@@ -17,6 +17,8 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import type { Request, Response } from 'express';
 
+import { TerminalAccess } from '../../auth/terminal-access';
+import { assertTerminalMdmReadScope } from '../../auth/terminal-mdm-read-scope';
 import { Contract } from '../../common/contract';
 import { ContractException, ERROR_CODE } from '../../common/errors';
 import { IdempotencyService } from '../../common/idempotency';
@@ -43,12 +45,15 @@ export class MoldController {
 
   @Get()
   @Contract('GET /mdm/molds')
+  // MOBILE — PDA 자재 투입의 금형 스캔(사용자 결정 2026-12-26). 생산 창고 PDA 가 단말 공장의 금형을 읽는다.
+  @TerminalAccess(['POP', 'MOBILE'], assertTerminalMdmReadScope)
   list(@Query() query: MoldQuery): Promise<unknown> {
     return this.molds.list(query);
   }
 
   @Get(':moldId')
   @Contract('GET /mdm/molds/{moldId}')
+  @TerminalAccess(['POP', 'MOBILE'], assertTerminalMdmReadScope)
   async get(
     @Param('moldId', ParseIntPipe) moldId: number,
     @Res({ passthrough: true }) response: Response,

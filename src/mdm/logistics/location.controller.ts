@@ -16,7 +16,9 @@ import {
 import type { Request, Response } from 'express';
 
 import { currentSession } from '../../auth/session-resolver.service';
+import { TerminalAccess } from '../../auth/terminal-access';
 import { currentTerminal } from '../../auth/terminal-context';
+import { assertTerminalMdmReadScope } from '../../auth/terminal-mdm-read-scope';
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
 import { runIdempotent, runVersioned } from '../../common/master';
@@ -38,12 +40,14 @@ export class LocationController {
 
   @Get()
   @Contract('GET /mdm/locations')
+  @TerminalAccess(['POP', 'MOBILE'], assertTerminalMdmReadScope)
   list(@Req() request: Request, @Query() query: LocationQuery): Promise<PagedResponse<unknown>> {
     return this.locations.list(query, currentTerminal(request)?.plantId);
   }
 
   @Get(':locationId')
   @Contract('GET /mdm/locations/{locationId}')
+  @TerminalAccess(['MOBILE'], assertTerminalMdmReadScope)
   async get(
     @Param('locationId', ParseIntPipe) locationId: number,
     @Res({ passthrough: true }) response: Response,
@@ -78,6 +82,8 @@ export class LocationController {
 
   @Get(':locationId/items')
   @Contract('GET /mdm/locations/{locationId}/items')
+  // PDA 제품 입고·적치가 스캔한 위치의 지정 품목을 본다 — 다른 품목 전용 위치에 넣지 않게(omf-all-around#293).
+  @TerminalAccess(['MOBILE'], assertTerminalMdmReadScope)
   listItems(@Param('locationId', ParseIntPipe) locationId: number): Promise<unknown> {
     return this.items.list(locationId);
   }

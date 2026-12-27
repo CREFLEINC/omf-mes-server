@@ -2,6 +2,8 @@ import { Body, Controller, Get, Param, ParseIntPipe, Put, Req, Res } from '@nest
 import type { Request, Response } from 'express';
 
 import { currentSession } from '../../auth/session-resolver.service';
+import { TerminalAccess } from '../../auth/terminal-access';
+import { assertTerminalMdmReadScope } from '../../auth/terminal-mdm-read-scope';
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
 import { runVersioned } from '../../common/master';
@@ -51,6 +53,7 @@ export class InspectionAssignmentController {
 
   @Get('equipments/:equipmentId/inspection-items')
   @Contract('GET /mdm/equipments/{equipmentId}/inspection-items')
+  @TerminalAccess(['POP', 'MOBILE'], assertTerminalMdmReadScope)
   async listEquipment(
     @Param('equipmentId', ParseIntPipe) equipmentId: number,
     @Res({ passthrough: true }) response: Response,
