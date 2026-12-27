@@ -112,6 +112,22 @@ describe('LOT 상태 변경이력 (e2e)', () => {
     ]);
   });
 
+  it('쪽을 나눈다 — LOT 을 고르지 않으면 늘 나누고, 쪽을 모르는 옛 화면의 LOT 이력은 자르지 않는다', async () => {
+    const period = { occurredFrom: iso(0), occurredTo: iso(60) };
+    const reasons = (response: { body: { items: { reason?: string }[] } }) => response.body.items.map((item) => item.reason);
+    const all = await get({ ...period, size: '200' });
+    const total = all.body.items.length;
+    expect(all.body.page).toEqual({ page: 1, size: 200, total });
+    expect((await get(period)).body.page).toEqual({ page: 1, size: 50, total });
+    expect(reasons(await get({ ...period, page: '2', size: '3' }))).toEqual(reasons(all).slice(3, 6));
+
+    const legacy = await get({ ...period, lotId: String(lotIdA) });
+    expect(legacy.body).not.toHaveProperty('page');
+    const paged = await get({ ...period, lotId: String(lotIdA), size: '2' });
+    expect(paged.body.page).toEqual({ page: 1, size: 2, total: legacy.body.items.length });
+    expect(reasons(paged)).toEqual(reasons(legacy).slice(0, 2));
+  });
+
   it('⭐ 응답이 계약 스키마를 만족하고, 최초 전이(C4) 행은 fromStatusCode·소스 문서 칸을 키째 생략한다', async () => {
     const response = await get({ occurredFrom: iso(54), occurredTo: iso(56) });
     const validate = validator('GET /trace/lot-status-events');

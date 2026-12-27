@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
+import { COUNT_TAKE, PageMeta, cappedPagedResponse, pageRequest } from '../../common/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
   LOT_STATUS_EVENT_JOIN,
@@ -20,12 +21,14 @@ export type LotStatusTransitionCode =
   | 'C14'
   | 'C15';
 
-/** 질의 4 — 기간 둘은 계약 **required** 라 `@Contract` 가드가 막는다(코드로 다시 안 막는다). */
+/** 기간 둘은 계약 **required** 라 `@Contract` 가드가 막는다(코드로 다시 안 막는다). */
 export interface LotStatusEventQuery {
   occurredFrom: string;
   occurredTo: string;
   lotId?: number;
   transitionCode?: LotStatusTransitionCode;
+  page?: number;
+  size?: number;
 }
 
 /** 인덱스 `ix_lot_status_event_changed_at`(DESC)을 탄다. 동률은 PK 로 닫는다. */
@@ -50,20 +53,25 @@ export function buildLotStatusEventWhere(query: LotStatusEventQuery): Prisma.lot
   };
 }
 
-/**
- * LOT 상태 변경이력 조회(I-18 PR ①) — 형제 `LotLifecycleEventService` 의 직역 복제.
- * 응답은 `{ items }` 하나다 — 계약에 `PageMeta` 가 없고 기간이 유일한 상한이다.
- */
+/** LOT 상태 변경이력 조회(I-18 PR ①). */
 @Injectable()
 export class LotStatusEventService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async list(query: LotStatusEventQuery): Promise<{ items: LotStatusEventView[] }> {
-    const rows = await this.prisma.lot_status_event.findMany({
-      where: buildLotStatusEventWhere(query),
-      orderBy: LOT_STATUS_EVENT_ORDER_BY,
-      include: LOT_STATUS_EVENT_JOIN,
+  async list(query: LotStatusEventQuery): Promise<{ items: LotStatusEventView[]; page?: PageMeta }> {
+    const where = buildLotStatusEventWhere(query);
+    const read = (range: { skip?: number; take?: number }) => this.prisma.lot_status_event.findMany({
+      where, orderBy: LOT_STATUS_EVENT_ORDER_BY, include: LOT_STATUS_EVENT_JOIN, ...range,
     });
-    return { items: rows.map(lotStatusEventView) };
+    // 쪽을 모르는 옛 화면은 LOT 하나의 이력만 읽는다 — 잘라 주면 나머지가 말없이 사라지므로 그대로 다 준다.
+    if (query.lotId !== undefined && query.page === undefined && query.size === undefined) {
+      return { items: (await read({})).map(lotStatusEventView) };
+    }
+    const page = pageRequest(query);
+    const [rows, counted] = await Promise.all([
+      read({ skip: page.skip, take: page.take }),
+      this.prisma.lot_status_event.count({ where, take: COUNT_TAKE }),
+    ]);
+    return cappedPagedResponse(rows.map(lotStatusEventView), counted, page);
   }
 }
