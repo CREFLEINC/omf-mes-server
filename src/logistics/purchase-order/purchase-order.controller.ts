@@ -19,7 +19,7 @@ import type { Request, Response } from 'express';
 import { currentSession } from '../../auth/session-resolver.service';
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
-import { runIdempotent, runVersioned } from '../../common/master';
+import { runCreateIdempotent, runIdempotent, runVersioned } from '../../common/master';
 import { ifMatchVersion, setEtag } from '../../common/optimistic-lock';
 import { PagedResponse } from '../../common/pagination';
 import {
@@ -32,6 +32,7 @@ import { parseOrderListExtras } from './purchase-order-line-list';
 import { PurchaseOrderDetail, PurchaseOrderLineView, PurchaseOrderView } from './purchase-order-view';
 import {
   PurchaseOrderCreateInput,
+  PurchaseOrderCreated,
   PurchaseOrderLineWriteInput,
   PurchaseOrderService,
   PurchaseOrderUpdateInput,
@@ -93,8 +94,8 @@ export class PurchaseOrderController {
     // 이 저장소 최초 「201 + ETag」 모양을 재사용한다 — `work()` 가 `{versionNo, detail}` 을
     // 돌려주고 컨트롤러가 ETag 를 건다(I-1.md R-6 · approval-route.controller.ts 선례).
     const appUserId = userOf(request);
-    const result = await runIdempotent(this.idempotency, request, HttpStatus.CREATED, () =>
-      this.purchaseOrders.create(body, appUserId),
+    const result = await runCreateIdempotent<PurchaseOrderCreated>(this.idempotency, request, HttpStatus.CREATED, (transact) =>
+      this.purchaseOrders.create(body, appUserId, transact),
     );
     setEtag(response, result.versionNo);
     return result.detail;

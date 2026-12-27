@@ -217,13 +217,15 @@ export class PurchaseOrderQueryService {
     ]);
   }
 
-  async get(purchaseOrderId: number): Promise<{ detail: PurchaseOrderDetail; versionNo: number }> {
-    const row = await this.prisma.purchase_order.findUnique({
+  async get(
+    purchaseOrderId: number, db: Prisma.TransactionClient = this.prisma,
+  ): Promise<{ detail: PurchaseOrderDetail; versionNo: number }> {
+    const row = await db.purchase_order.findUnique({
       where: { purchase_order_id: purchaseOrderId },
     });
     if (!row) throw new NotFoundException('없는 P/O 입니다.');
     return {
-      detail: { purchaseOrder: purchaseOrderView(row), lines: await this.lines(purchaseOrderId) },
+      detail: { purchaseOrder: purchaseOrderView(row), lines: await this.lines(purchaseOrderId, db) },
       versionNo: row.version_no,
     };
   }

@@ -19,7 +19,7 @@ import { currentSession } from '../../auth/session-resolver.service';
 import type { SessionScope } from '../../auth/session.types';
 import { Contract } from '../../common/contract';
 import { FAMILY_CONFLICT_CODE, IdempotencyService } from '../../common/idempotency';
-import { runIdempotent } from '../../common/master';
+import { runCreateIdempotent, runIdempotent } from '../../common/master';
 import { setEtag } from '../../common/optimistic-lock';
 import { PagedResponse } from '../../common/pagination';
 import {
@@ -102,11 +102,11 @@ export class ShipmentRequestController {
   ): Promise<ShipmentRequestView> {
     const session = currentSession(request);
     if (session === undefined) throw new UnauthorizedException('세션이 없습니다.');
-    return runIdempotent(
+    return runCreateIdempotent(
       this.idempotency,
       request,
       HttpStatus.CREATED,
-      () => this.requests.create(body, { appUserId: session.userId, scopes: session.scopes }),
+      (transact) => this.requests.create(body, { appUserId: session.userId, scopes: session.scopes }, transact),
       FAMILY_CONFLICT_CODE,
     );
   }

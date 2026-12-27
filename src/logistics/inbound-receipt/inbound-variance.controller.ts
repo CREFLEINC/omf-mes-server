@@ -13,7 +13,7 @@ import type { Request } from 'express';
 
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
-import { runIdempotent } from '../../common/master';
+import { runCreateIdempotent } from '../../common/master';
 import { InboundVarianceView } from './inbound-variance-view';
 import { InboundVarianceCreateInput, InboundVarianceService } from './inbound-variance.service';
 
@@ -41,9 +41,9 @@ export class InboundVarianceController {
     @Body() body: InboundVarianceCreateInput,
   ): Promise<InboundVarianceView> {
     // ⛔ ETag 가 없다 — 「한 번 등록하면 고칠 수 없다」라 대조할 버전 자체가 없다(계약).
-    return runIdempotent(this.idempotency, request, HttpStatus.CREATED, () =>
+    return runCreateIdempotent(this.idempotency, request, HttpStatus.CREATED, (transact) =>
       this.variances.create(inboundReceiptLineId, body,
-        logisticsWriteActorOf(request, 'POST /logistics/inbound-receipt-lines/{inboundReceiptLineId}/variances')),
+        logisticsWriteActorOf(request, 'POST /logistics/inbound-receipt-lines/{inboundReceiptLineId}/variances'), transact),
     );
   }
 }
