@@ -19,16 +19,14 @@ function candidate(warehouseId: bigint, code: string, available: number, planned
 function fakeTx(balances: [bigint, bigint, number, string, string | null][], planned: [bigint, bigint, number][] = [], fefo: bigint[] = []) {
   const lock = jest.fn().mockResolvedValue([]);
   const lots = jest.fn();
+  // 자물쇠와 가용 합(`availableQty`)이 둘 다 raw SQL 이다.
+  const sums = [...new Set(balances.map(([w, i]) => `${w}:${i}`))].map((key) => {
+    const [w, i] = key.split(':').map(BigInt);
+    return { warehouse_id: w, item_id: i, qty: d(balances.filter((row) => row[0] === w && row[1] === i).reduce((sum, row) => sum + row[2], 0)) };
+  });
   const tx = {
-    $queryRaw: lock,
+    $queryRaw: (sql: TemplateStringsArray, ...values: unknown[]) => (sql.join('').includes('inventory_balance') ? Promise.resolve(sums) : lock(sql, ...values)),
     inventory_balance: {
-      groupBy: jest.fn().mockResolvedValue(
-        [...new Set(balances.map(([w, i]) => `${w}:${i}`))].map((key) => {
-          const [w, i] = key.split(':').map(BigInt);
-          const own = balances.filter((row) => row[0] === w && row[1] === i);
-          return { warehouse_id: w, item_id: i, _sum: { available_qty: d(own.reduce((sum, row) => sum + row[2], 0)) } };
-        }),
-      ),
       findMany: lots.mockResolvedValue(
         balances.map(([w, i, qty, created, expiry], index) => ({
           warehouse_id: w,
