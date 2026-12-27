@@ -21,7 +21,7 @@ import { WorkOrderIssue, fieldReturnPending, issueCandidates, latestWorkOrderIss
 import { loadReturnLots } from './return-lots';
 import { lotReturnRoom } from './return-room';
 import { ReturnRooms, loadItemRooms } from './return-room-load';
-import { OpenReturnLot, returnWorkOrderLots, returnWorkOrders, unprintedFirst } from './return-work-orders';
+import { OpenReturnLot, WorkOrderRow, returnWorkOrderLots, returnWorkOrders, unprintedFirst } from './return-work-orders';
 
 export interface MaterialReturnWorkOrderQuery {
   q?: string; plantId?: number; page?: number; size?: number; scope?: 'fieldReturn';
@@ -97,6 +97,16 @@ export const MATERIAL_RETURN_ORDER_BY: Prisma.material_returnOrderByWithRelation
   { material_return_id: 'desc' },
 ];
 
+/** 기간 없는 W/O 찾기가 먼저 보는 최근 일수 — 여기서 다 못 채우면 전부 읽는다. */
+const RECENT_DAYS = [7, 28, 112, 448];
+/** W/O 를 이만큼도 보지 않았으면 끝까지 읽는다. */
+export const COUNT_ALL_UNDER = 1_000;
+
+interface OpenWorkOrder { row: WorkOrderRow; lots: MaterialReturnWorkOrderLot[] }
+
+/** 실적으로 다 쓴 LOT 을 뺀 «남은» LOT 의 최근 출고 시각 — 줄 세우기 · 기간이 화면에 보이는 이 값을 쓴다. */
+const lastIssuedAt = (lots: readonly MaterialReturnWorkOrderLot[]): string => lots.reduce((max, lot) => (lot.issuedAt > max ? lot.issuedAt : max), '');
+
 /** 반납 조회 — 목록·단건(I-10 PR ① · ETag·403 미선언)과 반납 입고 LOT 조회(피처 019 §1). */
 @Injectable()
 export class MaterialReturnQueryService {
@@ -113,24 +123,7 @@ export class MaterialReturnQueryService {
    */
   async workOrders(plantId: bigint | null, query: MaterialReturnWorkOrderQuery): Promise<PagedResponse<MaterialReturnWorkOrder>> {
     const page = pageRequest(query);
-    const inPeriod = await this.issuedPeriod(plantId, query);
-    const { rows, lots: candidates, unprinted } = await returnWorkOrders(this.prisma, plantId, {
-      q: query.q?.trim(), issueWarehouseId: warehouseOf(query.issueWarehouseId), scope: query.scope, issuedFrom: query.lastIssuedDateFrom, issuedTo: query.lastIssuedDateTo,
-    });
-    // 기간 안에 나간 LOT 이 하나도 없는 W/O 는 먼저 뺀다 — 남는 LOT 의 최근 출고 시각이 기간 안일 수 없다.
-    const recent = new Set(candidates.filter((lot) => inPeriod(lot.issued_at.toISOString())).map((lot) => lot.work_order_id));
-    const lots = candidates.filter((lot) => recent.has(lot.work_order_id));
-    const facts = await this.lotFacts(lots.map((lot) => lot.lot_id));
-    const issues = query.scope === 'fieldReturn' || query.withLots === true ? await this.issuesByLine(lots) : undefined;
-    const lotsOf = byWorkOrder(unprintedFirst(lots, unprinted), (lot) => lot);
-    // 실적으로 다 쓴 LOT 을 뺀 «남은» LOT 의 최근 출고 시각 — 줄 세우기 · 기간이 화면에 보이는 이 값을 쓴다.
-    const lastIssuedAt = (lots: MaterialReturnWorkOrderLot[]) => lots.reduce((max, lot) => (lot.issuedAt > max ? lot.issuedAt : max), '');
-    const rooms = await this.roomsOf(lots, facts);
-    const open = rows.filter((row) => recent.has(row.work_order_id))
-      .map((row) => ({ row, lots: this.returnableLots(row.work_order_id, lotsOf.get(row.work_order_id) ?? [], facts, rooms, unprinted, issues, query.scope) }))
-      .filter((entry) => entry.lots.length > 0 && inPeriod(lastIssuedAt(entry.lots)));
-    // 같으면 W/O id 역순.
-    open.sort((a, b) => lastIssuedAt(b.lots).localeCompare(lastIssuedAt(a.lots)) || (a.row.work_order_id < b.row.work_order_id ? 1 : -1));
+    const { open, more } = await this.recentWorkOrders(plantId, query, page.skip + page.take);
     const shown = open.slice(page.skip, page.skip + page.take);
     const finalized = await this.finalClose.finalizedWorkOrders(this.prisma, shown.map(({ row }) => row.work_order_id));
     const items = shown.map(({ row, lots }) => {
@@ -147,7 +140,48 @@ export class MaterialReturnQueryService {
         ...(query.withLots === true ? { lots } : {}),
       };
     });
-    return pagedResponse(items, open.length, page);
+    const response = pagedResponse(items, open.length, page);
+    return more ? { items, page: { ...response.page, totalCapped: true } } : response;
+  }
+
+  /**
+   * 조건이 없거나 번호뿐이면 최근 출고부터 기간을 넓혀 가며 읽고, 볼 쪽이 차면 멈춘다 — 화면은 최근 몇십 건만 보는데 한 해 치 W/O 를 모두 셀 까닭이 없다.
+   * 맞는 W/O 나 살펴본 W/O 가 `COUNT_ALL_UNDER` 건이 안 되면 끝까지 읽어 전체 건수를 그대로 낸다. `more` 는 멈춰서 더 있을 수 있다는 뜻이다.
+   */
+  private async recentWorkOrders(plantId: bigint | null, query: MaterialReturnWorkOrderQuery, need: number): Promise<{ open: OpenWorkOrder[]; more: boolean }> {
+    const noPeriod = query.scope === undefined && query.lastIssuedDateFrom === undefined && query.lastIssuedDateTo === undefined;
+    const no = query.q?.trim();
+    if (noPeriod && (await this.prisma.work_order.count({ where: no ? { work_order_no: { contains: no, mode: 'insensitive' } } : {}, take: COUNT_ALL_UNDER })) >= COUNT_ALL_UNDER) {
+      for (const days of RECENT_DAYS) {
+        const from = new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
+        const { open, seen } = await this.openWorkOrders(plantId, query, { from }, (issuedAt) => issuedAt >= from);
+        if (seen >= COUNT_ALL_UNDER && open.length > need) return { open, more: true };
+      }
+    }
+    const { lastIssuedDateFrom: from, lastIssuedDateTo: to } = query;
+    return { open: (await this.openWorkOrders(plantId, query, { from, to }, await this.issuedPeriod(plantId, query))).open, more: false };
+  }
+
+  /** 기간 안에 마지막으로 출고된 W/O 를 최근 순으로 — `seen` 은 품목 여지를 센 W/O 수. */
+  private async openWorkOrders(
+    plantId: bigint | null, query: MaterialReturnWorkOrderQuery, period: { from?: string; to?: string }, inPeriod: (issuedAt: string) => boolean,
+  ): Promise<{ open: OpenWorkOrder[]; seen: number }> {
+    const { rows, lots: candidates, unprinted } = await returnWorkOrders(this.prisma, plantId, {
+      q: query.q?.trim(), issueWarehouseId: warehouseOf(query.issueWarehouseId), scope: query.scope, issuedFrom: period.from, issuedTo: period.to,
+    });
+    // 기간 안에 나간 LOT 이 하나도 없는 W/O 는 먼저 뺀다 — 남는 LOT 의 최근 출고 시각이 기간 안일 수 없다.
+    const recent = new Set(candidates.filter((lot) => inPeriod(lot.issued_at.toISOString())).map((lot) => lot.work_order_id));
+    const lots = candidates.filter((lot) => recent.has(lot.work_order_id));
+    const facts = await this.lotFacts(lots.map((lot) => lot.lot_id));
+    const issues = query.scope === 'fieldReturn' || query.withLots === true ? await this.issuesByLine(lots) : undefined;
+    const lotsOf = byWorkOrder(unprintedFirst(lots, unprinted), (lot) => lot);
+    const rooms = await this.roomsOf(lots, facts);
+    const open = rows.filter((row) => recent.has(row.work_order_id))
+      .map((row) => ({ row, lots: this.returnableLots(row.work_order_id, lotsOf.get(row.work_order_id) ?? [], facts, rooms, unprinted, issues, query.scope) }))
+      .filter((entry) => entry.lots.length > 0 && inPeriod(lastIssuedAt(entry.lots)));
+    // 같으면 W/O id 역순.
+    open.sort((a, b) => lastIssuedAt(b.lots).localeCompare(lastIssuedAt(a.lots)) || (a.row.work_order_id < b.row.work_order_id ? 1 : -1));
+    return { open, seen: recent.size };
   }
 
   /** 최근 출고 기간(양 끝 포함) — 공장 현지 날짜로 본다. */
