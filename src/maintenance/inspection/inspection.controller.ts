@@ -1,6 +1,8 @@
 import { Body, Controller, Get, Param, Post, Query, Req } from "@nestjs/common";
 import type { Request } from "express";
 
+import { TerminalAccess } from "../../auth/terminal-access";
+import { assertTerminalMaintenanceScope } from "../../auth/terminal-maintenance-scope";
 import { Contract } from "../../common/contract";
 import {
   InspectionList,
@@ -33,6 +35,7 @@ export class InspectionController {
 
   @Post()
   @Contract("POST /maintenance/inspections")
+  @TerminalAccess(["MOBILE"], assertTerminalMaintenanceScope)
   create(
     @Req() request: Request,
     @Body() body: InspectionCreate,

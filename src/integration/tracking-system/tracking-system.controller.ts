@@ -2,6 +2,7 @@ import { Body, Controller, Get, HttpCode, HttpStatus, Post, Query, Req } from '@
 import type { Request } from 'express';
 
 import { loginRequired } from '../../auth/authentication.guard';
+import { TerminalAccess } from '../../auth/terminal-access';
 import { currentTerminal } from '../../auth/terminal-context';
 import { Contract } from '../../common/contract';
 import { ERROR_CODE, field, one } from '../../common/errors';
@@ -22,6 +23,7 @@ export class TrackingSystemController {
 
   @Post('stock-moves')
   @Contract('POST /integration/tracking-system/stock-moves')
+  @TerminalAccess(['TRACKING_SYSTEM'], null)
   @HttpCode(HttpStatus.OK)
   receiveStockMove(@Req() request: Request, @Body() body: StockMove): Promise<{ replayed: boolean }> {
     return this.stockMoves.receive(body, plantOf(request, body.transmissionId));
@@ -29,6 +31,7 @@ export class TrackingSystemController {
 
   @Post('stock-issues')
   @Contract('POST /integration/tracking-system/stock-issues')
+  @TerminalAccess(['TRACKING_SYSTEM'], null)
   @HttpCode(HttpStatus.OK)
   receiveStockIssue(@Req() request: Request, @Body() body: StockIssue): Promise<{ replayed: boolean }> {
     return this.stockIssues.receive(body, plantOf(request, body.transmissionId));
@@ -36,6 +39,7 @@ export class TrackingSystemController {
 
   @Post('work-order-closes')
   @Contract('POST /integration/tracking-system/work-order-closes')
+  @TerminalAccess(['TRACKING_SYSTEM'], null)
   @HttpCode(HttpStatus.OK)
   receiveCloseReport(@Req() request: Request, @Body() body: WorkOrderCloseReport): Promise<{ replayed: boolean }> {
     return this.closeReports.receive(body, plantOf(request, body.transmissionId));
@@ -43,6 +47,7 @@ export class TrackingSystemController {
 
   @Post('qty-issues')
   @Contract('POST /integration/tracking-system/qty-issues')
+  @TerminalAccess(['TRACKING_SYSTEM'], null)
   @HttpCode(HttpStatus.OK)
   receiveQtyIssue(@Req() request: Request, @Body() body: QtyIssue): Promise<{ replayed: boolean }> {
     return this.stocks.issue(body, plantOf(request, body.transmissionId));
@@ -50,6 +55,7 @@ export class TrackingSystemController {
 
   @Get('stocks')
   @Contract('GET /integration/tracking-system/stocks')
+  @TerminalAccess(['TRACKING_SYSTEM'], null)
   stockLevels(
     @Req() request: Request,
     @Query('warehouseCode') warehouseCode: string,

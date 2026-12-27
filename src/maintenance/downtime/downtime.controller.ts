@@ -14,6 +14,8 @@ import {
 } from "@nestjs/common";
 import type { Request, Response } from "express";
 
+import { TerminalAccess } from "../../auth/terminal-access";
+import { assertTerminalMaintenanceScope } from "../../auth/terminal-maintenance-scope";
 import { Contract } from "../../common/contract";
 import { IdempotencyService } from "../../common/idempotency";
 import { ifMatchVersion, setEtag } from "../../common/optimistic-lock";
@@ -74,6 +76,7 @@ export class DowntimeController {
 
   @Post()
   @Contract("POST /maintenance/downtimes")
+  @TerminalAccess(["POP"], assertTerminalMaintenanceScope)
   async create(
     @Req() request: Request,
     @Body() body: DowntimeCreate,
@@ -87,6 +90,7 @@ export class DowntimeController {
 
   @Post(":downtimeId\\:close")
   @Contract("POST /maintenance/downtimes/{downtimeId}:close")
+  @TerminalAccess(["POP"], assertTerminalMaintenanceScope)
   @HttpCode(HttpStatus.OK)
   async close(
     @Req() request: Request,

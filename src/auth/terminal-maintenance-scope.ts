@@ -5,16 +5,6 @@ import { ContractException, ERROR_CODE } from '../common/errors';
 import { PrismaService } from '../prisma/prisma.service';
 import type { TerminalContext } from './terminal-context';
 
-/** Exact client maintenance writes. Each route checks its own equipment and worker scope. */
-export const TERMINAL_MAINTENANCE_OPERATIONS: Readonly<Record<string, readonly ('POP' | 'MOBILE')[]>> = {
-  'POST /maintenance/breakdowns': ['MOBILE'],
-  'POST /maintenance/breakdowns/{breakdownId}/attachments': ['MOBILE'],
-  'POST /maintenance/inspections': ['MOBILE'],
-  'POST /maintenance/downtimes': ['POP'],
-  'POST /maintenance/downtimes/{downtimeId}:close': ['POP'],
-  'POST /maintenance/tool-usages': ['POP'],
-};
-
 const WORKER = Symbol('terminalMaintenanceWorkerId');
 
 export function currentTerminalMaintenanceWorkerId(request: Request): bigint | undefined {

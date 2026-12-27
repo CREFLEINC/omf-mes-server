@@ -3,14 +3,8 @@ import type { Request } from 'express';
 
 import { ContractException, ERROR_CODE } from '../common/errors';
 import { PrismaService } from '../prisma/prisma.service';
-import { TerminalContext } from './terminal-context';
 import { assertOwnedTarget } from './terminal-app-read-scope';
-
-export const TERMINAL_APP_WRITE_OPERATIONS: Readonly<Record<string, readonly ('POP' | 'MOBILE')[]>> = {
-  'POST /app/client-events': ['POP', 'MOBILE'],
-  'POST /app/document-issues': ['POP'],
-  'POST /app/document-issues/{documentIssueLogId}:report-print': ['POP'],
-};
+import { TerminalContext } from './terminal-context';
 
 export async function assertTerminalAppWriteScope(
   prisma: PrismaService, request: Request, key: string, terminal: TerminalContext,

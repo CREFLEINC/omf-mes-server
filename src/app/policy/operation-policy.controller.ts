@@ -14,6 +14,8 @@ import {
 import type { Request, Response } from 'express';
 
 import { currentSession } from '../../auth/session-resolver.service';
+import { TerminalAccess } from '../../auth/terminal-access';
+import { assertTerminalAppReadScope } from '../../auth/terminal-app-read-scope';
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
 import { runIdempotent, runVersioned } from '../../common/master';
@@ -51,6 +53,7 @@ export class OperationPolicyController {
    */
   @Get('effective')
   @Contract('GET /app/operation-policies/effective')
+  @TerminalAccess(['POP'], assertTerminalAppReadScope)
   effective(@Query() query: EffectiveQuery): Promise<EffectiveView> {
     return this.policies.effective(query);
   }
