@@ -386,7 +386,10 @@ docker compose -f docker-compose.prod.yml --env-file .env.prod exec postgres sh 
 C="docker compose -f docker-compose.prod.yml --env-file .env.prod"
 $C logs --since 1h api-blue api-green | grep '"type":"http_minute"'   # 경로별 1분 요약: count·errors·p50·p95·max(ms)
 $C logs --since 1h api-blue api-green | grep '"type":"http_slow"'     # 1초 넘은·5xx·끊긴(499) 요청 한 줄씩
+$C logs --since 1h api-blue api-green | grep '"type":"db_wait"'       # DB 연결을 기다린 시간 1분 요약(ms)
 ```
+
+`db_wait` 의 `p95` 는 평소 몇 ms 입니다. 수백 ms 로 오르거나 `waiting` 이 이어서 `true` 면 DB 연결 20개가 모자란 것입니다. `loopMs` 가 같이 크면 연결이 아니라 api 의 계산이 밀린 것입니다.
 
 ---
 

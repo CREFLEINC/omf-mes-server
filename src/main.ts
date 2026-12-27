@@ -5,6 +5,8 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module';
 import { configureApp } from './app.setup';
 import { buildContractDocument, servedOperations } from './common/contract';
+import { startDbWaitLog } from './common/http/db-wait-log';
+import { PrismaService } from './prisma/prisma.service';
 
 async function bootstrap(): Promise<void> {
   const app = await NestFactory.create(AppModule);
@@ -34,6 +36,9 @@ async function bootstrap(): Promise<void> {
   // ⛔ 호스트를 «명시로» 준다. 인자를 안 주면 Node 기본값에 기대게 되는데, 그 기본이
   //    루프백으로 바뀌면 LAN 접근이 조용히 끊긴다.
   await app.listen(port, config.get<string>('LISTEN_HOST') || '0.0.0.0');
+
+  const prisma = app.get(PrismaService);
+  app.getHttpServer().on('close', startDbWaitLog(() => prisma.$queryRaw`SELECT 1`));
 
   const { implemented, total } = contract['x-coverage'];
   // eslint-disable-next-line no-console
