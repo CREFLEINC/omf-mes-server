@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  Header,
   Headers,
   HttpCode,
   HttpStatus,
@@ -49,6 +50,7 @@ import {
 } from './work-order-transition.service';
 import { WorkOrderCreate, WorkOrderUpdate, WorkOrderWriteService } from './work-order-write.service';
 import { WorkOrderResourcePlanView, WorkOrderView } from './work-order-view';
+import { WorkOrderWatch, watchWorkOrder } from './work-order-watch';
 
 /**
  * W/O 조회 + 발행·수정·중단·재개 + 4M 계획 배정 쓰기·유효성 점검(I-6 PR ①·③·④) +
@@ -98,6 +100,13 @@ export class WorkOrderController {
     response.setHeader('Cache-Control', 'private, no-store');
     delete request.headers['if-none-match'];
     return view;
+  }
+
+  @Get(':workOrderId/watch')
+  @Contract('GET /production/work-orders/{workOrderId}/watch')
+  @Header('Cache-Control', 'private, no-store')
+  watch(@Param('workOrderId', ParseIntPipe) workOrderId: number): Promise<WorkOrderWatch> {
+    return watchWorkOrder(this.prisma, workOrderId);
   }
 
   @Get(':workOrderId/daily-results')

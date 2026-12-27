@@ -48,6 +48,7 @@ export const TERMINAL_READ_OPERATIONS: Readonly<Record<string, readonly Terminal
   'GET /logistics/shopfloor-receipts': ['POP'],
   // MOBILE — PDA 자재 투입의 금형 스캔(사용자 결정 2026-12-26)이 같은 설비 앞 작업 금형(`previousMoldId`)을 읽는다. 범위는 `mobileInputWorkOrder`.
   'GET /production/work-orders/{workOrderId}': ['POP', 'MOBILE'],
+  'GET /production/work-orders/{workOrderId}/watch': ['POP', 'MOBILE'],
   // 작업 기록 — POP 「작업 이력」(P-02-17)만 읽는다. 이력 범위의 W/O 만 연다(아래 case).
   'GET /production/work-orders/{workOrderId}/work-log': ['POP'],
   // 「작업 이력」의 탭(사용자 결정 2026-12-09) — 그 W/O 의 반납(마감 조정)·툴 사용실적. `workHistory=true` 로만 읽는다.
@@ -287,6 +288,7 @@ export async function assertTerminalReadScope(
       await resultWorkOrder(request.params.workOrderId);
       break;
     case 'GET /production/work-orders/{workOrderId}':
+    case 'GET /production/work-orders/{workOrderId}/watch':
       if (mobile) await mobileInputWorkOrder(request.params.workOrderId);
       else if (workHistory) await historyWorkOrder(request.params.workOrderId);
       else if (!await cancelledWorkOrder(request.params.workOrderId)) await ownWorkOrder(request.params.workOrderId, true);
