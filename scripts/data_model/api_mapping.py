@@ -114,10 +114,8 @@ RESOURCE_TABLES: dict[str, list[str]] = {
         "inventory.inventory_transaction",
         "inventory.inventory_transaction_line",
     ],
-    "/logistics/asns": ["logistics.asn", "logistics.asn_line"],
     "/logistics/document-progress": [
         "logistics.purchase_order",
-        "logistics.asn",
         "logistics.inbound_receipt",
         "logistics.goods_receipt",
     ],

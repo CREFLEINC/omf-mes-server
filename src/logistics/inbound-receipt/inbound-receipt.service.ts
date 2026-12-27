@@ -118,7 +118,6 @@ export class InboundReceiptService {
           // lineNo 는 배열 순서로 서버가 부여한다(계약 `uq_inbound_receipt_line`).
           line_no: index + 1,
           purchase_order_line_id: bigintOrNull(line.purchaseOrderLineId),
-          asn_line_id: bigintOrNull(line.asnLineId),
           item_id: line.itemId,
           received_qty: line.receivedQty,
           uom_id: line.uomId,

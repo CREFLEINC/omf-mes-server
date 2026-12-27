@@ -13,7 +13,6 @@ const lineRow = (overrides: Args = {}): Args => ({
   inbound_receipt_id: 1n,
   line_no: 1,
   purchase_order_line_id: null,
-  asn_line_id: null,
   item_id: 40n,
   received_qty: new Prisma.Decimal('10.500000'),
   uom_id: 50n,

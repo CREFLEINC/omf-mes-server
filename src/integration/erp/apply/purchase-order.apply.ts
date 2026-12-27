@@ -113,7 +113,7 @@ async function upsertLine(tx: Tx, purchaseOrderId: bigint, row: RelayRow): Promi
     return;
   }
 
-  // 취소는 지우지 않고 시각만 남긴다 — 라인을 가리키는 입고·ASN 이 있을 수 있다.
+  // 취소는 지우지 않고 시각만 남긴다 — 라인을 가리키는 입고가 있을 수 있다.
   if (cancel) {
     if (line.cancelled_at === null) {
       await tx.purchase_order_line.update({

@@ -15,7 +15,6 @@ const source = (receivedQty: number, inspectionRequired = true) => ({
   inbound_receipt_id: 88n,
   line_no: 1,
   purchase_order_line_id: 99n,
-  asn_line_id: null,
   item_id: 9270n,
   received_qty: new Prisma.Decimal(receivedQty),
   uom_id: 8401n,

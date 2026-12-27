@@ -47,7 +47,6 @@ export interface InboundReceiptLineView {
   inboundReceiptId: number;
   lineNo: number;
   purchaseOrderLineId: number | null;
-  asnLineId: number | null;
   itemId: number;
   receivedQty: number;
   uomId: number;
@@ -109,7 +108,6 @@ export function inboundReceiptLineView(row: InboundReceiptLineRow): InboundRecei
     inboundReceiptId: Number(row.inbound_receipt_id),
     lineNo: row.line_no,
     purchaseOrderLineId: id(row.purchase_order_line_id),
-    asnLineId: id(row.asn_line_id),
     itemId: Number(row.item_id),
     receivedQty: Number(row.received_qty),
     uomId: Number(row.uom_id),
