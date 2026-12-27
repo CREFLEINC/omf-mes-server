@@ -1,8 +1,8 @@
 import { Injectable } from '@nestjs/common';
 
 import { recordTerminalWorkerAudit } from '../../audit/terminal-worker-audit';
-import type { MaterialLotWriteActor } from '../../auth/terminal-material-lot-scope';
 import { LotLifecycleService, voidMaterialLotsWithin } from '../../core/lot';
+import type { MaterialLotWriteActor } from '../../logistics/terminal-access/terminal-material-lot-scope';
 import { PrismaService } from '../../prisma/prisma.service';
 
 /** 계약 `MaterialLotVoidResult` — 건별 결과. */

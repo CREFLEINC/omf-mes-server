@@ -1,8 +1,8 @@
 import { Controller, Get, Param, ParseIntPipe, Query } from '@nestjs/common';
 
 import { TerminalAccess } from '../../auth/terminal-access';
-import { assertTerminalLogisticsScope } from '../../auth/terminal-logistics-scope';
 import { Contract } from '../../common/contract';
+import { assertTerminalLogisticsScope } from '../terminal-access/terminal-logistics-scope';
 import { MovementRange } from './movement-lines';
 import { MovementItem, MovementQuery, WarehouseMovementQueryService } from './warehouse-movement-query.service';
 

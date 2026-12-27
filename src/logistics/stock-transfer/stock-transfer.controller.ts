@@ -1,5 +1,4 @@
 import { TerminalAccess } from '../../auth/terminal-access';
-import { assertTerminalLogisticsScope, logisticsAppUserId } from '../../auth/terminal-logistics-scope';
 import { logisticsWriteActorOf } from '../logistics-write-actor';
 import {
   Body,
@@ -22,6 +21,7 @@ import { IdempotencyService } from '../../common/idempotency';
 import { runCreateIdempotent, runIdempotent } from '../../common/master';
 import { ifMatchVersion, setEtag } from '../../common/optimistic-lock';
 import { PagedResponse } from '../../common/pagination';
+import { assertTerminalLogisticsScope, logisticsAppUserId } from '../terminal-access/terminal-logistics-scope';
 import { terminalListScope } from '../terminal-list-scope';
 import {
   InterPlantReplacementService, StockTransferReplacementCandidateView, StockTransferReplacementReplace,

@@ -2,12 +2,12 @@ import { Body, Controller, HttpCode, HttpStatus, Param, ParseIntPipe, Post, Req 
 import type { Request } from 'express';
 
 import { TerminalAccess } from '../../auth/terminal-access';
-import { assertTerminalLogisticsScope } from '../../auth/terminal-logistics-scope';
 import { Contract } from '../../common/contract';
 import { ContractException, ERROR_CODE } from '../../common/errors';
 import { IdempotencyService } from '../../common/idempotency';
 import { runIdempotent } from '../../common/master';
 import { logisticsWriteActorOf } from '../logistics-write-actor';
+import { assertTerminalLogisticsScope } from '../terminal-access/terminal-logistics-scope';
 import { GoodsIssueCancelResult, IssueDirectCancelService } from './issue-direct-cancel.service';
 
 const OPERATION = 'POST /logistics/goods-issues/{goodsIssueId}:cancel';

@@ -1,9 +1,9 @@
 import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, Post, Query, Req } from '@nestjs/common';
 import type { Request } from 'express';
 
-import { logisticsAppUserId } from '../../auth/terminal-logistics-scope';
 import { Contract } from '../../common/contract';
 import { PagedResponse } from '../../common/pagination';
+import { logisticsAppUserId } from '../terminal-access/terminal-logistics-scope';
 import {
   AllocationCandidateView,
   AllocationContractBody,

@@ -3,11 +3,11 @@ import type { Request } from 'express';
 
 import { TerminalAccess } from '../../auth/terminal-access';
 import { currentTerminal } from '../../auth/terminal-context';
-import { assertTerminalLogisticsScope } from '../../auth/terminal-logistics-scope';
 import { Contract } from '../../common/contract';
 import { ContractException, ERROR_CODE } from '../../common/errors';
 import { PagedResponse } from '../../common/pagination';
 import { logisticsWriteActorOf } from '../logistics-write-actor';
+import { assertTerminalLogisticsScope } from '../terminal-access/terminal-logistics-scope';
 import { LocationCheckView, PendingLotListItem, PendingLotLookup, PendingLotQuery, PutawayDirectQueryService } from './putaway-direct.query.service';
 import { PutawayDirectBody, PutawayDirectResult, PutawayDirectService, PutawayTemporaryBody } from './putaway-direct.service';
 

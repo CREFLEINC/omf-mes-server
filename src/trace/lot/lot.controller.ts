@@ -18,10 +18,6 @@ import type { Request, Response } from 'express';
 import { currentSession } from '../../auth/session-resolver.service';
 import { TerminalAccess } from '../../auth/terminal-access';
 import { currentTerminal } from '../../auth/terminal-context';
-import { assertTerminalLotReadScope } from '../../auth/terminal-lot-read-scope';
-import { assertTerminalLotWriteScope } from '../../auth/terminal-lot-write-scope';
-import { assertTerminalProductionScope } from '../../auth/terminal-production-scope';
-import { assertTerminalWorkOrderReadScope } from '../../auth/terminal-work-order-read-scope';
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
 import { runIdempotent, runVersioned } from '../../common/master';
@@ -43,6 +39,10 @@ import { lotWriteActorOf } from './lot-write-actor';
 import { WipAdjustmentCreate, WipAdjustmentService, WipAdjustmentView } from './wip-adjustment.service';
 import { WipHistoryRow, wipHistory } from './wip-history';
 import { PrismaService } from '../../prisma/prisma.service';
+import { assertTerminalProductionScope } from '../../production/terminal-access/terminal-production-scope';
+import { assertTerminalWorkOrderReadScope } from '../../production/terminal-access/terminal-work-order-read-scope';
+import { assertTerminalLotReadScope } from '../terminal-access/terminal-lot-read-scope';
+import { assertTerminalLotWriteScope } from '../terminal-access/terminal-lot-write-scope';
 
 /** LOT. 화면은 `M-01-02`·`P-01-01` 이 만들고 여러 화면이 읽는다. */
 @Controller('trace/lots')

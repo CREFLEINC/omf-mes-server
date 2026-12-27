@@ -18,7 +18,6 @@ import type { Request, Response } from 'express';
 import { currentSession } from '../../auth/session-resolver.service';
 import type { SessionScope } from '../../auth/session.types';
 import { TerminalAccess } from '../../auth/terminal-access';
-import { assertTerminalLogisticsScope } from '../../auth/terminal-logistics-scope';
 import { Contract } from '../../common/contract';
 import { FAMILY_CONFLICT_CODE, IdempotencyService } from '../../common/idempotency';
 import { runCreateIdempotent, runIdempotent } from '../../common/master';
@@ -31,6 +30,7 @@ import {
 import { ShipmentRequestFilters, ShipmentRequestQuery } from './shipment-request-query.sql';
 import { ShipmentRequestView } from './shipment-request-view';
 import { ConflictException } from '../../common/errors';
+import { assertTerminalLogisticsScope } from '../terminal-access/terminal-logistics-scope';
 import { PICK_CONFLICT } from './shipment-lot-pick.service';
 import { ShipmentRequestCreate, ShipmentRequestService } from './shipment-request.service';
 

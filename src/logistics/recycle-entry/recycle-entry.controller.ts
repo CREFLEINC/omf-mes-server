@@ -1,5 +1,4 @@
 import { TerminalAccess } from '../../auth/terminal-access';
-import { assertTerminalLogisticsScope } from '../../auth/terminal-logistics-scope';
 import { logisticsWriteActorOf } from '../logistics-write-actor';
 import { Body, Controller, HttpStatus, Post, Req } from '@nestjs/common';
 import type { Request } from 'express';
@@ -7,6 +6,7 @@ import type { Request } from 'express';
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
 import { runCreateIdempotent } from '../../common/master';
+import { assertTerminalLogisticsScope } from '../terminal-access/terminal-logistics-scope';
 import { RecycleEntryView } from './recycle-entry-view';
 import { RecycleEntryContext, RecycleEntryService } from './recycle-entry.service';
 import { RecycleEntryCreate } from './recycle-posting';

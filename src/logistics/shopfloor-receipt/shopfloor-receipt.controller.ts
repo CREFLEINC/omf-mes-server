@@ -1,7 +1,6 @@
 import { TerminalAccess } from '../../auth/terminal-access';
 import { logisticsWriteActorOf } from '../logistics-write-actor';
 import { currentTerminal } from '../../auth/terminal-context';
-import { assertTerminalLogisticsScope } from '../../auth/terminal-logistics-scope';
 import {
   Body,
   Controller,
@@ -20,6 +19,7 @@ import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
 import { runIdempotent } from '../../common/master';
 import { PagedResponse } from '../../common/pagination';
+import { assertTerminalLogisticsScope } from '../terminal-access/terminal-logistics-scope';
 import {
   ShopfloorReceiptQuery,
   ShopfloorReceiptQueryService,

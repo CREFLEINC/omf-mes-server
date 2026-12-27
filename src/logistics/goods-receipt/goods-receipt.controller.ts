@@ -1,5 +1,4 @@
 import { TerminalAccess } from '../../auth/terminal-access';
-import { assertTerminalLogisticsScope } from '../../auth/terminal-logistics-scope';
 import { logisticsWriteActorOf } from '../logistics-write-actor';
 import {
   Body,
@@ -20,6 +19,7 @@ import { IdempotencyService } from '../../common/idempotency';
 import { runCreateIdempotent } from '../../common/master';
 import { setEtag } from '../../common/optimistic-lock';
 import { PagedResponse } from '../../common/pagination';
+import { assertTerminalLogisticsScope } from '../terminal-access/terminal-logistics-scope';
 import type { GoodsReceiptDetail } from './goods-receipt-view';
 import { GoodsReceiptQuery, GoodsReceiptService } from './goods-receipt.service';
 import { GoodsReceiptRequest } from './receipt-posting';

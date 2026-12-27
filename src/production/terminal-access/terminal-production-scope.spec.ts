@@ -1,8 +1,8 @@
 import type { Request } from 'express';
 
-import { ContractRegistry } from '../common/contract/contract-registry';
-import { PrismaService } from '../prisma/prisma.service';
-import type { TerminalContext } from './terminal-context';
+import type { TerminalContext } from '../../auth/terminal-context';
+import { ContractRegistry } from '../../common/contract/contract-registry';
+import { PrismaService } from '../../prisma/prisma.service';
 import { assertTerminalProductionScope } from './terminal-production-scope';
 
 /** 그 W/O 의 계획 설비와 이 단말의 W/O 공정 매핑(기본은 기능 전부 켬). */

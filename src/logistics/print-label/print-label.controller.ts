@@ -2,9 +2,9 @@ import { Controller, Get, Query, Req } from '@nestjs/common';
 import type { Request } from 'express';
 
 import { TerminalAccess } from '../../auth/terminal-access';
-import { assertTerminalMaterialLotScope } from '../../auth/terminal-material-lot-scope';
 import { Contract } from '../../common/contract';
 import { requireTerminal } from '../product-lot-split/product-lot-split-view';
+import { assertTerminalMaterialLotScope } from '../terminal-access/terminal-material-lot-scope';
 import { PrintLabelList, PrintLabelQuery, PrintLabelQueryService } from './print-label-query.service';
 
 /** 출고 LOT 라벨 통합 목록 — 창고 POP 의 라벨 화면만 읽는다. */

@@ -3,8 +3,8 @@ import type { Request } from 'express';
 
 import { TerminalAccess } from '../../auth/terminal-access';
 import { currentTerminal } from '../../auth/terminal-context';
-import { assertTerminalMaterialLotScope } from '../../auth/terminal-material-lot-scope';
 import { Contract } from '../../common/contract';
+import { assertTerminalMaterialLotScope } from '../../logistics/terminal-access/terminal-material-lot-scope';
 import {
   DirectRegistrationLotList,
   DirectRegistrationLotQuery,

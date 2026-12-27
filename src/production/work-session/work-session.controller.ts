@@ -4,15 +4,15 @@ import type { Request } from 'express';
 
 import { currentSession } from '../../auth/session-resolver.service';
 import { TerminalAccess } from '../../auth/terminal-access';
-import { assertTerminalProductionScope } from '../../auth/terminal-production-scope';
 import { resolveTerminalId } from '../../auth/terminal-token';
-import { assertTerminalWorkOrderReadScope } from '../../auth/terminal-work-order-read-scope';
 import { Contract } from '../../common/contract';
 import { FAMILY_CONFLICT_CODE, IdempotencyService } from '../../common/idempotency';
 import { runIdempotent } from '../../common/master';
 import { ifMatchVersion } from '../../common/optimistic-lock';
 import type { PagedResponse } from '../../common/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
+import { assertTerminalProductionScope } from '../terminal-access/terminal-production-scope';
+import { assertTerminalWorkOrderReadScope } from '../terminal-access/terminal-work-order-read-scope';
 import { WorkSessionCancelStartService } from './work-session-cancel-start.service';
 import { WorkSessionEnd, WorkSessionEndService, WorkSessionForceEnd } from './work-session-end.service';
 import { WorkSessionEventCreate, WorkSessionEventService } from './work-session-event.service';

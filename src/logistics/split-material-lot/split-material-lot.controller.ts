@@ -3,8 +3,8 @@ import type { Request } from 'express';
 
 import { TerminalAccess } from '../../auth/terminal-access';
 import { currentTerminal } from '../../auth/terminal-context';
-import { assertTerminalMaterialLotScope } from '../../auth/terminal-material-lot-scope';
 import { Contract } from '../../common/contract';
+import { assertTerminalMaterialLotScope } from '../terminal-access/terminal-material-lot-scope';
 import { SplitMaterialLotList, SplitMaterialLotQuery, SplitMaterialLotQueryService } from './split-material-lot-query.service';
 
 /** 분할 LOT 라벨 목록(POP P-01-02 · 피처 008). */

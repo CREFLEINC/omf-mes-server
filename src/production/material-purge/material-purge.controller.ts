@@ -4,12 +4,12 @@ import type { Request } from 'express';
 import { currentSession } from '../../auth/session-resolver.service';
 import { TerminalAccess } from '../../auth/terminal-access';
 import { currentTerminal } from '../../auth/terminal-context';
-import { assertTerminalProductionScope } from '../../auth/terminal-production-scope';
-import { assertTerminalWorkOrderReadScope } from '../../auth/terminal-work-order-read-scope';
 import { Contract } from '../../common/contract';
 import { FAMILY_CONFLICT_CODE, IdempotencyService } from '../../common/idempotency';
 import { runIdempotent } from '../../common/master';
 import type { PagedResponse } from '../../common/pagination';
+import { assertTerminalProductionScope } from '../terminal-access/terminal-production-scope';
+import { assertTerminalWorkOrderReadScope } from '../terminal-access/terminal-work-order-read-scope';
 import { MaterialPurgeView } from './material-purge-view';
 import { MaterialPurgeContext, MaterialPurgeCreate, MaterialPurgeListQuery, MaterialPurgeService } from './material-purge.service';
 

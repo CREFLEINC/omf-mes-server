@@ -3,7 +3,6 @@ import { Prisma } from '@prisma/client';
 import type { Request } from 'express';
 
 import { recordTerminalWorkerAudit } from '../../audit/terminal-worker-audit';
-import type { MaterialReturnActor } from '../../auth/terminal-material-return-scope';
 import { ContractException, ERROR_CODE, ErrorItem, field } from '../../common/errors';
 import { IdempotencyService } from '../../common/idempotency';
 import { PUTAWAY_STAGING, idempotencyContextOf } from '../../common/master';
@@ -16,6 +15,7 @@ import { RECEIPT_STATUS_OF_LOT } from '../../logistics/goods-receipt/receipt-gat
 import { VERDICT_MESSAGES, designationAddable, loadVerdictLocation, verdictOf } from '../../logistics/putaway-direct/location-verdict';
 import { unprintedSplitLotIds } from '../../logistics/split-material-lot/split-material-lot-query.service';
 import { PrismaService } from '../../prisma/prisma.service';
+import type { MaterialReturnActor } from '../terminal-access/terminal-material-return-scope';
 import { FinalCloseProbe } from './final-close';
 import { MATERIAL_RETURN_LINE_INCLUDE, MaterialReturnView, materialReturnView } from './material-return-view';
 import { MATERIAL_RETURN_DOCUMENT, RETURN_MESSAGES, RETURN_RECEIVED } from './material-return.constants';

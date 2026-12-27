@@ -2,15 +2,15 @@ import { HttpStatus } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type { Request } from 'express';
 
-import { ContractException, ERROR_CODE } from '../common/errors';
+import { currentSession } from '../../auth/session-resolver.service';
+import { TerminalContext } from '../../auth/terminal-context';
+import { ContractException, ERROR_CODE } from '../../common/errors';
+import { PrismaService } from '../../prisma/prisma.service';
 import {
   lineInTerminalScopeWhere,
   plantBusinessUnit,
   requestInBusinessUnitWhere,
-} from '../logistics/shipment-request/shipment-request-scope';
-import { PrismaService } from '../prisma/prisma.service';
-import { currentSession } from './session-resolver.service';
-import { TerminalContext } from './terminal-context';
+} from '../shipment-request/shipment-request-scope';
 
 const ATTACHED_WORKER = Symbol('terminalLogisticsWorker');
 export function currentTerminalLogisticsWorkerId(request: Request): bigint | undefined {

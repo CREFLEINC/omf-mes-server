@@ -11,12 +11,12 @@ import {
 import type { Request } from 'express';
 
 import { TerminalAccess } from '../../auth/terminal-access';
-import { assertTerminalMobileProductionScope } from '../../auth/terminal-mobile-production-scope';
 import { Contract } from '../../common/contract';
 import { ConflictException } from '../../common/errors';
 import { FAMILY_CONFLICT_CODE, IdempotencyService } from '../../common/idempotency';
 import { runIdempotent } from '../../common/master';
 import type { PagedResponse } from '../../common/pagination';
+import { assertTerminalMobileProductionScope } from '../terminal-access/terminal-mobile-production-scope';
 import {
   OperationHandoverListQuery,
   OperationHandoverQueryService,

@@ -2,10 +2,10 @@ import { Body, Controller, HttpCode, HttpStatus, Post, Req } from '@nestjs/commo
 import type { Request } from 'express';
 
 import { TerminalAccess } from '../../auth/terminal-access';
-import { assertTerminalMaterialLotScope, materialLotWriteActorOf } from '../../auth/terminal-material-lot-scope';
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
 import { runIdempotent } from '../../common/master';
+import { assertTerminalMaterialLotScope, materialLotWriteActorOf } from '../../logistics/terminal-access/terminal-material-lot-scope';
 import { LotVoidService, type MaterialLotVoidResult } from './lot-void.service';
 
 /**

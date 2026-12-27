@@ -1,12 +1,12 @@
 import { HttpStatus, UnauthorizedException } from '@nestjs/common';
 import type { Request } from 'express';
 
-import type { TerminalWorkerAuditActor } from '../audit/terminal-worker-audit';
-import { ContractException, ERROR_CODE } from '../common/errors';
-import { PrismaService } from '../prisma/prisma.service';
-import { currentSession } from './session-resolver.service';
-import { currentTerminal, type TerminalContext } from './terminal-context';
-import { assertMobileInputTerminal } from './terminal-mobile-input-scope';
+import type { TerminalWorkerAuditActor } from '../../audit/terminal-worker-audit';
+import { currentSession } from '../../auth/session-resolver.service';
+import { currentTerminal, type TerminalContext } from '../../auth/terminal-context';
+import { assertMobileInputTerminal } from '../../auth/terminal-mobile-input-scope';
+import { ContractException, ERROR_CODE } from '../../common/errors';
+import { PrismaService } from '../../prisma/prisma.service';
 
 const ISSUED_LOTS = 'GET /production/work-orders/{workOrderId}/issued-lots';
 const TRANSFER_TARGETS = 'GET /production/work-orders/{workOrderId}/transfer-targets';

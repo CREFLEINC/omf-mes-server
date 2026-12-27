@@ -1,9 +1,9 @@
 import type { Request } from 'express';
 
-import { PrismaService } from '../prisma/prisma.service';
-import { outOfTerminalScope } from './terminal-access';
-import type { TerminalContext } from './terminal-context';
-import { positiveId } from './terminal-query';
+import { outOfTerminalScope } from '../../auth/terminal-access';
+import type { TerminalContext } from '../../auth/terminal-context';
+import { positiveId } from '../../auth/terminal-query';
+import { PrismaService } from '../../prisma/prisma.service';
 
 export async function assertTerminalLotReadScope(
   prisma: PrismaService, request: Request, key: string, terminal: TerminalContext,

@@ -149,14 +149,6 @@ const WORKER_TABLE_READERS = [
   // 단말 경계의 사번/ID 판정. 활성·공장 검사는 각각의 정확한 오퍼레이션 범위에 묶인다.
   'app/terminal-access/terminal-app-write-scope.ts',
   'audit/terminal-worker-audit.ts',
-  'auth/terminal-logistics-scope.ts',
-  'auth/terminal-lot-write-scope.ts',
-  // 자재 관리 LOT 발행·폐기(POP · 피처 005) — 단말 작업자를 사번으로 찾는다.
-  'auth/terminal-material-lot-scope.ts',
-  // 반납 입고(POP·PDA · 피처 019) — 단말 작업자를 사번으로 찾는다.
-  'auth/terminal-material-return-scope.ts',
-  'auth/terminal-mobile-production-scope.ts',
-  'auth/terminal-production-scope.ts',
   SHARED,
   // 인계 알림 「적치 대기」의 처리자 이름(피처 009) — 이미 판정된 작업자 id 로 이름만 읽는다. 사번 판정이 아니다.
   'core/lot/putaway-pending-handover.ts',
@@ -177,6 +169,9 @@ const WORKER_TABLE_READERS = [
   // PDA 적치 기록 「내 기록」(피처 011) — 읽기라 단말 범위가 사번을 심지 않는다. 이 공장 재직 작업자만 받고 없으면 계약대로
   // 400 INVALID(부재 포함 — 공용 함수는 부재를 REQUIRED 로 내고 공장을 보지 않는다).
   'logistics/putaway-record/putaway-record.service.ts',
+  'logistics/terminal-access/terminal-logistics-scope.ts',
+  // 자재 관리 LOT 발행·폐기(POP · 피처 005) — 단말 작업자를 사번으로 찾는다.
+  'logistics/terminal-access/terminal-material-lot-scope.ts',
   // 첨부는 같은 트랜잭션에서 작업자를 재확인하고, LOT 완료는 감사 기록이 재확인한다.
   'maintenance/breakdown/breakdown-attachment.service.ts',
   'maintenance/breakdown/breakdown-create.service.ts',
@@ -187,6 +182,10 @@ const WORKER_TABLE_READERS = [
   'planning/plan-proposal/proposal-confirm-check.ts',
   // 퍼지 기록의 작업자 사번·이름 — 이미 판정된 작업자 id 로 읽는다. 사번 헤더 판정이 아니다.
   'production/material-purge/material-purge-view.ts',
+  // 반납 입고(POP·PDA · 피처 019) — 단말 작업자를 사번으로 찾는다.
+  'production/terminal-access/terminal-material-return-scope.ts',
+  'production/terminal-access/terminal-mobile-production-scope.ts',
+  'production/terminal-access/terminal-production-scope.ts',
   // 소모 조정 기록의 등록 작업자 이름(피처 020) — 이미 판정된 작업자 id 로 이름만 읽는다. 사번 헤더 판정이 아니다.
   'production/work-order/close-adjustment/close-adjustment-view.ts',
   // 4M 작업자 추천(P-68) — 후보의 공장·활성만 본다. 사번 헤더 판정이 아니다.
@@ -204,6 +203,7 @@ const WORKER_TABLE_READERS = [
   'quality/terminal-access/terminal-quality-write-scope.ts',
   'trace/lot/lot-complete.service.ts',
   'trace/serial-number/serial-number-write-context.ts',
+  'trace/terminal-access/terminal-lot-write-scope.ts',
 ];
 
 interface Source {
