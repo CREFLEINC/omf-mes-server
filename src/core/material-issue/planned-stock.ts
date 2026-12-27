@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client';
 
-import { PICKABLE_BALANCE } from '../picking/picking-generation';
+import { LOT_JUDGED_QUALITIES } from '../picking/picking-generation';
 import { RegrindCover, regrindCover, takeRegrind } from './regrind-cover';
 import { type StockShare, itemLevelShares } from './stock-cover';
 
@@ -248,18 +248,25 @@ export function sumPlanned(lines: readonly PlannedLine[]): Map<string, Prisma.De
   return sums;
 }
 
-/** (창고, 품목)별 가용 합 — 피킹이 집을 수 있는 잔액만(보류·불량 제외)이다. */
+/**
+ * (창고, 품목)별 가용 합 — 피킹이 집을 수 있는 잔액만(보류·불량 제외 · `PICKABLE_BALANCE` 와 «같은 조건»)이다.
+ * LOT 은 거의 다 정상이라, 잔액마다 LOT 을 찾아 정상인지 묻지 않고 정상이 아닌 LOT 을 뺀다(부분 색인 `ix_lot_not_normal`).
+ */
 export async function availableQty(
-  db: Prisma.TransactionClient,
+  db: Pick<Prisma.TransactionClient, '$queryRaw'>,
   warehouseIds: bigint[],
   itemIds: bigint[],
 ): Promise<Map<string, Prisma.Decimal>> {
-  const rows = await db.inventory_balance.groupBy({
-    by: ['warehouse_id', 'item_id'],
-    where: { ...PICKABLE_BALANCE, warehouse_id: { in: warehouseIds }, item_id: { in: itemIds } },
-    _sum: { available_qty: true },
-  });
-  return new Map(rows.map((row) => [pairKey(row.warehouse_id, row.item_id), row._sum.available_qty ?? ZERO]));
+  if (warehouseIds.length === 0 || itemIds.length === 0) return new Map();
+  const rows = await db.$queryRaw<{ warehouse_id: bigint; item_id: bigint; qty: Prisma.Decimal }[]>`
+    SELECT b.warehouse_id, b.item_id, sum(b.available_qty) AS qty
+      FROM inventory.inventory_balance b
+     WHERE b.warehouse_id = ANY(${warehouseIds}::bigint[]) AND b.item_id = ANY(${itemIds}::bigint[]) AND b.lot_id IS NOT NULL
+       AND b.inventory_status_code = 'AVAILABLE' AND b.available_qty > 0 AND b.quality_status_code = ANY(${LOT_JUDGED_QUALITIES}::text[])
+       AND NOT EXISTS (SELECT 1 FROM trace.lot l WHERE l.lot_id = b.lot_id AND l.status_code <> 'NORMAL')
+       AND NOT EXISTS (SELECT 1 FROM trace.lot_hold h WHERE h.lot_id = b.lot_id AND h.released_at IS NULL)
+     GROUP BY b.warehouse_id, b.item_id`;
+  return new Map(rows.map((row) => [pairKey(row.warehouse_id, row.item_id), row.qty]));
 }
 
 /** 쓸 수 있는 양 = 가용 − 예정(음수일 수 있다). 출발 창고 선택과 새 요청 상한이 같은 식이다. */

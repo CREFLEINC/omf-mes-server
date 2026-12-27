@@ -7,12 +7,12 @@ const d = (value: number | string) => new Prisma.Decimal(value);
 
 /** 수지(재고 KG · BOM GR) · 라벨(재고 EA · BOM EA) · 필름(재고 M2 · BOM SH, 환산 없음). */
 function fakeDb(overrides: { warehouses?: bigint[]; productionWarehouses?: bigint[]; plant?: unknown; regrindQty?: number } = {}) {
-  const groupBy = jest.fn(async () => [
-    { warehouse_id: 10n, item_id: 101n, _sum: { available_qty: d(3) } },
-    { warehouse_id: 20n, item_id: 101n, _sum: { available_qty: d(1.5) } },
-    { warehouse_id: 10n, item_id: 102n, _sum: { available_qty: d(50) } },
-    { warehouse_id: 10n, item_id: 103n, _sum: { available_qty: d(999) } },
-    ...(overrides.regrindQty === undefined ? [] : [{ warehouse_id: 20n, item_id: 109n, _sum: { available_qty: d(overrides.regrindQty) } }]),
+  const sums = jest.fn(async (..._values: unknown[]) => [
+    { warehouse_id: 10n, item_id: 101n, qty: d(3) },
+    { warehouse_id: 20n, item_id: 101n, qty: d(1.5) },
+    { warehouse_id: 10n, item_id: 102n, qty: d(50) },
+    { warehouse_id: 10n, item_id: 103n, qty: d(999) },
+    ...(overrides.regrindQty === undefined ? [] : [{ warehouse_id: 20n, item_id: 109n, qty: d(overrides.regrindQty) }]),
   ]);
   const component = (id: bigint, itemId: bigint, uomId: bigint, qty: number, code: string) => ({
     bom_component_id: id,
@@ -24,7 +24,8 @@ function fakeDb(overrides: { warehouses?: bigint[]; productionWarehouses?: bigin
   });
   const db = {
     // 수지의 재생재(RESINS · 109) — 짝은 품목 코드 + S 를 묻는 SQL 이다.
-    $queryRaw: jest.fn(async () => (overrides.regrindQty === undefined ? [] : [{ regrind_id: 109n, virgin_id: 101n }])),
+    $queryRaw: async (sql: TemplateStringsArray, ...values: unknown[]) =>
+      (sql.join('').includes('inventory_balance') ? sums(...values) : overrides.regrindQty === undefined ? [] : [{ regrind_id: 109n, virgin_id: 101n }]),
     plant: { findUnique: jest.fn(async () => ('plant' in overrides ? overrides.plant : { timezone_code: 'Asia/Ho_Chi_Minh' })) },
     bom_component: {
       findMany: jest.fn(async () => [
@@ -58,7 +59,7 @@ function fakeDb(overrides: { warehouses?: bigint[]; productionWarehouses?: bigin
         })),
       ),
     },
-    inventory_balance: { groupBy },
+    sums,
     // 앞선 W/O 출고 요청 — 수지 두 줄(5 중 1 집음 · 2), 넘김 없음.
     material_issue_request_line: {
       findMany: jest.fn(async () => [
@@ -68,7 +69,7 @@ function fakeDb(overrides: { warehouses?: bigint[]; productionWarehouses?: bigin
     },
   };
   return db as unknown as Prisma.TransactionClient & {
-    inventory_balance: { groupBy: jest.Mock };
+    sums: jest.Mock;
     material_issue_request_line: { findMany: jest.Mock };
   };
 }
@@ -108,7 +109,7 @@ describe('materialAvailability', () => {
     });
     expect(items[1]).toMatchObject({ requiredQty: 50, requiredStockQty: 50, availableQty: 50, statusCode: 'ENOUGH' });
     // 창고는 중복 없이 한 번씩 묻는다.
-    expect(db.inventory_balance.groupBy.mock.calls[0][0].where.warehouse_id).toEqual({ in: [10n, 20n] });
+    expect(db.sums.mock.calls[0][0]).toEqual([10n, 20n]);
   });
 
   it('모자라면 SHORT, 환산이 없으면 비교하지 않고 NOT_COMPARABLE', async () => {
@@ -142,7 +143,7 @@ describe('materialAvailability', () => {
     const db = fakeDb({ warehouses: [], productionWarehouses: [] });
     const { items } = await materialAvailability(db, body, null);
 
-    expect(db.inventory_balance.groupBy).not.toHaveBeenCalled();
+    expect(db.sums).not.toHaveBeenCalled();
     expect(db.material_issue_request_line.findMany).not.toHaveBeenCalled();
     expect(items[1]).toMatchObject({ availableQty: 0, plannedIssueQty: 0, statusCode: 'SHORT' });
   });
