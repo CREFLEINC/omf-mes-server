@@ -68,7 +68,9 @@ export function movementLines(range: MovementRange, lateBefore: string): Prisma.
              r.handled_qty, r.lost_qty, r.approval_pending, fw.warehouse_id AS from_warehouse_id, tw.warehouse_id AS to_warehouse_id
         FROM logistics.goods_issue gi
         JOIN logistics.goods_issue_line gil ON gil.goods_issue_id = gi.goods_issue_id
-        JOIN inventory.inventory_transaction_line tl ON tl.inventory_transaction_line_id = gil.inventory_transaction_line_id
+        -- 두 창고가 다르다는 조건은 색인(ix_inventory_line_between_warehouses)을 타려고 적는다 — 아래 창고 유형 조건이면 늘 참이다.
+        JOIN inventory.inventory_transaction_line tl
+          ON tl.inventory_transaction_line_id = gil.inventory_transaction_line_id AND tl.from_warehouse_id <> tl.to_warehouse_id
         JOIN mdm.warehouse fw ON fw.warehouse_id = tl.from_warehouse_id AND fw.warehouse_type_code = 'MATERIAL'
         JOIN mdm.warehouse tw ON tw.warehouse_id = tl.to_warehouse_id AND tw.warehouse_type_code = 'PRODUCTION'
         LEFT JOIN resolved r ON r.goods_issue_line_id = gil.goods_issue_line_id

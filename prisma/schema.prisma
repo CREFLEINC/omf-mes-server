@@ -1016,6 +1016,7 @@ model goods_issue_line {
   @@index([source_location_id], map: "ix_goods_issue_line_source_location")
   @@index([lot_id], map: "ix_goods_issue_line_lot")
   @@index([picking_line_id], map: "ix_goods_issue_line_picking_line")
+  @@index([inventory_transaction_line_id], map: "ix_goods_issue_line_transaction_line")
   @@schema("logistics")
 }
 
