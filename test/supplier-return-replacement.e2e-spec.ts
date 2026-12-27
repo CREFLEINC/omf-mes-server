@@ -458,4 +458,25 @@ describe('공급사 교환 · 공급처 재작업 (e2e)', () => {
       expect((await get(`/logistics/goods-issues/${String(issued)}`)).goodsIssue).toMatchObject({ returnPlanCode: null, replacedQty: 4 });
     });
   });
+
+  it('P/O 를 안 이은 수량이 남은 입하 LOT 만 고른다 — 반품한 수량과 P/O 없이 받는 교환 수량은 남은 것이 아니다', async () => {
+    type Listed = { inboundLotId: number; receivedQty: number; returnedQty: number; unallocatedQty: number; poAllocations: { qty: number }[]; replacements: { withoutPo: boolean }[] };
+    const listed = async (query: string): Promise<{ items: Listed[]; total: number }> => {
+      const { body } = await fx.http.get(`/api/logistics/inbound-lots?plantId=${String(fx.ids.plant)}&size=200${query}`).set('Cookie', fx.cookie).expect(200);
+      return { items: body.items as Listed[], total: body.page.total as number };
+    };
+    const { inbound } = await returnedAfterFinalize();
+    await fx.closedInbound(1, { supplierId: inbound.supplierId, lotQty: 4 });
+    await fx.closedInbound(1);
+    const all = await listed('');
+    const [open, settled] = [await listed('&hasUnallocated=true'), await listed('&hasUnallocated=false')];
+    expect(open.items).toEqual(all.items.filter((row) => row.unallocatedQty > 0));
+    expect(settled.items).toEqual(all.items.filter((row) => row.unallocatedQty <= 0));
+    expect([open.total, settled.total]).toEqual([open.items.length, settled.items.length]);
+    expect(open.items.length).toBeGreaterThan(0);
+    // 배정이 덜 됐지만 반품 · 교환으로 다 설명되는 LOT 이 실제로 섞여 있어야 뜻이 있다.
+    const short = settled.items.filter((row) => row.poAllocations.reduce((sum, each) => sum + each.qty, 0) < row.receivedQty);
+    expect(short.some((row) => row.returnedQty > 0)).toBe(true);
+    expect(short.some((row) => row.returnedQty === 0 && row.replacements.some((each) => each.withoutPo))).toBe(true);
+  });
 });

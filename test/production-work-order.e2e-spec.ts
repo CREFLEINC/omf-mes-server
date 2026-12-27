@@ -546,6 +546,8 @@ describe('W/O 상세·4M 계획 배정 조회 (e2e)', () => {
           .query({ productionPlanId: Number(ids.productionPlan), withSummary: true, size: 1, ...query })
           .set('Cookie', cookie).expect(200);
 
+        const exact = await list({ itemId: Number(ids.componentItemA) });
+        expect([exact.body.page.total, exact.body.summary.totalCount, exact.body.items[0].itemId]).toEqual([2, 2, Number(ids.componentItemA)]);
         // 코드 일부(대소문자 다름) · 이름 일부 모두 이 두 건만 — 원래 두 W/O 의 품목(-IT · 작업지시검사품목)은 빠진다.
         for (const itemQ of [`${PREFIX}-ci`.toLowerCase(), '원자재갑']) {
           const byItem = await list({ itemQ });

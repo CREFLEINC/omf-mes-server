@@ -44,6 +44,22 @@ export async function unallocatableQtyOf(db: Db, inboundLotId: bigint): Promise<
   return { returned, withoutPo, total: returned.plus(withoutPo) };
 }
 
+/** P/O 에 배정할 수 있는데 안 한 수량이 남은 입하 LOT — 행의 `unallocatedQty` 가 0 보다 큰 것. 반품 · 교환은 빼기만 하므로 배정이 덜 된 것만 마저 센다. */
+export async function unallocatedIds(db: Db & Pick<Prisma.TransactionClient, 'inbound_lot'>, where: Prisma.inbound_lotWhereInput): Promise<bigint[]> {
+  const candidates = await db.inbound_lot.findMany({
+    where,
+    select: { inbound_lot_id: true, inbound_receipt_line: { select: { received_qty: true, inbound_receipt_po_allocation: { select: { allocated_qty: true } } } } },
+  });
+  const left = candidates
+    .map(({ inbound_lot_id: id, inbound_receipt_line: line }) => ({
+      id, qty: line.inbound_receipt_po_allocation.reduce((qty, allocation) => qty.minus(allocation.allocated_qty), line.received_qty),
+    }))
+    .filter(({ qty }) => qty.greaterThan(0));
+  const ids = left.map(({ id }) => id);
+  const [returned, withoutPo] = await Promise.all([returnedQtyByInboundLot(db, ids), withoutPoQtyByInboundLot(db, ids)]);
+  return left.filter(({ id, qty }) => qty.minus(returned.get(id) ?? ZERO).minus(withoutPo.get(id) ?? ZERO).greaterThan(0)).map(({ id }) => id);
+}
+
 export interface ReleaseForReturnInput {
   goodsIssueId: bigint;
   lotIds: readonly bigint[];

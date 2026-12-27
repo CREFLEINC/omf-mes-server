@@ -8,6 +8,7 @@ import { packageView, type MaterialPackageView } from '../material-lot-batch/mat
 import { lastRegistrationsOf } from './inbound-lot-event';
 import { LotFinalizeFacts, finalizableIds, finalizeFactsOf } from './inbound-lot-finalizable';
 import { onlyOpenReceiptBlocks, reopenStatesOf } from './inbound-lot-reopenable';
+import { unallocatedIds } from './inbound-lot-return';
 import { InboundLotView, loadInboundLotViews } from './inbound-lot-view';
 
 export interface InboundLotQuery {
@@ -22,6 +23,7 @@ export interface InboundLotQuery {
   reopenable?: boolean | string;
   closedAutomatically?: boolean | string;
   finalizable?: boolean | string;
+  hasUnallocated?: boolean | string;
   erpSendModeCode?: string;
   receivingDateFrom?: string;
   receivingDateTo?: string;
@@ -81,7 +83,10 @@ export class InboundLotQueryService {
           ...(query.receivingDateTo === undefined ? {} : { lte: new Date(`${query.receivingDateTo}T00:00:00Z`) }),
         },
       }),
-      ...(q ? { OR: [{ inbound_lot_no: { contains: q, mode: 'insensitive' } }, { item: { item_code: { contains: q, mode: 'insensitive' } } }] } : {}),
+      ...(q ? { OR: [
+        { inbound_lot_no: { contains: q, mode: 'insensitive' } },
+        { item: { OR: [{ item_code: { contains: q, mode: 'insensitive' } }, { item_name: { contains: q, mode: 'insensitive' } }] } },
+      ] } : {}),
     };
     const closable = flag(query.closable);
     const reopenable = flag(query.reopenable);
@@ -97,6 +102,11 @@ export class InboundLotQueryService {
     if (finalizable !== undefined) {
       const ids = await finalizableIds(this.prisma, { ...where, ...(and.length > 0 ? { AND: [...and] } : {}) });
       and.push({ inbound_lot_id: finalizable ? { in: ids } : { notIn: ids } });
+    }
+    const hasUnallocated = flag(query.hasUnallocated);
+    if (hasUnallocated !== undefined) {
+      const ids = await unallocatedIds(this.prisma, { ...where, AND: [...and] });
+      and.push({ inbound_lot_id: hasUnallocated ? { in: ids } : { notIn: ids } });
     }
     if (and.length > 0) where.AND = and;
     const [total, items] = await Promise.all([

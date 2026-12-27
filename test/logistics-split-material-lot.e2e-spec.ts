@@ -126,6 +126,23 @@ describe('피처 008 S4 — 분할 LOT 라벨 목록 (e2e)', () => {
     expect((await list(`plantId=${String(ids.plant)}`)).unprintedCount).toBe(2);
   });
 
+  it('LOT 을 지정하면 그 LOT 의 줄과 미발행 건수만 준다 — 다른 조건은 그대로 걸린다', async () => {
+    const [mine, printed, other] = [await split(11, DAY(-1)), await split(12, DAY(-1)), await split(13, DAY(-1))];
+    await label(printed.lotId, 1, 'SUCCEEDED');
+    const only = async (state: string, ...lots: { lotId: bigint | number }[]) => {
+      const body = await list(`plantId=${String(ids.plant)}&labelState=${state}&lotIds=${lots.map((lot) => String(lot.lotId)).join(',')}`);
+      expect(body.page.total).toBe(body.items.length);
+      return [body.items.map((row: Row) => row.lotId), body.unprintedCount];
+    };
+    expect(await only('UNPRINTED', mine, printed)).toEqual([[Number(mine.lotId)], 1]);
+    expect(await only('PRINTED', mine, printed)).toEqual([[Number(printed.lotId)], 1]);
+    // 전체 목록의 줄과 같은 값이다.
+    const whole = (await list(`plantId=${String(ids.plant)}`)).items as Row[];
+    const picked = (await list(`plantId=${String(ids.plant)}&lotIds=${String(other.lotId)}`)).items as Row[];
+    expect(picked).toEqual(whole.filter((row) => row.lotId === Number(other.lotId)));
+    for (const lot of [mine, other]) await label(lot.lotId, 1, 'SUCCEEDED');
+  });
+
   it('찍음 목록은 출고일 기간(기본 최근 7일)으로 거른다 — 미발행 건수는 기간과 상관없다', async () => {
     const longAgo = await split(5, DAY(-30));
     await label(longAgo.lotId, 1, 'SUCCEEDED');

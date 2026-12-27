@@ -11,7 +11,7 @@ import {
 import { ISSUED_OUT_SQL } from '../../core/material-issue/issued-out';
 import { PrismaService } from '../../prisma/prisma.service';
 import { DemandWorkOrderView, demandWorkOrdersByPickingLine } from '../demand-work-orders';
-import { issuedSplitLotsSql, issuedWindow, pendingSplitLotsSql, within } from './split-lot-candidates';
+import { Window, issuedSplitLotsSql, issuedWindow, pendingSplitLotsSql, within } from './split-lot-candidates';
 
 const LABEL = 'MATERIAL_LOT_LABEL';
 const FAILED = 'FAILED';
@@ -54,6 +54,8 @@ export interface SplitMaterialLotQuery {
   /** 피킹 지시 — 그 지시에서 난 분할 줄과 잔량 줄(사용자 결정 2026-12-21). */
   pickingOrderId?: number;
   labelState?: string;
+  /** 이 LOT 의 줄만 — 반납 뒤 라벨 창이 방금 만든 LOT 을 바로 찾는다. */
+  lotIds?: number[];
   issuedFrom?: string;
   issuedTo?: string;
   page?: number;
@@ -127,10 +129,7 @@ export class SplitMaterialLotQueryService {
     const plantId = BigInt(query.plantId);
     const window = issuedWindow(query.issuedFrom, query.issuedTo, now);
     const where = state === 'UNPRINTED' ? Prisma.sql`x.unprinted` : Prisma.sql`NOT x.unprinted AND ${within('x.issued_at', window)}`;
-    // 「찍음」 보기도 미발행 건수를 함께 낸다.
-    const candidates = state === 'UNPRINTED'
-      ? pendingSplitLotsSql(plantId)
-      : Prisma.sql`${pendingSplitLotsSql(plantId)} UNION SELECT w.lot_id FROM (${issuedSplitLotsSql(window)}) w`;
+    const candidates = query.lotIds === undefined ? candidateLots(state, plantId, window) : Prisma.sql`SELECT unnest(${query.lotIds.map(BigInt)}::bigint[]) AS lot_id`;
     const warehouseIds = [query.warehouseId === undefined ? null : BigInt(query.warehouseId), query.terminalWarehouseId ?? null]
       .filter((id): id is bigint => id !== null);
     const base = splitLabelRowsSql(plantId, warehouseIds, query.pickingOrderId === undefined ? null : BigInt(query.pickingOrderId), candidates);
@@ -147,6 +146,13 @@ export class SplitMaterialLotQueryService {
     ]);
     return { ...pagedResponse(await splitLabelViews(this.prisma, rows), Number(counts.total), page), unprintedCount: Number(counts.unprinted) };
   }
+}
+
+/** 「찍음」 보기도 미발행 건수를 함께 낸다. */
+function candidateLots(state: string, plantId: bigint, window: Window): Prisma.Sql {
+  return state === 'UNPRINTED'
+    ? pendingSplitLotsSql(plantId)
+    : Prisma.sql`${pendingSplitLotsSql(plantId)} UNION SELECT w.lot_id FROM (${issuedSplitLotsSql(window)}) w`;
 }
 
 export async function splitLabelViews(prisma: PrismaService, rows: readonly SplitLabelRow[]): Promise<SplitMaterialLotView[]> {

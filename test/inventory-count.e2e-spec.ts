@@ -203,6 +203,22 @@ describe('재고 실사 조회·생성 (e2e)', () => {
     expect(validate.errors ?? []).toEqual([]);
   });
 
+  it('withCurrentQty 는 센 줄에도 지금 재고를 준다 — 이동 중은 빼고, 블라인드에는 주지 않는다', async () => {
+    const { inventory_balance_id: _id, available_qty: _available, ...axes } = await prisma.inventory_balance.findFirstOrThrow({ where: { location_id: BigInt(location1Id), inventory_status_code: 'AVAILABLE' } });
+    const moving = await prisma.inventory_balance.create({ data: { ...axes, inventory_status_code: 'IN_TRANSIT', on_hand_qty: 7 } });
+    try {
+      const shown = await lines(completedId, 'withCurrentQty=true');
+      // 셀 때 장부 5 · 지금은 가용 6 + 차단 4.
+      expect(shown.items.map((row) => [row.counted, row.systemQty, row.currentQty])).toEqual([[true, 5, 10]]);
+      const validate = validator('GET /inventory/counts/{inventoryCountId}/lines');
+      expect(validate(shown)).toBe(true);
+      expect((await lines(completedId, '')).items[0]).not.toHaveProperty('currentQty');
+      for (const row of (await lines(blindId, 'withCurrentQty=true')).items) expect(row).not.toHaveProperty('currentQty');
+    } finally {
+      await prisma.inventory_balance.delete({ where: { inventory_balance_id: moving.inventory_balance_id } });
+    }
+  });
+
   it('없는 상세·라인은 404이고 조회는 화면 권한을 따로 요구하지 않는다', async () => {
     await request(app.getHttpServer())
       .get('/api/inventory/counts/999999999')
