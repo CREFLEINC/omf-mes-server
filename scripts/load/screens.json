@@ -1,0 +1,228 @@
+[
+ {
+  "route": "/dashboard",
+  "urls": [
+   "/mdm/code-values?codeGroupCode=INSPECTION_SHEET_PLANT&size=100",
+   "/mdm/plants?size=100",
+   "/mdm/plants",
+   "/app/dashboard-summary?dateFrom={monthStart}&dateTo={today}",
+   "/app/notification-events",
+   "/app/handover-alert-types"
+  ]
+ },
+ {
+  "route": "/production/work-order-progress",
+  "urls": [
+   "/mdm/code-values?codeGroupCode=INSPECTION_SHEET_PLANT&size=100",
+   "/mdm/plants?size=100",
+   "/mdm/code-values?codeGroupCode=WORK_ORDER_STATUS&includeInactive=true&size=100",
+   "/mdm/production-lines?includeInactive=true&size=200",
+   "/mdm/shifts?includeInactive=true&page=1&size=200",
+   "/mdm/processes?includeInactive=true&size=200",
+   "/production/work-orders?plannedStartFrom={today-14}T00%3A00%3A00%2B09%3A00&plannedStartTo={today+15}T00%3A00%3A00%2B09%3A00&statusCode=PLANNED%2CCONFIRMED%2CRELEASED%2CIN_PROGRESS%2CSUSPENDED%2CCOMPLETED%2CCLOSED&sort=plannedStartAt%2Casc&size=100&withProgress=true&withSummary=true&plantId=1",
+   "/mdm/item-texts?itemIds=224%2C337%2C624%2C634%2C683%2C812%2C890%2C897%2C1014%2C1022%2C1449%2C1671%2C1684%2C1718%2C1773%2C2036%2C2101%2C2158%2C2387%2C2515%2C2690%2C2779%2C2808%2C2957%2C3181%2C3461%2C3563%2C3592%2C3597%2C3671%2C3673%2C4074%2C4240%2C4415%2C4455%2C4660%2C4771%2C5122%2C5181%2C5522%2C5886%2C6067%2C6969%2C6983%2C7337%2C7511%2C7513%2C7680%2C7926%2C8049%2C8133%2C8156%2C8169%2C8192%2C8210%2C8212%2C8441%2C8617%2C9005%2C9144%2C9234%2C9235"
+  ]
+ },
+ {
+  "route": "/production/work-order-close",
+  "urls": [
+   "/mdm/code-values?codeGroupCode=INSPECTION_SHEET_PLANT&size=100",
+   "/mdm/plants?size=100",
+   "/mdm/code-values?codeGroupCode=WORK_ORDER_STATUS&page=1&size=200",
+   "/planning/production-orders?page=1&size=200",
+   "/mdm/code-values?codeGroupCode=WORK_ORDER_COMPLETION_VARIANCE_REASON&page=1&size=200",
+   "/mdm/production-lines?includeInactive=true&size=200",
+   "/mdm/uoms?includeInactive=true",
+   "/production/work-orders?statusCode=IN_PROGRESS%2CSUSPENDED%2CCLOSED&page=1&finalized=false&size=100&sort=plannedStartAt%2Casc",
+   "/mdm/item-texts?itemIds=4660%2C1718%2C6067%2C8133%2C1671%2C8156%2C8169%2C8210%2C683%2C3181%2C2957%2C337%2C2036%2C7337%2C897%2C3461%2C7511%2C3563%2C812%2C1022%2C8212%2C2515%2C8441%2C2690%2C9235%2C6983%2C6969%2C4455%2C4240%2C8049%2C4074%2C890%2C5886%2C3592%2C3597%2C9005%2C624%2C7926%2C4415%2C2158%2C4771%2C5522%2C2779%2C7513%2C9144%2C2387%2C8192%2C2101%2C634%2C9234%2C2808%2C3673%2C1449%2C5181%2C5122%2C3671%2C7680%2C224%2C1014%2C1684%2C8617%2C1773"
+  ]
+ },
+ {
+  "route": "/production/production-plans",
+  "urls": [
+   "/mdm/code-values?codeGroupCode=INSPECTION_SHEET_PLANT&size=100",
+   "/mdm/plants?size=100",
+   "/mdm/plants",
+   "/mdm/uoms?includeInactive=true",
+   "/mdm/code-values?codeGroupCode=ITEM_TYPE&includeInactive=true&size=100",
+   "/planning/production-orders?plantId=1&sort=receivedAt%2Cdesc&page=1&size=100",
+   "/mdm/item-texts?itemIds=2515%2C8212%2C1022%2C812%2C3563%2C7511%2C3461%2C897%2C7337%2C2036%2C337%2C2957%2C3181%2C683%2C4660%2C8133%2C1671%2C6067%2C1718%2C8169%2C8156%2C8210%2C1773%2C8617%2C1684%2C1014%2C224%2C7680%2C3671%2C5122%2C5181%2C1449%2C3673%2C2808%2C9234%2C634%2C2101%2C8192%2C9144%2C2387%2C7513%2C2779%2C5522%2C4771%2C2158%2C4415%2C7926%2C9005%2C624%2C3597%2C3592%2C5886%2C890%2C4074%2C8049%2C4240%2C4455%2C6969%2C6983%2C9235%2C2690%2C8441",
+   "/mdm/item-texts?itemCodes=EL9001-00039%2CEL9001-00033%2CEL9001-00032%2CEL9001-00028%2CEL9001-00027%2CEL9001-00023%2CEL9001-00022%2CEL9001-00019%2CEL9001-00018%2CEL9001-00017%2CEL9001-00016%2CEL9001-00013%2CEL9001-00012%2CEL9001-00011%2CEL9001-00007%2CEL9001-00006%2CEL9001-00004%2CEL9001-00003%2CEL9001-00002%2CAD9001-00069%2CAD9001-00065%2CAD9001-00063%2CUP9001-00012%2CUP9001-00011%2CUP9001-00010%2CEL9001-00135%2CEL9001-00134%2CEL9001-00133%2CEL9001-00132%2CEL9001-00129%2CEL9001-00119%2CEL9001-00118%2CEL9001-00117%2CEL9001-00116%2CEL9001-00115%2CEL9001-00114%2CEL9001-00113%2CEL9001-00112%2CEL9001-00111%2CEL9001-00098%2CEL9001-00097%2CEL9001-00096%2CEL9001-00086%2CEL9001-00083%2CEL9001-00082%2CEL9001-00081%2CEL9001-00080%2CEL9001-00079%2CEL9001-00078%2CEL9001-00075%2CEL9001-00073%2CEL9001-00072%2CEL9001-00071%2CEL9001-00068%2CEL9001-00067%2CEL9001-00065%2CEL9001-00064%2CEL9001-00061%2CEL9001-00057%2CEL9001-00056%2CEL9001-00052%2CEL9001-00040"
+  ]
+ },
+ {
+  "route": "/production/production-orders",
+  "urls": [
+   "/mdm/code-values?codeGroupCode=INSPECTION_SHEET_PLANT&size=100",
+   "/mdm/plants?size=100",
+   "/mdm/plants",
+   "/mdm/uoms?includeInactive=true",
+   "/mdm/code-values?codeGroupCode=ITEM_TYPE&includeInactive=true&size=100",
+   "/planning/production-orders?plantId=1&sort=receivedAt%2Cdesc&page=1&size=100",
+   "/mdm/item-texts?itemIds=2515%2C8212%2C1022%2C812%2C3563%2C7511%2C3461%2C897%2C7337%2C2036%2C337%2C2957%2C3181%2C683%2C4660%2C8133%2C1671%2C6067%2C1718%2C8169%2C8156%2C8210%2C1773%2C8617%2C1684%2C1014%2C224%2C7680%2C3671%2C5122%2C5181%2C1449%2C3673%2C2808%2C9234%2C634%2C2101%2C8192%2C9144%2C2387%2C7513%2C2779%2C5522%2C4771%2C2158%2C4415%2C7926%2C9005%2C624%2C3597%2C3592%2C5886%2C890%2C4074%2C8049%2C4240%2C4455%2C6969%2C6983%2C9235%2C2690%2C8441",
+   "/mdm/item-texts?itemCodes=EL9001-00039%2CEL9001-00033%2CEL9001-00032%2CEL9001-00028%2CEL9001-00027%2CEL9001-00023%2CEL9001-00022%2CEL9001-00019%2CEL9001-00018%2CEL9001-00017%2CEL9001-00016%2CEL9001-00013%2CEL9001-00012%2CEL9001-00011%2CEL9001-00007%2CEL9001-00006%2CEL9001-00004%2CEL9001-00003%2CEL9001-00002%2CAD9001-00069%2CAD9001-00065%2CAD9001-00063%2CUP9001-00012%2CUP9001-00011%2CUP9001-00010%2CEL9001-00135%2CEL9001-00134%2CEL9001-00133%2CEL9001-00132%2CEL9001-00129%2CEL9001-00119%2CEL9001-00118%2CEL9001-00117%2CEL9001-00116%2CEL9001-00115%2CEL9001-00114%2CEL9001-00113%2CEL9001-00112%2CEL9001-00111%2CEL9001-00098%2CEL9001-00097%2CEL9001-00096%2CEL9001-00086%2CEL9001-00083%2CEL9001-00082%2CEL9001-00081%2CEL9001-00080%2CEL9001-00079%2CEL9001-00078%2CEL9001-00075%2CEL9001-00073%2CEL9001-00072%2CEL9001-00071%2CEL9001-00068%2CEL9001-00067%2CEL9001-00065%2CEL9001-00064%2CEL9001-00061%2CEL9001-00057%2CEL9001-00056%2CEL9001-00052%2CEL9001-00040"
+  ]
+ },
+ {
+  "route": "/production/work-order-release",
+  "urls": [
+   "/mdm/code-values?codeGroupCode=INSPECTION_SHEET_PLANT&size=100",
+   "/mdm/plants?size=100",
+   "/mdm/plants",
+   "/mdm/uoms?includeInactive=true",
+   "/mdm/code-values?codeGroupCode=ITEM_TYPE&includeInactive=true&size=100",
+   "/planning/production-orders?worklistState=RELEASE_PENDING&plantId=1&sort=receivedAt%2Cdesc&page=1&size=100"
+  ]
+ },
+ {
+  "route": "/production/material-issue-requests",
+  "urls": [
+   "/mdm/code-values?codeGroupCode=INSPECTION_SHEET_PLANT&size=100",
+   "/mdm/plants?size=100",
+   "/mdm/plants?page=1&size=200",
+   "/logistics/material-issue-requests?plantId=1&page=1&size=100",
+   "/mdm/warehouses?plantId=1&includeInactive=false&page=1&size=200",
+   "/logistics/material-issue-release-settings?plantId=1"
+  ]
+ },
+ {
+  "route": "/production/warehouse-movements",
+  "urls": [
+   "/mdm/code-values?codeGroupCode=INSPECTION_SHEET_PLANT&size=100",
+   "/mdm/plants?size=100",
+   "/mdm/plants?page=1&size=200",
+   "/logistics/replenishment-settings?plantId=1",
+   "/mdm/warehouses?plantId=1&includeInactive=false&page=1&size=200",
+   "/logistics/warehouse-movements?plantId=1&dateFrom={monthStart}&dateTo={today}&page=1&size=100"
+  ]
+ },
+ {
+  "route": "/logistics/stock-status",
+  "urls": [
+   "/mdm/code-values?codeGroupCode=INSPECTION_SHEET_PLANT&size=100",
+   "/mdm/plants?size=100",
+   "/mdm/code-values?codeGroupCode=LOT_STATUS&includeInactive=true&size=100",
+   "/mdm/code-values?codeGroupCode=INVENTORY_STATUS&includeInactive=true&size=100",
+   "/mdm/code-values?codeGroupCode=OWNERSHIP_TYPE&includeInactive=true&size=100",
+   "/mdm/code-values?codeGroupCode=LOT_TYPE&includeInactive=true&size=100",
+   "/inventory/counts?inProgressOnly=true&page=1&size=100&itemTypeCode=RAW_MATERIAL%2CSUBSIDIARY_MATERIAL%2CSEMI_FINISHED",
+   "/mdm/warehouses?includeInactive=true",
+   "/mdm/items?includeInactive=true",
+   "/mdm/uoms?includeInactive=true",
+   "/mdm/partners?includeInactive=true&page=1&size=200",
+   "/mdm/partners?includeInactive=true&page=2&size=200",
+   "/inventory/material-stocks?plantId=1&sort=availableQty%2Cdesc&page=1&size=100",
+   "/mdm/partners?includeInactive=true&page=3&size=200",
+   "/mdm/partners?includeInactive=true&page=4&size=200",
+   "/mdm/partners?includeInactive=true&page=5&size=200"
+  ]
+ },
+ {
+  "route": "/logistics/inbound-schedule",
+  "urls": [
+   "/mdm/code-values?codeGroupCode=INSPECTION_SHEET_PLANT&size=100",
+   "/mdm/plants?size=100",
+   "/logistics/purchase-orders?expectedReceiptDateFrom={today-28}&expectedReceiptDateTo={today+28}&openOnly=true&size=100",
+   "/mdm/plants?includeInactive=true",
+   "/mdm/code-values?codeGroupCode=SL_TYPE&includeInactive=true&page=1&size=200",
+   "/mdm/code-values?codeGroupCode=ORDER_TYPE&includeInactive=true&page=1&size=200",
+   "/logistics/inbound-lots?plantId=1&statusCode=RECEIVED&erpSendModeCode=ON_FINALIZE&page=1&size=200",
+   "/logistics/inbound-lots?plantId=1&statusCode=RECEIVED&erpSendModeCode=ON_FINALIZE&page=2&size=200",
+   "/logistics/inbound-lots?plantId=1&statusCode=RECEIVED&erpSendModeCode=ON_FINALIZE&page=3&size=200",
+   "/logistics/inbound-lots?plantId=1&statusCode=RECEIVED&erpSendModeCode=ON_FINALIZE&page=4&size=200",
+   "/logistics/inbound-lots?plantId=1&statusCode=RECEIVED&erpSendModeCode=ON_FINALIZE&page=5&size=200",
+   "/logistics/inbound-lots?plantId=1&statusCode=RECEIVED&erpSendModeCode=ON_FINALIZE&page=6&size=200",
+   "/logistics/inbound-lots?plantId=1&statusCode=RECEIVED&erpSendModeCode=ON_FINALIZE&page=7&size=200",
+   "/logistics/inbound-lots?plantId=1&statusCode=RECEIVED&erpSendModeCode=ON_FINALIZE&page=8&size=200",
+   "/logistics/inbound-lots?plantId=1&statusCode=RECEIVED&erpSendModeCode=ON_FINALIZE&page=9&size=200"
+  ]
+ },
+ {
+  "route": "/logistics/inbound-work-record",
+  "urls": [
+   "/mdm/code-values?codeGroupCode=INSPECTION_SHEET_PLANT&size=100",
+   "/mdm/plants?size=100",
+   "/mdm/plants?page=1&size=200",
+   "/logistics/inbound-lots?plantId=1&receivingDateFrom={today-30}&receivingDateTo={today}&erpSendModeCode=ON_FINALIZE&finalizable=true&page=1&size=200",
+   "/logistics/inbound-lots?plantId=1&receivingDateFrom={today-30}&receivingDateTo={today}&erpSendModeCode=ON_FINALIZE&finalizable=true&page=2&size=200",
+   "/mdm/item-texts?itemCodes=040102-00004%2C040101-00029%2C040101-00022%2C040102-00009%2C040113-00001%2C040102-00002%2C040102-00008%2C040102-00006"
+  ]
+ },
+ {
+  "route": "/quality/lot-status",
+  "urls": [
+   "/mdm/code-values?codeGroupCode=INSPECTION_SHEET_PLANT&size=100",
+   "/mdm/plants?size=100",
+   "/quality/lot-statuses?sort=latestTransitionDesc&size=100",
+   "/quality/lot-status-summary",
+   "/mdm/code-values?codeGroupCode=LOT_HOLD_REASON&includeInactive=true",
+   "/mdm/uoms?includeInactive=true&size=200",
+   "/mdm/code-values?codeGroupCode=LOT_TYPE",
+   "/mdm/code-values?codeGroupCode=LOT_STATUS",
+   "/mdm/warehouses?includeInactive=true",
+   "/mdm/item-texts?itemIds=6906%2C5299%2C5119%2C3402"
+  ]
+ },
+ {
+  "route": "/quality/inspection-results",
+  "urls": [
+   "/mdm/code-values?codeGroupCode=INSPECTION_SHEET_PLANT&size=100",
+   "/mdm/plants?size=100",
+   "/mdm/code-values?codeGroupCode=QUALITY_INSPECTION_TYPE&includeInactive=true",
+   "/mdm/code-values?codeGroupCode=INSPECTION_RESULT_OVERALL_JUDGMENT&includeInactive=true",
+   "/mdm/items?includeInactive=true",
+   "/mdm/processes?includeInactive=true",
+   "/quality/inspection-results/summary?inspectedFrom={today}T00%3A00%3A00%2B09%3A00&inspectedTo={today}T23%3A59%3A59%2B09%3A00&finalRoundOnly=true",
+   "/quality/inspection-results?inspectedFrom={today}T00%3A00%3A00%2B09%3A00&inspectedTo={today}T23%3A59%3A59%2B09%3A00&finalRoundOnly=true&sort=inspectedAt%2Cdesc&size=100",
+   "/mdm/uoms?includeInactive=true&size=200",
+   "/mdm/item-texts?itemIds=5299%2C3402%2C6906%2C6457%2C5119%2C6136%2C5897%2C3483"
+  ]
+ },
+ {
+  "route": "/shipment/shipment-schedule",
+  "urls": [
+   "/mdm/code-values?codeGroupCode=INSPECTION_SHEET_PLANT&size=100",
+   "/mdm/plants?size=100",
+   "/logistics/shipment-requests?shipDateFrom={today}&size=100",
+   "/mdm/partners?includeInactive=true&page=1&size=200",
+   "/mdm/business-units?page=1&size=200",
+   "/mdm/partners?includeInactive=true&page=2&size=200",
+   "/mdm/partners?includeInactive=true&page=3&size=200",
+   "/mdm/partners?includeInactive=true&page=4&size=200",
+   "/mdm/partners?includeInactive=true&page=5&size=200"
+  ]
+ },
+ {
+  "route": "/shipment/product-stock-status",
+  "urls": [
+   "/mdm/code-values?codeGroupCode=INSPECTION_SHEET_PLANT&size=100",
+   "/mdm/plants?size=100",
+   "/mdm/code-values?codeGroupCode=LOT_STATUS&includeInactive=true&size=100",
+   "/mdm/code-values?codeGroupCode=INVENTORY_STATUS&includeInactive=true&size=100",
+   "/mdm/code-values?codeGroupCode=OWNERSHIP_TYPE&includeInactive=true&size=100",
+   "/mdm/code-values?codeGroupCode=LOT_TYPE&includeInactive=true&size=100",
+   "/inventory/counts?inProgressOnly=true&page=1&size=100&itemTypeCode=FINISHED%2CMERCHANDISE",
+   "/mdm/warehouses?includeInactive=true",
+   "/mdm/items?includeInactive=true",
+   "/mdm/uoms?includeInactive=true",
+   "/mdm/partners?includeInactive=true&page=1&size=200",
+   "/inventory/balances?plantId=1&size=100&itemTypeCode=FINISHED%2CMERCHANDISE",
+   "/mdm/partners?includeInactive=true&page=2&size=200",
+   "/mdm/partners?includeInactive=true&page=3&size=200",
+   "/mdm/partners?includeInactive=true&page=4&size=200",
+   "/mdm/partners?includeInactive=true&page=5&size=200"
+  ]
+ },
+ {
+  "route": "/system/erp-data/production-orders",
+  "urls": [
+   "/mdm/code-values?codeGroupCode=INSPECTION_SHEET_PLANT&size=100",
+   "/mdm/plants?size=100",
+   "/planning/production-orders?page=1&size=100",
+   "/mdm/code-values?codeGroupCode=PRODUCTION_ORDER_STATUS&includeInactive=true&page=1&size=200",
+   "/mdm/code-values?codeGroupCode=SL_TYPE&includeInactive=true&page=1&size=200",
+   "/mdm/uoms?includeInactive=true",
+   "/mdm/item-texts?itemIds=8210%2C8156%2C8169%2C1718%2C6067%2C1671%2C8133%2C4660%2C683%2C3181%2C2957%2C337%2C2036%2C7337%2C897%2C3461%2C7511%2C3563%2C812%2C1022%2C8212%2C2515%2C8441%2C2690%2C9235%2C6983%2C6969%2C4455%2C4240%2C8049%2C4074%2C890%2C5886%2C3592%2C3597%2C624%2C9005%2C7926%2C4415%2C2158%2C4771%2C5522%2C2779%2C7513%2C2387%2C9144%2C8192%2C2101%2C634%2C9234%2C2808%2C3673%2C1449%2C5181%2C5122%2C3671%2C7680%2C224%2C1014%2C1684%2C8617%2C1773"
+  ]
+ }
+]
