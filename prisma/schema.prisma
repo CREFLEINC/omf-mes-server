@@ -5052,7 +5052,7 @@ model lot {
   @@index([created_at(sort: Desc), lot_id(sort: Desc)], map: "ix_lot_recent")
   @@index([bom_id], map: "ix_lot_bom")
   @@index([source_type_code, source_id], map: "ix_lot_source")
-  @@index([inbound_lot_id], map: "ix_lot_inbound_lot")
+  @@index([inbound_lot_id, lot_id], map: "ix_lot_inbound_lot")
   /// 실제로는 varchar_pattern_ops 다 — Prisma 가 읽어 내지 못해 마이그레이션에만 적는다.
   @@index([lot_no], map: "ix_lot_no")
   @@schema("trace")
