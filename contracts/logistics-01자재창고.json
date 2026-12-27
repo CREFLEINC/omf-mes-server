@@ -28570,7 +28570,7 @@
        "type": "integer",
        "format": "int64"
       },
-      "description": "도착한 재고가 있는 위치 — 보유 수량이 0 보다 큰 재고 줄이 있다. 이동 중만 있는 위치는 들지 않는다"
+      "description": "도착한 재고가 있는 위치 — 보유 수량이 0 이 아닌 재고 줄이 있다(하위 위치를 못 다는 기준과 같다). 이동 중만 있는 위치는 들지 않는다"
      },
      "inTransitLocationIds": {
       "type": "array",
