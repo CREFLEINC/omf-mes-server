@@ -91,6 +91,8 @@ export interface BalanceFilters {
   /** LOT 번호 정확 일치 — 입하 LOT 번호가 없는 생산 LOT 을 번호로 찾는다(사용자 승인 2026-12-26). */
   lotNo?: string;
   locationId?: number;
+  /** 고른 위치와 그 하위 위치 전부(`scopeLocationId`). */
+  locationIds?: bigint[];
   /** 자재 관리 LOT 의 입하 LOT(피처 005 FR-035) — id 정확·번호 일치. */
   inboundLotId?: number;
   inboundLotNo?: string;
@@ -100,6 +102,8 @@ export interface BalanceFilters {
   mesCategoryCode?: string;
   includeZero?: boolean;
   heldOnly?: boolean;
+  /** 묶은 줄의 보류 수량이 있는 줄만. */
+  blockedOnly?: boolean;
   /** 품목 유형(여럿) — 자재 · 제품 재고 관리의 범위(omf-all-around#375). LOT 유무와 관계없이 품목 마스터로 가른다. */
   itemTypeCode?: string[];
   /** 처리가 남은 처분 판정이 있는 LOT 의 줄만(「처리 대기만」). */
@@ -208,7 +212,8 @@ const STOCKED = `FILTER (WHERE b.inventory_status_code <> '${INVENTORY_IN_TRANSI
 const ON_HAND_SUM = `coalesce(sum(b.on_hand_qty) ${STOCKED}, 0)`;
 const IN_TRANSIT_SUM = `coalesce(sum(b.on_hand_qty) FILTER (WHERE b.inventory_status_code = '${INVENTORY_IN_TRANSIT}'), 0)`;
 const AVAILABLE_SUM = `coalesce(sum(CASE WHEN ${PICKABLE_ROW} THEN ${FREE_QTY} ELSE least(${FREE_QTY}, 0) END) ${STOCKED}, 0)`;
-const BLOCKED_SUM = `coalesce(sum(b.blocked_qty + CASE WHEN ${PICKABLE_ROW} THEN 0 ELSE greatest(${FREE_QTY}, 0) END) ${STOCKED}, 0)`;
+const BLOCKED = `sum(b.blocked_qty + CASE WHEN ${PICKABLE_ROW} THEN 0 ELSE greatest(${FREE_QTY}, 0) END) ${STOCKED}`;
+const BLOCKED_SUM = `coalesce(${BLOCKED}, 0)`;
 
 /** 품목 마스터 조건 — `FROM` 에 품목이 없어 품목 id 로 거른다. 품목은 어느 묶음에서도 키라 줄 단위와 결과가 같다. */
 function itemWhere(condition: string): string {
@@ -234,9 +239,10 @@ export function unstockedItemConditions(c: Conditions, filters: BalanceFilters, 
 
 /** 재고에 거는 조건이 있는가 — 재고 없는 줄은 LOT 도 품질도 없어 어느 것에도 맞지 않는다. */
 export function hasStockCondition(filters: BalanceFilters): boolean {
-  const values = [filters.lotId, filters.lotNo, filters.locationId, filters.inboundLotId, filters.inboundLotNo, filters.qualityStatusCode,
+  const values = [filters.lotId, filters.lotNo, filters.locationId, filters.locationIds, filters.inboundLotId, filters.inboundLotNo, filters.qualityStatusCode,
     filters.inventoryStatusCode, filters.ownershipTypeCode, filters.expiryDateTo, filters.expiryWithinDays, filters.moved];
-  return values.some((value) => value !== undefined) || filters.heldOnly === true || filters.actionPendingOnly === true;
+  return values.some((value) => value !== undefined)
+    || filters.heldOnly === true || filters.blockedOnly === true || filters.actionPendingOnly === true;
 }
 
 function conditionsOf(groupBy: GroupBy, filters: BalanceFilters, withExpiry: boolean): Conditions {
@@ -248,6 +254,7 @@ function conditionsOf(groupBy: GroupBy, filters: BalanceFilters, withExpiry: boo
   if (filters.lotId !== undefined) c.add((p) => `b.lot_id = ${p}::bigint`, filters.lotId);
   if (filters.lotNo !== undefined) c.add((p) => `l.lot_no = ${p}`, filters.lotNo);
   if (filters.locationId !== undefined) c.add((p) => `b.location_id = ${p}::bigint`, filters.locationId);
+  if (filters.locationIds !== undefined) c.add((p) => `b.location_id = ANY(${p}::bigint[])`, filters.locationIds);
   if (filters.inboundLotId !== undefined) c.add((p) => `b.lot_id IN (${inboundLotFamilySql('ID', p)})`, filters.inboundLotId);
   if (filters.inboundLotNo !== undefined) c.add((p) => `b.lot_id IN (${inboundLotFamilySql('NO', p)})`, filters.inboundLotNo);
   if (filters.qualityStatusCode !== undefined) c.add((p) => `${JUDGED_QUALITY} = ${p}`, filters.qualityStatusCode);
@@ -273,25 +280,37 @@ function conditionsOf(groupBy: GroupBy, filters: BalanceFilters, withExpiry: boo
       );
     }
   }
-  if (filters.moved !== undefined) addMovedPeriod(c, groupBy, filters.moved);
+  addGroupedConditions(c, groupBy, filters);
   return c;
 }
 
 /**
- * 최근 입출고 기간 — 잔액 행이 아니라 «묶은 줄»의 마지막 시각(응답 `lastTransactionAt`)으로 거른다. 행으로 거르면 줄의 수량이 줄어든다.
- * 다른 조건이 다 걸린 뒤에 부른다 — 줄에 보이는 값과 같은 행들로 마지막 시각을 센다. 묶는 키에 NULL 이 있어(소유 거래처 · LOT) 잔액 id 로 고른다.
+ * 최근 입출고 기간 · 보류만 — 잔액 행이 아니라 «묶은 줄»의 값(응답 `lastTransactionAt` · `blockedQty`)으로 거른다. 행으로 거르면 줄의 수량이 줄어든다.
+ * 다른 조건이 다 걸린 뒤에 부른다 — 줄에 보이는 값과 같은 행들로 센다. 묶는 키에 NULL 이 있어(소유 거래처 · LOT) 잔액 id 로 고른다.
  */
-function addMovedPeriod(c: Conditions, groupBy: GroupBy, { from, to, timezone }: NonNullable<BalanceFilters['moved']>): void {
+function addGroupedConditions(c: Conditions, groupBy: GroupBy, { moved, blockedOnly }: BalanceFilters): void {
   const where = c.where;
-  c.params.push(timezone, from ?? null, to ?? null);
-  const at = c.params.length;
-  const day = `(m.moved_at AT TIME ZONE $${at - 2}::text)::date`;
+  const values: string[] = [];
+  const kept: string[] = [];
+  if (blockedOnly === true) {
+    values.push(`${BLOCKED} OVER grouped AS blocked_qty`);
+    kept.push('m.blocked_qty > 0');
+  }
+  if (moved !== undefined) {
+    c.params.push(moved.timezone, moved.from ?? null, moved.to ?? null);
+    const at = c.params.length;
+    const day = `(m.moved_at AT TIME ZONE $${at - 2}::text)::date`;
+    values.push('max(b.last_transaction_at) OVER grouped AS moved_at');
+    kept.push(`${day} >= coalesce($${at - 1}::date, '-infinity') AND ${day} <= coalesce($${at}::date, 'infinity')`);
+  }
+  if (kept.length === 0) return;
   c.raw(`b.inventory_balance_id IN (
      SELECT m.inventory_balance_id FROM (
-       SELECT b.inventory_balance_id, max(b.last_transaction_at) OVER (PARTITION BY ${GROUP_KEYS[groupBy].join(', ')}) AS moved_at
+       SELECT b.inventory_balance_id, ${values.join(', ')}
          ${FROM}
         WHERE ${where}
-     ) m WHERE ${day} >= coalesce($${at - 1}::date, '-infinity') AND ${day} <= coalesce($${at}::date, 'infinity'))`);
+       WINDOW grouped AS (PARTITION BY ${GROUP_KEYS[groupBy].join(', ')})
+     ) m WHERE ${kept.join(' AND ')})`);
 }
 
 /** 행 값이 아니라 판정을 따라 내는 칸. */
@@ -507,9 +526,9 @@ export function itemStockQuery(scope: { plantId: bigint; warehouseId?: number })
  * 공장은 관리웹의 창고 「전체」 조회다(client#2586 · 사용자 결정 2026-12-22).
  */
 export function assertScoped(
-  filters: Pick<BalanceFilters, 'plantId' | 'warehouseId' | 'locationId' | 'itemId' | 'lotId' | 'inboundLotId' | 'inboundLotNo'>,
+  filters: Pick<BalanceFilters, 'plantId' | 'warehouseId' | 'locationId' | 'locationIds' | 'itemId' | 'lotId' | 'inboundLotId' | 'inboundLotNo'>,
 ): void {
-  const scopes = [filters.plantId, filters.warehouseId, filters.locationId, filters.itemId, filters.lotId, filters.inboundLotId, filters.inboundLotNo];
+  const scopes = [filters.plantId, filters.warehouseId, filters.locationId, filters.locationIds, filters.itemId, filters.lotId, filters.inboundLotId, filters.inboundLotNo];
   if (scopes.some((scope) => scope !== undefined)) return;
   const errors: ErrorItem[] = ['warehouseId', 'itemId', 'lotId'].map((field) => ({
     scope: 'field',

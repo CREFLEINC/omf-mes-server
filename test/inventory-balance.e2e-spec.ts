@@ -478,6 +478,21 @@ describe('재고 잔액 (e2e)', () => {
     expect(await stateOnly('ON_HOLD')).not.toContain(pending);
   });
 
+  it('보류만 — 어느 묶음에서도 전체를 받아 보류 수량으로 거른 것과 줄 · 건수 · 합계가 같다', async () => {
+    for (const groupBy of ['ITEM', 'LOT', 'LOCATION']) {
+      const scope = `itemId=${itemId}&plantId=${plantId}&groupBy=${groupBy}&size=200`;
+      const expected = (await list(scope)).items.filter((row) => row.blockedQty > 0);
+      const shown = await list(`${scope}&blockedOnly=true`);
+      expect(expected.length).toBeGreaterThan(0);
+      expect(shown.items).toEqual(expected);
+      expect(shown.page.total).toBe(expected.length);
+      const sum = (of: (row: BalanceRow) => number): number => expected.reduce((total, row) => total + of(row), 0);
+      expect(shown.summary).toMatchObject({ onHandQty: sum((row) => row.onHandQty), availableQty: sum((row) => row.availableQty), blockedQty: sum((row) => row.blockedQty) });
+    }
+    // 품목 줄은 보류가 아닌 LOT 의 수량까지 그대로 싣는다.
+    expect((await list(`itemId=${itemId}&blockedOnly=true`)).summary.availableQty).toBeGreaterThan(0);
+  });
+
   it('⭐ 원장 합계와 잔액이 같다 — balance = 트랜잭션의 합', async () => {
     const ledger = await prisma.$queryRawUnsafe<{ total: string }[]>(`
       SELECT coalesce(sum(
