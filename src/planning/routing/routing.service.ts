@@ -10,6 +10,7 @@ import {
   givenCode,
   optionalDate,
   toDateString,
+  referenceEditability,
 } from '../../common/master';
 import { assertUpdated } from '../../common/optimistic-lock';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -98,11 +99,7 @@ export class RoutingService {
     const referenceCount = await countReferences(this.prisma, ROUTING_REFERRERS, row.routing_id);
     return {
       routing: view(row),
-      editability: {
-        codeEditable: referenceCount === 0,
-        reason: referenceCount === 0 ? 'EDITABLE' : 'REFERENCED',
-        referenceCount,
-      },
+      editability: referenceEditability(referenceCount),
       versionNo: row.version_no,
     };
   }
