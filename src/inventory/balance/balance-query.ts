@@ -156,6 +156,14 @@ const FROM = `
     ) hh ON hh.lot_id = b.lot_id`;
 
 /**
+ * `FROM` 과 같은 줄이되 LOT 은 판정(`l.status_code`)만 준다 — 정상이 아닌 LOT 만 담은 색인(`ix_lot_not_normal`)을 붙이고 없으면 정상으로 본다.
+ * 공장 전체를 더할 때 판정 하나를 보려고 LOT 표를 다 읽지 않는다. ⛔ 조건이 색인과 글자까지 같아야 색인을 탄다.
+ */
+const FROM_JUDGED = FROM.replace('LEFT JOIN trace.lot l ON l.lot_id = b.lot_id', `
+    LEFT JOIN (SELECT lot_id, status_code FROM trace.lot WHERE status_code <> '${LOT_NORMAL}') odd ON odd.lot_id = b.lot_id
+    CROSS JOIN LATERAL (SELECT coalesce(odd.status_code, '${LOT_NORMAL}') AS status_code) l`);
+
+/**
  * 집을 수 있는 잔액 행인가 — 출고 할당의 `PICKABLE_BALANCE`(정상 품질 · 가용 상태 · 풀리지 않은 LOT 보류 없음)와
  * **같은 기준**이다(omf-all-around#285). `hh` 는 `FROM` 의 보류 조인이다.
  *
@@ -447,6 +455,22 @@ export function balanceSummaryQuery(groupBy: GroupBy, filters: BalanceFilters): 
 }
 
 /**
+ * 잔액 줄이 있는 (창고, 품목) — 다 쓴 LOT 의 0 줄까지 본다. 잔액 줄은 수백만인데 답은 수백 쌍이라, 표를 훑어 묶지 않고
+ * `ix_inventory_balance_recent` 에서 다음 품목으로 건너뛰며 한 줄씩만 짚는다(PostgreSQL 은 DISTINCT 를 이렇게 풀지 못한다).
+ */
+export function balancePairsSql(warehouseWhere: string): string {
+  return `
+    WITH RECURSIVE pair AS (
+      SELECT w.warehouse_id, (SELECT min(b.item_id) FROM inventory.inventory_balance b WHERE b.warehouse_id = w.warehouse_id) AS item_id
+        FROM mdm.warehouse w WHERE ${warehouseWhere}
+      UNION ALL
+      SELECT p.warehouse_id, (SELECT min(b.item_id) FROM inventory.inventory_balance b WHERE b.warehouse_id = p.warehouse_id AND b.item_id > p.item_id)
+        FROM pair p WHERE p.item_id IS NOT NULL
+    )
+    SELECT warehouse_id, item_id FROM pair WHERE item_id IS NOT NULL`;
+}
+
+/**
  * 품목마다 한 줄 — 자재별 재고 목록(`GET /inventory/material-stocks`)이 가용·보류를 잔액 조회와 «같은 식»으로 세게 한다.
  * 소유 구분까지 합친다: 자재의 필요량과 견주는 수량이라 누구 물건인지 가르지 않는다.
  */
@@ -454,13 +478,15 @@ export function itemStockQuery(scope: { plantId: bigint; warehouseId?: number })
   const c = new Conditions();
   c.add((p) => `b.plant_id = ${p}::bigint`, scope.plantId);
   if (scope.warehouseId !== undefined) c.add((p) => `b.warehouse_id = ${p}::bigint`, scope.warehouseId);
+  const pairs = balancePairsSql(c.where.replaceAll('b.', 'w.'));
   // 다 쓴 LOT 의 0 줄(1년 치의 96.6%)은 수량을 더하기 전에 뺀다. 최근 입출고 시각은 0 줄도 보고, 0 줄만 있는 품목도 0 으로 남는다.
   const sql = `
     SELECT t.item_id, coalesce(q.on_hand_qty, 0) AS on_hand_qty, coalesce(q.reserved_qty, 0) AS reserved_qty,
            coalesce(q.picked_qty, 0) AS picked_qty, coalesce(q.blocked_qty, 0) AS blocked_qty,
            coalesce(q.available_qty, 0) AS available_qty, coalesce(q.in_transit_qty, 0) AS in_transit_qty, t.last_transaction_at
-      FROM (SELECT b.item_id, max(b.last_transaction_at) AS last_transaction_at
-              FROM inventory.inventory_balance b WHERE ${c.where} GROUP BY b.item_id) t
+      FROM (SELECT p.item_id, max((SELECT max(b.last_transaction_at) FROM inventory.inventory_balance b
+                                    WHERE b.warehouse_id = p.warehouse_id AND b.item_id = p.item_id)) AS last_transaction_at
+              FROM (${pairs}) p GROUP BY p.item_id) t
       LEFT JOIN (
         SELECT b.item_id,
                ${ON_HAND_SUM} AS on_hand_qty,
@@ -469,7 +495,7 @@ export function itemStockQuery(scope: { plantId: bigint; warehouseId?: number })
                ${BLOCKED_SUM} AS blocked_qty,
                ${AVAILABLE_SUM} AS available_qty,
                ${IN_TRANSIT_SUM} AS in_transit_qty
-          ${FROM}
+          ${FROM_JUDGED}
          WHERE ${c.where} AND ${HAS_QTY_SQL}
          GROUP BY b.item_id
       ) q ON q.item_id = t.item_id`;

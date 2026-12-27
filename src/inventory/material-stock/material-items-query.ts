@@ -1,4 +1,4 @@
-import { BuiltQuery, Conditions } from '../balance/balance-query';
+import { BuiltQuery, Conditions, balancePairsSql } from '../balance/balance-query';
 
 /** 화면 「자재 재고 관리」(W-01-07)의 자재 범위와 같다. */
 const MATERIAL_ITEM_TYPES = ['RAW_MATERIAL', 'SUBSIDIARY_MATERIAL', 'SEMI_FINISHED'];
@@ -29,13 +29,13 @@ export function materialItemsQuery(
     c.add((p) => `i.item_type_code = ANY(${p}::text[])`, MATERIAL_ITEM_TYPES);
     c.params.push(scope.plantId);
     const plant = `$${c.params.length}::bigint`;
-    let stocked = `s.plant_id = ${plant}`;
+    let warehouses = `w.plant_id = ${plant}`;
     if (scope.warehouseId !== undefined) {
       c.params.push(scope.warehouseId);
-      stocked += ` AND s.warehouse_id = $${c.params.length}::bigint`;
+      warehouses += ` AND w.warehouse_id = $${c.params.length}::bigint`;
     }
     // `EXISTS … OR IN …` 은 품목마다 잔액 표를 처음부터 훑게 만든다 — 두 묶음을 합쳐 한 번에 거른다.
-    c.raw(`i.item_id IN (SELECT s.item_id FROM inventory.inventory_balance s WHERE ${stocked}
+    c.raw(`i.item_id IN (SELECT s.item_id FROM (${balancePairsSql(warehouses)}) s
                          UNION ALL
                          SELECT bc.component_item_id
                            FROM planning.bom bm

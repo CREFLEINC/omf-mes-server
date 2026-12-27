@@ -72,6 +72,7 @@ describe('자재별 재고 목록 (e2e)', () => {
     await stock('X', mat, 10);
     await stock('X', mat, 4, { held: true });
     await stock('X', mat, 2, { quality: 'DEFECTIVE' });
+    await stock('X', mat, 1, { judged: 'DEFECTIVE' });
     await stock('X', prod, 7);
     await stock('X', prod, 3, { status: 'IN_TRANSIT' });
     await stock('W', prod, 0, { usedAt: USED_AT });
@@ -115,12 +116,12 @@ describe('자재별 재고 목록 (e2e)', () => {
     });
   }
 
-  async function stock(key: string, at: Place, qty: number, as: { held?: boolean; quality?: string; status?: string; usedAt?: string } = {}): Promise<void> {
+  async function stock(key: string, at: Place, qty: number, as: { held?: boolean; quality?: string; judged?: string; status?: string; usedAt?: string } = {}): Promise<void> {
     const warehouse = await prisma.warehouse.findUniqueOrThrow({ where: { warehouse_id: at.warehouseId } });
     const lot = await prisma.lot.create({
       data: {
         lot_no: code(`ML${++seq}`), item_id: item[key], lot_type_code: 'MATERIAL', plant_id: warehouse.plant_id, initial_qty: qty || 1,
-        uom_id: fx.ids.uom, source_type_code: 'GOODS_RECEIPT', source_id: 0, status_code: 'NORMAL',
+        uom_id: fx.ids.uom, source_type_code: 'GOODS_RECEIPT', source_id: 0, status_code: as.judged ?? 'NORMAL',
       },
     });
     await prisma.inventory_balance.create({
@@ -180,12 +181,12 @@ describe('자재별 재고 목록 (e2e)', () => {
     expect(rowOf(await list(`plantId=${plantA}`), 'W')).toMatchObject({ onHandQty: 0, availableQty: 0, status: 'NONE', lastTransactionAt: USED_AT });
   });
 
-  it('수량은 같은 조건의 잔액 조회와 같다 — 불량 · LOT 보류는 가용에서 빠지고 이동 중은 보유에 넣지 않는다', async () => {
+  it('수량은 같은 조건의 잔액 조회와 같다 — 불량 줄 · 불량 판정 LOT · LOT 보류는 가용에서 빠지고 이동 중은 보유에 넣지 않는다', async () => {
     const stockOf = rowOf(await list(`plantId=${plantA}`), 'X');
     const balances = (await request(app.getHttpServer())
       .get(`/api/inventory/balances?plantId=${plantA}&itemId=${item.X}&groupBy=ITEM`).set('Cookie', fx.cookie).expect(200)).body.items as Row[];
 
-    expect(stockOf).toMatchObject({ onHandQty: 23, availableQty: 17, blockedQty: 6, inTransitQty: 3 });
+    expect(stockOf).toMatchObject({ onHandQty: 24, availableQty: 17, blockedQty: 7, inTransitQty: 3 });
     expect(balances).toHaveLength(1);
     for (const field of ['onHandQty', 'availableQty', 'reservedQty', 'pickedQty', 'blockedQty', 'inTransitQty']) {
       expect(stockOf[field]).toBe(balances[0][field]);
@@ -198,7 +199,7 @@ describe('자재별 재고 목록 (e2e)', () => {
     });
     const material = await list(`plantId=${plantA}&warehouseId=${mat.warehouseId}`);
     expect(codes(material)).toEqual(['KG', 'X', 'Y'].map(code));
-    expect(rowOf(material, 'X')).toMatchObject({ onHandQty: 16, availableQty: 10, blockedQty: 6, inTransitQty: 0 });
+    expect(rowOf(material, 'X')).toMatchObject({ onHandQty: 17, availableQty: 10, blockedQty: 7, inTransitQty: 0 });
   });
 
   it('입고 예정은 남은 발주 라인의 남은 수량 합이다 — 다 받은 라인 · 취소 라인 · 끝난 발주 · 다른 공장 발주는 뺀다', async () => {
@@ -362,7 +363,7 @@ describe('자재별 재고 목록 (e2e)', () => {
         (await request(app.getHttpServer()).get(`/api/inventory/balances?${inMat()}&${query}`).set('Cookie', fx.cookie).expect(200)).body.items as Row[];
 
       expect((await balances(`itemId=${item.X}`)).map((row) => row.unpickedRequestQty)).toEqual([8]);
-      expect((await balances(`itemId=${item.X}&groupBy=LOT`)).map((row) => row.unpickedRequestQty)).toEqual([null, null, null]);
+      expect((await balances(`itemId=${item.X}&groupBy=LOT`)).map((row) => row.unpickedRequestQty)).toEqual([null, null, null, null]);
       const blank = (await balances('includeUnstocked=true')).find((row) => row.itemCode === code('Y')) as Row;
       expect(blank).toMatchObject({ unstocked: true, unpickedRequestQty: 12 });
     });

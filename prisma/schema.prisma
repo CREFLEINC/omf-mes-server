@@ -710,7 +710,7 @@ model inventory_balance {
   @@index([plant_id, warehouse_id, item_id, lot_id, quality_status_code, inventory_status_code], map: "ix_inventory_balance_lookup")
   @@index([location_id], map: "ix_inventory_balance_location")
   @@index([lot_id], map: "ix_inventory_balance_lot")
-  @@index([warehouse_id], map: "ix_inventory_balance_warehouse")
+  @@index([warehouse_id, item_id, last_transaction_at], map: "ix_inventory_balance_recent")
   @@schema("inventory")
 }
 
