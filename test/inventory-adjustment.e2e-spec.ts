@@ -866,6 +866,22 @@ describe('재고 조정 7 오퍼레이션 (e2e)', () => {
     expect((await headerOf(picking)).status_code).toBe('REGISTERED');
   });
 
+  it('⭐ 등록 전표의 줄에 센 수량과 센 뒤 움직인 수량을 싣고, 반영한 뒤에는 싣지 않는다', async () => {
+    const draft = await draftOnCount('M17', 9);
+    await move(draft.locationId, -3, LATER);
+    const get = (path: string) => request(app.getHttpServer()).get(`/api/inventory/adjustments${path}`).set('Cookie', cookie).expect(200);
+    const path = `/${draft.fixture.inventoryAdjustmentId}`;
+
+    const lines = await get(`${path}/lines`);
+    expect(lines.body.items[0]).toMatchObject({ adjustmentQty: -1, countedQty: 9, movedQtyAfterCount: -3 });
+    expect((await get(path)).body.lines).toEqual(lines.body.items);
+    const validate = validator('GET /inventory/adjustments/{inventoryAdjustmentId}/lines');
+    expect(validate(lines.body)).toBe(true);
+
+    await post(draft.fixture).expect(200);
+    expect((await get(`${path}/lines`)).body.items[0]).not.toHaveProperty('movedQtyAfterCount');
+  });
+
   it('반영과 출고가 동시에 들어와도 재고가 맞다', async () => {
     const draft = await draftOnCount('M12', 9);
     const [posted] = await Promise.all([post(draft.fixture), move(draft.locationId, -3, LATER)]);
