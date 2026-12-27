@@ -15,6 +15,8 @@ import {
 import type { Request, Response } from 'express';
 
 import { currentSession } from '../../auth/session-resolver.service';
+import { TerminalAccess } from '../../auth/terminal-access';
+import { assertTerminalLogisticsScope } from '../../auth/terminal-logistics-scope';
 import { Contract } from '../../common/contract';
 import { FAMILY_CONFLICT_CODE, IdempotencyService } from '../../common/idempotency';
 import { runCreateIdempotent, runVersioned } from '../../common/master';
@@ -53,12 +55,14 @@ export class ShipmentController {
 
   @Get()
   @Contract('GET /logistics/shipments')
+  @TerminalAccess(['POP'], assertTerminalLogisticsScope)
   list(@Req() request: Request, @Query() query: ShipmentQuery): Promise<PagedResponse<ShipmentView>> {
     return this.queries.list(query, terminalListScope(request));
   }
 
   @Get(':shipmentId')
   @Contract('GET /logistics/shipments/{shipmentId}')
+  @TerminalAccess(['POP'], assertTerminalLogisticsScope)
   async get(
     @Param('shipmentId', ParseIntPipe) shipmentId: number,
     @Res({ passthrough: true }) response: Response,

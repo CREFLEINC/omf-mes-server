@@ -1,3 +1,5 @@
+import { TerminalAccess } from '../../auth/terminal-access';
+import { assertTerminalLogisticsScope } from '../../auth/terminal-logistics-scope';
 import { logisticsWriteActorOf } from '../logistics-write-actor';
 import {
   Body,
@@ -58,6 +60,7 @@ export class GoodsReceiptController {
   /** ⭐ 생성과 전기가 같은 순간이다 — 화면이 「입고 처리」 한 버튼이므로 오퍼레이션도 하나다. */
   @Post()
   @Contract('POST /logistics/goods-receipts')
+  @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
   create(@Req() request: Request, @Body() body: GoodsReceiptRequest): Promise<unknown> {
     const actor = logisticsWriteActorOf(request, 'POST /logistics/goods-receipts');
     return runCreateIdempotent<GoodsReceiptDetail>(this.idempotency, request, HttpStatus.CREATED, async (transact) => {

@@ -1,6 +1,8 @@
 import { Controller, Get, Query, Req } from '@nestjs/common';
 import type { Request } from 'express';
 
+import { TerminalAccess } from '../../auth/terminal-access';
+import { assertTerminalLogisticsScope } from '../../auth/terminal-logistics-scope';
 import { Contract } from '../../common/contract';
 import { PagedResponse } from '../../common/pagination';
 import { LineListContractQuery, parseLineListQuery } from './purchase-order-line-list';
@@ -17,6 +19,8 @@ export class PurchaseOrderLineListController {
 
   @Get()
   @Contract('GET /logistics/purchase-order-lines')
+  // PDA 입하가 공급사의 남은 품목을 품목 코드·이름째 읽는다(사용자 결정 2026-12-25) — 발주 목록처럼 공장으로만 거르고 단말 창고는 보지 않는다.
+  @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
   list(@Req() request: Request, @Query() query: LineListContractQuery): Promise<PagedResponse<PurchaseOrderLineListRow>> {
     return this.lines.list(parseLineListQuery(plantQuery(query, request)));
   }

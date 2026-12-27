@@ -1,7 +1,8 @@
 import { currentSession } from '../../auth/session-resolver.service';
-import { logisticsAppUserId } from '../../auth/terminal-logistics-scope';
+import { TerminalAccess } from '../../auth/terminal-access';
 import { logisticsWriteActorOf } from '../logistics-write-actor';
 import { currentTerminal } from '../../auth/terminal-context';
+import { assertTerminalLogisticsScope, logisticsAppUserId } from '../../auth/terminal-logistics-scope';
 import {
   Body,
   Controller,
@@ -53,6 +54,9 @@ export class GoodsIssueController {
 
   @Get()
   @Contract('GET /logistics/goods-issues')
+  // ⭐ POP 을 더한다 — P-01-02(출고 QR 발행)가 출고번호로 전표를 찾아 들어간다(사용자 결정 U3).
+  //    공장 강제는 컨트롤러가 단말의 `plantId` 를 목록 질의에 넘겨 이미 걸린다.
+  @TerminalAccess(['POP', 'MOBILE'], assertTerminalLogisticsScope)
   list(@Req() request: Request, @Query() query: GoodsIssueQuery): Promise<PagedResponse<GoodsIssueView>> {
     const terminal = currentTerminal(request);
     return this.queries.list(query, terminal === undefined ? undefined : { plantId: terminal.plantId, warehouseId: terminal.warehouseId ?? null });
@@ -60,6 +64,7 @@ export class GoodsIssueController {
 
   @Get(':goodsIssueId')
   @Contract('GET /logistics/goods-issues/{goodsIssueId}')
+  @TerminalAccess(['POP'], assertTerminalLogisticsScope)
   async get(
     @Param('goodsIssueId', ParseIntPipe) goodsIssueId: number,
     @Res({ passthrough: true }) response: Response,
@@ -71,6 +76,7 @@ export class GoodsIssueController {
 
   @Get(':goodsIssueId/lines')
   @Contract('GET /logistics/goods-issues/{goodsIssueId}/lines')
+  @TerminalAccess(['POP', 'MOBILE'], assertTerminalLogisticsScope)
   async lines(
     @Param('goodsIssueId', ParseIntPipe) goodsIssueId: number,
   ): Promise<{ items: GoodsIssueLineView[] }> {
@@ -84,6 +90,7 @@ export class GoodsIssueController {
    */
   @Post()
   @Contract('POST /logistics/goods-issues')
+  @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
   async create(
     @Req() request: Request,
     @Res({ passthrough: true }) response: Response,
@@ -125,6 +132,7 @@ export class GoodsIssueController {
   /** 창고 PDA 의 반출 확정 — 등록해 둔 반품 · 기타출고의 LOT 을 모두 스캔해야 재고가 빠진다. 본체는 `:post` 와 같다. */
   @Post(':goodsIssueId\\:scan-post')
   @Contract(SCAN_POST)
+  @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
   @HttpCode(HttpStatus.OK)
   async scanPost(
     @Req() request: Request,

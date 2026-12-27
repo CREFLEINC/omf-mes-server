@@ -1,5 +1,7 @@
+import { TerminalAccess } from '../../auth/terminal-access';
 import { logisticsWriteActorOf } from '../logistics-write-actor';
 import { currentTerminal } from '../../auth/terminal-context';
+import { assertTerminalLogisticsScope } from '../../auth/terminal-logistics-scope';
 import {
   Body,
   Controller,
@@ -44,12 +46,14 @@ export class ShopfloorReceiptController {
 
   @Get()
   @Contract('GET /logistics/shopfloor-receipts')
+  @TerminalAccess(['POP', 'MOBILE'], assertTerminalLogisticsScope)
   list(@Req() request: Request, @Query() query: ShopfloorReceiptQuery): Promise<PagedResponse<ShopfloorReceiptView>> {
     return this.queries.list(query, currentTerminal(request)?.plantId);
   }
 
   @Get(':shopfloorReceiptId')
   @Contract('GET /logistics/shopfloor-receipts/{shopfloorReceiptId}')
+  @TerminalAccess(['POP'], assertTerminalLogisticsScope)
   get(
     @Param('shopfloorReceiptId', ParseIntPipe) shopfloorReceiptId: number,
   ): Promise<ShopfloorReceiptDetail> {
@@ -65,6 +69,7 @@ export class ShopfloorReceiptController {
    */
   @Post()
   @Contract('POST /logistics/shopfloor-receipts')
+  @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
   create(
     @Req() request: Request,
     @Body() body: ShopfloorReceiptCreate,
@@ -79,6 +84,8 @@ export class ShopfloorReceiptController {
   /** 수령 취소(W-02-12 · 받은 창고의 PDA) — 버전은 본문 `versionNo` 로 본다. */
   @Post(':shopfloorReceiptId\\:cancel')
   @Contract('POST /logistics/shopfloor-receipts/{shopfloorReceiptId}:cancel')
+  // 잘못 확정한 수령을 받은 창고의 PDA 가 결재 없이 취소한다(사용자 결정 2026-12-25 · PDA 출고 취소와 같은 기준).
+  @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
   @HttpCode(HttpStatus.OK)
   cancel(
     @Req() request: Request,

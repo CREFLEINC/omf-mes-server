@@ -17,6 +17,8 @@ import {
 import type { Request, Response } from 'express';
 
 import { currentSession } from '../../auth/session-resolver.service';
+import { TerminalAccess } from '../../auth/terminal-access';
+import { assertTerminalLogisticsScope } from '../../auth/terminal-logistics-scope';
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
 import { runCreateIdempotent, runIdempotent, runVersioned } from '../../common/master';
@@ -50,6 +52,7 @@ export class PurchaseOrderController {
 
   @Get()
   @Contract('GET /logistics/purchase-orders')
+  @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
   list(@Req() request: Request, @Query() query: PurchaseOrderQuery): Promise<PagedResponse<PurchaseOrderListItem>> {
     // 가드가 계약대로 검사한 뒤 sort 의 열·방향 나누기와 날짜의 실제 날 검사를 거쳐 서버 형으로 덮는다.
     const extras = parseOrderListExtras(query as unknown as Record<string, unknown>);
@@ -58,6 +61,7 @@ export class PurchaseOrderController {
 
   @Get(':purchaseOrderId')
   @Contract('GET /logistics/purchase-orders/{purchaseOrderId}')
+  @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
   async get(
     @Param('purchaseOrderId', ParseIntPipe) purchaseOrderId: number,
     @Res({ passthrough: true }) response: Response,

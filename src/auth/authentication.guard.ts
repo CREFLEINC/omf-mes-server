@@ -13,7 +13,6 @@ import { Session } from './session.types';
 import { TERMINAL_ACCESS, TerminalAccessRule, TerminalScope, TerminalType } from './terminal-access';
 import { TerminalContext, attachTerminal } from './terminal-context';
 import { TERMINAL_READ_OPERATIONS, assertTerminalReadScope } from './terminal-read-policy';
-import { TERMINAL_LOGISTICS_OPERATIONS, assertTerminalLogisticsScope } from './terminal-logistics-scope';
 import { withRequestWarehouse } from './terminal-request-warehouse';
 import { TerminalTokenRejected, bearerToken, resolveTerminalContext } from './terminal-token';
 import { TERMINAL_ACCESSIBLE_SCREENS_OPERATION, TERMINAL_REGISTRATION_OPERATION } from './terminal-registration-operation';
@@ -130,7 +129,6 @@ export class AuthenticationGuard implements CanActivate {
 
 /** 아직 핸들러 옆(`@TerminalAccess`)으로 옮기지 않은 표 — 앞의 것이 이긴다. 새 API 는 여기에 더하지 않는다. */
 const LISTED: ReadonlyArray<readonly [Readonly<Record<string, readonly TerminalType[]>>, TerminalScope]> = [
-  [TERMINAL_LOGISTICS_OPERATIONS, assertTerminalLogisticsScope],
   [TERMINAL_READ_OPERATIONS, assertTerminalReadScope],
 ];
 

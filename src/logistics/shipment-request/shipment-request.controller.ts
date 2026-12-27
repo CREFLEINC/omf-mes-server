@@ -17,6 +17,8 @@ import type { Request, Response } from 'express';
 
 import { currentSession } from '../../auth/session-resolver.service';
 import type { SessionScope } from '../../auth/session.types';
+import { TerminalAccess } from '../../auth/terminal-access';
+import { assertTerminalLogisticsScope } from '../../auth/terminal-logistics-scope';
 import { Contract } from '../../common/contract';
 import { FAMILY_CONFLICT_CODE, IdempotencyService } from '../../common/idempotency';
 import { runCreateIdempotent, runIdempotent } from '../../common/master';
@@ -51,6 +53,8 @@ export class ShipmentRequestController {
 
   @Get()
   @Contract('GET /logistics/shipment-requests')
+  // POP 출하 완료 찾기(P-04-07 · 피처 010)도 같은 목록을 쓴다 — 공장은 컨트롤러가 단말 공장으로 건다.
+  @TerminalAccess(['MOBILE', 'POP'], assertTerminalLogisticsScope)
   list(@Req() request: Request, @Query() query: ShipmentRequestQuery): Promise<PagedResponse<ShipmentRequestView>> {
     const terminal = currentTerminal(request);
     return this.queries.list(query, terminal === undefined ? undefined : {
@@ -75,6 +79,8 @@ export class ShipmentRequestController {
 
   @Get(':shipmentRequestId')
   @Contract('GET /logistics/shipment-requests/{shipmentRequestId}')
+  // POP OQC 판정(P-04-06)의 머리·피킹 LOT 몫 — 단말 공장 지시서만(피처 010 검증 1회차).
+  @TerminalAccess(['POP'], assertTerminalLogisticsScope)
   async get(
     @Req() request: Request,
     @Param('shipmentRequestId', ParseIntPipe) shipmentRequestId: number,
@@ -117,6 +123,7 @@ export class ShipmentRequestController {
    */
   @Post(':shipmentRequestId/lines/:shipmentRequestLineId\\:pick')
   @Contract('POST /logistics/shipment-requests/{shipmentRequestId}/lines/{shipmentRequestLineId}:pick')
+  @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
   @HttpCode(HttpStatus.OK)
   pick(@Req() request: Request): Promise<never> {
     return runIdempotent(this.idempotency, request, HttpStatus.OK, () => {

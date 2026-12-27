@@ -1,6 +1,8 @@
 import { Body, Controller, HttpStatus, Post, Req } from '@nestjs/common';
 import type { Request } from 'express';
 
+import { TerminalAccess } from '../../auth/terminal-access';
+import { assertTerminalLogisticsScope } from '../../auth/terminal-logistics-scope';
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
 import { runCreateIdempotent } from '../../common/master';
@@ -17,6 +19,7 @@ export class ReplenishmentRequestController {
 
   @Post()
   @Contract('POST /logistics/replenishment-requests')
+  @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
   create(@Req() request: Request, @Body() body: ReplenishmentRequestCreate): Promise<ReplenishmentRequestCreated> {
     // 생산 창고 PDA 도 부른다 — 그때는 계정이 아니라 사번의 작업자가 요청자다(사용자 결정 2026-12-25).
     const actor = logisticsWriteActorOf(request, 'POST /logistics/replenishment-requests');

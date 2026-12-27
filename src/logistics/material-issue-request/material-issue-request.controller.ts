@@ -13,6 +13,8 @@ import {
 import type { Request } from 'express';
 
 import { currentSession } from '../../auth/session-resolver.service';
+import { TerminalAccess } from '../../auth/terminal-access';
+import { assertTerminalLogisticsScope } from '../../auth/terminal-logistics-scope';
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
 import { runCreateIdempotent } from '../../common/master';
@@ -43,6 +45,8 @@ export class MaterialIssueRequestController {
 
   @Get()
   @Contract('GET /logistics/material-issue-requests')
+  // 자재 요청은 관리웹에서만 한다(사용자 결정 2026-12-26) — 범위 검사가 모두 거절한다. 열어 두는 것은 옛 PDA 앱에 까닭을 알려 주기 위해서다.
+  @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
   list(@Query() query: MaterialIssueRequestQuery): Promise<PagedResponse<MaterialIssueRequestView>> {
     return this.queries.list(query);
   }
@@ -67,12 +71,14 @@ export class MaterialIssueRequestController {
   /** 창고·품목별 쓸 수 있는 양(W-02-10 남은 수량 · omf-all-around#232) — 역시 `:materialIssueRequestId` 앞이다. */
   @Get('free-stock')
   @Contract('GET /logistics/material-issue-requests/free-stock')
+  @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
   freeStockRows(@Query() query: FreeStockQuery): Promise<{ items: FreeStockRow[] }> {
     return this.freeStock.query(query);
   }
 
   @Get(':materialIssueRequestId')
   @Contract('GET /logistics/material-issue-requests/{materialIssueRequestId}')
+  @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
   get(
     @Param('materialIssueRequestId', ParseIntPipe) materialIssueRequestId: number,
   ): Promise<MaterialIssueRequestDetail> {

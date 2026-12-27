@@ -1,5 +1,6 @@
-import { logisticsAppUserId } from '../../auth/terminal-logistics-scope';
+import { TerminalAccess } from '../../auth/terminal-access';
 import { currentTerminal } from '../../auth/terminal-context';
+import { assertTerminalLogisticsScope, logisticsAppUserId } from '../../auth/terminal-logistics-scope';
 import {
   Body,
   Controller,
@@ -47,6 +48,7 @@ export class InboundReceiptController {
 
   @Get()
   @Contract('GET /logistics/inbound-receipts')
+  @TerminalAccess(['POP', 'MOBILE'], assertTerminalLogisticsScope)
   list(@Req() request: Request, @Query() query: InboundReceiptQuery): Promise<PagedResponse<InboundReceiptView>> {
     return this.queries.list(plantQuery(query, request));
   }
@@ -64,6 +66,7 @@ export class InboundReceiptController {
 
   @Get(':inboundReceiptId/lines')
   @Contract('GET /logistics/inbound-receipts/{inboundReceiptId}/lines')
+  @TerminalAccess(['POP', 'MOBILE'], assertTerminalLogisticsScope)
   async lines(
     @Param('inboundReceiptId', ParseIntPipe) inboundReceiptId: number,
     @Query() query: InboundReceiptLineQuery,
@@ -73,6 +76,7 @@ export class InboundReceiptController {
 
   @Post()
   @Contract('POST /logistics/inbound-receipts')
+  @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
   create(@Req() request: Request): Promise<never> {
     return closed(this.idempotency, request);
   }
@@ -124,6 +128,7 @@ export class InboundReceiptSplitController {
 
   @Post('inbound-receipts\\:split')
   @Contract('POST /logistics/inbound-receipts:split')
+  @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
   create(@Req() request: Request): Promise<never> {
     return closed(this.idempotency, request);
   }
@@ -136,6 +141,7 @@ export class InboundReceiptPerLineController {
 
   @Post('inbound-receipts\\:per-line')
   @Contract('POST /logistics/inbound-receipts:per-line')
+  @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
   create(@Req() request: Request): Promise<never> {
     return closed(this.idempotency, request);
   }
@@ -151,12 +157,14 @@ export class InboundReceiptLineListController {
 
   @Get('inbound-receipt-lines')
   @ContractAlias('GET /logistics/inbound-receipts')
+  @TerminalAccess(['POP', 'MOBILE'], assertTerminalLogisticsScope)
   list(@Req() request: Request, @Query() query: InboundReceiptLineListQuery): Promise<PagedResponse<InboundReceiptLineListItem>> {
     return this.lineList.list(plantQuery(query, request));
   }
 
   @Get('inbound-receipt-lines\\:supplier-counts')
   @ContractAlias('GET /logistics/inbound-receipts')
+  @TerminalAccess(['POP', 'MOBILE'], assertTerminalLogisticsScope)
   supplierCounts(@Req() request: Request, @Query() query: InboundReceiptLineListQuery): Promise<{ items: SupplierLabelCount[] }> {
     return this.lineList.supplierCounts(plantQuery(query, request));
   }

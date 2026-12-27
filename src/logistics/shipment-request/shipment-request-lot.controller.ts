@@ -1,11 +1,13 @@
 import { Body, Controller, Get, HttpCode, HttpStatus, Param, ParseIntPipe, Post, Put, Query, Req } from '@nestjs/common';
 import type { Request } from 'express';
 
+import { TerminalAccess } from '../../auth/terminal-access';
 import { Contract } from '../../common/contract';
 import { FAMILY_CONFLICT_CODE, IdempotencyService } from '../../common/idempotency';
 import { runIdempotent } from '../../common/master';
 import { ifMatchVersion } from '../../common/optimistic-lock';
 import { currentTerminal } from '../../auth/terminal-context';
+import { assertTerminalLogisticsScope } from '../../auth/terminal-logistics-scope';
 import { ShipmentCompletionBody, ShipmentCompletionResult, ShipmentCompletionService } from './shipment-completion.service';
 import { ShipmentRequestCompletionView } from './shipment-completion-view';
 import { logisticsWriteActorOf } from '../logistics-write-actor';
@@ -45,6 +47,8 @@ export class ShipmentRequestLotController {
 
   @Post('shipment-requests/:shipmentRequestId/lines/:shipmentRequestLineId\\:pick-lot')
   @Contract('POST /logistics/shipment-requests/{shipmentRequestId}/lines/{shipmentRequestLineId}:pick-lot')
+  // 출하 공정 단순화(피처 010) — PDA LOT 통째 피킹. 소유는 지시서 이행 공장 = 단말 공장.
+  @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
   @HttpCode(HttpStatus.OK)
   pickLot(
     @Req() request: Request,
@@ -64,6 +68,7 @@ export class ShipmentRequestLotController {
   /** OQC 불합격 피킹 LOT 교체(PDA [교체]) — 본문 없음. */
   @Post('shipment-request-lots/:shipmentRequestLotId\\:replace')
   @Contract('POST /logistics/shipment-request-lots/{shipmentRequestLotId}:replace')
+  @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
   @HttpCode(HttpStatus.OK)
   replace(
     @Req() request: Request,
@@ -81,6 +86,7 @@ export class ShipmentRequestLotController {
   /** 피킹 빼기(PDA [빼기] · omf-all-around#403) — 예약만 풀고 LOT 품질 상태는 그대로. 사유 필수. */
   @Post('shipment-request-lots/:shipmentRequestLotId\\:unpick')
   @Contract('POST /logistics/shipment-request-lots/{shipmentRequestLotId}:unpick')
+  @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
   @HttpCode(HttpStatus.OK)
   unpick(
     @Req() request: Request,
@@ -99,6 +105,7 @@ export class ShipmentRequestLotController {
   /** 출하 관리 코드(스캔·직접 입력) — PICKED 일 때만. */
   @Put('shipment-request-lots/:shipmentRequestLotId/management-code')
   @Contract('PUT /logistics/shipment-request-lots/{shipmentRequestLotId}/management-code')
+  @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
   saveManagementCode(
     @Req() request: Request,
     @Param('shipmentRequestLotId', ParseIntPipe) shipmentRequestLotId: number,
@@ -119,6 +126,7 @@ export class ShipmentRequestLotController {
    */
   @Get('shipment-requests\\:lookup')
   @Contract('GET /logistics/shipment-requests:lookup')
+  @TerminalAccess(['POP', 'MOBILE'], assertTerminalLogisticsScope)
   lookup(@Req() request: Request, @Query('code') code: string | undefined): Promise<ShipmentRequestCompletionView> {
     return this.completions.lookup(code, currentTerminal(request)?.plantId);
   }
@@ -126,6 +134,7 @@ export class ShipmentRequestLotController {
   /** 출하 완료 — POP 전용. `If-Match` 는 확인 화면이 받은 지시서 판(선택). */
   @Post('shipment-requests/:shipmentRequestId\\:complete')
   @Contract('POST /logistics/shipment-requests/{shipmentRequestId}:complete')
+  @TerminalAccess(['POP'], assertTerminalLogisticsScope)
   @HttpCode(HttpStatus.OK)
   complete(
     @Req() request: Request,

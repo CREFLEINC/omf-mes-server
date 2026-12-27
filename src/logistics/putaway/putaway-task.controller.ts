@@ -1,3 +1,5 @@
+import { TerminalAccess } from '../../auth/terminal-access';
+import { assertTerminalLogisticsScope } from '../../auth/terminal-logistics-scope';
 import { logisticsWriteActorOf } from '../logistics-write-actor';
 import {
   Body, Controller, Get, HttpCode, HttpStatus, Param, ParseIntPipe, Post, Query, Req, Res,
@@ -25,12 +27,14 @@ export class PutawayTaskController {
 
   @Get()
   @Contract('GET /logistics/putaway-tasks')
+  @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
   list(@Req() request: Request, @Query() query: PutawayTaskQuery): Promise<PagedResponse<unknown>> {
     return this.tasks.list(query, terminalListScope(request));
   }
 
   @Get(':putawayTaskId')
   @Contract('GET /logistics/putaway-tasks/{putawayTaskId}')
+  @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
   async get(
     @Param('putawayTaskId', ParseIntPipe) putawayTaskId: number,
     @Res({ passthrough: true }) response: Response,
@@ -46,6 +50,7 @@ export class PutawayTaskController {
    */
   @Post(':putawayTaskId\\:complete')
   @Contract('POST /logistics/putaway-tasks/{putawayTaskId}:complete')
+  @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
   @HttpCode(HttpStatus.OK)
   complete(
     @Req() request: Request, @Param('putawayTaskId', ParseIntPipe) putawayTaskId: number,
@@ -60,6 +65,7 @@ export class PutawayTaskController {
   /** 정상 적치와 «상태»만 갈린다 — 둬도 되는 위치 검사의 탈출구라 같은 자물쇠를 걸지 않는다. */
   @Post(':putawayTaskId\\:complete-temporary')
   @Contract('POST /logistics/putaway-tasks/{putawayTaskId}:complete-temporary')
+  @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
   @HttpCode(HttpStatus.OK)
   completeTemporary(
     @Req() request: Request, @Param('putawayTaskId', ParseIntPipe) putawayTaskId: number,
