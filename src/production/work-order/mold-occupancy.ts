@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { ConflictException } from '../../common/errors';
 import { RELEASED_WORK_ORDER_STATUSES } from '../../core/work-order';
+import { lockResourcePlants } from './equipment-occupancy';
 
 export const MOLD_DOUBLE_BOOKED = 'MOLD_DOUBLE_BOOKED';
 
@@ -34,6 +35,7 @@ export async function assertMoldOccupancy(tx: Prisma.TransactionClient, workOrde
   const ids = moldIdsOf(row);
   const { planned_start_at: start, planned_end_at: end } = row;
   if (RELEASED_WORK_ORDER_STATUSES.includes(row.status_code) || ids.length === 0 || start === null || end === null || start >= end) return;
+  await lockResourcePlants(tx, 'mold', ids);
   const rival = await tx.work_order.findFirst({
     where: { AND: [
       { work_order_id: { not: row.work_order_id }, status_code: { notIn: RELEASED_WORK_ORDER_STATUSES }, planned_start_at: { lt: end }, planned_end_at: { gt: start } },

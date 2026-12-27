@@ -46,7 +46,7 @@ export async function postponePlans(
   if (new Set(bodyIds.map(String)).size !== bodyIds.length) throw one(field('plans', ERROR_CODE.INVALID, '같은 계획을 두 번 실었습니다.'));
 
   const planId = BigInt(productionPlanId);
-  await lockEquipmentOccupancy(tx);
+  await lockEquipmentOccupancy(tx, { productionPlanId: planId });
   const head = await tx.production_plan.findUnique({ where: { production_plan_id: planId }, select: { planned_line_id: true } });
   if (head?.planned_line_id != null) {
     await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`production-plan-postpone:${String(head.planned_line_id)}`}, 0))::text`;

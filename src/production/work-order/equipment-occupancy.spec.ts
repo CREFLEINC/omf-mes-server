@@ -4,8 +4,8 @@ const seed = (over = {}) => ({work_order_id:1n,status_code:'PLANNED',planned_equ
 const txFor = (row = seed(), rival: object | null = null) => ({ $queryRaw:jest.fn().mockResolvedValue([{ '?column?': 1 }]), work_order:{findUniqueOrThrow:jest.fn().mockResolvedValue(row),findFirst:jest.fn().mockResolvedValue(rival)} });
 describe('설비 중복 배정 원자 검사',()=>{
  it('트랜잭션 잠금은 void를 반환하지 않는 SQL을 쓴다',async()=>{
-  const tx=txFor();await lockEquipmentOccupancy(tx as unknown as Prisma.TransactionClient);
-  expect(tx.$queryRaw.mock.calls[0][0].join('')).toContain('SELECT 1 FROM pg_advisory_xact_lock');
+  const tx=txFor();await lockEquipmentOccupancy(tx as unknown as Prisma.TransactionClient,{workOrderId:1});
+  expect(tx.$queryRaw.mock.calls[0][0].join('').match(/pg_advisory_xact_lock\w*\((?:[^()]|\([^()]*\))*\)::text/g)).toHaveLength(2);
  });
  it('자기·해제상태 제외와 반열림 시간 조건, 단일/N 양쪽을 검사한다',async()=>{
   const tx=txFor();await assertEquipmentOccupancy(tx as unknown as Prisma.TransactionClient,1);

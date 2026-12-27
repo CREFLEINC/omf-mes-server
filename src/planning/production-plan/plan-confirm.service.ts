@@ -134,7 +134,7 @@ export class PlanConfirmService {
     appUserId: number | undefined,
     supplements?: ReadonlyMap<bigint, WorkOrderSupplement>,
   ): Promise<ProductionPlanView> {
-    await lockEquipmentOccupancy(tx);
+    await lockEquipmentOccupancy(tx, { productionPlanId: plan.productionPlanId });
     const productionPlanId = BigInt(plan.productionPlanId);
     const locked = await lockPlan(tx, plan.productionPlanId);
     assertPlanVersion(locked, version);

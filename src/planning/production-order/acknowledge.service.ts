@@ -110,7 +110,7 @@ export class AcknowledgeService {
   }
 
   private async commit(tx: Prisma.TransactionClient, orderId: number, version: number, body: ProductionOrderAcknowledge, appUserId: number): Promise<void> {
-    await lockEquipmentOccupancy(tx);
+    await lockEquipmentOccupancy(tx, { productionOrderId: orderId });
     const [locked] = await tx.$queryRaw<{ version_no: number; last_change_received_at: Date | null }[]>(Prisma.sql`
       SELECT version_no, last_change_received_at FROM planning.production_order
        WHERE production_order_id = ${BigInt(orderId)} FOR UPDATE`);
