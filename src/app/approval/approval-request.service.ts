@@ -34,6 +34,7 @@ const INCLUDE = {
   approval_step: { include: { app_user: true }, orderBy: { step_no: 'asc' as const } },
 };
 type RequestRow = Prisma.approval_requestGetPayload<{ include: typeof INCLUDE }>;
+type StepsRow = Prisma.approval_requestGetPayload<{ select: { status_code: true; approval_step: true } }>;
 
 /** 상세 + 새 `version_no`. 컨트롤러가 `runVersioned` 로 ETag 를 내린다. */
 export interface ApprovalDecisionResult {
@@ -94,6 +95,18 @@ export class ApprovalRequestService {
     const sliced = mine.slice(page.skip, page.skip + page.take);
     const names = await approvalTargetNames(this.prisma, sliced);
     return pagedResponse(sliced.map((row) => this.toView(row, actorId, names)), mine.length, page);
+  }
+
+  /** 메뉴 배지 — 목록의 `myTurnOnly` 건수와 「내가 올린 대기 중」 건수. 표시명은 읽지 않는다. */
+  async pendingCounts(actorId: number): Promise<{ myTurn: number; requested: number }> {
+    const [candidates, requested] = await Promise.all([
+      this.prisma.approval_request.findMany({
+        where: this.listWhere({ myTurnOnly: true }, actorId),
+        select: { status_code: true, approval_step: { orderBy: { step_no: 'asc' } } },
+      }),
+      this.prisma.approval_request.count({ where: this.listWhere({ requestedByMe: true, statusCode: 'PENDING' }, actorId) }),
+    ]);
+    return { myTurn: candidates.filter((row) => this.currentStepInfo(row).approverId === actorId).length, requested };
   }
 
   async get(
@@ -181,7 +194,7 @@ export class ApprovalRequestService {
   }
 
   /** ApprovalRequest.currentStepNo·isMyTurn·ApprovalStep.isCurrent 가 같이 쓰는 계산 한 곳. */
-  private currentStepInfo(row: RequestRow): { stepNo: number | null; approverId: number | null } {
+  private currentStepInfo(row: StepsRow): { stepNo: number | null; approverId: number | null } {
     // 반려는 그 단계만 찍고 뒤 단계를 NULL 로 남기므로 코어 currentStep 은 종료된 요청에서도
     // 첫 미결 단계를 돌려준다. 계약은 「종료됐으면 비어 있다」(currentStepNo=null·isMyTurn=false)
     // 라 상태로 먼저 가른다 — 코어를 안 고쳐 :approve 의 NOT_YOUR_TURN 판정과 같은 함수(R-2)다.

@@ -219,6 +219,8 @@ describe('자기 알림 조회·읽음 (I-28 PR ①·② e2e)', () => {
       .query({ userId: Number(userId) })
       .expect(200);
     expect(count.body).toEqual({ unreadCount: 2 });
+    const badges = await request(app.getHttpServer()).get('/api/app/pending-counts').set('Cookie', otherCookie).expect(200);
+    expect(badges.body.unreadNotifications).toBe(2);
   });
 
   it('목록은 notification.created_at이 아닌 event.occurred_at의 from 이상·to 미만을 적용한다', async () => {

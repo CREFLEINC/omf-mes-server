@@ -226,7 +226,8 @@ describe('계약 커버리지', () => {
     // 품목명·규격 묶음 조회 GET /mdm/item-texts(사용자 결정 2026-12-26): 771 → 772.
     // 여러 W/O 의 배포 전 자재 소요 1(사용자 결정 2026-12-26): 772 → 773.
     // POP 의 W/O 상태 확인 1(사용자 승인 2026-12-27): 773 → 774.
-    expect(registry.size).toBe(774);
+    // 메뉴 배지 건수 1(사용자 승인 2026-12-27): 774 → 775.
+    expect(registry.size).toBe(775);
     expect(implemented).toBeLessThanOrEqual(registry.size);
   });
 });

@@ -71,6 +71,8 @@ import { RoleService } from './access/role.service';
 import { UserAssignmentService } from './access/user-assignment.service';
 import { UserWorkerLinkService } from './access/user-worker-link.service';
 import { MobileReleaseController } from './mobile-release/mobile-release.controller';
+import { PendingCountsController } from './pending-counts/pending-counts.controller';
+import { PendingCountsService } from './pending-counts/pending-counts.service';
 import { PopReleaseController } from './pop-release/pop-release.controller';
 import { TerminalWorkCountController } from './terminal-work/terminal-work-count.controller';
 import { TerminalWorkCountService } from './terminal-work/terminal-work-count.service';
@@ -111,6 +113,7 @@ import { TerminalWorkCountService } from './terminal-work/terminal-work-count.se
     HandoverAlertTypeController,
     HandoverAlertSettingController,
     TerminalWorkCountController,
+    PendingCountsController,
     LabelTargetController,
     MobileReleaseController,
     PopReleaseController,
@@ -153,6 +156,7 @@ import { TerminalWorkCountService } from './terminal-work/terminal-work-count.se
     NotificationSettingService,
     HandoverAlertSettingService,
     TerminalWorkCountService,
+    PendingCountsService,
     ToolLabelTargetService,
     LocationLabelTargetService,
     NotificationSubscriptionService,
