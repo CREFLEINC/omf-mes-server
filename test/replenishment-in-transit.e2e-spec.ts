@@ -21,6 +21,7 @@ import { seedRoute } from './approval-request.fixture';
 import { beforeAlwaysOn } from './support/legacy-in-transit-issue';
 import { ItemKey } from './support/material-issue-fixture';
 import { Place, ReplenishmentFixture } from './support/replenishment-fixture';
+import { contractValidator } from './support/wip-lot-fixture';
 
 const PREFIX = `RIT${randomUUID().slice(0, 6)}`;
 
@@ -457,6 +458,84 @@ describe('보충 출고 이동 중 (e2e)', () => {
 
       await receive(issueId, () => 4);
       expect(await inProgress('Z')).toBe(before + 6);
+    });
+  });
+
+  describe('창고 보충으로 들어올 수량', () => {
+    const at = (): { plantId: number; productionWarehouseId: number } => ({ plantId: Number(fx.ids.p1), productionWarehouseId: Number(w.PROD.warehouseId) });
+    const read = async (path: string, query: Record<string, unknown>) =>
+      (await request(app.getHttpServer()).get(`/api/logistics/${path}`).query(query).set('Cookie', fx.replenishmentCookie).expect(200)).body;
+    const incoming = async (...items: ItemKey[]): Promise<number[][]> => {
+      const body = await read('replenishment-requests/incoming', { ...at(), itemIds: items.map((item) => Number(fx.items[item])).join(',') });
+      const matches = contractValidator('logistics-01자재창고.json', 'GET /logistics/replenishment-requests/incoming');
+      expect(matches(body) || matches.errors).toBe(true);
+      expect(body.items.map((row: { itemId: number }) => row.itemId)).toEqual(items.map((item) => Number(fx.items[item])));
+      return body.items.map((row: Record<string, number>) => [row.notIssuedQty, row.onTheWayQty, row.incomingQty]);
+    };
+    /** 화면이 하던 계산 — 끝나지 않은 보충 요청의 상세와 도착 대기 두 목록을 끝까지 받아 더한다. */
+    async function onScreen(item: ItemKey): Promise<number[]> {
+      const itemId = Number(fx.items[item]);
+      type Line = { itemId: number; requestedQty: number; issuedQty: number; remainingQty: number };
+      const { items } = await read('material-issue-requests', {
+        requestTypeCode: 'REPLENISHMENT', replenishmentStatus: 'DISPATCHED,IN_PROGRESS', destinationWarehouseId: at().productionWarehouseId, itemId, size: 200,
+      });
+      const details = await Promise.all(items.map((row: { materialIssueRequestId: number }) => read(`material-issue-requests/${row.materialIssueRequestId}`, {})));
+      const arrivals = await Promise.all(['WAITING', 'PARTIAL'].map((receiptState) => read('replenishment-requests/arrivals', { ...at(), receiptState, size: 200 })));
+      const sum = (lines: Line[], of: (line: Line) => number): number => lines.filter((line) => line.itemId === itemId).reduce((total, line) => total + of(line), 0);
+      const waiting = sum(details.flatMap((detail) => detail.lines), (line) => Math.max(line.requestedQty - line.issuedQty, 0));
+      const moving = sum(arrivals.flatMap((body) => body.items.flatMap((row: { lines: Line[] }) => row.lines)), (line) => line.remainingQty);
+      return [waiting, moving, waiting + moving];
+    }
+
+    it('일부 출고 · 덜 받음 · 되돌림 · 잔량 마감 · 요청 취소를 지나는 동안 화면이 하던 계산과 같다', async () => {
+      await fx.stock(w.MAT, 'W', 100);
+      await fx.manage(w.PROD.warehouseId, 'W', w.MAT.warehouseId);
+      const [[waiting, moving]] = await incoming('W');
+      const expectNow = async (more: [number, number]): Promise<void> => {
+        const [now] = await incoming('W');
+        expect(now).toEqual([waiting + more[0], moving + more[1], waiting + moving + more[0] + more[1]]);
+        expect(now).toEqual(await onScreen('W'));
+      };
+      const order = async (qty: number): Promise<bigint> => {
+        const res = await fx.create({ productionWarehouseId: w.PROD.warehouseId, lines: [{ item: 'W', qty, source: w.MAT.warehouseId }] }).expect(201);
+        return BigInt(res.body.requests[0].materialIssueRequestId);
+      };
+      const post = async (path: string, body: object, status: number): Promise<void> => {
+        await request(app.getHttpServer()).post(`/api/logistics/${path}`).set('Cookie', fx.replenishmentCookie).set('Idempotency-Key', randomUUID()).send(body).expect(status);
+      };
+      const requestVersion = async (id: bigint): Promise<number> =>
+        (await prisma.material_issue_request.findUniqueOrThrow({ where: { material_issue_request_id: id } })).version_no;
+
+      const id = await order(20);
+      await expectNow([20, 0]);
+      await fx.pick(id, 12);
+      const issueId = (await fx.issue(id, 12)).body.goodsIssue.goodsIssueId as number;
+      await expectNow([8, 12]);
+      await receive(issueId, () => 4);
+      await expectNow([8, 8]);
+      const [line] = await prisma.goods_issue_line.findMany({ where: { goods_issue_id: issueId } });
+      await post('warehouse-movements/differences:resolve', {
+        reason: `${PREFIX} 안 옴`, businessDate: '2026-11-07', occurredAt: '2026-11-07T03:00:00.000Z', documentTypeCode: 'GOODS_ISSUE',
+        documentLineId: Number(line.goods_issue_line_id), versionNo: await issueVersion(issueId), resolutionCode: 'RETURN_TO_SENDER', qty: 3,
+      }, 201);
+      await expectNow([8, 5]);
+      // 요청을 닫아도 이미 나간 것은 온다.
+      await post(`material-issue-requests/${id}:close-remaining`, { versionNo: await requestVersion(id), reasonCode: 'STOCK_OUT' }, 200);
+      await expectNow([0, 5]);
+      const cancelled = await order(7);
+      await expectNow([7, 5]);
+      await post(`material-issue-requests/${cancelled}:cancel`, { versionNo: await requestVersion(cancelled), reason: '잘못 요청' }, 200);
+      await expectNow([0, 5]);
+    });
+
+    it('여러 품목을 보낸 순서로 주고, 다른 창고나 다른 공장으로 물으면 섞이지 않는다', async () => {
+      const both = await incoming('V', 'X');
+      expect(both).toEqual([await onScreen('V'), await onScreen('X')]);
+      expect(both[1][2]).toBeGreaterThan(0);
+      const elsewhere = async (query: object): Promise<number[]> =>
+        (await read('replenishment-requests/incoming', { ...at(), itemIds: Number(fx.items.X), ...query })).items.map((row: { incomingQty: number }) => row.incomingQty);
+      expect(await elsewhere({ productionWarehouseId: Number(w.GEN.warehouseId) })).toEqual([0]);
+      expect(await elsewhere({ plantId: Number(await fx.plant('P9')) })).toEqual([0]);
     });
   });
 });

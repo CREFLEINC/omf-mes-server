@@ -82,6 +82,8 @@ export interface StockTransferView {
   replacedQty: number;
   /** 이 이동이 「지난번 반송의 교환품」으로 이어진 반송들. */
   replacements: { returnStockTransferId: number; returnStockTransferNo: string; qty: number; auto: boolean }[];
+  /** `withLines` 목록에만. */
+  lines?: StockTransferLineView[];
 }
 
 type TransferRelations = Partial<Pick<StockTransferPlantsRow, 'returned_nonconformance' | 'return_decision' | 'replaced_by' | 'replacement_of'>>;

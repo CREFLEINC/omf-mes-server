@@ -5,6 +5,7 @@ import { ContractException, ERROR_CODE, field } from '../../common/errors';
 import { PagedResponse, pageRequest, pagedResponse } from '../../common/pagination';
 import { localDate, zonedToUtc } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
+import { replenishmentStatusWhere } from '../material-issue-request/replenishment-view';
 import { issueRemaining, issuesRemaining, partiallyReceivedIssueIds } from '../shopfloor-receipt/issue-remaining';
 import { ShopfloorReceiptDetail } from '../shopfloor-receipt/shopfloor-receipt-view';
 import { AlreadyReceivedError, ShopfloorReceiptCreateLine, ShopfloorReceiptService } from '../shopfloor-receipt/shopfloor-receipt.service';
@@ -20,6 +21,20 @@ export interface ArrivalQuery {
   sort?: string;
   page?: unknown;
   size?: unknown;
+}
+
+export interface IncomingQuery {
+  plantId: number;
+  productionWarehouseId: number;
+  itemIds: number[];
+}
+
+/** 계약 `ReplenishmentIncomingList` 의 줄. */
+export interface IncomingQty {
+  itemId: number;
+  notIssuedQty: number;
+  onTheWayQty: number;
+  incomingQty: number;
 }
 
 /** 계약 `ReplenishmentArrivalReceive` — 줄은 `POST /shopfloor-receipts` 의 줄과 같은 모양. 도착 위치·W/O 는 서버가 채운다. */
@@ -45,6 +60,7 @@ export interface BulkResult {
 }
 
 const BULK_LIMIT = 100;
+const ZERO = new Prisma.Decimal(0);
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 interface ArrivalRow {
@@ -143,6 +159,44 @@ export class ReplenishmentArrivalService {
       total,
       page,
     );
+  }
+
+  /**
+   * 창고 보충으로 들어올 양 — 끝나지 않은 보충 요청의 미출고 + 도착 대기(첫 수령 전 · 덜 받음) 출고의 남은 양.
+   * ⛔ `replenishmentStock` 의 이동 중은 W/O 출고까지 센 창고 전체라 여기 쓰지 않는다. 요청이 닫혔어도 이미 나간 출고는 온다.
+   */
+  async incoming(query: IncomingQuery): Promise<{ items: IncomingQty[] }> {
+    const itemIds = [...new Set(query.itemIds)];
+    const ids = itemIds.map(BigInt);
+    const partial = await partiallyReceivedIssueIds(this.prisma);
+    const forItems = Prisma.sql`EXISTS (SELECT 1 FROM logistics.goods_issue_line gil WHERE gil.goods_issue_id = gi.goods_issue_id AND gil.item_id = ANY(${ids}::bigint[]))`;
+    const arriving = (partialIds: bigint[] | undefined): Prisma.Sql =>
+      Prisma.sql`SELECT gi.goods_issue_id ${ARRIVAL_FROM} WHERE ${this.where(BigInt(query.plantId), query, 'UTC', partialIds)} AND ${forItems}`;
+    const [lines, issues] = await Promise.all([
+      this.prisma.material_issue_request_line.findMany({
+        where: {
+          item_id: { in: ids },
+          material_issue_request: {
+            ...replenishmentStatusWhere(['DISPATCHED', 'IN_PROGRESS']),
+            location: { warehouse_id: BigInt(query.productionWarehouseId), warehouse: { plant_id: BigInt(query.plantId) } },
+          },
+        },
+        select: { item_id: true, requested_qty: true, issued_qty: true },
+      }),
+      this.prisma.$queryRaw<{ goods_issue_id: bigint }[]>`${arriving(undefined)} UNION ${arriving(partial)}`,
+    ]);
+    const notIssued = new Map<number, Prisma.Decimal>();
+    for (const line of lines) add(notIssued, line.item_id, Prisma.Decimal.max(line.requested_qty.minus(line.issued_qty), 0));
+    const onTheWay = new Map<number, Prisma.Decimal>();
+    for (const issue of (await issuesRemaining(this.prisma, issues.map((row) => row.goods_issue_id))).values()) {
+      for (const line of issue.lines) add(onTheWay, line.itemId, line.remainingQty);
+    }
+    return {
+      items: itemIds.map((itemId) => {
+        const [waiting, moving] = [notIssued.get(itemId) ?? ZERO, onTheWay.get(itemId) ?? ZERO];
+        return { itemId, notIssuedQty: waiting.toNumber(), onTheWayQty: moving.toNumber(), incomingQty: waiting.plus(moving).toNumber() };
+      }),
+    };
   }
 
   /** 웹 개별 수령 — 보충 출고만(아니면 400), 이미 수령이면 409 `ALREADY_RECEIVED`. */
@@ -249,6 +303,10 @@ export class ReplenishmentArrivalService {
     }
     return Prisma.join(parts, ' AND ');
   }
+}
+
+function add(sums: Map<number, Prisma.Decimal>, itemId: bigint, qty: Prisma.Decimal): void {
+  sums.set(Number(itemId), (sums.get(Number(itemId)) ?? ZERO).plus(qty));
 }
 
 function num(value: unknown): number | undefined {

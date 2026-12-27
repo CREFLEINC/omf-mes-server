@@ -23,6 +23,7 @@ export interface StockTransferQuery {
   toWarehouseId?: unknown;
   transferTypeCode?: string;
   statusCode?: string;
+  withLines?: unknown;
   requestedAtFrom?: string;
   requestedAtTo?: string;
   page?: unknown;
@@ -51,7 +52,10 @@ export class StockTransferQueryService {
       this.prisma.stock_transfer.count({ where }),
     ]);
     const cancelled = await transferCancellations(this.prisma, rows);
-    return pagedResponse(rows.map((row) => stockTransferView(row, interPlantOf(row), cancelled.get(row.stock_transfer_id))), total, page);
+    const views = rows.map((row) => stockTransferView(row, interPlantOf(row), cancelled.get(row.stock_transfer_id)));
+    if (!boolean(query.withLines)) return pagedResponse(views, total, page);
+    const lines = await this.linesOf(views.map((view) => view.stockTransferId));
+    return pagedResponse(views.map((view) => ({ ...view, lines: lines.filter((line) => line.stockTransferId === view.stockTransferId) })), total, page);
   }
 
   /** 계약 선언 — 없으면 404 다. */
@@ -66,7 +70,7 @@ export class StockTransferQueryService {
     const cancelled = await transferCancellations(this.prisma, [row]);
     return {
       stockTransfer: stockTransferView(row, interPlantOf(row), cancelled.get(row.stock_transfer_id)),
-      lines: await this.linesOf(stockTransferId),
+      lines: await this.linesOf([stockTransferId]),
       versionNo: row.version_no,
     };
   }
@@ -78,12 +82,12 @@ export class StockTransferQueryService {
       select: { stock_transfer_id: true },
     });
     if (!exists) throw new NotFoundException('없는 재고 이동입니다.');
-    return this.linesOf(stockTransferId);
+    return this.linesOf([stockTransferId]);
   }
 
-  private async linesOf(stockTransferId: number): Promise<StockTransferLineView[]> {
+  private async linesOf(stockTransferIds: number[]): Promise<StockTransferLineView[]> {
     const rows = await this.prisma.stock_transfer_line.findMany({
-      where: { stock_transfer_id: stockTransferId },
+      where: { stock_transfer_id: { in: stockTransferIds } },
       orderBy: { line_no: 'asc' },
     });
     return rows.map(stockTransferLineView);
