@@ -1013,6 +1013,23 @@
        "type": "integer",
        "default": 50
       }
+     },
+     {
+      "name": "blockedOnly",
+      "in": "query",
+      "schema": {
+       "type": "boolean"
+      },
+      "description": "true 면 응답의 blockedQty 가 0 보다 큰 줄만. groupBy 로 묶은 뒤의 값으로 거른다. 목록 · page.total · 요약이 같은 조건이고 재고 없는 줄(includeUnstocked)은 싣지 않는다. 보내지 않으면 거르지 않는다. 근거: 웹 · PDA 목록을 끝까지 받지 않게(사용자 승인 2026-12-27)"
+     },
+     {
+      "name": "scopeLocationId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "이 위치와 그 아래 모든 위치의 재고만 — 구역 · 랙을 고르면 그 안의 셀까지 나온다. locationId 는 그 위치만이다. 이 조건만으로도 범위를 좁힌 것으로 본다. 단말은 자기 공장의 위치만. 재고 없는 줄(includeUnstocked)은 싣지 않는다. 근거: 웹 · PDA 목록을 끝까지 받지 않게(사용자 승인 2026-12-27)"
      }
     ],
     "security": [
@@ -1444,6 +1461,14 @@
        "type": "integer",
        "default": 50
       }
+     },
+     {
+      "name": "withCurrentQty",
+      "in": "query",
+      "schema": {
+       "type": "boolean"
+      },
+      "description": "true 면 줄마다 지금 재고(currentQty)를 함께 준다. 블라인드 실사에는 싣지 않는다. 보내지 않으면 채우지 않는다. 근거: 웹 · PDA 목록을 끝까지 받지 않게(사용자 승인 2026-12-27)"
      }
     ],
     "security": [
@@ -9400,6 +9425,14 @@
        "type": "integer",
        "default": 50
       }
+     },
+     {
+      "name": "withLines",
+      "in": "query",
+      "schema": {
+       "type": "boolean"
+      },
+      "description": "true 면 줄마다 라인(lines)을 함께 준다 — GET /logistics/stock-transfers/{stockTransferId}/lines 와 같은 값. 보내지 않으면 채우지 않는다. 근거: 웹 · PDA 목록을 끝까지 받지 않게(사용자 승인 2026-12-27)"
      }
     ],
     "security": [
@@ -14229,6 +14262,105 @@
     }
    }
   },
+  "/logistics/replenishment-requests/incoming": {
+   "get": {
+    "x-screens": [
+     "W-02-12"
+    ],
+    "tags": [
+     "logistics"
+    ],
+    "summary": "창고 보충으로 들어올 수량",
+    "description": "생산 창고 하나에 품목마다 창고 보충 요청으로 아직 들어올 수량을 준다 — 보충 요청을 새로 만들 때 이미 오고 있는 양을 보여 준다. 두 수량의 합이다. ① 아직 출고하지 않은 양(notIssuedQty): 끝나지 않은 보충 요청(replenishmentStatus 가 DISPATCHED · IN_PROGRESS) 줄마다 요청 − 출고, 음수면 0. ② 오는 중(onTheWayQty): GET /logistics/replenishment-requests/arrivals 의 WAITING 과 PARTIAL 출고 줄의 remainingQty 합 — 요청이 닫혔어도 센다. ⚠ W/O 출고로 오는 자재는 세지 않는다. 물은 품목마다 한 줄을 보낸 순서로 주고, 들어올 것이 없으면 0 이다. 근거: 웹 · PDA 목록을 끝까지 받지 않게(사용자 승인 2026-12-27)",
+    "parameters": [
+     {
+      "name": "plantId",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "생산 창고의 공장"
+     },
+     {
+      "name": "productionWarehouseId",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "보충받는 생산 창고"
+     },
+     {
+      "name": "itemIds",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "array",
+       "minItems": 1,
+       "maxItems": 200,
+       "items": {
+        "type": "integer",
+        "format": "int64",
+        "minimum": 1
+       }
+      },
+      "description": "품목들 — 쉼표로 이어 보낸다",
+      "style": "form",
+      "explode": false
+     }
+    ],
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "조회 결과",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ReplenishmentIncomingList"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음 — W-02-12(생산 창고 보충)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/logistics/replenishment-requests/arrivals": {
    "get": {
     "x-screens": ["W-02-12"],
@@ -16225,7 +16357,7 @@
        "type": "string",
        "maxLength": 100
       },
-      "description": "입하 LOT 번호·품목 코드(부분 일치)"
+      "description": "입하 LOT 번호 · 품목 코드 · 품목명(부분 일치, 대소문자 무시)"
      },
      {
       "name": "page",
@@ -16278,6 +16410,14 @@
        "type": "boolean"
       },
       "description": "줄마다 자재 관리 LOT(lots)과 이력(events)을 함께 받는다 — GET /logistics/inbound-lots/{inboundLotId} 와 같은 값. 켜지 않으면 채우지 않는다"
+     },
+     {
+      "name": "hasUnallocated",
+      "in": "query",
+      "schema": {
+       "type": "boolean"
+      },
+      "description": "true 면 응답의 unallocatedQty 가 0 보다 큰 입하 LOT 만, false 면 나머지만 — 반품 · 교환으로 배정할 수 없는 수량은 이미 빠진 값이다. 보내지 않으면 거르지 않는다. 근거: 웹 · PDA 목록을 끝까지 받지 않게(사용자 승인 2026-12-27)"
      }
     ],
     "security": [
@@ -17747,6 +17887,23 @@
        "type": "integer",
        "default": 50
       }
+     },
+     {
+      "name": "lotIds",
+      "in": "query",
+      "schema": {
+       "type": "array",
+       "minItems": 1,
+       "maxItems": 200,
+       "items": {
+        "type": "integer",
+        "format": "int64",
+        "minimum": 1
+       }
+      },
+      "description": "이 LOT 의 줄만 — 쉼표로 이어 보낸다. 다른 조건(labelState · 기간)과 함께 걸리고 unprintedCount 도 이 LOT 안에서 센다. 근거: 웹 · PDA 목록을 끝까지 받지 않게(사용자 승인 2026-12-27)",
+      "style": "form",
+      "explode": false
      }
     ],
     "security": [
@@ -21408,6 +21565,78 @@
      },
      "403": {
       "description": "권한 없음. 근거: W-02-12 · W-01-07",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/inventory/stocked-locations": {
+   "get": {
+    "x-screens": [
+     "W-06-07",
+     "W-CO-08"
+    ],
+    "tags": [
+     "inventory"
+    ],
+    "summary": "재고가 있는 위치",
+    "description": "창고 하나에서 재고가 있는 위치의 번호만 준다 — 위치마다 재고가 있는지만 보는 화면(위치 일괄 생성 · 창고 배치도)이 재고 잔액을 끝까지 받지 않게 한다. 도착한 재고와 이동 중 재고를 나눠 준다. 하위 위치의 재고를 상위 위치에 올려 세지 않는다. 번호 오름차순이고 쪽을 나누지 않는다. 근거: 웹 · PDA 목록을 끝까지 받지 않게(사용자 승인 2026-12-27)",
+    "parameters": [
+     {
+      "name": "warehouseId",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "창고"
+     }
+    ],
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "조회 결과",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/StockedLocations"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음 — W-06-07 · W-CO-08",
       "content": {
        "application/json": {
         "schema": {
@@ -28328,6 +28557,31 @@
      }
     }
    },
+   "StockedLocations": {
+    "type": "object",
+    "required": [
+     "locationIds",
+     "inTransitLocationIds"
+    ],
+    "properties": {
+     "locationIds": {
+      "type": "array",
+      "items": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "도착한 재고가 있는 위치 — 보유 수량이 0 보다 큰 재고 줄이 있다. 이동 중만 있는 위치는 들지 않는다"
+     },
+     "inTransitLocationIds": {
+      "type": "array",
+      "items": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "이동 중 재고가 있는 위치. 도착한 재고도 있으면 두 목록에 다 든다"
+     }
+    }
+   },
    "LocationStockZoneList": {
     "type": "object",
     "required": [
@@ -28949,6 +29203,11 @@
       "minimum": 0,
       "description": "장부 수량. 아직 세지 않은 줄은 지금 재고를 보이고, 실사 수량을 새로 저장하거나 바꿀 때 그 순간의 재고로 다시 읽는다 — 개시 뒤 재고가 움직여도 차이가 맞다(omf-all-around#411). 블라인드 실사에서는 내려보내지 않는다\n\n서버 구현 기준: 블라인드 실사이면 counted 값과 관계없이 이 키를 생략한다(통보 273 및 구현 코드 대조).",
       "example": 100
+     },
+     "currentQty": {
+      "type": "number",
+      "readOnly": true,
+      "description": "그 위치 · 품목 · LOT · 단위의 지금 재고 — 이동 중은 뺀다. withCurrentQty=true 일 때만 싣고, 블라인드 실사에는 싣지 않는다"
      },
      "countedQty": {
       "x-source-column": "counted_qty",
@@ -34609,6 +34868,13 @@
       "x-internal-note": "status_code 가 app.code_t 맨몸이라 값 집합이 데이터에 없다(#64 계열). enum 을 못박으면 값이 정해질 때 계약이 깨진다 — 공유계약 G-2 를 계약에도 적용한다.",
       "x-code-key": "CD-LOGISTICS-DOCUMENT-STATUS"
      },
+     "lines": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/StockTransferLine"
+      },
+      "description": "이동 라인(lineNo 순) — withLines=true 인 목록에만 싣는다"
+     },
      "versionNo": {
       "x-source-column": "version_no",
       "type": "integer",
@@ -36758,6 +37024,47 @@
      }
     },
     "description": "근거: 피처 004 생산 창고 보충 · omf-all-around#230"
+   },
+   "ReplenishmentIncomingList": {
+    "type": "object",
+    "required": [
+     "items"
+    ],
+    "properties": {
+     "items": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "required": [
+        "itemId",
+        "notIssuedQty",
+        "onTheWayQty",
+        "incomingQty"
+       ],
+       "properties": {
+        "itemId": {
+         "type": "integer",
+         "format": "int64"
+        },
+        "notIssuedQty": {
+         "type": "number",
+         "minimum": 0,
+         "description": "아직 출고하지 않은 양"
+        },
+        "onTheWayQty": {
+         "type": "number",
+         "minimum": 0,
+         "description": "출고했고 아직 받지 않은 양"
+        },
+        "incomingQty": {
+         "type": "number",
+         "minimum": 0,
+         "description": "notIssuedQty + onTheWayQty"
+        }
+       }
+      }
+     }
+    }
    },
    "ReplenishmentArrival": {
     "type": "object",

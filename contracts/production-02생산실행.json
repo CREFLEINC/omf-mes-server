@@ -6021,6 +6021,16 @@
        1002
       ],
       "description": "번호로 집은 W/O 들 — 쉼표로 이어 보낸다. 다른 조건과 AND 다. size 를 보낸 개수만큼 주면 한 쪽에 다 온다. 줄마다 productionWarehouseMode 도 싣는다(사용자 결정 2026-12-26)"
+     },
+     {
+      "name": "itemId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64",
+       "example": 1001
+      },
+      "description": "이 품목의 W/O 만. itemQ 와 달리 코드가 비슷한 다른 품목은 나오지 않는다. 근거: 웹 · PDA 목록을 끝까지 받지 않게(사용자 승인 2026-12-27)"
      }
     ],
     "security": [
