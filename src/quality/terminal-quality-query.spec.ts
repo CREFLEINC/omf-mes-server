@@ -1,5 +1,5 @@
-import { PrismaService } from '../prisma/prisma.service';
 import { TerminalQualityReadScope } from '../auth/terminal-quality-read-scope';
+import { PrismaService } from '../prisma/prisma.service';
 import { DefectRecordService } from './defect/defect-record.service';
 import { InspectionRequestService } from './inspection/inspection-request.service';
 

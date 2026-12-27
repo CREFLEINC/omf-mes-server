@@ -15,8 +15,9 @@ import {
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 
-import { currentTerminalInventoryScope } from '../../auth/terminal-inventory-scope';
 import { currentSession } from '../../auth/session-resolver.service';
+import { TerminalAccess } from '../../auth/terminal-access';
+import { assertTerminalInventoryScope, currentTerminalInventoryScope } from '../../auth/terminal-inventory-scope';
 import { Contract } from '../../common/contract';
 import { IdempotencyService, requestFingerprint } from '../../common/idempotency';
 import { runIdempotent } from '../../common/master';
@@ -58,6 +59,7 @@ export class InventoryCountController {
 
   @Get()
   @Contract('GET /inventory/counts')
+  @TerminalAccess(['MOBILE'], assertTerminalInventoryScope)
   list(@Req() request: Request, @Query() query: InventoryCountQuery): Promise<PagedResponse<InventoryCountView>> {
     return this.counts.list(query, currentTerminalInventoryScope(request)?.plantId);
   }
@@ -83,6 +85,8 @@ export class InventoryCountController {
 
   @Get(':inventoryCountId')
   @Contract('GET /inventory/counts/{inventoryCountId}')
+  // PDA 재고실사 화면이 실사 전체의 진행 건수(`summary`)를 읽는다(omf-mes-client#2815).
+  @TerminalAccess(['MOBILE'], assertTerminalInventoryScope)
   async get(
     @Param('inventoryCountId', ParseIntPipe) inventoryCountId: number,
     @Res({ passthrough: true }) response: Response,
@@ -94,6 +98,7 @@ export class InventoryCountController {
 
   @Get(':inventoryCountId/lines')
   @Contract('GET /inventory/counts/{inventoryCountId}/lines')
+  @TerminalAccess(['MOBILE'], assertTerminalInventoryScope)
   lines(
     @Param('inventoryCountId', ParseIntPipe) inventoryCountId: number,
     @Query() query: InventoryCountLineQuery,
@@ -103,6 +108,7 @@ export class InventoryCountController {
 
   @Put(':inventoryCountId/lines')
   @Contract('PUT /inventory/counts/{inventoryCountId}/lines')
+  @TerminalAccess(['MOBILE'], assertTerminalInventoryScope)
   replaceLines(
     @Req() request: Request,
     @Param('inventoryCountId', ParseIntPipe) inventoryCountId: number,

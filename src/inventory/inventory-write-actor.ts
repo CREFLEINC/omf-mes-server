@@ -1,9 +1,9 @@
 import { UnauthorizedException } from '@nestjs/common';
 import type { Request } from 'express';
 
-import { currentTerminalInventoryScope } from '../auth/terminal-inventory-scope';
 import { currentSession } from '../auth/session-resolver.service';
 import { TerminalWorkerAuditActor } from '../audit/terminal-worker-audit';
+import { currentTerminalInventoryScope } from '../auth/terminal-inventory-scope';
 
 export type InventoryWriteActor =
   | { appUserId: number; workerId?: never; terminalAudit?: never }

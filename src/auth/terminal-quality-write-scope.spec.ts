@@ -41,14 +41,11 @@ it('permits an active worker and a PQC request of its process or an OQC request 
   ] }, select: { inspection_request_id: true } });
 });
 
-it('rejects a request outside the terminal process and wrong terminal type', async () => {
+it('rejects a request outside the terminal process', async () => {
   const db = prisma();
   (db.inspection_request.findFirst as jest.Mock).mockResolvedValueOnce(null);
   await expect(assertTerminalQualityWriteScope(db, request(11), 'POST /quality/inspection-results', terminal))
     .rejects.toHaveProperty('status', 401);
-  await expect(assertTerminalQualityWriteScope(db, request(11), 'POST /quality/inspection-results', {
-    ...terminal, terminalTypeCode: 'MOBILE',
-  })).rejects.toHaveProperty('status', 401);
 });
 
 /** P-02-14 자재 불량 등록(장부 P-52) — 자재 불량 원천 · 단말 공장 LOT 만. */

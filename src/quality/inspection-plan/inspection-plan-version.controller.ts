@@ -17,7 +17,8 @@ import type { Request, Response } from 'express';
 
 import { Contract } from '../../common/contract';
 import { currentSession } from '../../auth/session-resolver.service';
-import { currentTerminalQualityReadScope } from '../../auth/terminal-quality-read-scope';
+import { TerminalAccess } from '../../auth/terminal-access';
+import { assertTerminalQualityReadScope, currentTerminalQualityReadScope } from '../../auth/terminal-quality-read-scope';
 import { IdempotencyService } from '../../common/idempotency';
 import { runIdempotent, runVersioned } from '../../common/master';
 import { setEtag } from '../../common/optimistic-lock';
@@ -44,6 +45,7 @@ export class InspectionPlanVersionController {
 
   @Get(':inspectionPlanVersionId')
   @Contract('GET /quality/inspection-plan-versions/{inspectionPlanVersionId}')
+  @TerminalAccess(['POP'], assertTerminalQualityReadScope)
   async get(
     @Req() request: Request,
     @Param('inspectionPlanVersionId', ParseIntPipe) versionId: number,
@@ -94,6 +96,7 @@ export class InspectionPlanVersionController {
 
   @Get(':inspectionPlanVersionId/items')
   @Contract('GET /quality/inspection-plan-versions/{inspectionPlanVersionId}/items')
+  @TerminalAccess(['POP'], assertTerminalQualityReadScope)
   async listItems(
     @Req() request: Request,
     @Param('inspectionPlanVersionId', ParseIntPipe) versionId: number,

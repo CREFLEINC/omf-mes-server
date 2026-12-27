@@ -2,7 +2,8 @@ import { Body, Controller, Get, HttpCode, HttpStatus, Param, ParseIntPipe, Post,
 import type { Request, Response } from 'express';
 
 import { currentSession } from '../../auth/session-resolver.service';
-import { currentTerminalQualityReadScope } from '../../auth/terminal-quality-read-scope';
+import { TerminalAccess } from '../../auth/terminal-access';
+import { assertTerminalQualityReadScope, currentTerminalQualityReadScope } from '../../auth/terminal-quality-read-scope';
 import { Contract } from '../../common/contract';
 import { FAMILY_CONFLICT_CODE, IdempotencyService } from '../../common/idempotency';
 import { runIdempotent, runVersioned } from '../../common/master';
@@ -52,6 +53,7 @@ export class NonconformanceController {
 
   @Get('nonconformances/:nonconformanceId')
   @Contract('GET /quality/nonconformances/{nonconformanceId}')
+  @TerminalAccess(['POP'], assertTerminalQualityReadScope)
   async get(
     @Req() request: Request,
     @Param('nonconformanceId', ParseIntPipe) nonconformanceId: number,

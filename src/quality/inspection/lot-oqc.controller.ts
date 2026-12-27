@@ -3,12 +3,14 @@ import type { Request } from 'express';
 
 import { currentSession } from '../../auth/session-resolver.service';
 import { TerminalContext, currentTerminal } from '../../auth/terminal-context';
-import { currentTerminalQualityWorkerId } from '../../auth/terminal-quality-write-scope';
 import { Contract } from '../../common/contract';
 import { ContractException, ERROR_CODE } from '../../common/errors';
 import { FAMILY_CONFLICT_CODE } from '../../common/idempotency';
 import { idempotencyContextOf } from '../../common/master';
 import type { TerminalWorkerAuditActor } from '../../audit/terminal-worker-audit';
+import { TerminalAccess } from '../../auth/terminal-access';
+import { assertTerminalQualityReadScope } from '../../auth/terminal-quality-read-scope';
+import { assertTerminalQualityWriteScope, currentTerminalQualityWorkerId } from '../../auth/terminal-quality-write-scope';
 import { requireTerminal } from '../../logistics/product-lot-split/product-lot-split-view';
 import { LotOqcLookupView, LotOqcQueryService } from './lot-oqc-query.service';
 import { LotOqcRefillCandidateView, LotOqcRefillQueryService } from './lot-oqc-refill-query.service';
@@ -32,6 +34,8 @@ export class LotOqcController {
 
   @Get('lot-oqc-inspections\\:lookup')
   @Contract('GET /quality/lot-oqc-inspections:lookup')
+  // 생산 창고 OQC(P-04-11 · 사용자 결정 2026-12-16) — 공장은 서비스가 단말 공장으로 건다(다른 공장 LOT 은 404).
+  @TerminalAccess(['POP'], assertTerminalQualityReadScope)
   lookup(@Req() request: Request, @Query('lotNo') lotNo: string): Promise<LotOqcLookupView> {
     return this.queries.lookup(lotNo, requireTerminal(request));
   }
@@ -39,6 +43,8 @@ export class LotOqcController {
   /** 불량을 뺀 자리를 채울 LOT(사용자 결정 2026-12-25) — POP 단말만. LOT 이 단말 공장의 것인지는 단말 품질 읽기 범위가 본다. */
   @Get('lot-oqc-inspections\\:refill-candidates')
   @Contract('GET /quality/lot-oqc-inspections:refill-candidates')
+  // 불량을 뺀 자리를 채울 LOT(사용자 결정 2026-12-25) — 가져올 LOT 은 서비스가 단말 공장으로 건다.
+  @TerminalAccess(['POP'], assertTerminalQualityReadScope)
   refillCandidates(
     @Req() request: Request,
     @Query('lotId', ParseIntPipe) lotId: number,
@@ -51,6 +57,7 @@ export class LotOqcController {
   /** POP 단말, 또는 관리웹 계정(사용자 결정 2026-12-21 — OQC 검사 관리 W-04-03 에서 LOT 의뢰를 판정한다). */
   @Post('lot-oqc-inspections')
   @Contract(CREATE)
+  @TerminalAccess(['POP'], assertTerminalQualityWriteScope)
   async create(@Req() request: Request, @Body() body: LotOqcInspectionCreate): Promise<LotOqcInspectionView> {
     const context = idempotencyContextOf(request, HttpStatus.CREATED, FAMILY_CONFLICT_CODE);
     const terminal = currentTerminal(request);
@@ -66,6 +73,7 @@ export class LotOqcController {
   /** 실수로 저장한 판정의 취소(사용자 결정 2026-12-25) — POP 단말만. */
   @Post('lot-oqc-inspections/:inspectionResultId\\:cancel')
   @Contract(CANCEL)
+  @TerminalAccess(['POP'], assertTerminalQualityWriteScope)
   @HttpCode(HttpStatus.OK)
   cancel(@Req() request: Request, @Param('inspectionResultId', ParseIntPipe) inspectionResultId: number): Promise<LotOqcCancelView> {
     const terminal = currentTerminal(request);

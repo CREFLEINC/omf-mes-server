@@ -7,29 +7,7 @@ import type { TerminalContext } from './terminal-context';
 import {
   assertTerminalInventoryScope,
   currentTerminalInventoryScope,
-  TERMINAL_INVENTORY_OPERATIONS,
 } from './terminal-inventory-scope';
-
-describe('TERMINAL_INVENTORY_OPERATIONS', () => {
-  it('allows only the reviewed mobile inventory routes and never blanket write access', () => {
-    expect(Object.keys(TERMINAL_INVENTORY_OPERATIONS)).toEqual([
-      'GET /inventory/balances',
-      'GET /inventory/material-stocks',
-      'GET /inventory/transaction-lines',
-      'GET /inventory/location-stocks',
-      'GET /inventory/location-stock-zones',
-      'GET /inventory/counts',
-      'GET /inventory/counts/{inventoryCountId}',
-      'GET /inventory/counts/{inventoryCountId}/lines',
-      'PUT /inventory/counts/{inventoryCountId}/lines',
-      'POST /inventory/adjustments',
-    ]);
-    expect(TERMINAL_INVENTORY_OPERATIONS['POST /inventory/counts']).toBeUndefined();
-    expect(TERMINAL_INVENTORY_OPERATIONS['POST /inventory/adjustments/{inventoryAdjustmentId}:post']).toBeUndefined();
-    // 재고 잔액은 창고 POP 의 재고 조회 화면(P-06-02)도 읽는다(사용자 결정 2026-12-02).
-    expect(TERMINAL_INVENTORY_OPERATIONS['GET /inventory/balances']).toEqual(['POP', 'MOBILE']);
-  });
-});
 
 describe('재고 잔액 조회 — 창고 POP 단말(P-06-02 · 사용자 결정 2026-12-02)', () => {
   const pop = (warehouseId: bigint | null): TerminalContext => ({
@@ -89,13 +67,11 @@ describe('자재별 재고 목록 — 창고 POP 단말(omf-mes-client#2758 · �
     await expect(read(pop(5n), { plantId: '2', warehouseId: '6' })).resolves.toMatchObject({ plantId: 1n });
   });
 
-  it('창고 없는 POP · 다른 공장의 창고 · PDA 는 401 이다', async () => {
-    const mobile: TerminalContext = { ...pop(5n), terminalTypeCode: 'MOBILE' };
+  it('창고 없는 POP · 다른 공장의 창고는 401 이다', async () => {
     for (const [terminal, query] of [
       [pop(null), { plantId: '1' }],
       [{ ...pop(5n), warehouseId: undefined }, { plantId: '1' }],
       [pop(5n), { plantId: '1', warehouseId: '9' }],
-      [mobile, { plantId: '1' }],
     ] as const) {
       await expect(read(terminal, query)).rejects.toBeInstanceOf(ContractException);
     }
@@ -122,14 +98,12 @@ describe('수불 줄 목록 — 창고 POP 단말(재고 조회 화면 개선 ·
     await expect(read(pop(5n), { lotId: '500', warehouseId: '5', locationId: '50' })).resolves.toMatchObject({ plantId: 1n });
   });
 
-  it('창고 없는 POP · 다른 공장의 창고 · 위치 · LOT · PDA 는 401 이다', async () => {
-    const mobile: TerminalContext = { ...pop(5n), terminalTypeCode: 'MOBILE' };
+  it('창고 없는 POP · 다른 공장의 창고 · 위치 · LOT 은 401 이다', async () => {
     for (const [terminal, query] of [
       [pop(null), { itemId: '7' }],
       [pop(5n), { itemId: '7', warehouseId: '9' }],
       [pop(5n), { itemId: '7', locationId: '99' }],
       [pop(5n), { lotId: '999' }],
-      [mobile, { itemId: '7' }],
     ] as const) {
       await expect(read(terminal, query)).rejects.toBeInstanceOf(ContractException);
     }

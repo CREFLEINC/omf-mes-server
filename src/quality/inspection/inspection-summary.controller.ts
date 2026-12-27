@@ -1,5 +1,7 @@
 import { Controller, Get, Param, ParseIntPipe, Query } from '@nestjs/common';
 
+import { TerminalAccess } from '../../auth/terminal-access';
+import { assertTerminalQualityReadScope } from '../../auth/terminal-quality-read-scope';
 import { Contract } from '../../common/contract';
 import { PagedResponse } from '../../common/pagination';
 import { InspectionMeasurementService, MeasurementListQuery, MeasurementView } from './inspection-measurement.service';
@@ -42,6 +44,7 @@ export class InspectionSummaryController {
 
   @Get(':inspectionResultId/measurements')
   @Contract('GET /quality/inspection-results/{inspectionResultId}/measurements')
+  @TerminalAccess(['POP'], assertTerminalQualityReadScope)
   measurementList(
     @Param('inspectionResultId', ParseIntPipe) inspectionResultId: number,
     @Query() query: MeasurementListQuery,

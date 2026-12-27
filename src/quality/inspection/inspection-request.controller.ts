@@ -2,8 +2,9 @@ import { Body, Controller, Get, HttpCode, HttpStatus, Param, ParseIntPipe, Post,
 import type { Request, Response } from 'express';
 
 import { currentSession } from '../../auth/session-resolver.service';
+import { TerminalAccess } from '../../auth/terminal-access';
+import { assertTerminalQualityReadScope, currentTerminalQualityReadScope } from '../../auth/terminal-quality-read-scope';
 import { Contract } from '../../common/contract';
-import { currentTerminalQualityReadScope } from '../../auth/terminal-quality-read-scope';
 import { FAMILY_CONFLICT_CODE, IdempotencyService } from '../../common/idempotency';
 import { idempotencyContextOf, runIdempotent } from '../../common/master';
 import { setEtag } from '../../common/optimistic-lock';
@@ -33,6 +34,7 @@ export class InspectionRequestController {
 
   @Get()
   @Contract('GET /quality/inspection-requests')
+  @TerminalAccess(['POP'], assertTerminalQualityReadScope)
   list(@Req() request: Request, @Query() query: InspectionRequestListQuery): Promise<PagedResponse<InspectionRequestView>> {
     return this.requests.list(query, currentTerminalQualityReadScope(request));
   }
@@ -40,6 +42,7 @@ export class InspectionRequestController {
   /** ETag = 의뢰 `version_no` — 수동 검사 수정 · 취소의 If-Match 원천(사용자 결정 2026-12-15). */
   @Get(':inspectionRequestId')
   @Contract('GET /quality/inspection-requests/{inspectionRequestId}')
+  @TerminalAccess(['POP'], assertTerminalQualityReadScope)
   async detail(
     @Req() request: Request,
     @Res({ passthrough: true }) response: Response,
@@ -60,6 +63,7 @@ export class InspectionRequestController {
   /** 시리얼 OQC — 이 의뢰의 회차들이 쓴 시리얼 판정(omf-all-around#68 · 장부 P-101). */
   @Get(':inspectionRequestId/oqc-serials')
   @Contract('GET /quality/inspection-requests/{inspectionRequestId}/oqc-serials')
+  @TerminalAccess(['POP'], assertTerminalQualityReadScope)
   oqcSerialsOf(@Param('inspectionRequestId', ParseIntPipe) inspectionRequestId: number) {
     return this.oqcSerials.ofRequest(inspectionRequestId);
   }

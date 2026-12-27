@@ -18,8 +18,10 @@ import { JwtService } from '@nestjs/jwt';
 import type { Request, Response } from 'express';
 
 import { currentSession } from '../../auth/session-resolver.service';
+import { TerminalAccess } from '../../auth/terminal-access';
 import { currentTerminal } from '../../auth/terminal-context';
-import { currentTerminalQualityWorkerId } from '../../auth/terminal-quality-write-scope';
+import { assertTerminalQualityReadScope } from '../../auth/terminal-quality-read-scope';
+import { assertTerminalQualityWriteScope, currentTerminalQualityWorkerId } from '../../auth/terminal-quality-write-scope';
 import { resolveTerminalId } from '../../auth/terminal-token';
 import { Contract } from '../../common/contract';
 import { FAMILY_CONFLICT_CODE, IdempotencyService } from '../../common/idempotency';
@@ -60,6 +62,8 @@ export class InspectionResultController {
 
   @Get()
   @Contract('GET /quality/inspection-results')
+  // PQC 패널이 작성중 회차를 되살린다(omf-all-around#107 · 장부 P-49) — 볼 수 있는 의뢰의 회차·측정치만.
+  @TerminalAccess(['POP'], assertTerminalQualityReadScope)
   list(@Query() query: InspectionResultListQuery): Promise<PagedResponse<InspectionResultView>> {
     return this.results.list(query);
   }
@@ -82,6 +86,7 @@ export class InspectionResultController {
    */
   @Post()
   @Contract('POST /quality/inspection-results')
+  @TerminalAccess(['POP'], assertTerminalQualityWriteScope)
   async create(@Req() request: Request, @Body() body: InspectionResultCreate): Promise<InspectionResultView> {
     const context = await this.contextOf(request);
     return runIdempotent(this.idempotency, request, HttpStatus.CREATED, () => this.writes.create(body, context), FAMILY_CONFLICT_CODE);

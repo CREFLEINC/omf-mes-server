@@ -1,7 +1,8 @@
 import { Controller, Get, Query, Req } from '@nestjs/common';
 import type { Request } from 'express';
 
-import { currentTerminalInventoryScope } from '../../auth/terminal-inventory-scope';
+import { TerminalAccess } from '../../auth/terminal-access';
+import { assertTerminalInventoryScope, currentTerminalInventoryScope } from '../../auth/terminal-inventory-scope';
 import { Contract } from '../../common/contract';
 import {
   BalanceQuery,
@@ -16,6 +17,8 @@ export class InventoryBalanceController {
 
   @Get()
   @Contract('GET /inventory/balances')
+  // POP 은 창고가 지정된 단말만 — 창고 POP 의 재고 조회 화면(P-06-02 · 사용자 결정 2026-12-02)이 읽는다.
+  @TerminalAccess(['POP', 'MOBILE'], assertTerminalInventoryScope)
   list(@Req() request: Request, @Query() query: BalanceQuery): Promise<BalanceResponse> {
     return this.balances.list(query, currentTerminalInventoryScope(request)?.plantId);
   }

@@ -14,15 +14,11 @@ import { TERMINAL_ACCESS, TerminalAccessRule, TerminalScope, TerminalType } from
 import { TerminalContext, attachTerminal } from './terminal-context';
 import { TERMINAL_READ_OPERATIONS, assertTerminalReadScope } from './terminal-read-policy';
 import { TERMINAL_PRODUCTION_OPERATIONS, assertTerminalProductionScope } from './terminal-production-scope';
-import { TERMINAL_INVENTORY_OPERATIONS, assertTerminalInventoryScope } from './terminal-inventory-scope';
 import { TERMINAL_LOGISTICS_OPERATIONS, assertTerminalLogisticsScope } from './terminal-logistics-scope';
-import { TERMINAL_QUALITY_READ_OPERATIONS, assertTerminalQualityReadScope } from './terminal-quality-read-scope';
-import { TERMINAL_QUALITY_WRITE_OPERATIONS, assertTerminalQualityWriteScope } from './terminal-quality-write-scope';
 import { TERMINAL_MOBILE_PRODUCTION_OPERATIONS, assertTerminalMobileProductionScope } from './terminal-mobile-production-scope';
 import { TERMINAL_LOT_WRITE_OPERATIONS, assertTerminalLotWriteScope } from './terminal-lot-write-scope';
 import { TERMINAL_MATERIAL_LOT_OPERATIONS, assertTerminalMaterialLotScope } from './terminal-material-lot-scope';
 import { TERMINAL_MATERIAL_RETURN_OPERATIONS, assertTerminalMaterialReturnScope } from './terminal-material-return-scope';
-import { TERMINAL_INSPECTION_SHEET_OPERATIONS, assertTerminalInspectionSheetScope } from './terminal-inspection-sheet-scope';
 import { withRequestWarehouse } from './terminal-request-warehouse';
 import { TerminalTokenRejected, bearerToken, resolveTerminalContext } from './terminal-token';
 import { TERMINAL_ACCESSIBLE_SCREENS_OPERATION, TERMINAL_REGISTRATION_OPERATION } from './terminal-registration-operation';
@@ -140,14 +136,10 @@ export class AuthenticationGuard implements CanActivate {
 /** 아직 핸들러 옆(`@TerminalAccess`)으로 옮기지 않은 표 — 앞의 것이 이긴다. 새 API 는 여기에 더하지 않는다. */
 const LISTED: ReadonlyArray<readonly [Readonly<Record<string, readonly TerminalType[]>>, TerminalScope]> = [
   [TERMINAL_LOGISTICS_OPERATIONS, assertTerminalLogisticsScope],
-  [TERMINAL_QUALITY_READ_OPERATIONS, assertTerminalQualityReadScope],
   [TERMINAL_READ_OPERATIONS, assertTerminalReadScope],
   [TERMINAL_PRODUCTION_OPERATIONS, assertTerminalProductionScope],
-  [TERMINAL_INVENTORY_OPERATIONS, assertTerminalInventoryScope],
-  [TERMINAL_QUALITY_WRITE_OPERATIONS, assertTerminalQualityWriteScope],
   [TERMINAL_MOBILE_PRODUCTION_OPERATIONS, assertTerminalMobileProductionScope],
   [TERMINAL_LOT_WRITE_OPERATIONS, assertTerminalLotWriteScope],
-  [TERMINAL_INSPECTION_SHEET_OPERATIONS, assertTerminalInspectionSheetScope],
   [TERMINAL_MATERIAL_LOT_OPERATIONS, assertTerminalMaterialLotScope],
   [TERMINAL_MATERIAL_RETURN_OPERATIONS, assertTerminalMaterialReturnScope],
 ];

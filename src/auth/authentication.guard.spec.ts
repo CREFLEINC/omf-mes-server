@@ -1,20 +1,21 @@
+import { join } from 'node:path';
+
 import { ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { JwtService } from '@nestjs/jwt';
 import type { Request } from 'express';
 
-import { CONTRACT_OPERATION } from '../common/contract';
+import { CONTRACT_OPERATION, collectBoundHandlers } from '../common/contract';
 import { ContractException } from '../common/errors';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuthenticationGuard } from './authentication.guard';
 import { currentSession } from './session-resolver.service';
 import { SessionResolver } from './session-resolver.service';
+import { TERMINAL_ACCESS, TerminalAccessRule } from './terminal-access';
 import { currentTerminal } from './terminal-context';
-import { currentTerminalInventoryScope } from './terminal-inventory-scope';
 import { TERMINAL_ACCESSIBLE_SCREENS_OPERATION, TERMINAL_REGISTRATION_OPERATION } from './terminal-registration-operation';
-import { TERMINAL_READ_OPERATIONS } from './terminal-read-policy';
-import { TERMINAL_QUALITY_READ_OPERATIONS } from './terminal-quality-read-scope';
 import { AuthCache } from './auth-cache';
+import { currentTerminalInventoryScope } from './terminal-inventory-scope';
 
 const jwt = new JwtService({ secret: 'fr004-terminal-auth-test-secret-long-enough' });
 
@@ -49,12 +50,22 @@ function setup(type: 'POP' | 'MOBILE' = 'MOBILE', options: { active?: boolean; v
   return { guard, prisma, token };
 }
 
+/** 실제 컨트롤러에 적힌 단말 규칙 — 오퍼레이션마다. */
+const rules = new Map<string, TerminalAccessRule>();
+beforeAll(async () => {
+  for (const { key, method } of await collectBoundHandlers(join(__dirname, '..'))) {
+    const rule = Reflect.getMetadata(TERMINAL_ACCESS, method) as TerminalAccessRule | undefined;
+    if (rule !== undefined) rules.set(key, rule);
+  }
+});
+
 function context(key: string, query: Record<string, unknown>, params: Record<string, string>, authorization?: string) {
   const headers: Record<string, string> = authorization ? { authorization } : {};
   const request = { headers, query, params, body: {},
     header: (name: string) => headers[name.toLowerCase()] } as unknown as Request;
   const handler = (): void => undefined;
   Reflect.defineMetadata(CONTRACT_OPERATION, key, handler);
+  if (rules.has(key)) Reflect.defineMetadata(TERMINAL_ACCESS, rules.get(key), handler);
   const execution = {
     getHandler: () => handler,
     switchToHttp: () => ({ getRequest: () => request }),
@@ -112,26 +123,16 @@ describe('FR-004/005 terminal bearer authentication', () => {
       accessibleScreensContext(`Bearer ${pop.token}`).execution))).toBe(401);
   });
 
-  // 품질 +2 — POP 시리얼 OQC 스캔·의뢰의 시리얼 판정(omf-all-around#68 · 장부 P-101): 44 → 46.
-  // +1 — PDA 제품 입고·적치의 위치 지정 품목(omf-all-around#293): 46 → 47.
-  // +1 — POP 반제품 후보(피처 018 · omf-all-around#365): 47 → 48.
-  // +1 — POP 실적 정정 화면의 실적 목록(GET /production/production-results).
-  it('keeps the 59 reviewed generic and quality read keys disjoint', () => {
-    const generic = Object.keys(TERMINAL_READ_OPERATIONS);
-    const quality = Object.keys(TERMINAL_QUALITY_READ_OPERATIONS);
-    // POP 「작업 이력」의 탭 둘(반납 · 툴 사용실적 · 사용자 결정 2026-12-09): 36 → 38.
-    // POP 교대 목록(교대 시작 뒤 작업자 확인 · 사용자 결정 2026-12-10): 38 → 39.
-    // POP 퍼지 목록(P-02-04 퍼지 탭 · 사용자 결정 2026-12-11): 39 → 40.
-    // 투입 미리 판정(사용자 결정 2026-12-16): 40 → 41.
-    // 실적 저장 전 초과 확인(사용자 결정 2026-12-21): 41 → 42.
-    // 피킹 목록을 뺐다 — 물류 범위(`terminal-logistics-scope.ts`)가 먼저 판정해 여기 검사는 닿지 않았다: 42 → 41.
-    // 품목명·규격 묶음 조회(사용자 결정 2026-12-26): 41 → 42.
-    // POP 의 W/O 상태 확인(사용자 승인 2026-12-27): 42 → 43.
-    expect(generic).toHaveLength(43);
-    // 생산 창고 OQC 스캔(P-04-11 · 사용자 결정 2026-12-16): 14 → 15. 채울 LOT 찾기(2026-12-25): 15 → 16.
-    expect(quality).toHaveLength(16);
-    expect(new Set([...generic, ...quality]).size).toBe(59);
-    expect([...generic, ...quality].every((key) => key.startsWith('GET '))).toBe(true);
+  it('핸들러 옆에 적은 단말 유형만 연다 — 다른 유형은 자원을 보기 전에 401 이다', async () => {
+    expect(rules.size).toBeGreaterThan(0);
+    for (const [key, rule] of rules) {
+      for (const type of ['POP', 'MOBILE'] as const) {
+        if (rule.types.includes(type)) continue;
+        const { guard, prisma, token } = setup(type);
+        expect([key, await statusOf(guard.canActivate(context(key, {}, {}, `Bearer ${token}`).execution))]).toEqual([key, 401]);
+        expect(prisma.worker.findFirst).not.toHaveBeenCalled();
+      }
+    }
   });
 
   it('accepts mobile worker-directory bearer without an account session and attaches its plant', async () => {

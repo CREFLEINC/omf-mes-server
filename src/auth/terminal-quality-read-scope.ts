@@ -12,31 +12,6 @@ type TerminalType = 'POP' | 'MOBILE';
 const OQC = 'OQC';
 const SHIPMENT_REQUEST = 'SHIPMENT_REQUEST';
 
-/** Exact quality/repair GETs in the POP and MOBILE client API inventory. */
-export const TERMINAL_QUALITY_READ_OPERATIONS: Readonly<Record<string, readonly TerminalType[]>> = {
-  'GET /quality/inspection-requests': ['POP'],
-  'GET /quality/inspection-requests/{inspectionRequestId}': ['POP'],
-  // PQC 패널이 작성중 회차를 되살린다(omf-all-around#107 · 장부 P-49) — 볼 수 있는 의뢰의 회차·측정치만.
-  'GET /quality/inspection-results': ['POP'],
-  'GET /quality/inspection-results/{inspectionResultId}/measurements': ['POP'],
-  // 시리얼 OQC(P-04-06 · omf-all-around#68 · 장부 P-101) — 단말 공장의 시리얼·의뢰만.
-  'GET /quality/oqc-serials/{serialNo}': ['POP'],
-  'GET /quality/inspection-requests/{inspectionRequestId}/oqc-serials': ['POP'],
-  // 생산 창고 OQC(P-04-11 · 사용자 결정 2026-12-16) — 공장은 서비스가 단말 공장으로 건다(다른 공장 LOT 은 404).
-  'GET /quality/lot-oqc-inspections:lookup': ['POP'],
-  // 불량을 뺀 자리를 채울 LOT(사용자 결정 2026-12-25) — 가져올 LOT 은 서비스가 단말 공장으로 건다.
-  'GET /quality/lot-oqc-inspections:refill-candidates': ['POP'],
-  'GET /quality/inspection-plan-versions/{inspectionPlanVersionId}': ['POP'],
-  'GET /quality/inspection-plan-versions/{inspectionPlanVersionId}/items': ['POP'],
-  'GET /quality/inspection-plans/{inspectionPlanId}': ['POP'],
-  'GET /quality/nonconformances/{nonconformanceId}': ['POP'],
-  'GET /quality/nonconformances/{nonconformanceId}/disposition-decisions': ['POP'],
-  // POP 은 P-02-14 자재 불량 등록이 고른다(장부 P-52).
-  'GET /quality/defect-codes': ['POP', 'MOBILE'],
-  'GET /quality/defect-records': ['MOBILE'],
-  'GET /production/repair-executions': ['MOBILE'],
-};
-
 /**
  * 의뢰 없이도 POP 이 읽는 기준 버전 — 확정된 OQC 기준. 생산 창고 OQC(P-04-11)는 판정을 저장할 때 의뢰가 생겨, 첫 판정 전에는
  * 의뢰로 범위를 걸 수 없다(사용자 결정 2026-12-16).
@@ -100,8 +75,6 @@ export async function terminalInspectionRequestWhere(
 export async function assertTerminalQualityReadScope(
   prisma: PrismaService, request: Request, key: string, terminal: TerminalContext,
 ): Promise<void> {
-  const types = TERMINAL_QUALITY_READ_OPERATIONS[key];
-  if (!types?.includes(terminal.terminalTypeCode as TerminalType)) throw denied();
   const scope: TerminalQualityReadScope = Object.freeze({
     plantId: terminal.plantId, terminalId: terminal.terminalId,
     terminalTypeCode: terminal.terminalTypeCode as TerminalType,

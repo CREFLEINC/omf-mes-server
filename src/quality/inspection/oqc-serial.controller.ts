@@ -1,7 +1,8 @@
 import { Controller, Get, Param, Req } from '@nestjs/common';
 import type { Request } from 'express';
 
-import { currentTerminalQualityReadScope } from '../../auth/terminal-quality-read-scope';
+import { TerminalAccess } from '../../auth/terminal-access';
+import { assertTerminalQualityReadScope, currentTerminalQualityReadScope } from '../../auth/terminal-quality-read-scope';
 import { Contract } from '../../common/contract';
 import { OqcSerialQueryService } from './oqc-serial-query.service';
 
@@ -12,6 +13,8 @@ export class OqcSerialController {
 
   @Get(':serialNo')
   @Contract('GET /quality/oqc-serials/{serialNo}')
+  // 시리얼 OQC(P-04-06 · omf-all-around#68 · 장부 P-101) — 단말 공장의 시리얼·의뢰만.
+  @TerminalAccess(['POP'], assertTerminalQualityReadScope)
   scan(@Req() request: Request, @Param('serialNo') serialNo: string) {
     return this.oqcSerials.scan(serialNo, currentTerminalQualityReadScope(request));
   }

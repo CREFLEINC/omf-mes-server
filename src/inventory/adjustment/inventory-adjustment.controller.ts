@@ -16,6 +16,8 @@ import {
 import type { Request, Response } from 'express';
 
 import { currentSession } from '../../auth/session-resolver.service';
+import { TerminalAccess } from '../../auth/terminal-access';
+import { assertTerminalInventoryScope } from '../../auth/terminal-inventory-scope';
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
 import { runCreateIdempotent, runIdempotent, runVersioned } from '../../common/master';
@@ -75,6 +77,7 @@ export class InventoryAdjustmentController {
    */
   @Post()
   @Contract('POST /inventory/adjustments')
+  @TerminalAccess(['MOBILE'], assertTerminalInventoryScope)
   async create(
     @Req() request: Request,
     @Res({ passthrough: true }) response: Response,

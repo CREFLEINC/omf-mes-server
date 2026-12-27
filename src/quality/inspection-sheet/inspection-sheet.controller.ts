@@ -16,7 +16,8 @@ import {
 import type { Request, Response } from 'express';
 
 import { currentSession } from '../../auth/session-resolver.service';
-import { currentTerminalInspectionSheetWorkerId } from '../../auth/terminal-inspection-sheet-scope';
+import { TerminalAccess } from '../../auth/terminal-access';
+import { assertTerminalInspectionSheetScope, currentTerminalInspectionSheetWorkerId } from '../../auth/terminal-inspection-sheet-scope';
 import { Contract } from '../../common/contract';
 import { messageLocale } from '../../common/errors';
 import { FAMILY_CONFLICT_CODE, IdempotencyService } from '../../common/idempotency';
@@ -139,6 +140,7 @@ export class InspectionSheetController {
 
   @Get(':inspectionSheetId')
   @Contract('GET /quality/inspection-sheets/{inspectionSheetId}')
+  @TerminalAccess(['POP'], assertTerminalInspectionSheetScope)
   async get(
     @Req() request: Request,
     @Param('inspectionSheetId', ParseIntPipe) id: number,
@@ -152,6 +154,7 @@ export class InspectionSheetController {
 
   @Put(':inspectionSheetId/header')
   @Contract('PUT /quality/inspection-sheets/{inspectionSheetId}/header')
+  @TerminalAccess(['POP'], assertTerminalInspectionSheetScope)
   async updateHeader(
     @Req() request: Request,
     @Res({ passthrough: true }) response: Response,
@@ -172,6 +175,7 @@ export class InspectionSheetController {
 
   @Put(':inspectionSheetId/steps/:stepCode')
   @Contract('PUT /quality/inspection-sheets/{inspectionSheetId}/steps/{stepCode}')
+  @TerminalAccess(['POP'], assertTerminalInspectionSheetScope)
   async writeStep(
     @Req() request: Request,
     @Res({ passthrough: true }) response: Response,
@@ -193,6 +197,7 @@ export class InspectionSheetController {
 
   @Put(':inspectionSheetId/ngs')
   @Contract('PUT /quality/inspection-sheets/{inspectionSheetId}/ngs')
+  @TerminalAccess(['POP'], assertTerminalInspectionSheetScope)
   async replaceNgs(
     @Req() request: Request,
     @Res({ passthrough: true }) response: Response,
@@ -225,6 +230,7 @@ export class InspectionSheetOpenController {
 
   @Post('inspection-sheets\\:open-by-serial')
   @Contract('POST /quality/inspection-sheets:open-by-serial')
+  @TerminalAccess(['POP'], assertTerminalInspectionSheetScope)
   @HttpCode(HttpStatus.OK)
   async openBySerial(
     @Req() request: Request,
