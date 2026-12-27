@@ -11,6 +11,7 @@ import {
   optionalText,
   referencePage,
   referenceWhere,
+  referenceEditability,
 } from '../../common/master';
 import { assertUpdated } from '../../common/optimistic-lock';
 import { PagedResponse, pagedResponse } from '../../common/pagination';
@@ -127,15 +128,10 @@ export class ProcessService {
     const automatic = await this.prisma.terminal_process.count({
       where: { process_id: row.process_id, terminal: { is_any_process: true } },
     });
-    const referenceCount =
-      (await countReferences(this.prisma, PROCESS_REFERRERS, row.process_id)) - automatic;
+    const referenceCount = await countReferences(this.prisma, PROCESS_REFERRERS, row.process_id, automatic);
     return {
       process: view(row),
-      editability: {
-        codeEditable: referenceCount === 0,
-        reason: referenceCount === 0 ? 'EDITABLE' : 'REFERENCED',
-        referenceCount,
-      },
+      editability: referenceEditability(referenceCount),
       routingUsage: await this.routingUsage(row.process_id),
       versionNo: row.version_no,
     };

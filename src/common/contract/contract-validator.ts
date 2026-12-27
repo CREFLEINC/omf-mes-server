@@ -40,12 +40,7 @@ export const OPENAPI_FORMATS = ['int32', 'double', 'float', 'binary', 'password'
  * ⛔ 2^53 초과 구간의 정밀도 손실은 여기서 막지 않는다 — 그 값은 반올림된 채 조회돼
  * 404 로 끝나고 500 이 아니다. 계약이 int64 를 허용한 이상 거절할 근거가 없다(통보 210).
  *
- * ⛔ **경로·질의에만 건다. 본문에는 걸지 않는다** — 본문 정수 범위는 I-28 이 이미
- * 자기 규칙으로 막고 있고(`recipients[].userId` 를 `MAX_SAFE_INTEGER` 초과에서
- * `code: RANGE` 로 거절 · `app-notification-preview.e2e-spec.ts`), 그 자리는 아직
- * «설계 미정 · 문의 번호 배정 대기(I-28 R-11)»다. 여기서 format 으로 먼저 잡으면
- * 이미 `RANGE` 를 받아 온 클라이언트가 말없이 `INVALID` 를 받게 되고, 다른 슬라이스가
- * 들고 있는 미결 판정을 공용 자리가 덮어쓴다. 신고된 결함도 경로·질의뿐이다.
+ * ⛔ **경로·질의에만 건다. 본문에는 걸지 않는다** — 신고된 결함이 경로·질의뿐이었다(통보 210).
  */
 const INT64_FORMAT = {
   type: 'number',

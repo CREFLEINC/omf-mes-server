@@ -20,6 +20,7 @@ import {
   optional,
   referencePage,
   referenceWhere,
+  referenceCountOf,
 } from '../../common/master';
 import { assertErpWarehouse } from './erp-warehouse-rules';
 import { assertLocationPrefixFormat, assertLocationPrefixKept, locationPrefixTaken } from './location-prefix';
@@ -174,12 +175,11 @@ export class WarehouseService {
     const row = await this.prisma.warehouse.findUnique({ where: { warehouse_id: warehouseId } });
     if (!row) throw new NotFoundException('없는 창고입니다.');
 
-    const [references, systemLocations] = await Promise.all([
-      countReferences(this.prisma, WAREHOUSE_REFERRERS, row.warehouse_id),
-      // 서버가 만든 위치(장부 P-145)는 창고와 함께 생긴다 — 세면 모든 창고 코드가 처음부터 잠긴다.
-      this.prisma.location.count({ where: { warehouse_id: row.warehouse_id, NOT: { system_role_code: null } } }),
-    ]);
-    const referenceCount = references - systemLocations;
+    // 서버가 만든 위치(장부 P-145)는 창고와 함께 생긴다 — 세면 모든 창고 코드가 처음부터 잠긴다.
+    const systemLocations = await this.prisma.location.count({
+      where: { warehouse_id: row.warehouse_id, NOT: { system_role_code: null } },
+    });
+    const referenceCount = await countReferences(this.prisma, WAREHOUSE_REFERRERS, row.warehouse_id, systemLocations);
     const fromErp = (await erpWarehouseName(this.prisma, row.warehouse_code)) !== null;
     return {
       warehouse: view(row),
@@ -187,7 +187,7 @@ export class WarehouseService {
       editability: {
         codeEditable: !fromErp && referenceCount === 0,
         reason: fromErp ? 'RECEIVED_FROM_ERP' : referenceCount === 0 ? 'EDITABLE' : 'REFERENCED',
-        referenceCount,
+        ...referenceCountOf(referenceCount),
       },
       versionNo: row.version_no,
     };

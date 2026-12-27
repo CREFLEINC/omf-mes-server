@@ -68,8 +68,7 @@ const RECIPIENT_USER = {
 type RecipientRow = Prisma.notification_department_recipientGetPayload<{ include: typeof RECIPIENT_USER }>;
 
 /**
- * 부서×이벤트 알림 설정(W-CO-11 · 장부 P-92). 기존 이벤트 단위 구독(`notification_subscription*`)은
- * 보존만 하고 쓰지 않는다(research R-10).
+ * 부서×이벤트 알림 설정(W-CO-11 · 장부 P-92).
  */
 @Injectable()
 export class NotificationSettingService {
@@ -127,7 +126,7 @@ export class NotificationSettingService {
     };
   }
 
-  /** 기존 구독 PUT 과 같은 순서 — 헤더 UPSERT → FOR UPDATE → 판 대조 → 수신자 치환 → 판 +1. */
+  /** 헤더 UPSERT → FOR UPDATE → 판 대조 → 수신자 치환 → 판 +1. */
   async replaceWithin(
     tx: Prisma.TransactionClient,
     departmentId: number,

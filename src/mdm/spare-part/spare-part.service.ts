@@ -5,7 +5,7 @@ import { ContractException, ERROR_CODE, ErrorItem } from '../../common/errors';
 import { assertUpdated } from '../../common/optimistic-lock';
 import { PagedResponse, pagedResponse } from '../../common/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
-import { Editability, ReferenceQuery, Referrer, countReferences, optional, referencePage, referenceWhere } from '../../common/master';
+import { Editability, ReferenceQuery, Referrer, countReferences, optional, referencePage, referenceWhere, referenceEditability } from '../../common/master';
 import {
   SparePartImportRow,
   parseSparePartWorkbook,
@@ -110,11 +110,7 @@ export class SparePartService {
     ]);
     return {
       sparePart: view(row),
-      editability: {
-        codeEditable: referenceCount === 0,
-        reason: referenceCount === 0 ? 'EDITABLE' : 'REFERENCED',
-        referenceCount,
-      },
+      editability: referenceEditability(referenceCount),
       mappedEquipmentCount,
       versionNo: row.version_no,
     };

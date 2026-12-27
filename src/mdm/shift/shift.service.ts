@@ -2,7 +2,7 @@ import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE, field } from '../../common/errors';
-import { Editability, Referrer, assertCodeValues, assertNotBlank, countReferences, optional } from '../../common/master';
+import { Editability, Referrer, assertCodeValues, assertNotBlank, countReferences, optional, referenceCountText, referenceEditability } from '../../common/master';
 import { assertUpdated } from '../../common/optimistic-lock';
 import { crossesMidnight, shiftTimeOf } from '../../core/calendar/shift-crossing';
 import { plantScopeFor } from '../../planning/production-order/production-order-scope';
@@ -79,11 +79,7 @@ export class ShiftService {
     const referenceCount = await countReferences(this.prisma, SHIFT_REFERRERS, row.shift_id);
     return {
       shift: shiftView(row),
-      editability: {
-        codeEditable: referenceCount === 0,
-        reason: referenceCount === 0 ? 'EDITABLE' : 'REFERENCED',
-        referenceCount,
-      },
+      editability: referenceEditability(referenceCount),
       versionNo: row.version_no,
     };
   }
@@ -129,7 +125,7 @@ export class ShiftService {
         const referenceCount = await countReferences(tx, SHIFT_REFERRERS, current.shift_id);
         if (referenceCount > 0) {
           throw new ContractException(HttpStatus.BAD_REQUEST, [
-            field('shiftCode', ERROR_CODE.INVALID, `이미 작업·실적에 쓰인 교대라 코드를 바꿀 수 없습니다(${referenceCount}건).`),
+            field('shiftCode', ERROR_CODE.INVALID, `이미 작업·실적에 쓰인 교대라 코드를 바꿀 수 없습니다(${referenceCountText(referenceCount)}).`),
           ]);
         }
       }

@@ -11,6 +11,9 @@ import {
   optional,
   referencePage,
   referenceWhere,
+  referenceCountOf,
+  referenceCountText,
+  referenceEditability,
 } from '../../common/master';
 import { assertUpdated } from '../../common/optimistic-lock';
 import { PagedResponse, pagedResponse } from '../../common/pagination';
@@ -206,13 +209,9 @@ export class MoldService {
           countReferences(tx, MOLD_REFERRERS, current.mold_id),
           this.labelIssueCount(current.mold_id, tx),
         ]);
-        const currentEditability = editability(referenceCount, labelIssueCount);
         // 공유계약 B-4 — 참조가 있거나 결과와 무관하게 라벨 이력이 있으면 코드를 못 바꾼다.
-        if (!currentEditability.codeEditable) {
-          throw codeLocked({
-            editability: currentEditability,
-            labelIssueCount,
-          });
+        if (!editability(referenceCount, labelIssueCount).codeEditable) {
+          throw codeLocked(referenceCount, labelIssueCount);
         }
         await this.assertCodeFree(
           current.plant_id,
@@ -465,20 +464,16 @@ export class MoldService {
 function editability(referenceCount: number, labelIssueCount: number): Editability {
   // ⛔ 라벨이 먼저다 — 코드가 현장에 물리적으로 나가 있으면 참조가 0이어도 잠근다(계약).
   if (labelIssueCount > 0) {
-    return { codeEditable: false, reason: 'LABEL_ISSUED', referenceCount };
+    return { codeEditable: false, reason: 'LABEL_ISSUED', ...referenceCountOf(referenceCount) };
   }
-  return {
-    codeEditable: referenceCount === 0,
-    reason: referenceCount === 0 ? 'EDITABLE' : 'REFERENCED',
-    referenceCount,
-  };
+  return referenceEditability(referenceCount);
 }
 
-function codeLocked(current: Pick<MoldResult, 'editability' | 'labelIssueCount'>): ContractException {
+function codeLocked(referenceCount: number, labelIssueCount: number): ContractException {
   const because =
-    current.editability.reason === 'LABEL_ISSUED'
-      ? `라벨이 ${current.labelIssueCount}회 발행돼 현장에 나가 있어`
-      : `이 툴을 가리키는 행이 ${current.editability.referenceCount}건 있어`;
+    labelIssueCount > 0
+      ? `라벨이 ${labelIssueCount}회 발행돼 현장에 나가 있어`
+      : `이 툴을 가리키는 행이 ${referenceCountText(referenceCount)} 있어`;
   return new ContractException(HttpStatus.BAD_REQUEST, [
     {
       scope: 'field',

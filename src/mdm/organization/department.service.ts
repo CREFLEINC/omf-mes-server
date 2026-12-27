@@ -5,7 +5,7 @@ import { ContractException, ERROR_CODE, ErrorItem } from '../../common/errors';
 import { assertUpdated } from '../../common/optimistic-lock';
 import { PagedResponse, pagedResponse } from '../../common/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
-import { Editability, ReferenceQuery, filter, optional, referencePage, referenceWhere } from '../../common/master';
+import { Editability, ReferenceQuery, Referrer, countReferences, filter, optional, referenceEditability, referencePage, referenceWhere } from '../../common/master';
 
 /** 계약 `Department` 와 동형. 필드는 `x-source-column` 을 그대로 따른다. */
 interface DepartmentView {
@@ -28,6 +28,17 @@ interface DepartmentWrite {
   parentDepartmentId?: number | null;
   businessUnitId?: number | null;
 }
+
+/** 역할은 서로 다르다(소속·결재자·담당·책임·상위). 잠금은 「가리키는 곳이 있는가」만 물으므로 가리지 않고 센다. */
+const DEPARTMENT_REFERRERS: readonly Referrer[] = [
+  ['app.app_user', 'department_id'],
+  ['mdm.worker', 'department_id'],
+  ['mdm.department', 'parent_department_id'],
+  ['app.approval_route_step', 'approver_department_id'],
+  ['app.exception_case', 'assigned_department_id'],
+  ['quality.defect_record', 'responsible_department_id'],
+  ['quality.nonconformance', 'responsible_department_id'],
+];
 
 type DepartmentRow = Prisma.departmentGetPayload<object>;
 
@@ -145,24 +156,7 @@ export class DepartmentService {
     if (row.source_system_code === 'ERP') {
       return { codeEditable: false, reason: 'RECEIVED_FROM_ERP', referenceCount: null };
     }
-    // 일곱 자리는 «역할»이 서로 다르다(소속·결재자·담당·책임·상위). 잠금이 묻는 것은
-    // 「이 부서를 가리키는 곳이 있는가」이므로 역할을 가리지 않고 전부 센다.
-    const id = row.department_id;
-    const counts = await Promise.all([
-      this.prisma.app_user.count({ where: { department_id: id } }),
-      this.prisma.worker.count({ where: { department_id: id } }),
-      this.prisma.department.count({ where: { parent_department_id: id } }),
-      this.prisma.approval_route_step.count({ where: { approver_department_id: id } }),
-      this.prisma.exception_case.count({ where: { assigned_department_id: id } }),
-      this.prisma.defect_record.count({ where: { responsible_department_id: id } }),
-      this.prisma.nonconformance.count({ where: { responsible_department_id: id } }),
-    ]);
-    const referenceCount = counts.reduce((sum, n) => sum + n, 0);
-    return {
-      codeEditable: referenceCount === 0,
-      reason: referenceCount === 0 ? 'EDITABLE' : 'REFERENCED',
-      referenceCount,
-    };
+    return referenceEditability(await countReferences(this.prisma, DEPARTMENT_REFERRERS, row.department_id));
   }
 
   /** ERP 수신본은 고칠 수 없다 — 고쳐도 다음 연계가 덮고, 그 사이 값이 갈린다. */
