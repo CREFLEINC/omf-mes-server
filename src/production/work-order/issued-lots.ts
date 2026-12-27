@@ -3,14 +3,14 @@ import { Prisma } from '@prisma/client';
 
 import { loadStockUomTable } from '../../core/bom';
 import { WIP_LOT_TYPE } from '../../core/lot';
-import { workOrderIssueLines } from '../../core/material-issue/work-order-issues';
+import { WorkOrderIssueLine, byWorkOrder, workOrderIs, workOrderIssueLinesMany } from '../../core/material-issue/work-order-issues';
 import { localDate } from '../../planning/production-plan/plan-window';
 import {
   ADJUSTMENT_KIND, InputState, LotTally, inputRequired, inputStateOf, reflectedReturn, remainingQty,
 } from './close-adjustment/close-adjustment-rules';
-import { converter } from './final-close-sources';
-import { inProcessInputLines } from './in-process-inputs';
-import { isTrackingSystemWorkOrder } from './tracking-work-order';
+import { Convert, converter } from './final-close-sources';
+import { inProcessInputLinesMany } from './in-process-inputs';
+import { TRACKING_FACTS_SELECT, isTrackingWorkOrder } from './tracking-work-order';
 import { countedConsumption } from '../../core/lot/counted-consumption';
 
 type Db = Prisma.TransactionClient;
@@ -58,55 +58,114 @@ const blank = (): LotTally => ({
  * 넘김(사용자 결정 2026-12-10)은 보낸 W/O 에서 빠지고 받은 W/O 에 더해진다 — 넘김으로만 받은 LOT 도 출고 없이 줄이 있다.
  */
 export async function loadIssuedLots(db: Db, workOrderId: bigint): Promise<IssuedLotFacts> {
-  const wo = await db.work_order.findUnique({
-    where: { work_order_id: workOrderId },
+  const facts = (await loadIssuedLotsMany(db, [workOrderId])).get(workOrderId);
+  if (facts === undefined) throw new NotFoundException('없는 MES W/O 입니다.');
+  return facts;
+}
+
+/** `loadIssuedLots` 를 여러 W/O 에 한 번에 — 질의 수가 W/O 수와 상관없다. 없는 W/O 는 빠진다. */
+export async function loadIssuedLotsMany(db: Db, workOrderIds: readonly bigint[]): Promise<Map<bigint, IssuedLotFacts>> {
+  const ids = [...new Set(workOrderIds)];
+  const orders = await db.work_order.findMany({
+    where: { work_order_id: { in: ids } },
     select: {
-      status_code: true, consumption_reconcile: true, routing_operation: { select: { material_input_managed: true } },
-      production_plan: { select: { production_order: { select: { plant: { select: { timezone_code: true } } } } } },
+      ...TRACKING_FACTS_SELECT, work_order_id: true, status_code: true, consumption_reconcile: true, routing_operation: { select: { material_input_managed: true } },
+      production_plan: { select: { created_automatically: true, production_order: { select: { plant: { select: { timezone_code: true } } } } } },
     },
   });
-  if (wo === null) throw new NotFoundException('없는 MES W/O 입니다.');
-  const [issues, returns, adjustments, trackingSystem, received, purges] = await Promise.all([
-    Promise.all([workOrderIssueLines(db, workOrderId), inProcessInputLines(db, workOrderId)]).then((lines) => lines.flat()),
-    db.$queryRaw<{ lot_id: bigint; qty: Prisma.Decimal; auto_qty: Prisma.Decimal | null }[]>`
-      SELECT mrl.lot_id, SUM(mrl.return_qty) AS qty, SUM(mrl.return_qty) FILTER (WHERE mr.auto_consumption_id IS NOT NULL) AS auto_qty
+  if (orders.length === 0) return new Map();
+  const [issues, inProcess, returns, adjustments, received, purges] = await Promise.all([
+    workOrderIssueLinesMany(db, ids),
+    inProcessInputLinesMany(db, ids),
+    db.$queryRaw<ReturnRow[]>`
+      SELECT mrl.work_order_id, mrl.lot_id, SUM(mrl.return_qty) AS qty, SUM(mrl.return_qty) FILTER (WHERE mr.auto_consumption_id IS NOT NULL) AS auto_qty
         FROM production.material_return_line mrl JOIN production.material_return mr ON mr.material_return_id = mrl.material_return_id
-       WHERE mrl.work_order_id = ${workOrderId} AND mr.status_code = 'RECEIVED'
-       GROUP BY mrl.lot_id`,
+       WHERE ${workOrderIs(Prisma.sql`mrl.work_order_id`, ids)} AND mr.status_code = 'RECEIVED'
+       GROUP BY mrl.work_order_id, mrl.lot_id`.then((rows) => byWorkOrder(rows, (row) => row)),
     db.work_order_close_adjustment.findMany({
-      where: { work_order_id: workOrderId, cancelled_at: null }, select: { lot_id: true, kind_code: true, qty: true },
-    }),
-    isTrackingSystemWorkOrder(db, workOrderId),
-    receivedTransfers(db, workOrderId),
-    db.material_purge.groupBy({ by: ['lot_id'], where: { work_order_id: workOrderId, cancelled_at: null }, _sum: { purge_qty: true } }),
+      where: { work_order_id: { in: ids }, cancelled_at: null }, select: { work_order_id: true, lot_id: true, kind_code: true, qty: true },
+    }).then((rows) => byWorkOrder(rows, (row) => row)),
+    receivedTransfersMany(db, ids),
+    db.material_purge.groupBy({ by: ['work_order_id', 'lot_id'], where: { work_order_id: { in: ids }, cancelled_at: null }, _sum: { purge_qty: true } })
+      .then((rows) => byWorkOrder(rows, (row) => row)),
   ]);
+  const sources = orders.map((order) => {
+    const id = order.work_order_id;
+    const lines = [...(issues.get(id) ?? []), ...(inProcess.get(id) ?? [])].filter((row) => row.lotTypeCode !== WIP_LOT_TYPE);
+    return {
+      order, today: localDate(new Date(), order.production_plan?.production_order.plant.timezone_code ?? 'Asia/Ho_Chi_Minh'),
+      issues: lines, returns: returns.get(id) ?? [], adjustments: adjustments.get(id) ?? [], received: received.get(id) ?? [], purges: purges.get(id) ?? [],
+    };
+  });
+  const converters = await convertersByDay(db, sources);
+  const tallied = sources.map((source) => ({ order: source.order, ...tallyLots(source, converters.get(source.today) ?? null) }));
+  const lotIds = [...new Set(tallied.flatMap(({ tallies }) => [...tallies.keys()]))];
+  const [scans, info] = await Promise.all([lastScans(db, ids, lotIds), lotNames(db, lotIds)]);
+  return new Map(tallied.map(({ order, tallies, lastIssued }) => {
+    const lastScanned = new Map((scans.get(order.work_order_id) ?? []).map((row) => [row.lot_id, row.at]));
+    const lots = [...tallies].flatMap(([lotId, tally]): IssuedLot[] => {
+      const row = info.get(lotId);
+      if (row === undefined) return [];
+      const lastScannedAt = lastScanned.get(lotId) ?? null;
+      return [{
+        lotId, lotNo: row.lot_no, itemId: row.item.item_id, itemCode: row.item.item_code, itemName: row.item.item_name, lotTypeCode: row.lot_type_code,
+        uomId: row.uom.uom_id, uomCode: row.uom.uom_code, tally: { ...tally, scanned: lastScannedAt !== null }, lastIssuedAt: lastIssued.get(lotId) ?? null, lastScannedAt,
+      }];
+    });
+    // 나중에 나간 LOT 이 위(US2-1) — 채움으로만 들어온 LOT 은 맨 아래.
+    lots.sort((a, b) => (b.lastIssuedAt?.getTime() ?? -1) - (a.lastIssuedAt?.getTime() ?? -1) || (a.lotId < b.lotId ? 1 : -1));
+    // 취소된 W/O 는 쓴 자재가 없다 — 나간 양이 모두 반납·이관·폐기됐는지만 보고, 투입 확인은 없다(사용자 결정 2026-12-20).
+    const cancelled = order.status_code === 'CANCELLED';
+    const trackingSystem = isTrackingWorkOrder(order);
+    return [order.work_order_id, {
+      workOrderId: order.work_order_id, inputScan: order.routing_operation.material_input_managed && !cancelled,
+      reconcileTarget: (order.consumption_reconcile || cancelled) && !trackingSystem, trackingSystem, lots,
+    }];
+  }));
+}
+
+type ReturnRow = { work_order_id: bigint; lot_id: bigint; qty: Prisma.Decimal; auto_qty: Prisma.Decimal | null };
+interface LotSources {
+  issues: WorkOrderIssueLine[];
+  returns: ReturnRow[];
+  adjustments: { lot_id: bigint; kind_code: string; qty: Prisma.Decimal | null }[];
+  received: ReceivedTransfer[];
+  purges: { lot_id: bigint; _sum: { purge_qty: Prisma.Decimal | null } }[];
+}
+
+/** 출고 단위가 LOT 단위와 다른 줄이 있을 때만 환산표를 읽는다 — 유효일이 공장 현지 오늘이라 날마다 하나다. */
+async function convertersByDay(db: Db, sources: readonly { today: string; issues: WorkOrderIssueLine[] }[]): Promise<Map<string, Convert>> {
+  const items = new Map<string, bigint[]>();
+  for (const { today, issues } of sources) {
+    const mixed = issues.filter((row) => row.uomId !== row.lotUomId).map((row) => row.itemId);
+    if (mixed.length > 0) items.set(today, [...(items.get(today) ?? []), ...mixed]);
+  }
+  return new Map(await Promise.all([...items].map(async ([today, ids]) => [today, converter(await loadStockUomTable(db, ids, today))] as const)));
+}
+
+/** W/O 하나의 LOT 마다 셈 — 투입 스캔 여부만 뒤에 붙는다. */
+function tallyLots(sources: LotSources, convert: Convert | null): { tallies: Map<bigint, LotTally>; lastIssued: Map<bigint, Date> } {
   const tallies = new Map<bigint, LotTally>();
   const lastIssued = new Map<bigint, Date>();
-  const lastScanned = new Map<bigint, Date>();
   const of = (lotId: bigint) => tallies.get(lotId) ?? tallies.set(lotId, blank()).get(lotId) as LotTally;
-  const materialIssues = issues.filter((row) => row.lotTypeCode !== WIP_LOT_TYPE);
-  const timezone = wo.production_plan?.production_order.plant.timezone_code ?? 'Asia/Ho_Chi_Minh';
-  const convert = materialIssues.some((row) => row.uomId !== row.lotUomId)
-    ? converter(await loadStockUomTable(db, materialIssues.map((row) => row.itemId), localDate(new Date(), timezone)))
-    : null;
-  for (const row of materialIssues) {
+  for (const row of sources.issues) {
     const qty = row.uomId === row.lotUomId || convert === null ? row.qty : convert(row.itemId, row.qty, row.uomId, row.lotUomId);
     const lot = of(row.lotId);
     // 단위를 바꿀 수 없는 출고 줄은 셀 수 없다 — 최종 마감 대조가 「환산 불가」로 막는다.
     if (qty !== null) lot.issued = lot.issued.plus(qty);
     lastIssued.set(row.lotId, row.issuedAt);
   }
-  for (const row of received) {
+  for (const row of sources.received) {
     of(row.lotId).transferredIn = of(row.lotId).transferredIn.plus(row.qty);
     const seen = lastIssued.get(row.lotId);
     if (seen === undefined || seen < row.at) lastIssued.set(row.lotId, row.at);
   }
-  for (const row of returns) {
+  for (const row of sources.returns) {
     if (tallies.has(row.lot_id)) Object.assign(of(row.lot_id), { warehouseReturn: new Prisma.Decimal(row.qty), autoReturned: new Prisma.Decimal(row.auto_qty ?? 0) });
   }
   // 퍼지는 출고·넘김으로 가진 LOT 에만 선다(등록이 막는다) — 가진 것이 없는 LOT 에 줄을 새로 만들지 않는다.
-  for (const row of purges) if (tallies.has(row.lot_id)) of(row.lot_id).purged = row._sum.purge_qty ?? ZERO;
-  for (const row of adjustments) {
+  for (const row of sources.purges) if (tallies.has(row.lot_id)) of(row.lot_id).purged = row._sum.purge_qty ?? ZERO;
+  for (const row of sources.adjustments) {
     const lot = of(row.lot_id);
     const qty = row.qty ?? ZERO;
     if (row.kind_code === ADJUSTMENT_KIND.FIELD_RETURN) lot.fieldReturn = lot.fieldReturn.plus(qty);
@@ -116,46 +175,39 @@ export async function loadIssuedLots(db: Db, workOrderId: bigint): Promise<Issue
     else if (row.kind_code === ADJUSTMENT_KIND.TRANSFER) lot.transferredOut = lot.transferredOut.plus(qty);
     else lot.confirmed = true;
   }
-  const lotIds = [...tallies.keys()];
-  if (lotIds.length > 0) {
-    const scanned = await db.$queryRaw<{ lot_id: bigint; at: Date }[]>`
-      SELECT mc.lot_id, MAX(mc.occurred_at) AS at FROM production.material_consumption mc
-       WHERE mc.work_order_id = ${workOrderId} AND mc.lot_id = ANY(${lotIds}::bigint[]) AND ${LIVE}
-       GROUP BY mc.lot_id`;
-    for (const row of scanned) {
-      of(row.lot_id).scanned = true;
-      lastScanned.set(row.lot_id, row.at);
-    }
-  }
-  const info = new Map((await db.lot.findMany({
+  return { tallies, lastIssued };
+}
+
+async function lastScans(db: Db, workOrderIds: readonly bigint[], lotIds: bigint[]) {
+  if (lotIds.length === 0) return new Map<bigint, { lot_id: bigint; at: Date }[]>();
+  return byWorkOrder(await db.$queryRaw<{ work_order_id: bigint; lot_id: bigint; at: Date }[]>`
+    SELECT mc.work_order_id, mc.lot_id, MAX(mc.occurred_at) AS at FROM production.material_consumption mc
+     WHERE ${workOrderIs(Prisma.sql`mc.work_order_id`, workOrderIds)} AND mc.lot_id = ANY(${lotIds}::bigint[]) AND ${LIVE}
+     GROUP BY mc.work_order_id, mc.lot_id`, (row) => row);
+}
+
+async function lotNames(db: Db, lotIds: bigint[]) {
+  return new Map((await db.lot.findMany({
     where: { lot_id: { in: lotIds } },
     select: { lot_id: true, lot_no: true, lot_type_code: true, item: { select: { item_id: true, item_code: true, item_name: true } }, uom: { select: { uom_id: true, uom_code: true } } },
   })).map((row) => [row.lot_id, row]));
-  const lots = lotIds.flatMap((lotId) => {
-    const row = info.get(lotId);
-    if (row === undefined) return [];
-    return [{
-      lotId, lotNo: row.lot_no, itemId: row.item.item_id, itemCode: row.item.item_code, itemName: row.item.item_name, lotTypeCode: row.lot_type_code,
-      uomId: row.uom.uom_id, uomCode: row.uom.uom_code, tally: of(lotId), lastIssuedAt: lastIssued.get(lotId) ?? null,
-      lastScannedAt: lastScanned.get(lotId) ?? null,
-    }];
-  });
-  // 나중에 나간 LOT 이 위(US2-1) — 채움으로만 들어온 LOT 은 맨 아래.
-  lots.sort((a, b) => (b.lastIssuedAt?.getTime() ?? -1) - (a.lastIssuedAt?.getTime() ?? -1) || (a.lotId < b.lotId ? 1 : -1));
-  // 취소된 W/O 는 쓴 자재가 없다 — 나간 양이 모두 반납·이관·폐기됐는지만 보고, 투입 확인은 없다(사용자 결정 2026-12-20).
-  const cancelled = wo.status_code === 'CANCELLED';
-  const reconcileTarget = (wo.consumption_reconcile || cancelled) && !trackingSystem;
-  return { workOrderId, inputScan: wo.routing_operation.material_input_managed && !cancelled, reconcileTarget, trackingSystem, lots };
 }
 
+export interface ReceivedTransfer { id: bigint; lotId: bigint; itemId: bigint; qty: Prisma.Decimal; at: Date }
+
 /** 그 W/O 가 넘겨받은 것(취소 안 된 넘김) — 등록 순서. 수량은 LOT 재고 단위다. */
-export async function receivedTransfers(db: Db, workOrderId: bigint): Promise<{ id: bigint; lotId: bigint; itemId: bigint; qty: Prisma.Decimal; at: Date }[]> {
+export async function receivedTransfers(db: Db, workOrderId: bigint): Promise<ReceivedTransfer[]> {
+  return (await receivedTransfersMany(db, [workOrderId])).get(workOrderId) ?? [];
+}
+
+async function receivedTransfersMany(db: Db, workOrderIds: readonly bigint[]): Promise<Map<bigint, ReceivedTransfer[]>> {
   const rows = await db.work_order_close_adjustment.findMany({
-    where: { to_work_order_id: workOrderId, kind_code: ADJUSTMENT_KIND.TRANSFER, cancelled_at: null },
+    where: { to_work_order_id: { in: [...workOrderIds] }, kind_code: ADJUSTMENT_KIND.TRANSFER, cancelled_at: null },
     orderBy: { work_order_close_adjustment_id: 'asc' },
-    select: { work_order_close_adjustment_id: true, lot_id: true, item_id: true, qty: true, created_at: true },
+    select: { work_order_close_adjustment_id: true, to_work_order_id: true, lot_id: true, item_id: true, qty: true, created_at: true },
   });
-  return rows.map((row) => ({ id: row.work_order_close_adjustment_id, lotId: row.lot_id, itemId: row.item_id, qty: row.qty ?? ZERO, at: row.created_at }));
+  return byWorkOrder(rows.map((row) => ({ ...row, work_order_id: row.to_work_order_id as bigint })),
+    (row) => ({ id: row.work_order_close_adjustment_id, lotId: row.lot_id, itemId: row.item_id, qty: row.qty ?? ZERO, at: row.created_at }));
 }
 
 /** 계약 `IssuedLotRow`. */

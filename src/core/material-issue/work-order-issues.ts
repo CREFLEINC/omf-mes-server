@@ -36,25 +36,50 @@ export interface WorkOrderIssueLine {
 type Db = Pick<Prisma.TransactionClient, '$queryRaw'>;
 
 interface Row {
-  goods_issue_line_id: bigint; item_id: bigint; lot_id: bigint; lot_no: string; lot_uom_id: bigint; lot_type_code: string;
+  work_order_id: bigint; goods_issue_line_id: bigint; item_id: bigint; lot_id: bigint; lot_no: string; lot_uom_id: bigint; lot_type_code: string;
   issue_qty: Prisma.Decimal; uom_id: bigint; issued_at: Date;
 }
+
+/** W/O 조건 — 한 건이면 `=` 로 건다. 투입 스캔처럼 한 건만 읽는 자리의 실행 계획을 여러 건 읽기 때문에 바꾸지 않는다. */
+export const workOrderIs = (column: Prisma.Sql, workOrderIds: readonly bigint[]): Prisma.Sql =>
+  (workOrderIds.length === 1 ? Prisma.sql`${column} = ${workOrderIds[0]}` : Prisma.sql`${column} = ANY(${[...workOrderIds]}::bigint[])`);
+
+/** 여러 W/O 를 한 번에 읽은 줄을 W/O 마다 나눈다 — W/O 안의 순서는 읽은 순서 그대로다. */
+export function byWorkOrder<R extends { work_order_id: bigint }, T>(rows: readonly R[], view: (row: R) => T): Map<bigint, T[]> {
+  const groups = new Map<bigint, T[]>();
+  for (const row of rows) {
+    const group = groups.get(row.work_order_id);
+    if (group === undefined) groups.set(row.work_order_id, [view(row)]);
+    else group.push(view(row));
+  }
+  return groups;
+}
+
+function readIssueLines(db: Db, workOrderIds: readonly bigint[], lots: Prisma.Sql): Promise<Row[]> {
+  return db.$queryRaw<Row[]>`
+    SELECT mir.work_order_id, gil.goods_issue_line_id, gil.item_id, gil.lot_id, l.lot_no, l.uom_id AS lot_uom_id, l.lot_type_code,
+           gil.issue_qty, gil.uom_id, gi.issued_at
+      FROM logistics.goods_issue_line gil ${ISSUE_REQUEST_PATH}
+      JOIN trace.lot l ON l.lot_id = gil.lot_id
+     WHERE ${workOrderIs(Prisma.sql`mir.work_order_id`, workOrderIds)} AND ${WORK_ORDER_ISSUE_POSTED} ${lots}
+     ORDER BY gi.issued_at, gil.goods_issue_line_id`;
+}
+
+const issueLine = (row: Row): WorkOrderIssueLine => ({
+  goodsIssueLineId: row.goods_issue_line_id, itemId: row.item_id, lotId: row.lot_id, lotNo: row.lot_no, lotUomId: row.lot_uom_id,
+  lotTypeCode: row.lot_type_code, qty: new Prisma.Decimal(row.issue_qty), uomId: row.uom_id, issuedAt: row.issued_at,
+});
 
 /** 그 W/O 귀속 출고 줄, 출고 시각 순(같으면 줄 id 순). `lotIds` 를 주면 그 LOT 만. */
 export async function workOrderIssueLines(db: Db, workOrderId: bigint, options: { lotIds?: readonly bigint[] } = {}): Promise<WorkOrderIssueLine[]> {
   if (options.lotIds !== undefined && options.lotIds.length === 0) return [];
   const lots = options.lotIds === undefined ? Prisma.empty : Prisma.sql`AND gil.lot_id = ANY(${[...new Set(options.lotIds)]}::bigint[])`;
-  const rows = await db.$queryRaw<Row[]>`
-    SELECT gil.goods_issue_line_id, gil.item_id, gil.lot_id, l.lot_no, l.uom_id AS lot_uom_id, l.lot_type_code,
-           gil.issue_qty, gil.uom_id, gi.issued_at
-      FROM logistics.goods_issue_line gil ${ISSUE_REQUEST_PATH}
-      JOIN trace.lot l ON l.lot_id = gil.lot_id
-     WHERE mir.work_order_id = ${workOrderId} AND ${WORK_ORDER_ISSUE_POSTED} ${lots}
-     ORDER BY gi.issued_at, gil.goods_issue_line_id`;
-  return rows.map((row) => ({
-    goodsIssueLineId: row.goods_issue_line_id, itemId: row.item_id, lotId: row.lot_id, lotNo: row.lot_no, lotUomId: row.lot_uom_id,
-    lotTypeCode: row.lot_type_code, qty: new Prisma.Decimal(row.issue_qty), uomId: row.uom_id, issuedAt: row.issued_at,
-  }));
+  return (await readIssueLines(db, [workOrderId], lots)).map(issueLine);
+}
+
+/** `workOrderIssueLines` 를 여러 W/O 에 한 번에 — 출고가 없는 W/O 는 빠진다. */
+export async function workOrderIssueLinesMany(db: Db, workOrderIds: readonly bigint[]): Promise<Map<bigint, WorkOrderIssueLine[]>> {
+  return byWorkOrder(await readIssueLines(db, workOrderIds, Prisma.empty), issueLine);
 }
 
 /** 그 W/O 출고 중 취소를 요청하고 아직 끝나지 않은 것의 LOT 번호 — 위 조회(`WORK_ORDER_ISSUE_POSTED`)에는 나오지 않는다. */

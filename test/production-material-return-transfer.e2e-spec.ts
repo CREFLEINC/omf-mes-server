@@ -11,7 +11,7 @@ import { configureApp } from '../src/app.setup';
 import { materialLotLabelQty } from '../src/core/lot';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { remainingQty } from '../src/production/work-order/close-adjustment/close-adjustment-rules';
-import { loadIssuedLots } from '../src/production/work-order/issued-lots';
+import { loadIssuedLots, loadIssuedLotsMany } from '../src/production/work-order/issued-lots';
 import { MaterialReturnFixture, RETURNS } from './support/material-return-fixture';
 import { contractValidator } from './support/wip-lot-fixture';
 
@@ -238,5 +238,32 @@ describe('반납 입고 — 넘긴 LOT 의 귀속 (e2e)', () => {
     await fx.finalize(a.workOrderId);
     expect(await holder(lot.lotNo)).toEqual([Number(a.workOrderId), 70]);
     expect(await lotsOf(a)).toEqual([[Number(lot.lotId), 80, 70, expect.any(Number)]]);
+  });
+
+  it('⭐ W/O 여럿을 한 번에 세도 하나씩 센 것과 같다 — 같은 LOT 을 나눠 가진 W/O 의 반납·넘김·투입이 섞이지 않는다', async () => {
+    const [a, b] = [await fx.workOrder(), await fx.workOrder()];
+    const lot = await fx.lot('A');
+    await fx.issue(lot.lotId, 100, a.workOrderId);
+    await handOver(a, b, lot.lotId, 20);
+    const stock = await prisma.lot.findUniqueOrThrow({ where: { lot_id: lot.lotId } });
+    await prisma.material_purge.create({
+      data: {
+        work_order_id: a.workOrderId, item_id: stock.item_id, lot_id: lot.lotId, purge_qty: 3, uom_id: stock.uom_id, reason_code: 'ETC',
+        worker_id: fx.pop.workerId, occurred_at: new Date(), idempotency_key: `${fx.run}-many`,
+      },
+    });
+    await prisma.material_consumption.create({ data: {
+      consumption_no: `${fx.run}-many`, work_order_id: b.workOrderId, item_id: stock.item_id, lot_id: lot.lotId, input_qty: 5, uom_id: stock.uom_id,
+      consumption_type_code: 'SCAN', status_code: 'POSTED', worker_id: fx.pop.workerId, occurred_at: new Date(), idempotency_key: `${fx.run}-many`,
+    } });
+    const ids = (await prisma.work_order.findMany({ where: { work_order_no: { contains: `${fx.run}-WO` } }, select: { work_order_id: true } })).map((row) => row.work_order_id);
+
+    await prisma.$transaction(async (tx) => {
+      const many = await loadIssuedLotsMany(tx, ids);
+      expect(many.size).toBe(ids.length);
+      for (const id of ids) expect(many.get(id)).toEqual(await loadIssuedLots(tx, id));
+      const shared = [a, b].map((wo) => many.get(wo.workOrderId)?.lots.find((row) => row.lotId === lot.lotId)?.tally);
+      expect(shared.map((row) => [Number(row?.purged), row?.scanned])).toEqual([[3, false], [0, true]]);
+    });
   });
 });
