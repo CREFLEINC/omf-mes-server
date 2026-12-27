@@ -18,6 +18,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import type { Request, Response } from 'express';
 
 import { TerminalAccess } from '../../auth/terminal-access';
+import { assertTerminalMaintenanceReadScope } from '../../auth/terminal-maintenance-read-scope';
 import { assertTerminalMaintenanceScope } from '../../auth/terminal-maintenance-scope';
 import { ATTACHMENT_UPLOAD_OPTIONS } from '../../common/attachment-storage';
 import { Contract } from '../../common/contract';
@@ -56,6 +57,7 @@ export class BreakdownController {
 
   @Get()
   @Contract('GET /maintenance/breakdowns')
+  @TerminalAccess(['POP', 'MOBILE'], assertTerminalMaintenanceReadScope)
   list(@Query() query: BreakdownQuery): Promise<BreakdownList> {
     return this.queries.list(query);
   }

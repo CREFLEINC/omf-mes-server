@@ -15,6 +15,7 @@ import {
 import type { Request, Response } from "express";
 
 import { TerminalAccess } from "../../auth/terminal-access";
+import { assertTerminalMaintenanceReadScope } from "../../auth/terminal-maintenance-read-scope";
 import { assertTerminalMaintenanceScope } from "../../auth/terminal-maintenance-scope";
 import { Contract } from "../../common/contract";
 import { IdempotencyService } from "../../common/idempotency";
@@ -53,12 +54,14 @@ export class DowntimeController {
 
   @Get()
   @Contract("GET /maintenance/downtimes")
+  @TerminalAccess(["POP"], assertTerminalMaintenanceReadScope)
   list(@Query() query: DowntimeQuery): Promise<DowntimeList> {
     return this.queries.list(query);
   }
 
   @Get("summary")
   @Contract("GET /maintenance/downtimes/summary")
+  @TerminalAccess(["POP"], assertTerminalMaintenanceReadScope)
   summary(@Query() query: DowntimeSummaryQuery): Promise<DowntimeSummaryView> {
     return this.summaries.read(query);
   }

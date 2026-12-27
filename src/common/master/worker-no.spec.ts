@@ -161,7 +161,6 @@ const WORKER_TABLE_READERS = [
   'auth/terminal-mobile-production-scope.ts',
   'auth/terminal-production-scope.ts',
   'auth/terminal-quality-write-scope.ts',
-  'auth/terminal-read-policy.ts',
   SHARED,
   // 인계 알림 「적치 대기」의 처리자 이름(피처 009) — 이미 판정된 작업자 id 로 이름만 읽는다. 사번 판정이 아니다.
   'core/lot/putaway-pending-handover.ts',
