@@ -153,6 +153,10 @@ describe('피처 005 S12 — W-01-16 배정 수정·최종 마감·불변 (e2e)'
       iqc: expect.objectContaining({ statusCode: 'COMPLETED', overallJudgmentCode: 'ACCEPTED' }),
       poAllocations: [expect.objectContaining({ purchaseOrderLineId: Number(fullOrderLine), qty: 20, excessQty: 0 })],
     });
+    // 검색어는 품목명으로도 찾는다.
+    const byName = async (q: string) => ((await get(`${LOTS}?plantId=${String(ids.plant)}&supplierId=${String(ids.s1)}&q=${encodeURIComponent(q)}`).expect(200)).body.items as Row[]).map((row) => row.inboundLotId);
+    expect(await byName('기록자재')).toContain(full.inboundLotId);
+    expect(await byName('기록무검사')).not.toContain(full.inboundLotId);
     const legacyRows = await get(`${LOTS}?plantId=${String(ids.plant)}&erpSendModeCode=PER_RECEIPT`).expect(200);
     expect((legacyRows.body.items as Row[]).map((row) => row.inboundLotId)).toEqual([legacy]);
   });

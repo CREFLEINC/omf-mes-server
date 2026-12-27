@@ -32,6 +32,8 @@ export interface InventoryCountLineQuery {
   locationId?: unknown;
   itemId?: unknown;
   uncountedOnly?: unknown;
+  /** 줄마다 지금 재고(`currentQty`)를 함께 — 블라인드 실사에는 주지 않는다. */
+  withCurrentQty?: unknown;
   varianceOnly?: unknown;
   page?: unknown;
   size?: unknown;
@@ -124,16 +126,17 @@ export class InventoryCountQueryService {
       }),
       prisma.inventory_count_line.count({ where }),
     ]);
-    const live = header.blind_count ? new Map<string, Prisma.Decimal>() : await liveBookOf(prisma, rows);
+    // 블라인드는 지금 재고도 주지 않는다 — 장부가 드러난다.
+    const withCurrentQty = boolean(query.withCurrentQty) && !header.blind_count;
+    const live = header.blind_count ? new Map<string, Prisma.Decimal>() : await liveBookOf(prisma, withCurrentQty ? rows : rows.filter((row) => !row.counted));
     // 잠김은 실사 저장이 거절하는 판정(`countLineHolds` 의 LOCKED)을 그대로 내린다 — 화면이 결재 상세를 따로 읽지 않는다(#451).
     const holds = await countLineHolds(prisma, rows.map((row) => row.inventory_count_line_id));
     return pagedResponse(
-      rows.map((row) => inventoryCountLineView(
-        row,
-        header.blind_count,
-        row.counted ? undefined : live.get(dimensionOf(row)) ?? new Prisma.Decimal(0),
-        holds.get(row.inventory_count_line_id)?.lockCode ?? null,
-      )),
+      rows.map((row) => {
+        const current = live.get(dimensionOf(row)) ?? new Prisma.Decimal(0);
+        const line = inventoryCountLineView(row, header.blind_count, row.counted ? undefined : current, holds.get(row.inventory_count_line_id)?.lockCode ?? null);
+        return withCurrentQty ? { ...line, currentQty: current.toNumber() } : line;
+      }),
       total,
       page,
     );
@@ -146,20 +149,19 @@ const dimensionOf = (row: Dimension): string =>
   `${String(row.location_id)}:${String(row.item_id)}:${String(row.lot_id)}:${String(row.uom_id)}`;
 
 /**
- * 아직 세지 않은 줄의 장부는 «지금 재고»다(omf-all-around#411) — 개시 때 찍은 값을 보이면 그 사이 움직인 재고와
+ * 줄마다 지금 재고. 아직 세지 않은 줄의 장부는 «지금 재고»다(omf-all-around#411) — 개시 때 찍은 값을 보이면 그 사이 움직인 재고와
  * 다른 차이를 화면이 계산한다. 저장할 때도 서버가 그 순간 재고로 다시 읽는다.
  */
 async function liveBookOf(
   prisma: CountClient,
-  rows: (Dimension & { counted: boolean })[],
+  rows: Dimension[],
 ): Promise<Map<string, Prisma.Decimal>> {
-  const uncounted = rows.filter((row) => !row.counted);
-  if (uncounted.length === 0) return new Map();
+  if (rows.length === 0) return new Map();
   const sums = await prisma.inventory_balance.groupBy({
     by: ['location_id', 'item_id', 'lot_id', 'uom_id'],
     where: {
-      location_id: { in: [...new Set(uncounted.map((row) => row.location_id))] },
-      item_id: { in: [...new Set(uncounted.map((row) => row.item_id))] },
+      location_id: { in: [...new Set(rows.map((row) => row.location_id))] },
+      item_id: { in: [...new Set(rows.map((row) => row.item_id))] },
       // 개시 장부(`snapshotOf`)와 같이 이동 중은 뺀다.
       inventory_status_code: { not: 'IN_TRANSIT' },
     },

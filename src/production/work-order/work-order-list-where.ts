@@ -28,6 +28,8 @@ export interface WorkOrderListQuery {
   plannedMoldId?: number;
   plannedShiftId?: number;
   itemQ?: string;
+  /** 이 품목만 — `itemQ` 는 코드가 비슷한 품목도 낸다. */
+  itemId?: number;
   /** `itemQ` 품목의 BOM 하위 품목 W/O 도 낸다 — 하위 품목은 `workOrderListWhere` 가 DB 로 모아 넘긴다(#1252). */
   includeBomChildren?: boolean;
   workOrderTypeCode?: string;
@@ -199,6 +201,7 @@ export function buildWorkOrderWhere(
     ] },
     eq('planned_shift_id', query.plannedShiftId),
     itemWhere(query.itemQ, bomChildItemIds),
+    eq('item_id', query.itemId),
     eq('work_order_type_code', query.workOrderTypeCode),
     query.excludeWorkOrderTypeCode === undefined ? {} : { work_order_type_code: { not: query.excludeWorkOrderTypeCode } },
     plannedStartWhere(query.plannedStartFrom, query.plannedStartTo),

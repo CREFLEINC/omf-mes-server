@@ -29,6 +29,8 @@ export interface InventoryCountLineView {
   itemId: number;
   lotId: number | null;
   systemQty?: number;
+  /** `withCurrentQty` 목록에만. */
+  currentQty?: number;
   countedQty: number;
   varianceQty: number;
   uomId: number;
