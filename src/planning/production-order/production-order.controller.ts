@@ -4,6 +4,7 @@ import type { Request, Response } from 'express';
 
 import { currentSession } from '../../auth/session-resolver.service';
 import { Contract } from '../../common/contract';
+import { HeavyRead } from '../../common/http/heavy-read';
 import { FAMILY_CONFLICT_CODE, IdempotencyService } from '../../common/idempotency';
 import { runIdempotent } from '../../common/master';
 import { ifMatchVersion, setEtag } from '../../common/optimistic-lock';
@@ -37,6 +38,7 @@ export class ProductionOrderController {
 
   @Get()
   @Contract('GET /planning/production-orders')
+  @HeavyRead()
   async list(@Req() request: Request, @Query() query: ProductionOrderListQuery): Promise<PagedResponse<ProductionOrderView>> {
     const actor = userOf(request);
     const { linkTargetFor, stockDirectRegistrationLinkFor, ...filters } = query;

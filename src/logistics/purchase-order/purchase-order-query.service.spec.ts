@@ -8,7 +8,7 @@ import { purchaseOrderLineView } from './purchase-order-view';
 type Args = Record<string, unknown>;
 
 /** 입하 LOT 이 없는 발주 — 단계 묶음 수는 이 스펙의 관심이 아니다. */
-const NO_LOTS = { lotsOf: async () => [] } as unknown as InboundProgressService;
+const NO_LOTS = { openLotsOf: async () => [] } as unknown as InboundProgressService;
 
 const orderRow = (overrides: Args = {}): Args => ({
   purchase_order_id: 1n,
@@ -221,7 +221,7 @@ describe('PurchaseOrderQueryService', () => {
     /** 발주 id 와 LOT 단계(+ 입하 줄 id — 없으면 줄마다 다르다). 판정은 `inbound-stage.spec.ts` 가 본다. */
     const lots = (rows: [bigint, string, number?][]): InboundProgressService =>
       ({
-        lotsOf: async (ids: bigint[]) =>
+        openLotsOf: async (ids: bigint[]) =>
           rows
             .map(([purchaseOrderId, stageCode, lineId], index) => ({
               purchaseOrderId,
