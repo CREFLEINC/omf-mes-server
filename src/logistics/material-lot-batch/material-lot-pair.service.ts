@@ -62,15 +62,26 @@ interface SupplierRow {
 
 const LABEL = 'MATERIAL_LOT_LABEL';
 
-/** 공급사·품목마다 마지막 라벨 발행 — 받은 LOT 도 센다. 받으면 원천이 입하 줄로 바뀌어 공급사는 입하 LOT 에서 읽는다(「입하된」 탭과 같은 짝). */
-export function lastIssueSql(plant: number): Prisma.Sql {
-  return Prisma.sql`
-    SELECT coalesce(b.supplier_id, il.supplier_id) AS supplier_id, l.item_id, max(d.issued_at) AS last_issued_at
-      FROM app.document_issue_log d JOIN trace.lot l ON l.lot_id = d.lot_id
-      LEFT JOIN trace.material_lot_batch b ON l.source_type_code = ${MATERIAL_LOT_BATCH_SOURCE} AND b.material_lot_batch_id = l.source_id
-      LEFT JOIN trace.inbound_lot il ON il.inbound_lot_id = l.inbound_lot_id
-     WHERE d.document_type_code = ${LABEL} AND l.plant_id = ${plant} AND l.lot_type_code = 'MATERIAL'
-     GROUP BY 1, 2`;
+/**
+ * 공급사·품목 하나의 마지막 라벨 발행 — 받은 LOT 도 센다. 받으면 원천이 입하 줄로 바뀌어 공급사는 입하 LOT 에서 읽는다(「입하된」 탭과 같은 짝).
+ * 그 공급사·품목의 LOT 에서 출발한다. 라벨 기록에서 출발하면 봉지 라벨까지 모두 읽는다(1년이면 백만 건이 넘는다).
+ * `OFFSET 0` 은 LOT 과 라벨을 하나씩 색인으로 찾게 한다 — 없으면 DB 가 LOT 수를 크게 어림잡아 표를 통째로 읽는다.
+ */
+export function lastIssuedAtSql(plant: number, supplierId: Prisma.Sql, itemId: Prisma.Sql): Prisma.Sql {
+  const material = Prisma.sql`l.plant_id = ${plant} AND l.lot_type_code = 'MATERIAL'`;
+  return Prisma.sql`(
+    SELECT max(d.issued_at) FROM (
+      SELECT l.lot_id FROM trace.inbound_lot il CROSS JOIN LATERAL (
+          SELECT l.lot_id FROM trace.lot l
+           WHERE l.inbound_lot_id = il.inbound_lot_id AND l.source_type_code <> ${MATERIAL_LOT_BATCH_SOURCE} AND ${material} OFFSET 0) l
+       WHERE il.supplier_id = ${supplierId} AND il.item_id = ${itemId}
+      UNION ALL
+      SELECT l.lot_id FROM trace.material_lot_batch b CROSS JOIN LATERAL (
+          SELECT l.lot_id FROM trace.lot l
+           WHERE l.source_type_code = ${MATERIAL_LOT_BATCH_SOURCE} AND l.source_id = b.material_lot_batch_id AND ${material} OFFSET 0) l
+       WHERE b.supplier_id = ${supplierId} AND b.item_id = ${itemId}
+    ) x CROSS JOIN LATERAL (
+      SELECT d.issued_at FROM app.document_issue_log d WHERE d.lot_id = x.lot_id AND d.document_type_code = ${LABEL} OFFSET 0) d)`;
 }
 
 type DefaultsItem = Parameters<typeof materialLotDefaultsOf>[0] & {
@@ -189,7 +200,6 @@ export class MaterialLotPairService {
                count(*) FILTER (WHERE lifecycle_status_code = 'WAITING' AND issued_at IS NULL)::int AS unprinted,
                count(*) FILTER (WHERE lifecycle_status_code = 'WAITING' AND issued_at IS NOT NULL)::int AS printed
           FROM batch_lots GROUP BY 1, 2
-      ), last_issue AS (${lastIssueSql(plant)}
       ), short_lines AS (
         SELECT DISTINCT po.supplier_id, pol.item_id
           FROM logistics.purchase_order_line pol
@@ -205,13 +215,12 @@ export class MaterialLotPairService {
                     AND (l.lifecycle_status_code = 'WAITING' OR (l.lifecycle_status_code = 'ACTIVE' AND il.status_code = 'RECEIVING'))), 0)
       )
       SELECT c.supplier_id, c.item_id, coalesce(s.unprinted, 0) AS unprinted, coalesce(s.printed, 0) AS printed,
-             li.last_issued_at, i.inspection_required, p.partner_code, i.item_code,
+             ${lastIssuedAtSql(plant, Prisma.sql`c.supplier_id`, Prisma.sql`c.item_id`)} AS last_issued_at, i.inspection_required, p.partner_code, i.item_code,
              (coalesce(s.unprinted, 0) > 0 OR n.supplier_id IS NOT NULL) AS busy
         FROM combos c
         JOIN mdm.partner p ON p.partner_id = c.supplier_id
         JOIN mdm.item i ON i.item_id = c.item_id
         LEFT JOIN stats s ON s.supplier_id = c.supplier_id AND s.item_id = c.item_id
-        LEFT JOIN last_issue li ON li.supplier_id = c.supplier_id AND li.item_id = c.item_id
         LEFT JOIN short_lines n ON n.supplier_id = c.supplier_id AND n.item_id = c.item_id
        WHERE ${supplierId === undefined ? Prisma.sql`TRUE` : Prisma.sql`c.supplier_id = ${supplierId}`}
          AND ${needle === null ? Prisma.sql`TRUE` : Prisma.sql`(p.partner_code ILIKE ${needle} OR p.partner_name ILIKE ${needle}

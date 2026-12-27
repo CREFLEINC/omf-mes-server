@@ -8,7 +8,7 @@ import { planMaterialLotCombosWithin } from '../../core/lot';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ShortageView, shortageView } from '../material-readiness/item-shortage';
 import { shortagesAfterReceived } from '../putaway-direct/received-not-stocked';
-import { lastIssueSql, materialLotDefaultsView, type MaterialLotPairView } from './material-lot-pair.service';
+import { lastIssuedAtSql, materialLotDefaultsView, type MaterialLotPairView } from './material-lot-pair.service';
 import { MaterialLotTabService } from './material-lot-tab.service';
 import { labelPrintedAtSql } from './material-lot-view';
 import { lineInWarehouseSql, lineInWarehouseWhere, terminalWarehouseCode } from './terminal-warehouse-line';
@@ -164,9 +164,9 @@ export class MaterialLotPurchaseOrderService {
       this.lineCounts(query.plantId, businessDate, lines.map((line) => line.purchase_order_line_id), Number(order.supplier_id)),
       loadStockUomTable(this.prisma, itemIds, businessDate),
       shortagesAfterReceived(this.prisma, BigInt(query.plantId), itemIds),
-      this.prisma.$queryRaw<{ item_id: bigint; last_issued_at: Date }[]>`
-        SELECT item_id, last_issued_at FROM (${lastIssueSql(query.plantId)}) f
-         WHERE supplier_id = ${order.supplier_id} AND item_id IN (${Prisma.join(itemIds)})`,
+      this.prisma.$queryRaw<{ item_id: bigint; last_issued_at: Date | null }[]>`
+        SELECT i.item_id, ${lastIssuedAtSql(query.plantId, Prisma.sql`${order.supplier_id}`, Prisma.sql`i.item_id`)} AS last_issued_at
+          FROM mdm.item i WHERE i.item_id IN (${Prisma.join(itemIds)})`,
     ]);
     const lastIssuedOf = new Map(issued.map((row) => [row.item_id, row.last_issued_at]));
     return {
