@@ -21,7 +21,7 @@ import type { Request, Response } from 'express';
 import { Contract } from '../../common/contract';
 import { ContractException, ERROR_CODE } from '../../common/errors';
 import { IdempotencyService } from '../../common/idempotency';
-import { idempotencyContextOf, runIdempotent } from '../../common/master';
+import { idempotencyContextOf, runCreateIdempotent, runIdempotent } from '../../common/master';
 import { ifMatchVersion, setEtag } from '../../common/optimistic-lock';
 import { PagedResponse } from '../../common/pagination';
 import { OPERATION_PERMISSIONS } from '../../common/permissions';
@@ -29,7 +29,7 @@ import { GoodsIssueQuery, GoodsIssueQueryService } from './goods-issue-query.ser
 import { GoodsIssueCreate, GoodsIssueLineCreate } from './goods-issue-rules';
 import { GoodsIssueUpdateService } from './goods-issue-update.service';
 import { GoodsIssueDetail, GoodsIssueLineView, GoodsIssueView } from './goods-issue-view';
-import { GOODS_ISSUE_IDEMPOTENCY_OPTIONS, GoodsIssueService, PostIssueRequest } from './goods-issue.service';
+import { GOODS_ISSUE_IDEMPOTENCY_OPTIONS, GoodsIssueCreated, GoodsIssueService, PostIssueRequest } from './goods-issue.service';
 import { ScanPostRequest } from './issue-scan-post';
 
 const POST_ISSUE = 'POST /logistics/goods-issues/{goodsIssueId}:post';
@@ -90,10 +90,8 @@ export class GoodsIssueController {
     @Body() body: GoodsIssueCreate,
   ): Promise<GoodsIssueDetail> {
     const actor = logisticsWriteActorOf(request, 'POST /logistics/goods-issues');
-    const { body: result } = await this.idempotency.run(
-      idempotencyContextOf(request, HttpStatus.CREATED),
-      () => this.issues.create(body, actor),
-      GOODS_ISSUE_IDEMPOTENCY_OPTIONS,
+    const result = await runCreateIdempotent<GoodsIssueCreated>(this.idempotency, request, HttpStatus.CREATED, (transact) =>
+      this.issues.create(body, actor, transact),
     );
     setEtag(response, result.versionNo);
     return result.detail;

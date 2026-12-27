@@ -3,9 +3,9 @@ import { Prisma } from '@prisma/client';
 
 import { recordTerminalWorkerAudit } from '../../audit/terminal-worker-audit';
 import { ERROR_CODE, field, one } from '../../common/errors';
+import type { WriteTransaction } from '../../common/master';
 import { LockedBalanceRow } from '../../core/inventory-posting/balance-lock';
 import { lockMaterialPick } from '../../core/material-issue/picking-lock';
-import { PrismaService } from '../../prisma/prisma.service';
 import { LogisticsWriteActor } from '../logistics-write-actor';
 import { pickShortage } from './pick-shortage';
 import { PickingPickService, assertMoments } from './picking-pick.service';
@@ -41,14 +41,15 @@ type RequestLine = Prisma.material_issue_request_lineGetPayload<object>;
 @Injectable()
 export class PickItemService {
   constructor(
-    private readonly prisma: PrismaService,
     private readonly picks: PickingPickService,
     private readonly queries: PickingQueryService,
   ) {}
 
-  async pickItem(pickingOrderId: number, body: PickingItemPick, actor: LogisticsWriteActor): Promise<PickingOrderDetail> {
+  async pickItem(
+    pickingOrderId: number, body: PickingItemPick, actor: LogisticsWriteActor, transact: WriteTransaction<PickingOrderDetail>,
+  ): Promise<PickingOrderDetail> {
     assertMoments(body);
-    await this.prisma.$transaction(async (tx) => {
+    return transact(async (tx) => {
       // 남은 수량은 지시서의 줄 전부에서 센다 — 같은 지시서의 집기끼리 줄을 세운다. 머리는 잠그지 않는다: 출고 확정이 줄 → 머리 순서로 잠근다.
       await lockMaterialPick(tx, pickingOrderId);
       const order = await openOrder(tx, pickingOrderId);
@@ -72,8 +73,8 @@ export class PickItemService {
       if (actor.terminalAudit !== undefined) {
         await recordTerminalWorkerAudit(tx, { actor: actor.terminalAudit, targetTypeCode: 'PICKING_LINE', targetId: line.picking_line_id, eventTypeCode: 'PICK' });
       }
+      return this.queries.get(pickingOrderId, tx);
     }, TRANSACTION_OPTIONS);
-    return this.queries.get(pickingOrderId);
   }
 }
 

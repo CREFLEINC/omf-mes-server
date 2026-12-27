@@ -32,6 +32,7 @@ import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { hashPassword } from '../src/auth/password';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { expectOnceAfterFailure } from './support/resend-after-failure';
 import { seedRoute } from './approval-request.fixture';
 import { legacyGoodsReceiptOk } from './support/legacy-goods-receipt';
 
@@ -606,6 +607,12 @@ describe('출고 7건 — 조회 3 · 전기 · 등록 · 라인 치환 · 상�
 
     expect(second.body).toEqual(first.body);
     expect(await prisma.goods_issue.count()).toBe(before + 1);
+  });
+
+  it('⭐ 저장이 실패하면 재고와 전표가 그대로이고, 같은 키로 다시 보내면 한 번만 출고한다', async () => {
+    const key = randomUUID();
+
+    await expectOnceAfterFailure(prisma, () => createIssue({ postImmediately: true }, key), 201);
   });
 
   it('POST /logistics/goods-issues — 권한 없는 사용자는 403', async () => {
