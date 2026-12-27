@@ -26,8 +26,19 @@ export interface OpenReturnLot {
 const fromWarehouse = (issueWarehouseId: bigint | undefined): Prisma.Sql =>
   (issueWarehouseId === undefined ? Prisma.sql`true` : Prisma.sql`o.issue_warehouse_id = ${issueWarehouseId}`);
 
-/** 반납 가능 양 > 0 인 LOT 과 그 귀속 출고 — `where` 는 `o`(이 CTE 의 줄)에 거는 조건. */
-function openLotsSql(plantId: bigint | null, where: Prisma.Sql): Prisma.Sql {
+/**
+ * 볼 W/O 가 정해져 있으면(`only` — `work_order_id` 를 내는 문장) 그 W/O 가 가질 수 있는 LOT 만 읽는다. 없으면 공장의 출고 LOT 을 전부 읽는다.
+ * W/O 가 LOT 을 가지는 길은 출고와 넘겨받기 둘뿐이다. 귀속은 그 LOT 의 «모든» 출고에서 다시 고르므로 넉넉히 골라도 답이 같다.
+ */
+const lotsHeldBy = (only: Prisma.Sql): Prisma.Sql => Prisma.sql`gil.lot_id = ANY(ARRAY(
+      SELECT gil.lot_id FROM logistics.goods_issue_line gil ${ISSUE_REQUEST_PATH}
+       WHERE ${WORK_ORDER_ISSUE_POSTED} AND mir.work_order_id IN (${only})
+      UNION
+      SELECT t.lot_id FROM production.work_order_close_adjustment t
+       WHERE t.kind_code = 'TRANSFER' AND t.cancelled_at IS NULL AND t.to_work_order_id IN (${only})))`;
+
+/** 반납 가능 양 > 0 인 LOT 과 그 귀속 출고 — `where` 는 `o`(이 CTE 의 줄)에 거는 조건, `only` 는 볼 W/O(`lotsHeldBy`). */
+function openLotsSql(plantId: bigint | null, where: Prisma.Sql, only?: Prisma.Sql): Prisma.Sql {
   // 그 출고 «등록» 뒤의 살아 있는 넘김(`issueCandidates` 와 같은 조건).
   const transferred = Prisma.sql`t.lot_id = latest.lot_id AND t.kind_code = 'TRANSFER' AND t.cancelled_at IS NULL AND t.created_at > latest.issue_created_at`;
   return Prisma.sql`
@@ -40,6 +51,7 @@ function openLotsSql(plantId: bigint | null, where: Prisma.Sql): Prisma.Sql {
        WHERE ${WORK_ORDER_ISSUE_POSTED}
          AND l.lot_type_code IN ('MATERIAL', 'PRODUCTION') AND l.status_code IN ('NORMAL', 'DEFECTIVE')
          ${plantId === null ? Prisma.empty : Prisma.sql`AND l.plant_id = ${plantId}`}
+         ${only === undefined ? Prisma.empty : Prisma.sql`AND ${lotsHeldBy(only)}`}
        ORDER BY gil.lot_id, gi.issued_at DESC, gil.goods_issue_line_id DESC
     ), held AS (
       SELECT latest.lot_id, latest.goods_issue_line_id, latest.issue_qty AS line_qty, h.work_order_id, h.issued_at, h.issue_qty, latest.issue_warehouse_id,
@@ -79,7 +91,33 @@ function openLotsSql(plantId: bigint | null, where: Prisma.Sql): Prisma.Sql {
              ) AS returnable
         FROM shared
     )
-    SELECT o.* FROM open o WHERE o.returnable > 0 AND ${where}`;
+    SELECT o.* FROM open o WHERE o.returnable > 0 AND ${where}
+      ${only === undefined ? Prisma.empty : Prisma.sql`AND o.work_order_id IN (${only})`}`;
+}
+
+/** 목록 조건 가운데 W/O 를 먼저 좁힐 수 있는 것 — 없으면 `undefined`. */
+export interface ReturnWorkOrderScope { q?: string; issueWarehouseId?: bigint; scope?: 'fieldReturn'; issuedFrom?: string; issuedTo?: string }
+
+function workOrdersOf({ q, scope, issuedFrom, issuedTo }: ReturnWorkOrderScope): Prisma.Sql | undefined {
+  const sets: Prisma.Sql[] = [];
+  if (q !== undefined && q !== '') {
+    sets.push(Prisma.sql`SELECT qw.work_order_id FROM production.work_order qw WHERE qw.work_order_no ILIKE ${`%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`}`);
+  }
+  if (scope === 'fieldReturn') {
+    sets.push(Prisma.sql`SELECT f.work_order_id FROM production.work_order_close_adjustment f WHERE f.kind_code = 'FIELD_RETURN' AND f.cancelled_at IS NULL`);
+  }
+  if (issuedFrom !== undefined || issuedTo !== undefined) {
+    // 가지게 된 시각은 출고 아니면 넘겨받은 시각이다. 공장 현지 날짜로 자르는 것은 서비스가 하므로 앞뒤로 하루씩 넉넉히 읽는다.
+    const within = (at: Prisma.Sql) => Prisma.join([
+      ...(issuedFrom === undefined ? [] : [Prisma.sql`${at} >= ${issuedFrom}::date - 1`]),
+      ...(issuedTo === undefined ? [] : [Prisma.sql`${at} < ${issuedTo}::date + 2`]),
+    ], ' AND ');
+    sets.push(Prisma.sql`(SELECT mir.work_order_id FROM logistics.goods_issue_line gil ${ISSUE_REQUEST_PATH}
+       WHERE ${WORK_ORDER_ISSUE_POSTED} AND ${within(Prisma.sql`gi.issued_at`)}
+      UNION SELECT t.to_work_order_id FROM production.work_order_close_adjustment t
+       WHERE t.kind_code = 'TRANSFER' AND t.cancelled_at IS NULL AND ${within(Prisma.sql`t.created_at`)})`);
+  }
+  return sets.length === 0 ? undefined : Prisma.join(sets, ' INTERSECT ');
 }
 
 export interface WorkOrderRow {
@@ -93,15 +131,12 @@ export interface WorkOrderRow {
  * LOT 상한만 본 후보다 — 실적으로 다 쓴 W/O·LOT 은 서비스가 품목 여지로 한 번 더 거르고, 그 뒤에 줄 세우고 자른다(#489).
  */
 export async function returnWorkOrders(
-  db: Db, plantId: bigint | null, q: string | undefined, issueWarehouseId?: bigint, scope?: 'fieldReturn',
+  db: Db, plantId: bigint | null, only: ReturnWorkOrderScope,
 ): Promise<{ rows: WorkOrderRow[]; lots: OpenReturnLot[]; unprinted: Set<bigint> }> {
-  // W/O 번호 일부는 LOT 을 읽을 때 건다 — 품목 여지(W/O 마다 센다)를 셀 후보를 줄인다.
-  const byNo = q === undefined || q === '' ? Prisma.sql`true` : Prisma.sql`EXISTS (SELECT 1 FROM production.work_order qw
-      WHERE qw.work_order_id = o.work_order_id AND qw.work_order_no ILIKE ${`%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`})`;
   // 현장 반납을 기다리는 LOT 만 볼 때는 그 기록이 있는 LOT 만 읽는다 — 이미 받은 것은 서비스(`fieldReturnPending`)가 뺀다.
-  const fieldReturned = scope !== 'fieldReturn' ? Prisma.sql`true` : Prisma.sql`EXISTS (SELECT 1 FROM production.work_order_close_adjustment f
+  const fieldReturned = only.scope !== 'fieldReturn' ? Prisma.sql`true` : Prisma.sql`EXISTS (SELECT 1 FROM production.work_order_close_adjustment f
       WHERE f.work_order_id = o.work_order_id AND f.lot_id = o.lot_id AND f.kind_code = 'FIELD_RETURN' AND f.cancelled_at IS NULL)`;
-  const lots = await db.$queryRaw<OpenReturnLot[]>`${openLotsSql(plantId, Prisma.sql`${byNo} AND ${fromWarehouse(issueWarehouseId)} AND ${fieldReturned}`)}`;
+  const lots = await db.$queryRaw<OpenReturnLot[]>`${openLotsSql(plantId, Prisma.sql`${fromWarehouse(only.issueWarehouseId)} AND ${fieldReturned}`, workOrdersOf(only))}`;
   const ids = [...new Set(lots.map((lot) => lot.work_order_id))];
   const rows = ids.length === 0 ? [] : await db.$queryRaw<WorkOrderRow[]>`
     SELECT w.work_order_id, w.work_order_no, i.item_id, i.item_code, i.item_name, p.process_name, ln.line_name,
@@ -119,7 +154,7 @@ export async function returnWorkOrders(
 export async function returnWorkOrderLots(
   db: Db, plantId: bigint | null, workOrderId: bigint, issueWarehouseId?: bigint,
 ): Promise<{ lots: OpenReturnLot[]; unprinted: Set<bigint> }> {
-  const lots = await db.$queryRaw<OpenReturnLot[]>`${openLotsSql(plantId, Prisma.sql`o.work_order_id = ${workOrderId} AND ${fromWarehouse(issueWarehouseId)}`)}`;
+  const lots = await db.$queryRaw<OpenReturnLot[]>`${openLotsSql(plantId, fromWarehouse(issueWarehouseId), Prisma.sql`${workOrderId}::bigint`)}`;
   const unprinted = await unprintedSplitLotIds(db, lots.map((lot) => lot.lot_id));
   return { lots: unprintedFirst(lots, unprinted), unprinted };
 }

@@ -114,7 +114,9 @@ export class MaterialReturnQueryService {
   async workOrders(plantId: bigint | null, query: MaterialReturnWorkOrderQuery): Promise<PagedResponse<MaterialReturnWorkOrder>> {
     const page = pageRequest(query);
     const inPeriod = await this.issuedPeriod(plantId, query);
-    const { rows, lots: candidates, unprinted } = await returnWorkOrders(this.prisma, plantId, query.q?.trim(), warehouseOf(query.issueWarehouseId), query.scope);
+    const { rows, lots: candidates, unprinted } = await returnWorkOrders(this.prisma, plantId, {
+      q: query.q?.trim(), issueWarehouseId: warehouseOf(query.issueWarehouseId), scope: query.scope, issuedFrom: query.lastIssuedDateFrom, issuedTo: query.lastIssuedDateTo,
+    });
     // 기간 안에 나간 LOT 이 하나도 없는 W/O 는 먼저 뺀다 — 남는 LOT 의 최근 출고 시각이 기간 안일 수 없다.
     const recent = new Set(candidates.filter((lot) => inPeriod(lot.issued_at.toISOString())).map((lot) => lot.work_order_id));
     const lots = candidates.filter((lot) => recent.has(lot.work_order_id));
