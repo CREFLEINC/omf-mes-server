@@ -1,7 +1,6 @@
 import { NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
-import { loadStockUomTable } from '../../core/bom';
 import { WIP_LOT_TYPE } from '../../core/lot';
 import { WorkOrderIssueLine, byWorkOrder, workOrderIs, workOrderIssueLinesMany } from '../../core/material-issue/work-order-issues';
 import { localDate } from '../../planning/production-plan/plan-window';
@@ -10,6 +9,7 @@ import {
 } from './close-adjustment/close-adjustment-rules';
 import { Convert, converter } from './final-close-sources';
 import { inProcessInputLinesMany } from './in-process-inputs';
+import { stockTablesByDay } from './stock-tables-by-day';
 import { TRACKING_FACTS_SELECT, isTrackingWorkOrder } from './tracking-work-order';
 import { countedConsumption } from '../../core/lot/counted-consumption';
 
@@ -97,8 +97,13 @@ export async function loadIssuedLotsMany(db: Db, workOrderIds: readonly bigint[]
       issues: lines, returns: returns.get(id) ?? [], adjustments: adjustments.get(id) ?? [], received: received.get(id) ?? [], purges: purges.get(id) ?? [],
     };
   });
-  const converters = await convertersByDay(db, sources);
-  const tallied = sources.map((source) => ({ order: source.order, ...tallyLots(source, converters.get(source.today) ?? null) }));
+  // 출고 단위가 LOT 단위와 다른 줄이 있을 때만 환산표를 읽는다.
+  const mixed = sources.map(({ today, issues }) => ({ today, itemIds: issues.filter((row) => row.uomId !== row.lotUomId).map((row) => row.itemId) }));
+  const tables = await stockTablesByDay(db, mixed.filter((row) => row.itemIds.length > 0));
+  const tallied = sources.map((source) => {
+    const table = tables.get(source.today);
+    return { order: source.order, ...tallyLots(source, table === undefined ? null : converter(table)) };
+  });
   const lotIds = [...new Set(tallied.flatMap(({ tallies }) => [...tallies.keys()]))];
   const [scans, info] = await Promise.all([lastScans(db, ids, lotIds), lotNames(db, lotIds)]);
   return new Map(tallied.map(({ order, tallies, lastIssued }) => {
@@ -131,16 +136,6 @@ interface LotSources {
   adjustments: { lot_id: bigint; kind_code: string; qty: Prisma.Decimal | null }[];
   received: ReceivedTransfer[];
   purges: { lot_id: bigint; _sum: { purge_qty: Prisma.Decimal | null } }[];
-}
-
-/** 출고 단위가 LOT 단위와 다른 줄이 있을 때만 환산표를 읽는다 — 유효일이 공장 현지 오늘이라 날마다 하나다. */
-async function convertersByDay(db: Db, sources: readonly { today: string; issues: WorkOrderIssueLine[] }[]): Promise<Map<string, Convert>> {
-  const items = new Map<string, bigint[]>();
-  for (const { today, issues } of sources) {
-    const mixed = issues.filter((row) => row.uomId !== row.lotUomId).map((row) => row.itemId);
-    if (mixed.length > 0) items.set(today, [...(items.get(today) ?? []), ...mixed]);
-  }
-  return new Map(await Promise.all([...items].map(async ([today, ids]) => [today, converter(await loadStockUomTable(db, ids, today))] as const)));
 }
 
 /** W/O 하나의 LOT 마다 셈 — 투입 스캔 여부만 뒤에 붙는다. */
@@ -200,7 +195,8 @@ export async function receivedTransfers(db: Db, workOrderId: bigint): Promise<Re
   return (await receivedTransfersMany(db, [workOrderId])).get(workOrderId) ?? [];
 }
 
-async function receivedTransfersMany(db: Db, workOrderIds: readonly bigint[]): Promise<Map<bigint, ReceivedTransfer[]>> {
+/** `receivedTransfers` 를 여러 W/O 에 한 번에 — 받은 것이 없는 W/O 는 빠진다. */
+export async function receivedTransfersMany(db: Db, workOrderIds: readonly bigint[]): Promise<Map<bigint, ReceivedTransfer[]>> {
   const rows = await db.work_order_close_adjustment.findMany({
     where: { to_work_order_id: { in: [...workOrderIds] }, kind_code: ADJUSTMENT_KIND.TRANSFER, cancelled_at: null },
     orderBy: { work_order_close_adjustment_id: 'asc' },

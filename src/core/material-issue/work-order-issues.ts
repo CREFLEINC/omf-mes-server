@@ -82,13 +82,12 @@ export async function workOrderIssueLinesMany(db: Db, workOrderIds: readonly big
   return byWorkOrder(await readIssueLines(db, workOrderIds, Prisma.empty), issueLine);
 }
 
-/** 그 W/O 출고 중 취소를 요청하고 아직 끝나지 않은 것의 LOT 번호 — 위 조회(`WORK_ORDER_ISSUE_POSTED`)에는 나오지 않는다. */
-export async function cancelPendingLotNos(db: Db, workOrderId: bigint): Promise<string[]> {
-  const rows = await db.$queryRaw<{ lot_no: string }[]>`
-    SELECT DISTINCT l.lot_no
+/** 그 W/O 출고 중 취소를 요청하고 아직 끝나지 않은 것의 LOT 번호 — 위 조회(`WORK_ORDER_ISSUE_POSTED`)에는 나오지 않는다. 없는 W/O 는 빠진다. */
+export async function cancelPendingLotNosMany(db: Db, workOrderIds: readonly bigint[]): Promise<Map<bigint, string[]>> {
+  return byWorkOrder(await db.$queryRaw<{ work_order_id: bigint; lot_no: string }[]>`
+    SELECT DISTINCT mir.work_order_id, l.lot_no
       FROM logistics.goods_issue_line gil ${ISSUE_REQUEST_PATH}
       JOIN trace.lot l ON l.lot_id = gil.lot_id
-     WHERE mir.work_order_id = ${workOrderId} AND mir.request_type_code = 'WORK_ORDER' AND ${CANCEL_PENDING_SQL}
-     ORDER BY l.lot_no`;
-  return rows.map((row) => row.lot_no);
+     WHERE ${workOrderIs(Prisma.sql`mir.work_order_id`, workOrderIds)} AND mir.request_type_code = 'WORK_ORDER' AND ${CANCEL_PENDING_SQL}
+     ORDER BY mir.work_order_id, l.lot_no`, (row) => row.lot_no);
 }
