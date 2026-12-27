@@ -19,7 +19,9 @@ import {
 import type { Request, Response } from 'express';
 
 import { currentSession } from '../../auth/session-resolver.service';
+import { TerminalAccess } from '../../auth/terminal-access';
 import { currentTerminal } from '../../auth/terminal-context';
+import { assertTerminalProductionScope } from '../../auth/terminal-production-scope';
 import { Contract } from '../../common/contract';
 import { messageLocale } from '../../common/errors';
 import { FAMILY_CONFLICT_CODE, IdempotencyService } from '../../common/idempotency';
@@ -178,6 +180,7 @@ export class WorkOrderController {
   /** If-Match 가 **선택**이다(오프라인 대상 · C-9) — 없으면 `undefined` 로 내려보낸다. */
   @Post(':workOrderId\\:hold')
   @Contract('POST /production/work-orders/{workOrderId}:hold')
+  @TerminalAccess(['POP'], assertTerminalProductionScope)
   // 계약 응답이 200 이다 — Nest 의 `@Post` 기본값 201 을 되돌린다.
   @HttpCode(HttpStatus.OK)
   hold(
@@ -198,6 +201,7 @@ export class WorkOrderController {
 
   @Post(':workOrderId\\:resume')
   @Contract('POST /production/work-orders/{workOrderId}:resume')
+  @TerminalAccess(['POP'], assertTerminalProductionScope)
   @HttpCode(HttpStatus.OK)
   resume(
     @Req() request: Request,
@@ -221,6 +225,7 @@ export class WorkOrderController {
    */
   @Post(':workOrderId\\:close')
   @Contract('POST /production/work-orders/{workOrderId}:close')
+  @TerminalAccess(['POP'], assertTerminalProductionScope)
   @HttpCode(HttpStatus.OK)
   close(
     @Req() request: Request,

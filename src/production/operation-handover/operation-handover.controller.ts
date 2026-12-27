@@ -10,6 +10,8 @@ import {
 } from '@nestjs/common';
 import type { Request } from 'express';
 
+import { TerminalAccess } from '../../auth/terminal-access';
+import { assertTerminalMobileProductionScope } from '../../auth/terminal-mobile-production-scope';
 import { Contract } from '../../common/contract';
 import { ConflictException } from '../../common/errors';
 import { FAMILY_CONFLICT_CODE, IdempotencyService } from '../../common/idempotency';
@@ -57,6 +59,7 @@ export class OperationHandoverController {
    */
   @Post()
   @Contract('POST /production/operation-handovers')
+  @TerminalAccess(['MOBILE'], assertTerminalMobileProductionScope)
   create(@Req() request: Request): Promise<OperationHandoverView> {
     return runIdempotent(this.idempotency, request, HttpStatus.CREATED, () => {
       throw new ConflictException('user', '공정 인계는 반제품 투입으로 바뀌었습니다.', { code: HANDOVER_RETIRED });

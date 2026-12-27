@@ -1,6 +1,8 @@
 import { Controller, Get, Query, Req } from '@nestjs/common';
 import type { Request } from 'express';
 
+import { TerminalAccess } from '../../auth/terminal-access';
+import { assertTerminalMaterialLotScope } from '../../auth/terminal-material-lot-scope';
 import { Contract } from '../../common/contract';
 import { requireTerminal } from '../product-lot-split/product-lot-split-view';
 import { PrintLabelList, PrintLabelQuery, PrintLabelQueryService } from './print-label-query.service';
@@ -12,6 +14,8 @@ export class PrintLabelController {
 
   @Get()
   @Contract('GET /logistics/print-labels')
+  // 위 세 목록을 합친 라벨 목록(사용자 승인 2026-12-26) — 공장은 서비스가 단말 공장으로 정한다. 창고가 지정된 단말은 자기 창고만.
+  @TerminalAccess(['POP'], assertTerminalMaterialLotScope)
   list(@Req() request: Request, @Query() query: PrintLabelQuery): Promise<PrintLabelList> {
     return this.queries.list(query, requireTerminal(request));
   }

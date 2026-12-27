@@ -16,7 +16,10 @@ import {
 import type { Request, Response } from 'express';
 
 import { currentSession } from '../../auth/session-resolver.service';
+import { TerminalAccess } from '../../auth/terminal-access';
 import { currentTerminal } from '../../auth/terminal-context';
+import { assertTerminalLotWriteScope } from '../../auth/terminal-lot-write-scope';
+import { assertTerminalProductionScope } from '../../auth/terminal-production-scope';
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
 import { runIdempotent, runVersioned } from '../../common/master';
@@ -131,6 +134,7 @@ export class LotController {
 
   @Post()
   @Contract('POST /trace/lots')
+  @TerminalAccess(['POP', 'MOBILE'], assertTerminalLotWriteScope)
   create(@Req() request: Request, @Body() body: LotCreate): Promise<unknown> {
     const actor = lotWriteActorOf(request, 'POST /trace/lots');
     return runIdempotent(this.idempotency, request, HttpStatus.CREATED, () =>
@@ -157,6 +161,7 @@ export class LotController {
    */
   @Post(':lotId\\:complete')
   @Contract('POST /trace/lots/{lotId}:complete')
+  @TerminalAccess(['POP'], assertTerminalProductionScope)
   // 계약 응답이 200 이다 — Nest 의 `@Post` 기본값 201 을 되돌린다.
   @HttpCode(HttpStatus.OK)
   async complete(

@@ -5,12 +5,6 @@ import { ContractException, ERROR_CODE } from '../common/errors';
 import { PrismaService } from '../prisma/prisma.service';
 import type { TerminalContext } from './terminal-context';
 
-export const TERMINAL_MOBILE_PRODUCTION_OPERATIONS: Readonly<Record<string, readonly ('POP' | 'MOBILE')[]>> = {
-  'POST /production/operation-handovers': ['MOBILE'],
-  'POST /production/repair-executions': ['MOBILE'],
-  'POST /production/repair-executions/{repairExecutionId}:return': ['MOBILE'],
-};
-
 const WORKER = Symbol('terminalMobileProductionWorkerId');
 export function currentTerminalMobileProductionWorkerId(request: Request): bigint | undefined {
   return (request as Request & { [WORKER]?: bigint })[WORKER];
@@ -19,7 +13,6 @@ export function currentTerminalMobileProductionWorkerId(request: Request): bigin
 export async function assertTerminalMobileProductionScope(
   prisma: PrismaService, request: Request, key: string, terminal: TerminalContext,
 ): Promise<void> {
-  if (!TERMINAL_MOBILE_PRODUCTION_OPERATIONS[key] || terminal.terminalTypeCode !== 'MOBILE') throw denied();
   const workerNo = request.headers['x-worker-no'];
   const idempotencyKey = request.headers['idempotency-key'];
   if (typeof workerNo !== 'string' || !workerNo.trim()

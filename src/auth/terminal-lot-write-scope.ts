@@ -5,10 +5,6 @@ import { ContractException, ERROR_CODE } from '../common/errors';
 import { PrismaService } from '../prisma/prisma.service';
 import type { TerminalContext } from './terminal-context';
 
-export const TERMINAL_LOT_WRITE_OPERATIONS: Readonly<Record<string, readonly ('POP' | 'MOBILE')[]>> = {
-  'POST /trace/lots': ['POP', 'MOBILE'],
-};
-
 const WORKER = Symbol('terminalLotWorkerId');
 export function currentTerminalLotWorkerId(request: Request): bigint | undefined {
   return (request as Request & { [WORKER]?: bigint })[WORKER];
@@ -17,7 +13,6 @@ export function currentTerminalLotWorkerId(request: Request): bigint | undefined
 export async function assertTerminalLotWriteScope(
   prisma: PrismaService, request: Request, key: string, terminal: TerminalContext,
 ): Promise<void> {
-  if (!TERMINAL_LOT_WRITE_OPERATIONS[key]?.includes(terminal.terminalTypeCode as 'POP' | 'MOBILE')) throw denied();
   const workerNo = request.headers['x-worker-no'];
   const correlationId = request.headers['idempotency-key'];
   if (typeof workerNo !== 'string' || !workerNo.trim()

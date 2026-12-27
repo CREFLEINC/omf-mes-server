@@ -2,7 +2,9 @@ import { Body, Controller, Get, HttpCode, HttpStatus, Param, ParseIntPipe, Post,
 import type { Request } from 'express';
 
 import { currentSession } from '../../auth/session-resolver.service';
+import { TerminalAccess } from '../../auth/terminal-access';
 import { currentTerminal } from '../../auth/terminal-context';
+import { assertTerminalProductionScope } from '../../auth/terminal-production-scope';
 import { Contract } from '../../common/contract';
 import { FAMILY_CONFLICT_CODE, IdempotencyService } from '../../common/idempotency';
 import { runIdempotent } from '../../common/master';
@@ -54,6 +56,8 @@ export class MaterialConsumptionController {
    */
   @Post()
   @Contract(CREATE)
+  // MOBILE — PDA 자재 투입(사용자 결정 2026-12-26). 생산 창고 PDA 가 공정 배정 없이 단말 공장의 진행 중 W/O 에 투입·취소한다.
+  @TerminalAccess(['POP', 'MOBILE'], assertTerminalProductionScope)
   create(@Req() request: Request, @Body() body: MaterialConsumptionCreate): Promise<MaterialConsumptionView> {
     const context = contextOf(request, CREATE);
     return runIdempotent(this.idempotency, request, HttpStatus.CREATED, () => this.consumptions.create(body, context), FAMILY_CONFLICT_CODE);
@@ -63,6 +67,7 @@ export class MaterialConsumptionController {
   @Post(':materialConsumptionId\\:cancel')
   @HttpCode(HttpStatus.OK)
   @Contract(CANCEL)
+  @TerminalAccess(['POP', 'MOBILE'], assertTerminalProductionScope)
   cancel(
     @Req() request: Request,
     @Param('materialConsumptionId', ParseIntPipe) materialConsumptionId: number,

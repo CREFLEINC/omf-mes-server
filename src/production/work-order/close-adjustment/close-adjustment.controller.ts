@@ -2,7 +2,8 @@ import { Body, Controller, Get, HttpCode, HttpStatus, Param, ParseIntPipe, Post,
 import type { Request } from 'express';
 
 import { currentSession } from '../../../auth/session-resolver.service';
-import { materialReturnActorOf } from '../../../auth/terminal-material-return-scope';
+import { TerminalAccess } from '../../../auth/terminal-access';
+import { assertTerminalMaterialReturnScope, materialReturnActorOf } from '../../../auth/terminal-material-return-scope';
 import { Contract } from '../../../common/contract';
 import { FAMILY_CONFLICT_CODE } from '../../../common/idempotency';
 import { PrismaService } from '../../../prisma/prisma.service';
@@ -38,6 +39,9 @@ export class CloseAdjustmentController {
 
   @Get(':workOrderId/issued-lots')
   @Contract('GET /production/work-orders/{workOrderId}/issued-lots')
+  // 반납 처리(피처 020 · P-02-16) — 현장 반납 등록·취소는 「반납 가능」 POP 만. 출고 LOT 조회는 투입(P-02-03)도 읽는다.
+  // MOBILE — PDA 자재 투입(사용자 결정 2026-12-26)이 「투입할 자재」를 읽는다. 생산 창고 PDA ∧ 단말 공장의 배포된 W/O.
+  @TerminalAccess(['POP', 'MOBILE'], assertTerminalMaterialReturnScope)
   async issuedLots(
     @Param('workOrderId', ParseIntPipe) workOrderId: number,
   ): Promise<{ items: IssuedLotRow[]; pendingIssues: PendingIssueView[]; requirements: WorkOrderItemRequirement[]; inboundGroups: InboundGroupRow[] }> {
@@ -69,6 +73,7 @@ export class CloseAdjustmentController {
 
   @Get(':workOrderId/transfer-targets')
   @Contract('GET /production/work-orders/{workOrderId}/transfer-targets')
+  @TerminalAccess(['POP'], assertTerminalMaterialReturnScope)
   transferTargets(@Param('workOrderId', ParseIntPipe) workOrderId: number, @Query('lotId', ParseIntPipe) lotId: number): Promise<TransferTargetsView> {
     return transferTargets(this.prisma, BigInt(workOrderId), BigInt(lotId));
   }
@@ -81,6 +86,7 @@ export class CloseAdjustmentController {
 
   @Post(':workOrderId/close-adjustments')
   @Contract(CREATE)
+  @TerminalAccess(['POP'], assertTerminalMaterialReturnScope)
   create(@Req() request: Request, @Param('workOrderId', ParseIntPipe) workOrderId: number, @Body() body: CloseAdjustmentCreate): Promise<CloseAdjustmentView> {
     return this.adjustments.create(request, workOrderId, body, actorOf(request, CREATE), FAMILY_CONFLICT_CODE);
   }
@@ -97,6 +103,7 @@ export class CloseAdjustmentController {
   @Post(':workOrderId/close-adjustments/:adjustmentId\\:cancel')
   @HttpCode(HttpStatus.OK)
   @Contract(CANCEL)
+  @TerminalAccess(['POP'], assertTerminalMaterialReturnScope)
   cancel(
     @Req() request: Request, @Param('workOrderId', ParseIntPipe) workOrderId: number, @Param('adjustmentId', ParseIntPipe) adjustmentId: number,
   ): Promise<CloseAdjustmentView> {
@@ -106,6 +113,8 @@ export class CloseAdjustmentController {
   @Post(':workOrderId/transfer-plans\\:settle')
   @HttpCode(HttpStatus.OK)
   @Contract(SETTLE)
+  // 「남은 자재」 단계 [마침] — 이관 예정 확정(C안).
+  @TerminalAccess(['POP'], assertTerminalMaterialReturnScope)
   settle(@Req() request: Request, @Param('workOrderId', ParseIntPipe) workOrderId: number): Promise<{ items: TransferPlanSettledRow[] }> {
     return this.settles.settleStepDone(request, workOrderId, actorOf(request, SETTLE), FAMILY_CONFLICT_CODE);
   }

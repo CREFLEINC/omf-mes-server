@@ -12,7 +12,9 @@ import {
 import type { Request } from 'express';
 
 import { currentSession } from '../../auth/session-resolver.service';
+import { TerminalAccess } from '../../auth/terminal-access';
 import { currentTerminal } from '../../auth/terminal-context';
+import { assertTerminalProductionScope } from '../../auth/terminal-production-scope';
 import { Contract } from '../../common/contract';
 import { FAMILY_CONFLICT_CODE, IdempotencyService } from '../../common/idempotency';
 import { runIdempotent } from '../../common/master';
@@ -59,6 +61,7 @@ export class ProductionResultController {
    */
   @Post()
   @Contract('POST /production/production-results')
+  @TerminalAccess(['POP'], assertTerminalProductionScope)
   create(@Req() request: Request, @Body() body: ProductionResultCreate): Promise<RecordedResultView> {
     // ⛔ 헤더는 계약 검증 가드가 안 본다(`contract-validator.ts:206-207`) — 사번의 필수 판정은 서비스 몫이다.
     const workerNo = request.headers['x-worker-no'];
@@ -74,6 +77,7 @@ export class ProductionResultController {
   /** 정정. 새 «전표»가 서므로 201 이다. ⛔ If-Match 를 안 읽는다 — 원본을 고치지 않아 잠글 것이 없다. */
   @Post(':productionResultId\\:correct')
   @Contract('POST /production/production-results/{productionResultId}:correct')
+  @TerminalAccess(['POP'], assertTerminalProductionScope)
   correct(
     @Req() request: Request,
     @Param('productionResultId', ParseIntPipe) productionResultId: number,
@@ -87,6 +91,7 @@ export class ProductionResultController {
   /** 취소(사용자 결정 2026-12-21) — 다섯 수량이 모두 0 인 정정 행이 새로 서므로 201 이다. */
   @Post(':productionResultId\\:cancel')
   @Contract('POST /production/production-results/{productionResultId}:cancel')
+  @TerminalAccess(['POP'], assertTerminalProductionScope)
   cancel(
     @Req() request: Request,
     @Param('productionResultId', ParseIntPipe) productionResultId: number,

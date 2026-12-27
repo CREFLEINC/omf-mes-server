@@ -4,8 +4,8 @@ import type { Request } from 'express';
 import { ContractException, ERROR_CODE, MessageLocale, messageLocale } from '../common/errors';
 import { PrismaService } from '../prisma/prisma.service';
 import { TerminalContext } from './terminal-context';
-import { assertMobileInputTerminal } from './terminal-mobile-input-scope';
 import { canReturnMaterial, isFieldReturnListQuery, isReturnableClosedQuery, returnProcessingWorkOrder } from './terminal-material-return-scope';
+import { assertMobileInputTerminal } from './terminal-mobile-input-scope';
 import { IN_SERVICE, NEIGHBOR_EQUIPMENT, flagDenied, workOrderOutOfScope } from './terminal-production-scope';
 import { workHistoryWorkOrderWhere } from './terminal-work-history-scope';
 

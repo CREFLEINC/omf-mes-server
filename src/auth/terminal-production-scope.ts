@@ -6,38 +6,9 @@ import { PrismaService } from '../prisma/prisma.service';
 import type { TerminalContext } from './terminal-context';
 import { assertMobileInputTerminal } from './terminal-mobile-input-scope';
 
-/** POP production actions supported by an installed terminal, never administrator actions. */
-export const TERMINAL_PRODUCTION_OPERATIONS: Readonly<Record<string, readonly ('POP' | 'MOBILE')[]>> = {
-  'GET /production/work-sessions/{workSessionId}/events': ['POP'],
-  'GET /production/work-sessions/{workSessionId}/workers': ['POP'],
-  'POST /production/work-sessions/{workSessionId}/workers': ['POP'],
-  'POST /production/work-sessions/{workSessionId}/workers/{workSessionWorkerId}:leave': ['POP'],
-  'POST /production/precheck-decisions': ['POP'],
-  'POST /production/work-sessions': ['POP'],
-  'POST /production/work-orders/{workOrderId}:hold': ['POP'],
-  'POST /production/work-orders/{workOrderId}:resume': ['POP'],
-  'POST /production/work-orders/{workOrderId}:close': ['POP'],
-  'POST /production/work-sessions/{workSessionId}/events': ['POP'],
-  'POST /production/production-results': ['POP'],
-  'POST /production/production-results/{productionResultId}:correct': ['POP'],
-  'POST /production/production-results/{productionResultId}:cancel': ['POP'],
-  'POST /trace/serial-numbers': ['POP'],
-  // MOBILE — PDA 자재 투입(사용자 결정 2026-12-26). 생산 창고 PDA 가 공정 배정 없이 단말 공장의 진행 중 W/O 에 투입·취소한다.
-  'POST /production/material-consumptions': ['POP', 'MOBILE'],
-  'POST /production/material-consumptions/{materialConsumptionId}:cancel': ['POP', 'MOBILE'],
-  'POST /production/purges': ['POP'],
-  'POST /production/purges/{purgeId}:cancel': ['POP'],
-  'POST /trace/lots/{lotId}:complete': ['POP'],
-  'POST /production/work-sessions/{workSessionId}:end': ['POP'],
-  'POST /production/work-sessions/{workSessionId}:cancel-start': ['POP'],
-  // 금형 확인(사용자 결정 2026-12-26) — 금형 스캔은 투입 화면(P-02-03 · PDA 자재 투입)의 일이라 「자재 투입」 범위로 본다.
-  'POST /production/work-sessions/{workSessionId}:confirm-mold': ['POP', 'MOBILE'],
-};
-
 export async function assertTerminalProductionScope(
   prisma: PrismaService, request: Request, key: string, terminal: TerminalContext,
 ): Promise<void> {
-  if (!(TERMINAL_PRODUCTION_OPERATIONS[key] as readonly string[] | undefined)?.includes(terminal.terminalTypeCode)) throw denied();
   const mobile = terminal.terminalTypeCode === 'MOBILE';
   if (mobile) await assertMobileInputTerminal(prisma, terminal);
   const body = object(request.body);

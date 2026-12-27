@@ -8,8 +8,6 @@ import { currentSession } from './session-resolver.service';
 import { currentTerminal, type TerminalContext } from './terminal-context';
 import { assertMobileInputTerminal } from './terminal-mobile-input-scope';
 
-type TerminalType = 'POP' | 'MOBILE';
-
 const ISSUED_LOTS = 'GET /production/work-orders/{workOrderId}/issued-lots';
 const TRANSFER_TARGETS = 'GET /production/work-orders/{workOrderId}/transfer-targets';
 const CLOSE_ADJUSTMENT_CREATE = 'POST /production/work-orders/{workOrderId}/close-adjustments';
@@ -17,30 +15,6 @@ const CLOSE_ADJUSTMENT_CANCEL = 'POST /production/work-orders/{workOrderId}/clos
 const TRANSFER_PLAN_SETTLE = 'POST /production/work-orders/{workOrderId}/transfer-plans:settle';
 /** 경로에 W/O 가 있는 키 — 단말 공장의 W/O 만 연다. */
 const WORK_ORDER_KEYS = new Set([ISSUED_LOTS, TRANSFER_TARGETS, CLOSE_ADJUSTMENT_CREATE, CLOSE_ADJUSTMENT_CANCEL, TRANSFER_PLAN_SETTLE]);
-
-/**
- * 반납 입고(피처 019 · POP P-01-03 · PDA M-01-15). 공장 범위 — LOT·W/O·위치는 서비스가 단말 공장으로 좁힌다.
- * POP 은 «창고가 지정된» 단말만 연다(사용자 결정 2026-12-10 · 화면 목록의 P-01-03 과 같은 축 · 창고 종류는 가리지 않는다).
- * 받는 창고는 지금처럼 LOT 의 출고 생산창고다 — 단말 창고와 같을 필요가 없다(사용자 결정 2026-12-10 「가」). 창고 없는 POP 은
- * 403(조치를 알린다). PDA 는 단말 종류만 본다.
- * 반납 처리(피처 020 · P-02-16) 네 키는 생산 현장 화면이라 공정 매핑 「반납 가능」(`can_return_material`)으로 연다.
- * 쓰기는 활성 작업자(`X-Worker-No`)와 멱등 키가 필요하다.
- */
-export const TERMINAL_MATERIAL_RETURN_OPERATIONS: Readonly<Record<string, readonly TerminalType[]>> = {
-  'GET /production/material-returns/lot-lookup': ['POP', 'MOBILE'],
-  'GET /production/material-returns/location-lookup': ['POP', 'MOBILE'],
-  'GET /production/material-returns/work-orders': ['POP', 'MOBILE'],
-  'GET /production/material-returns/work-orders/{workOrderId}/lots': ['POP', 'MOBILE'],
-  'POST /production/material-returns': ['POP', 'MOBILE'],
-  // 반납 처리(피처 020 · P-02-16) — 현장 반납 등록·취소는 「반납 가능」 POP 만. 출고 LOT 조회는 투입(P-02-03)도 읽는다.
-  // MOBILE — PDA 자재 투입(사용자 결정 2026-12-26)이 「투입할 자재」를 읽는다. 생산 창고 PDA ∧ 단말 공장의 배포된 W/O.
-  [ISSUED_LOTS]: ['POP', 'MOBILE'],
-  [TRANSFER_TARGETS]: ['POP'],
-  [CLOSE_ADJUSTMENT_CREATE]: ['POP'],
-  [CLOSE_ADJUSTMENT_CANCEL]: ['POP'],
-  // 「남은 자재」 단계 [마침] — 이관 예정 확정(C안).
-  [TRANSFER_PLAN_SETTLE]: ['POP'],
-};
 
 const WORKER = Symbol('terminalMaterialReturnWorkerId');
 
@@ -66,10 +40,17 @@ export function materialReturnActorOf(request: Request, operationKey: string): M
   return { appUserId: session.userId };
 }
 
+/**
+ * 반납 입고(피처 019 · POP P-01-03 · PDA M-01-15). 공장 범위 — LOT·W/O·위치는 서비스가 단말 공장으로 좁힌다.
+ * POP 은 «창고가 지정된» 단말만 연다(사용자 결정 2026-12-10 · 화면 목록의 P-01-03 과 같은 축 · 창고 종류는 가리지 않는다).
+ * 받는 창고는 지금처럼 LOT 의 출고 생산창고다 — 단말 창고와 같을 필요가 없다(사용자 결정 2026-12-10 「가」). 창고 없는 POP 은
+ * 403(조치를 알린다). PDA 는 단말 종류만 본다.
+ * 반납 처리(피처 020 · P-02-16) 네 키는 생산 현장 화면이라 공정 매핑 「반납 가능」(`can_return_material`)으로 연다.
+ * 쓰기는 활성 작업자(`X-Worker-No`)와 멱등 키가 필요하다.
+ */
 export async function assertTerminalMaterialReturnScope(
   prisma: PrismaService, request: Request, key: string, terminal: TerminalContext,
 ): Promise<void> {
-  if (!TERMINAL_MATERIAL_RETURN_OPERATIONS[key]?.includes(terminal.terminalTypeCode as TerminalType)) throw denied();
   if (terminal.terminalTypeCode === 'MOBILE' && key === ISSUED_LOTS) await assertMobileInputTerminal(prisma, terminal);
   const workOrderId = WORK_ORDER_KEYS.has(key) ? await plantWorkOrder(prisma, request.params.workOrderId, terminal) : null;
   if (terminal.terminalTypeCode === 'POP' && !WORK_ORDER_KEYS.has(key)) {
