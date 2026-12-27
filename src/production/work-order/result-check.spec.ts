@@ -2,15 +2,17 @@ import { Prisma } from '@prisma/client';
 
 import { checkResult } from './result-check';
 
-jest.mock('./wip-reconcile-load', () => ({ wipReconcileOf: () => null }));
-jest.mock('../../core/material-issue/work-order-issues', () => ({ workOrderIssueLines: () => [], cancelPendingLotNosMany: async () => new Map() }));
-jest.mock('./in-process-inputs', () => ({ inProcessInputLines: () => [] }));
+jest.mock('./wip-reconcile-load', () => ({ wipReconcileOf: () => null, wipReconcileOfMany: async () => new Map() }));
+jest.mock('../../core/material-issue/work-order-issues', () => ({
+  ...jest.requireActual<object>('../../core/material-issue/work-order-issues'), workOrderIssueLinesMany: async () => new Map(), cancelPendingLotNosMany: async () => new Map(),
+}));
+jest.mock('./in-process-inputs', () => ({ inProcessInputLinesMany: async () => new Map() }));
 jest.mock('./release-plan', () => ({
   bomComponentsMany: () => [[1n, 3n].map((id) => ({ component_item_id: id, required_qty: new Prisma.Decimal(1), uom_id: id === 1n ? 4n : 5n }))],
 }));
 jest.mock('./issued-lots', () => ({
-  receivedTransfers: () => [],
-  loadIssuedLots: () => ({
+  receivedTransfersMany: async () => new Map(),
+  loadIssuedLotsMany: async () => new Map([[1n, {
     trackingSystem: false, reconcileTarget: true,
     lots: [6, 3].map((qty, index) => ({
       itemId: BigInt(index + 1), lotId: BigInt(index + 1),
@@ -19,7 +21,7 @@ jest.mock('./issued-lots', () => ({
         transferredIn: zero, transferredOut: zero, scrapped: zero,
       },
     })),
-  }),
+  }]]),
 }));
 
 const zero = new Prisma.Decimal(0);
@@ -30,11 +32,12 @@ function database(enabled = true, tracking = false, bomId: bigint | null = 1n, i
     scrap_qty: new Prisma.Decimal(1), rework_qty: new Prisma.Decimal(1), _count: { corrected_by_production_results: 0 },
   };
   const empty = { findMany: () => [] };
+  const workOrder = {
+    work_order_id: 1n, order_qty: new Prisma.Decimal(100), routing_operation: { material_input_managed: scan, process: { material_ready_required: enabled } },
+    production_plan: { created_automatically: tracking, bom_id: bomId, bom: { base_qty: new Prisma.Decimal(1) }, production_order: { plant_id: 7n, plant: {} } },
+  };
   return {
-    work_order: { findUnique: () => ({
-      order_qty: new Prisma.Decimal(100), routing_operation: { material_input_managed: scan, process: { material_ready_required: enabled } },
-      production_plan: { created_automatically: tracking, bom_id: bomId, bom: { base_qty: new Prisma.Decimal(1) }, production_order: { plant_id: 7n, plant: {} } },
-    }) },
+    work_order: { findUnique: () => workOrder, findMany: () => [workOrder] },
     production_result: { aggregate: () => ({ _sum: result }), findUnique: () => result, findMany: () => [result] },
     lot: empty, work_order_close_adjustment: empty, item_uom_conversion: { findMany: () => [
       { item_id: 1n, from_uom_id: 6n, to_uom_id: 4n, conversion_rate: new Prisma.Decimal(2) },
@@ -52,7 +55,7 @@ function database(enabled = true, tracking = false, bomId: bigint | null = 1n, i
       return items.filter((item) => item.item_type_code === where.item_type_code && (inProcessQty ?? 0) > 0);
     } },
     $queryRaw: (sql: TemplateStringsArray) => {
-      if (sql.join('').includes('material_consumption mc')) return inputs.map((row) => ({ ...row, item_id: row.lot_id, lot_uom_id: 4n }));
+      if (sql.join('').includes('material_consumption mc')) return inputs.map((row) => ({ ...row, work_order_id: 1n, item_id: row.lot_id, lot_uom_id: 4n }));
       return sql.join('').includes('regrind_id') ? [{ virgin_id: 1n, regrind_id: 2n }] : [];
     },
   } as unknown as Prisma.TransactionClient;

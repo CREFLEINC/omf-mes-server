@@ -4,8 +4,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { AutoFinalizeReasonCode } from './auto-finalize-attempt';
 import { AutoFinalizeStateCode, AutoFinalizeView, autoFinalizeViews } from './auto-finalize-status';
 import { unsettledCancelled } from './cancelled-settlement';
-import { FinalCloseFacts, loadFinalCloseFacts } from './final-close-load';
-import { mapLimit } from './map-limit';
+import { FinalCloseFacts, loadFinalCloseFactsMany } from './final-close-load';
 
 const STATES: readonly AutoFinalizeStateCode[] = ['OFF', 'BLOCKED', 'ERROR', 'SCHEDULED', 'NEXT_RUN'];
 const REASONS: readonly AutoFinalizeReasonCode[] = [
@@ -47,7 +46,7 @@ export function matchesAutoFinalize(view: AutoFinalizeView, query: AutoFinalizeQ
  * 거르기·합계를 안 받으면 아무것도 세지 않는다.
  */
 export async function autoFinalizeScope(
-  prisma: PrismaService, base: Prisma.work_orderWhereInput, query: AutoFinalizeQuery, now: Date, concurrency: number,
+  prisma: PrismaService, base: Prisma.work_orderWhereInput, query: AutoFinalizeQuery, now: Date,
 ): Promise<{ where: Prisma.work_orderWhereInput; summary?: AutoFinalizeSummary; facts: Map<bigint, FinalCloseFacts> }> {
   const filtering = query.autoFinalizeStateCode !== undefined || query.autoFinalizeReasonCode !== undefined;
   if (!filtering && query.withAutoFinalizeSummary !== true) return { where: base, facts: new Map() };
@@ -56,7 +55,7 @@ export async function autoFinalizeScope(
       OR: [{ status_code: 'CLOSED' }, { work_order_id: { in: await unsettledCancelled(prisma) } }] }] },
     select: { work_order_id: true }, orderBy: { work_order_id: 'asc' },
   });
-  const facts = await mapLimit(candidates, concurrency, ({ work_order_id: id }) => loadFinalCloseFacts(prisma, id));
+  const facts = await loadFinalCloseFactsMany(prisma, candidates.map((row) => row.work_order_id));
   const views = await autoFinalizeViews(prisma, facts, now);
   const matched = facts.map((fact) => fact.workOrderId).filter((id) => matchesAutoFinalize(views.get(id) as AutoFinalizeView, query));
   return {
