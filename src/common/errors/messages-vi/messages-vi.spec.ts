@@ -85,8 +85,8 @@ describe('베트남어 문구 표', () => {
       '최종 마감된 입하 LOT 입니다 — 바꿀 수 없습니다. (L-1, L-2)',
       '입하 중인 입하 LOT 만 공급사 LOT 번호를 바꿀 수 있습니다.',
       '입하 중인 입하 LOT 만 해제할 수 있습니다.',
-      '실사한 뒤 재고가 10 → 7(으)로 바뀌어 실사 수량 7과 같아져 조정할 차이가 없어졌습니다. (0401-A · L-1)',
-      '실사한 뒤 재고가 10 → 7(으)로 바뀌어 실사 차이를 -2(으)로 다시 맞췄습니다. 조정 창을 다시 열어 확인한 뒤 반영하세요. (0401-A)',
+      '실사할 때의 장부가 10 → 7(으)로 바뀌어 실사 수량 7과 같아져 조정할 차이가 없어졌습니다. (0401-A · L-1)',
+      '실사할 때의 장부가 10 → 7(으)로 바뀌어 실사 차이를 -2(으)로 다시 맞췄습니다. 조정 창을 다시 열어 확인한 뒤 반영하세요. (0401-A)',
       ...['보류', '대기', '불량', '폐기', '재고 없음'].map((reason) => `피킹할 수 없는 LOT 입니다(${reason}).`),
       '정상이 아닌 LOT 은 생산 투입 출고할 수 없습니다(현재 상태: 검사 대기).',
       '이 LOT은 이미 다른 LOT 을 채우는 데 사용되어 수량을 정정할 수 없습니다. 제품을 받은 LOT 의 OQC 판정을 취소한 뒤 정정해 주세요.',
@@ -112,7 +112,7 @@ describe('베트남어 문구 표', () => {
     expect(translated[21]).toBe('LOT này đã nhập hàng rồi. (LOT L-1)');
     expect(translated[24]).toBe('Chỉ đổi số LOT nhà cung cấp được khi LOT nhập hàng ở trạng thái «Đang nhập hàng».');
     expect(translated[26]).toBe(
-      'Sau khi kiểm kê, tồn kho đã đổi từ 10 thành 7. Tồn kho đã bằng số lượng kiểm kê 7 nên không còn chênh lệch để điều chỉnh. (0401-A · L-1)',
+      'Tồn kho sổ sách tại thời điểm kiểm kê đã đổi từ 10 thành 7. Tồn kho đã bằng số lượng kiểm kê 7 nên không còn chênh lệch để điều chỉnh. (0401-A · L-1)',
     );
     expect(translated[28]).toBe('LOT này không lấy được (tạm giữ).');
   });

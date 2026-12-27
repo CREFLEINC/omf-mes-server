@@ -11,6 +11,7 @@ import {
   assertCountLinesFree,
   lockLinkedCount,
 } from './inventory-adjustment-rules';
+import { CountLineBook, countLineBooks } from './count-book';
 
 export interface CountLinkedLine {
   inventoryCountLineId: bigint | null;
@@ -21,59 +22,34 @@ export interface CountLinkedLine {
   adjustmentQty: Prisma.Decimal;
 }
 
-interface BookRow {
-  system_qty: Prisma.Decimal;
-  counted_qty: Prisma.Decimal;
-  on_hand_qty: Prisma.Decimal;
-  item_code: string;
-  lot_no: string | null;
-}
-
-interface StaleBook {
-  countLineId: bigint;
+interface StaleBook extends CountLineBook {
   index: number;
-  system: Prisma.Decimal;
-  onHand: Prisma.Decimal;
-  counted: Prisma.Decimal;
-  label: string;
 }
 
 /**
- * 실사 차이로 만든 조정 줄 가운데 «센 순간의 장부»가 지금 재고와 달라진 것(omf-all-around#411).
- * 줄 수량을 고쳐 반영 뒤 재고가 실사 수량과 같아지면 달라진 것으로 치지 않는다.
+ * 실사 차이로 만든 조정 줄 가운데 저장된 장부가 다시 계산한 «센 순간의 장부»와 달라진 것(omf-all-around#411) — 센 뒤 다른 조정이
+ * 반영됐거나, 세기 전 입출고가 뒤늦게 올라온 경우다. 센 뒤의 정상 입출고는 장부 계산에서 빠져 여기 걸리지 않는다.
+ * 줄 수량을 고쳐 반영 뒤 재고가 「센 수량 + 센 뒤 이동」과 같아지면 달라진 것으로 치지 않는다.
  */
 async function staleCountBooks(
   tx: Pick<Prisma.TransactionClient, '$queryRaw'>,
   lines: CountLinkedLine[],
 ): Promise<StaleBook[]> {
-  const byCountLine = new Map<bigint, { line: CountLinkedLine; index: number; qty: Prisma.Decimal }>();
+  const byCountLine = new Map<bigint, { index: number; qty: Prisma.Decimal }>();
   lines.forEach((line, index) => {
     if (line.inventoryCountLineId === null) return;
     const seen = byCountLine.get(line.inventoryCountLineId);
     byCountLine.set(line.inventoryCountLineId, {
-      line: seen?.line ?? line,
       index: seen?.index ?? index,
       qty: (seen?.qty ?? new Prisma.Decimal(0)).plus(line.adjustmentQty),
     });
   });
+  const books = await countLineBooks(tx, [...byCountLine.keys()]);
   const stale: StaleBook[] = [];
-  for (const [countLineId, { line, index, qty }] of byCountLine) {
-    const [row] = await tx.$queryRaw<BookRow[]>`
-      SELECT c.system_qty, c.counted_qty, i.item_code, l.lot_no,
-             COALESCE((SELECT SUM(b.on_hand_qty) FROM inventory.inventory_balance b
-                        WHERE b.location_id = ${line.locationId} AND b.item_id = ${line.itemId}
-                          AND b.lot_id IS NOT DISTINCT FROM ${line.lotId}::bigint AND b.uom_id = ${line.uomId}
-                          AND b.inventory_status_code <> 'IN_TRANSIT'), 0) AS on_hand_qty
-        FROM inventory.inventory_count_line c
-        JOIN mdm.item i ON i.item_id = c.item_id
-        LEFT JOIN trace.lot l ON l.lot_id = c.lot_id
-       WHERE c.inventory_count_line_id = ${countLineId}`;
-    if (row === undefined) continue;
-    const onHand = new Prisma.Decimal(row.on_hand_qty);
-    const counted = new Prisma.Decimal(row.counted_qty);
-    if (onHand.eq(row.system_qty) || onHand.plus(qty).eq(counted)) continue;
-    const label = row.lot_no === null ? row.item_code : `${row.item_code} · ${row.lot_no}`;
-    stale.push({ countLineId, index, system: new Prisma.Decimal(row.system_qty), onHand, counted, label });
+  for (const [countLineId, { index, qty }] of byCountLine) {
+    const book = books.get(countLineId);
+    if (book === undefined) continue;
+    if (!book.book.eq(book.saved) && !book.book.plus(qty).eq(book.counted)) stale.push({ ...book, index });
   }
   return stale;
 }
@@ -91,12 +67,12 @@ export async function assertCountBookCurrent(
   throw new ContractException(HttpStatus.BAD_REQUEST, stale.map((book): ErrorItem => field(
     `lines[${book.index}].adjustmentQty`,
     ERROR_CODE.STATE_LOCKED,
-    `실사한 뒤 재고가 ${book.system.toString()} → ${book.onHand.toString()}(으)로 바뀌어 반영하지 않았습니다. 다시 반영해 주세요. (${book.label})`,
+    `실사할 때의 장부가 ${book.saved.toString()} → ${book.book.toString()}(으)로 바뀌어 반영하지 않았습니다. 다시 반영해 주세요. (${book.label})`,
   )));
 }
 
 /**
- * 등록 직전 — 장부가 달라진 실사 줄은 장부를 지금 재고로 다시 맞춰 «저장»하고 등록하지 않는다(omf-all-around#411).
+ * 등록 직전 — 장부가 달라진 실사 줄은 장부를 다시 계산해 «저장»하고 등록하지 않는다(omf-all-around#411).
  * 실사 차이 조정 창은 수량을 실사 차이로 고정하므로, 창을 다시 열면 새 차이가 실린다. 전표를 남기지 않아 실사 줄도 잠기지 않는다.
  */
 export async function refreshStaleCountBooks(prisma: PrismaService, input: InventoryAdjustmentCreate): Promise<void> {
@@ -116,21 +92,21 @@ export async function refreshStaleCountBooks(prisma: PrismaService, input: Inven
     for (const book of found) {
       await tx.inventory_count_line.update({
         where: { inventory_count_line_id: book.countLineId },
-        data: { system_qty: book.onHand },
+        data: { system_qty: book.book },
       });
     }
     return found;
   });
   if (stale.length === 0) return;
   throw new ContractException(HttpStatus.BAD_REQUEST, stale.map((book): ErrorItem => {
-    const variance = book.counted.minus(book.onHand);
+    const variance = book.counted.minus(book.book);
     const result = variance.isZero()
       ? `실사 수량 ${book.counted.toString()}과 같아져 조정할 차이가 없어졌습니다.`
       : `실사 차이를 ${variance.toString()}(으)로 다시 맞췄습니다. 조정 창을 다시 열어 확인한 뒤 반영하세요.`;
     return field(
       `lines[${book.index}].adjustmentQty`,
       ERROR_CODE.STATE_LOCKED,
-      `실사한 뒤 재고가 ${book.system.toString()} → ${book.onHand.toString()}(으)로 바뀌어 ${result} (${book.label})`,
+      `실사할 때의 장부가 ${book.saved.toString()} → ${book.book.toString()}(으)로 바뀌어 ${result} (${book.label})`,
     );
   }));
 }
@@ -143,8 +119,8 @@ type DraftLine = Prisma.inventory_adjustment_lineGetPayload<{
 }>;
 
 /**
- * 반영 직전(별도 트랜잭션) — 결재를 거치지 않은 등록 전표의 실사 줄 장부가 지금 재고와 달라졌으면, 실사 줄 장부를 지금 재고로,
- * 조정 줄 수량을 실사 수량에 맞는 값으로 다시 맞춰 «저장»하고 반영하지 않는다(omf-all-around#412). 차이가 없어진 줄은 뺀다.
+ * 반영 직전(별도 트랜잭션) — 결재를 거치지 않은 등록 전표의 실사 줄 장부가 달라졌으면(`staleCountBooks`), 실사 줄 장부를 다시 계산한 값으로,
+ * 조정 줄 수량을 새 차이로 다시 맞춰 «저장»하고 반영하지 않는다(omf-all-around#412). 차이가 없어진 줄은 뺀다.
  * 화면에 등록 전표의 수량을 고치는 곳이 없어, 거절만 하면 전표가 실사 줄을 잠근 채 남아 실사를 마감할 수 없다.
  * ⛔ 결재가 걸린 전표는 손대지 않는다 — 승인자가 본 수량을 바꾸지 않는다(결재받은 수량 그대로 반영된다).
  */
@@ -191,14 +167,14 @@ export async function realignStaleDraft(
   });
   if (stale.length === 0) return;
   throw new ContractException(HttpStatus.BAD_REQUEST, stale.map((book): ErrorItem => {
-    const variance = book.counted.minus(book.onHand);
+    const variance = book.counted.minus(book.book);
     const result = variance.isZero()
       ? `실사 수량 ${book.counted.toString()}과 같아져 이 줄을 전표에서 뺐습니다.${cancelled ? ' 남은 줄이 없어 전표를 취소했습니다.' : ''}`
       : `조정 수량을 ${variance.toString()}(으)로 다시 맞췄습니다. 확인한 뒤 다시 반영하세요.`;
     return field(
       `lines[${book.index}].adjustmentQty`,
       ERROR_CODE.STATE_LOCKED,
-      `실사한 뒤 재고가 ${book.system.toString()} → ${book.onHand.toString()}(으)로 바뀌어 ${result} (${book.label})`,
+      `실사할 때의 장부가 ${book.saved.toString()} → ${book.book.toString()}(으)로 바뀌어 ${result} (${book.label})`,
     );
   }));
 }
@@ -224,12 +200,12 @@ const linkedOf = (line: DraftLine): CountLinkedLine => ({
   adjustmentQty: line.adjustment_qty,
 });
 
-/** 실사 줄 하나에 걸린 조정 줄을 한 줄로 — 수량은 실사 수량 − 지금 재고, 0 이면 뺀다. 실사 줄 장부는 지금 재고로. */
+/** 실사 줄 하나에 걸린 조정 줄을 한 줄로 — 수량은 실사 수량 − 센 순간의 장부, 0 이면 뺀다. */
 async function realignLine(tx: Prisma.TransactionClient, lines: DraftLine[], book: StaleBook): Promise<void> {
-  await realignAdjustmentLines(tx, lines, book.countLineId, book.counted.minus(book.onHand));
+  await realignAdjustmentLines(tx, lines, book.countLineId, book.counted.minus(book.book));
   await tx.inventory_count_line.update({
     where: { inventory_count_line_id: book.countLineId },
-    data: { system_qty: book.onHand },
+    data: { system_qty: book.book },
   });
 }
 

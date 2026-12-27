@@ -20,15 +20,20 @@ const line = (overrides: Partial<CountLinkedLine> = {}): CountLinkedLine => ({
   ...overrides,
 });
 
-/** 센 때 장부 500 · 센 값 400 기준. */
-const txWith = (systemQty: number, onHandQty: number) => ({
-  $queryRaw: jest.fn().mockResolvedValue([{
-    system_qty: new Prisma.Decimal(systemQty),
-    counted_qty: new Prisma.Decimal(400),
-    on_hand_qty: new Prisma.Decimal(onHandQty),
-    item_code: 'ITEM-21',
-    lot_no: 'LOT-31',
-  }]),
+/** 장부 계산 질의가 내는 한 줄 — 센 뒤 이동은 없는 것이 기본이다. */
+const bookRow = (countLineId: bigint, system: number, counted: number, onHand: number, moved = 0) => ({
+  inventory_count_line_id: countLineId,
+  system_qty: new Prisma.Decimal(system),
+  counted_qty: new Prisma.Decimal(counted),
+  on_hand_qty: new Prisma.Decimal(onHand),
+  moved_qty: new Prisma.Decimal(moved),
+  item_code: 'ITEM-21',
+  lot_no: 'LOT-31',
+});
+
+/** 센 값 400 기준. */
+const txWith = (systemQty: number, onHandQty: number, moved = 0) => ({
+  $queryRaw: jest.fn().mockResolvedValue([bookRow(7n, systemQty, 400, onHandQty, moved)]),
 }) as unknown as Prisma.TransactionClient;
 
 describe('실사 차이 조정 반영 — 센 뒤 재고 변동 검사(omf-all-around#411)', () => {
@@ -44,7 +49,7 @@ describe('실사 차이 조정 반영 — 센 뒤 재고 변동 검사(omf-all-a
       .resolves.toBeUndefined();
   });
 
-  it('센 뒤 재고가 움직였으면 반영하지 않고 다시 반영하라고 알린다', async () => {
+  it('센 뒤 다른 조정으로 장부가 달라졌으면 반영하지 않고 다시 반영하라고 알린다', async () => {
     await expect(assertCountBookCurrent(txWith(485, 480), [line({ inventoryCountLineId: null }), line()]))
       .rejects.toMatchObject({
         status: 400,
@@ -60,6 +65,11 @@ describe('실사 차이 조정 반영 — 센 뒤 재고 변동 검사(omf-all-a
     await expect(assertCountBookCurrent(txWith(485, 480), [line({ adjustmentQty: new Prisma.Decimal(-80) })]))
       .resolves.toBeUndefined();
   });
+
+  it('센 뒤 정상 출고는 장부를 바꾸지 않아 그대로 반영한다', async () => {
+    await expect(assertCountBookCurrent(txWith(485, 385, -100), [line()])).resolves.toBeUndefined();
+  });
+
 });
 
 describe('실사 차이 조정 등록 — 장부를 지금 재고로 다시 맞춘다(omf-all-around#411)', () => {
@@ -75,10 +85,7 @@ describe('실사 차이 조정 등록 — 장부를 지금 재고로 다시 맞�
       $queryRaw: jest.fn()
         .mockResolvedValueOnce([]) // 실사 헤더 잠금
         .mockResolvedValueOnce([]) // 센 뒤 반영된 조정이 맞춘 줄 없음
-        .mockResolvedValue([{
-          system_qty: new Prisma.Decimal(475), counted_qty: new Prisma.Decimal(470),
-          on_hand_qty: new Prisma.Decimal(onHandQty), item_code: 'ITEM-21', lot_no: 'LOT-31',
-        }]),
+        .mockResolvedValue([bookRow(3n, 475, 470, onHandQty)]),
       inventory_adjustment_line: { findMany: jest.fn().mockResolvedValue(taken) },
       approval_request: { findMany: jest.fn().mockResolvedValue([]) },
       inventory_count_line: { update },
@@ -131,10 +138,7 @@ describe('등록 전표 반영 — 재고가 움직였으면 수량을 다시 �
       $queryRaw: jest.fn()
         .mockResolvedValueOnce([{ status_code: 'REGISTERED', inventory_count_id: 1n, version_no: 2 }])
         .mockResolvedValueOnce([])
-        .mockResolvedValue([{
-          system_qty: new Prisma.Decimal(460), counted_qty: new Prisma.Decimal(455),
-          on_hand_qty: new Prisma.Decimal(onHandQty), item_code: 'ITEM-21', lot_no: 'LOT-31',
-        }]),
+        .mockResolvedValue([bookRow(7n, 460, 455, onHandQty)]),
       approval_request: { findFirst: jest.fn().mockResolvedValue(approval) },
       inventory_adjustment_line: {
         findMany: jest.fn().mockResolvedValue([{

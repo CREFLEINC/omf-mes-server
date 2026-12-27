@@ -21,6 +21,7 @@ import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { hashPassword } from '../src/auth/password';
+import { InventoryPostingService, PostingEndpoint } from '../src/core/inventory-posting';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { expectOnceAfterFailure } from './support/resend-after-failure';
 import { seedRoute } from './approval-request.fixture';
@@ -698,6 +699,72 @@ describe('재고 조정 7 오퍼레이션 (e2e)', () => {
     expect(await onHand(draft.locationId)).toBe(8);
   });
 
+  // ── 센 뒤 움직인 재고 — 반영 뒤 재고 = 센 수량 + 센 시각 뒤 실물 이동 ─────────────
+
+  /** 센 시각(AT)보다 앞 · 뒤. */
+  const BEFORE = '2026-06-01T00:30:00.000Z';
+  const LATER = '2026-06-01T02:00:00.000Z';
+  const LAST = '2026-06-01T02:30:00.000Z';
+
+  it('⭐ 센 뒤 정상 출고 · 입고가 있어도 한 번에 맞게 반영한다', async () => {
+    const out = await draftOnCount('M1', 9);
+    await move(out.locationId, -3, LATER);
+    await post(out.fixture).expect(200);
+    expect(await onHand(out.locationId)).toBe(6);
+
+    const into = await draftOnCount('M2', 9);
+    await move(into.locationId, 3, LATER);
+    await post(into.fixture).expect(200);
+    expect(await onHand(into.locationId)).toBe(12);
+  });
+
+  it('⭐ 센 뒤 다른 조정이 같은 부족분을 고쳤으면 두 번 빼지 않는다 — 정상 출고가 함께 있어도 같다', async () => {
+    const draft = await draftOnCount('M3', 7);
+    await adjust(draft.locationId, -1);
+    await move(draft.locationId, -4, LATER);
+
+    const refused = await post(draft.fixture).expect(400);
+    expect(refused.body.errors[0].message).toContain('10 → 9(으)로 바뀌어 조정 수량을 -2(으)로');
+    await post(draft.fixture, (await headerOf(draft)).version_no).expect(200);
+    expect(await onHand(draft.locationId)).toBe(3);
+  });
+
+  it('⭐ 실사를 늦게 저장해도 센 시각의 장부로 차이를 낸다', async () => {
+    const draft = await draftOnCount('M4', 8);
+    await move(draft.locationId, -3, '2026-06-01T04:00:00.000Z');
+
+    // recount 의 센 시각은 03:00 — 출고(04:00)보다 앞이고 저장은 출고 뒤다.
+    await recount(draft, 9, 'COUNT_ERROR').expect(200);
+    const saved = await countLineOf(draft);
+    expect([Number(saved.system_qty), Number(saved.variance_qty)]).toEqual([10, -1]);
+    await post(draft.fixture, (await headerOf(draft)).version_no).expect(200);
+    expect(await onHand(draft.locationId)).toBe(6);
+  });
+
+  it('⭐ 세기 전에 한 출고가 뒤늦게 올라오면 그 출고를 다시 빼지 않는다', async () => {
+    const draft = await draftOnCount('M5', 7);
+    await move(draft.locationId, -3, BEFORE);
+
+    await post(draft.fixture).expect(400);
+    expect((await headerOf(draft)).status_code).toBe('CANCELLED');
+    expect(await onHand(draft.locationId)).toBe(7);
+  });
+
+  it('센 뒤 출고하고 취소하면 움직이지 않은 것과 같다', async () => {
+    const draft = await draftOnCount('M6', 6);
+    await undo(await move(draft.locationId, -3, LATER), LAST);
+
+    await post(draft.fixture).expect(200);
+    expect(await onHand(draft.locationId)).toBe(6);
+  });
+
+  it('반영과 출고가 동시에 들어와도 재고가 맞다', async () => {
+    const draft = await draftOnCount('M12', 9);
+    const [posted] = await Promise.all([post(draft.fixture), move(draft.locationId, -3, LATER)]);
+    expect(posted.status).toBe(200);
+    expect(await onHand(draft.locationId)).toBe(6);
+  });
+
   it('남의 전표 라인 id 를 실으면 400 INVALID 다', async () => {
     const other = await registered();
     const fixture = await registered();
@@ -1156,6 +1223,8 @@ describe('재고 조정 7 오퍼레이션 (e2e)', () => {
       },
     });
     const at = Number(location.location_id);
+    // 시험마다 같은 LOT 을 10 씩 받는다 — LOT 의 입고 상한에 걸리지 않게 넉넉히 둔다.
+    await prisma.lot.update({ where: { lot_id: BigInt(lotId) }, data: { initial_qty: 100_000 } });
     await receive(at, 10, 'AVAILABLE');
     const count = await prisma.inventory_count.create({
       data: {
@@ -1223,6 +1292,36 @@ describe('재고 조정 7 오퍼레이션 (e2e)', () => {
           ...(varianceReasonCode === undefined ? {} : { varianceReasonCode }),
         }],
       });
+  }
+
+  const countLineOf = (draft: CountDraft) =>
+    prisma.inventory_count_line.findUniqueOrThrow({ where: { inventory_count_line_id: BigInt(draft.inventoryCountLineId) } });
+
+  /** 그 위치 재고를 `occurredAt` 에 움직인다 — 음수면 출고, 양수면 입고. 원장 PK 를 돌려준다. */
+  async function move(at: number, qty: number, occurredAt: string, transactionTypeCode = 'GOODS_ISSUE'): Promise<bigint> {
+    const row = await prisma.inventory_balance.findFirstOrThrow({ where: { location_id: BigInt(at), item_id: BigInt(itemId) } });
+    const end: PostingEndpoint = {
+      warehouseId, locationId: at, qualityStatusCode: row.quality_status_code, inventoryStatusCode: row.inventory_status_code,
+    };
+    const no = `${PREFIX}-MV-${randomUUID()}`;
+    const posted = await prisma.$transaction((tx) => app.get(InventoryPostingService).post(tx, {
+      businessDate: DAY, occurredAt: new Date(occurredAt), transactionTypeCode, transactionNo: no, statusCode: 'POSTED', plantId,
+      sourceDocumentTypeCode: transactionTypeCode, sourceDocumentId: 1, idempotencyKey: no,
+      lines: [{ itemId, lotId, uomId, qty: Math.abs(qty), ownershipTypeCode: row.ownership_type_code, ...(qty < 0 ? { from: end } : { to: end }) }],
+    }));
+    return posted.inventoryTransactionId;
+  }
+
+  const undo = (inventoryTransactionId: bigint, occurredAt: string) => prisma.$transaction((tx) =>
+    app.get(InventoryPostingService).reverse(tx, { inventoryTransactionId, businessDate: DAY, occurredAt: new Date(occurredAt) }));
+
+  /** 실사와 상관없는 직접 조정 한 건을 센 뒤(LATER)에 반영한다. */
+  async function adjust(at: number, adjustmentQty: number): Promise<void> {
+    const made = await create({ reasonCode: 'COUNT_VARIANCE', lines: [lineAt({ locationId: at, adjustmentQty })] }).expect(201);
+    const fixture = {
+      inventoryAdjustmentId: made.body.inventoryAdjustment.inventoryAdjustmentId, versionNo: Number(made.headers.etag), lineIds: [],
+    };
+    await post(fixture, fixture.versionNo, randomUUID(), LATER).expect(200);
   }
 
   async function lockCodeOf(draft: CountDraft): Promise<unknown> {
@@ -1296,13 +1395,13 @@ describe('재고 조정 7 오퍼레이션 (e2e)', () => {
     return { locationId, itemId, lotId, uomId, adjustmentQty: -2, ...over };
   }
 
-  function post(fixture: Fixture, version = fixture.versionNo, key = randomUUID()): request.Test {
+  function post(fixture: Fixture, version = fixture.versionNo, key = randomUUID(), occurredAt = AT): request.Test {
     return request(app.getHttpServer())
       .post(`/api/inventory/adjustments/${fixture.inventoryAdjustmentId}:post`)
       .set('Cookie', cookie)
       .set('Idempotency-Key', key)
       .set('If-Match', String(version))
-      .send({ businessDate: DAY, occurredAt: AT });
+      .send({ businessDate: DAY, occurredAt });
   }
 
   async function onHand(location: number, item = itemId, lot = lotId): Promise<number> {
@@ -1577,6 +1676,7 @@ describe('재고 조정 7 오퍼레이션 (e2e)', () => {
       },
     });
     lotId = Number(lot.lot_id);
+    await prisma.inventory_count_line.update({ where: { inventory_count_line_id: BigInt(inventoryCountLineId) }, data: { lot_id: lot.lot_id } });
     const negLot = await prisma.lot.create({
       data: {
         lot_no: `${PREFIX}-LOT-NEG`,
