@@ -13,7 +13,9 @@ import {
   Res,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
+import { TerminalAccess } from '../../auth/terminal-access';
 import { currentTerminal } from '../../auth/terminal-context';
+import { assertTerminalMdmReadScope } from '../../auth/terminal-mdm-read-scope';
 
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
@@ -32,6 +34,10 @@ export class WarehouseController {
 
   @Get()
   @Contract('GET /mdm/warehouses')
+  // ⭐ POP 도 읽는다 — P-06-01(창고 적재 위치 라벨 발행)이 창고를 고르고 그 위치를 뽑는다(장부
+  //    P-28). 범위 판정은 채널을 가리지 않는다: 창고 목록은 컨트롤러가 단말 공장으로 좁히고,
+  //    위치 목록은 아래 case 가 `warehouseId` 를 단말 공장 창고로 묶는다.
+  @TerminalAccess(['POP', 'MOBILE'], assertTerminalMdmReadScope)
   list(@Req() request: Request, @Query() query: WarehouseQuery): Promise<PagedResponse<unknown>> {
     return this.warehouses.list(query, currentTerminal(request)?.plantId);
   }

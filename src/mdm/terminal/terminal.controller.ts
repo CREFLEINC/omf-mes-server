@@ -15,7 +15,9 @@ import {
 import type { Request, Response } from 'express';
 
 import { currentSession } from '../../auth/session-resolver.service';
+import { TerminalAccess } from '../../auth/terminal-access';
 import { currentTerminal } from '../../auth/terminal-context';
+import { assertTerminalMdmReadScope } from '../../auth/terminal-mdm-read-scope';
 import { TerminalAccessibleScreensOperation, TerminalRegistrationOperation } from '../../auth/terminal-registration-operation';
 import { Contract } from '../../common/contract';
 import { ContractException, ERROR_CODE } from '../../common/errors';
@@ -47,6 +49,8 @@ export class TerminalController {
 
   @Get(':terminalId')
   @Contract('GET /mdm/terminals/{terminalId}')
+  // MOBILE also reads its own row so registration can reject a non-MOBILE token before confirming (P-11).
+  @TerminalAccess(['POP', 'MOBILE'], assertTerminalMdmReadScope)
   async get(
     @Param('terminalId', ParseIntPipe) terminalId: number,
     @Res({ passthrough: true }) response: Response,
@@ -172,6 +176,7 @@ export class TerminalController {
 
   @Get(':terminalId/processes')
   @Contract('GET /mdm/terminals/{terminalId}/processes')
+  @TerminalAccess(['POP'], assertTerminalMdmReadScope)
   async listProcesses(
     @Param('terminalId', ParseIntPipe) terminalId: number,
     @Res({ passthrough: true }) response: Response,

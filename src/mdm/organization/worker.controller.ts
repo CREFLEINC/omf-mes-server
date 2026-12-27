@@ -2,6 +2,8 @@ import { Body, Controller, Get, Param, ParseIntPipe, Put, Query, Req, Res } from
 import type { Request, Response } from 'express';
 
 import { currentSession } from '../../auth/session-resolver.service';
+import { TerminalAccess } from '../../auth/terminal-access';
+import { assertTerminalMdmReadScope } from '../../auth/terminal-mdm-read-scope';
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
 import { ReferenceQuery, runVersioned } from '../../common/master';
@@ -22,6 +24,8 @@ export class WorkerController {
 
   @Get()
   @Contract('GET /mdm/workers')
+  // TRACKING_SYSTEM 은 flowtrack 이 PDA 검사자를 사번으로 확인하려고 단말 공장 작업자를 받는다(사용자 결정 2026-12-23).
+  @TerminalAccess(['POP', 'MOBILE', 'TRACKING_SYSTEM'], assertTerminalMdmReadScope)
   list(@Query() query: WorkerQuery): Promise<PagedResponse<unknown>> {
     return this.workers.list(query);
   }

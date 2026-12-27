@@ -1,6 +1,8 @@
 import { Body, Controller, Get, Param, ParseIntPipe, Put, Query, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
 
+import { TerminalAccess } from '../../auth/terminal-access';
+import { assertTerminalMdmReadScope } from '../../auth/terminal-mdm-read-scope';
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
 import { runVersioned } from '../../common/master';
@@ -24,12 +26,14 @@ export class ItemController {
 
   @Get()
   @Contract('GET /mdm/items')
+  @TerminalAccess(['POP', 'MOBILE'], assertTerminalMdmReadScope)
   list(@Query() query: ItemQuery): Promise<PagedResponse<unknown>> {
     return this.items.list(query);
   }
 
   @Get(':itemId')
   @Contract('GET /mdm/items/{itemId}')
+  @TerminalAccess(['POP', 'MOBILE'], assertTerminalMdmReadScope)
   async get(
     @Param('itemId', ParseIntPipe) itemId: number,
     @Res({ passthrough: true }) response: Response,

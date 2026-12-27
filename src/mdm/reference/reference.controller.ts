@@ -1,5 +1,7 @@
 import { Controller, Get, Query } from '@nestjs/common';
 
+import { TerminalAccess } from '../../auth/terminal-access';
+import { assertTerminalMdmReadScope } from '../../auth/terminal-mdm-read-scope';
 import { Contract } from '../../common/contract';
 import { PagedResponse } from '../../common/pagination';
 import { ReferenceQuery } from '../../common/master';
@@ -17,6 +19,7 @@ export class ReferenceController {
 
   @Get('uoms')
   @Contract('GET /mdm/uoms')
+  @TerminalAccess(['POP', 'MOBILE'], assertTerminalMdmReadScope)
   uoms(@Query() query: ReferenceQuery): Promise<PagedResponse<unknown>> {
     return this.reference.uoms(query);
   }
@@ -53,6 +56,8 @@ export class ReferenceController {
 
   @Get('shifts')
   @Contract('GET /mdm/shifts')
+  // POP 은 교대 시작 시각을 읽어, 교대가 바뀐 뒤에도 앞 사람 사번이 남아 있으면 「작업자 확인」을 띄운다.
+  @TerminalAccess(['POP'], assertTerminalMdmReadScope)
   shifts(@Query() query: ReferenceQuery & { plantId?: number; processTypeCode?: string }): Promise<PagedResponse<unknown>> {
     return this.reference.shifts(query);
   }

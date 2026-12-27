@@ -177,7 +177,7 @@ export class ReferenceService {
 
   /**
    * `processTypeCode`(쉼표로 여럿)를 주면 그 공정 유형에 쓰는 교대만 — 유형 교대가 있는 공장은 그것만, 없는 공장은 공통 교대(사용자 결정 2026-12-16).
-   * POP 단말은 정책이 단말 공정들의 유형을 채운다(`terminal-read-policy.ts`).
+   * POP 단말은 정책이 단말 공정들의 유형을 채운다(`terminal-mdm-read-scope.ts`).
    */
   async shifts(query: ReferenceQuery & { plantId?: number; processTypeCode?: string }): Promise<PagedResponse<unknown>> {
     const page = referencePage(query);

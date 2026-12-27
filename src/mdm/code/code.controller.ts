@@ -14,6 +14,8 @@ import {
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 
+import { TerminalAccess } from '../../auth/terminal-access';
+import { assertTerminalMdmReadScope } from '../../auth/terminal-mdm-read-scope';
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
 import { ReferenceQuery, runIdempotent, runVersioned } from '../../common/master';
@@ -104,6 +106,8 @@ export class CodeController {
 
   @Get('code-values')
   @Contract('GET /mdm/code-values')
+  // TRACKING_SYSTEM 은 마감 사유(`WORK_ORDER_COMPLETION_VARIANCE_REASON`)를 읽는다(flowtrack 연동 제안 §3-5).
+  @TerminalAccess(['POP', 'MOBILE', 'TRACKING_SYSTEM'], assertTerminalMdmReadScope)
   listValues(
     @Query() query: ReferenceQuery & { codeGroupId?: number; codeGroupCode?: string },
   ): Promise<PagedResponse<unknown>> {

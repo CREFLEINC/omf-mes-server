@@ -186,3 +186,17 @@ describe('POP 반납 처리(P-02-16) — 「반납 가능」 단말은 마감 �
       status: 401, errors: [expect.objectContaining({ message: '단말 인증 범위 밖입니다.' })] });
   });
 });
+
+describe('단말 LOT 목록 — 번호로 집는 묶음 조회', () => {
+  const readLots = async (query: Record<string, unknown>) => {
+    const request = { query, params: {} } as unknown as Request;
+    await assertTerminalReadScope({} as never, request, 'GET /trace/lots', { terminalId: 1n, terminalCode: 'PDA-1', plantId: 3n, terminalTypeCode: 'MOBILE', equipmentId: null });
+    return request.query;
+  };
+
+  it('⭐ 단말 공장이 언제나 걸리고, 다른 공장을 적거나 조건이 없으면 막는다', async () => {
+    await expect(readLots({ lotIds: '7,8' })).resolves.toMatchObject({ lotIds: '7,8', plantId: 3 });
+    await expect(readLots({ lotIds: '7', plantId: '4' })).rejects.toMatchObject({ status: 401 });
+    await expect(readLots({})).rejects.toMatchObject({ status: 401 });
+  });
+});
