@@ -205,6 +205,11 @@ describe('ERP W/O 작업지시 목록 칩 판정 (e2e)', () => {
     expect(totals).toEqual({ BEFORE_PLAN: 2, ACTION_REQUIRED: 8, RELEASE_PENDING: 2, RELEASED: 1, CANCELLED: 2 });
   });
 
+  it('행이 없는 뒤쪽 페이지도 total 은 그대로다', async () => {
+    const body = (await list({ worklistState: 'ACTION_REQUIRED', page: 9 }).expect(200)).body as { items: Row[]; page: { total: number } };
+    expect(body).toMatchObject({ items: [], page: { total: 8 } });
+  });
+
   it('autoPlanStatus 와 함께 걸린다 — DONE 중 배포 대기만', async () => {
     const body = (await list({ autoPlanStatus: 'DONE', worklistState: 'RELEASE_PENDING' }).expect(200)).body as { items: Row[] };
     expect(body.items.map((row) => row.productionOrderNo).sort()).toEqual([`${PREFIX}-AUTO`, `${PREFIX}-PARTIAL`]);
