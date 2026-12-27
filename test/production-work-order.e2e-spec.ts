@@ -29,6 +29,7 @@ import { WorkOrderWriteService } from '../src/production/work-order/work-order-w
 import { lockEquipmentOccupancy } from '../src/production/work-order/equipment-occupancy';
 import { WorkOrderResourcePlanService } from '../src/production/work-order/work-order-resource-plan.service';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { expectOnceAfterFailure } from './support/resend-after-failure';
 
 const LOGIN_ID = 'e2e-wo-probe';
 const NOPERM_ID = 'e2e-wo-noperm';
@@ -1013,6 +1014,19 @@ describe('W/O 상세·4M 계획 배정 조회 (e2e)', () => {
       expect(updated.headers.etag ?? '').not.toMatch(/^\d+$/);
       expect(updated.body).toMatchObject({ priorityNo: 5, plannedEquipmentId: Number(ids.equipment), versionNo: 2 });
       expect(validator('PUT /production/work-orders/{workOrderId}')(updated.body)).toBe(true);
+    });
+
+    it('발행 — 저장이 실패하면 W/O 가 남지 않고, 같은 키로 다시 보내면 한 건만 선다', async () => {
+      const key = randomUUID();
+      const send = () => request(app.getHttpServer()).post(base).set('Cookie', cookie).set('Idempotency-Key', key).send({
+        productionPlanId: Number(ids.productionPlan), routingOperationId: Number(ids.routingOperation),
+        itemId: Number(ids.item), orderQty: 40, uomId: Number(ids.uom),
+      });
+
+      const done = await expectOnceAfterFailure(prisma, send, 201);
+
+      expect(done.headers.etag).toBe('1');
+      expect(validator('POST /production/work-orders', 201)(done.body)).toBe(true);
     });
 
     it('발행 — 계획을 비우면 400 이고 아무것도 생기지 않는다', async () => {

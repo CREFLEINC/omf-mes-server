@@ -23,6 +23,7 @@ import {
   IssuedMaterialLot, InboundLotFixture, closeInboundLotFixture, idempotencyKey, issueAndReceive, sessionAuth, terminalAuth,
 } from './support/inbound-lot-fixture';
 import { createItemInspectionPlan } from './support/item-inspection-plan-fixture';
+import { expectOnceAfterFailure } from './support/resend-after-failure';
 import { ensureSystemProcess } from './support/system-process';
 
 const PREFIX = 'IQRS';
@@ -391,6 +392,16 @@ describe('피처 005 S8 입하 LOT IQC 결과 목록 (e2e)', () => {
     await sendDefect({ inspectionResultId: single.inspectionResultId, lotId: other.lots[0].lotId }).expect(400);
   });
 
+  it('불량 기록 — 저장이 실패하면 남지 않고, 같은 키로 다시 보내면 한 번만 기록된다', async () => {
+    const iqc = await iqcLot(1);
+    const defects = [{ defectCodeId: Number(ids.defectCode), defectQty: 1 }];
+    const result = (await post(resultBody(iqc.requestId, { acceptedQty: 9, rejectedQty: 1, overallJudgmentCode: 'REJECTED', defects, matchedLotIds: [iqc.lots[0].lotId] }))
+      .expect(201)).body as ResultRow;
+    const key = idempotencyKey(fx);
+
+    await expectOnceAfterFailure(prisma, () => sendDefect({ inspectionResultId: result.inspectionResultId }, key), 201);
+  });
+
   it('판정 확정된 요청(검사 단위 확정 — S9)에는 결과 추가·수정·삭제가 409 INVALID_STATE', async () => {
     const iqc = await iqcLot(1);
     const created = (await post(resultBody(iqc.requestId, { matchedLotIds: allLots(iqc) })).expect(201)).body as ResultRow;
@@ -511,8 +522,8 @@ describe('피처 005 S8 입하 LOT IQC 결과 목록 (e2e)', () => {
     return request(app.getHttpServer()).get(path).set('Cookie', cookie);
   }
 
-  function sendDefect(overrides: Record<string, unknown>): request.Test {
-    return request(app.getHttpServer()).post('/api/quality/defect-records').set('Cookie', cookie).set('Idempotency-Key', idempotencyKey(fx))
+  function sendDefect(overrides: Record<string, unknown>, key = idempotencyKey(fx)): request.Test {
+    return request(app.getHttpServer()).post('/api/quality/defect-records').set('Cookie', cookie).set('Idempotency-Key', key)
       .send({ sourceCode: 'IQC', defectCodeId: Number(ids.defectCode), defectQty: 1, uomId: Number(ids.ea), detectedAt: `${DAY}T06:10:00.000Z`, ...overrides });
   }
 

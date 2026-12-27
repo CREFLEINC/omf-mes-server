@@ -118,7 +118,11 @@ export class WorkOrderWriteService {
    * `business_unit_id`(둘 다 NOT NULL)를 풀 값이 요청에도 물리에도 없다. 「공장이
    * 하나뿐이면 그것」은 조용한 도출이라 거부한다(I-6 R-6 · 문의 040).
    */
-  async create(body: WorkOrderCreate, appUserId: number | undefined): Promise<number> {
+  async create<T>(
+    body: WorkOrderCreate, appUserId: number | undefined,
+    /** 번호를 뽑은 뒤 트랜잭션을 연다 — 넘겨받은 쓰기가 만든 W/O id 를 돌려준다. */
+    transact: (write: (tx: Prisma.TransactionClient) => Promise<number>) => Promise<T>,
+  ): Promise<T> {
     if (body.productionPlanId === undefined || body.productionPlanId === null) {
       throw one(
         field(
@@ -128,6 +132,7 @@ export class WorkOrderWriteService {
         ),
       );
     }
+    const productionPlanId = BigInt(body.productionPlanId);
     const plannedStartAt = at(body.plannedStartAt) ?? null;
     const plannedEndAt = at(body.plannedEndAt) ?? null;
     assertWorkOrderWindow(body.orderQty, plannedStartAt, plannedEndAt);
@@ -144,10 +149,10 @@ export class WorkOrderWriteService {
     //    없는 계획·품목은 FK 그물이 400 으로 잡고 그때 번호 하나가 결번으로 남는다(I-2 R-2).
     // 공장 축은 R-7 이 열려 있으나 규칙 0건이라 비운다 — 등재될 때 채운다.
     const workOrderNo = await this.numbering.next(WORK_ORDER, null, siteToday());
-    const created = await this.prisma.work_order.create({
+    return transact(async (tx) => Number((await tx.work_order.create({
       data: {
         work_order_no: workOrderNo,
-        production_plan_id: BigInt(body.productionPlanId),
+        production_plan_id: productionPlanId,
         routing_operation_id: BigInt(body.routingOperationId),
         item_id: BigInt(body.itemId),
         order_qty: body.orderQty,
@@ -166,8 +171,7 @@ export class WorkOrderWriteService {
         //   싣는다고 적었는데(040 보류) 계획을 받은 경로에는 담을 칸이 없다(「알려둘 것」).
       },
       select: { work_order_id: true },
-    });
-    return Number(created.work_order_id);
+    })).work_order_id));
   }
 
   /**

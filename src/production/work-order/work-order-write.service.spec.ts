@@ -55,7 +55,8 @@ function stub(seed: Seed = {}) {
   const next = jest.fn().mockResolvedValue('WO-20260906-0001');
   const numbering = { next } as unknown as NumberingService;
 
-  return { service: new WorkOrderWriteService(prisma, numbering), created, updated, next };
+  const transact = (write: (client: PrismaService) => Promise<number>) => write(prisma);
+  return { service: new WorkOrderWriteService(prisma, numbering), created, updated, next, transact };
 }
 
 const body = (over: Partial<WorkOrderCreate> = {}): WorkOrderCreate => ({
@@ -69,9 +70,9 @@ const body = (over: Partial<WorkOrderCreate> = {}): WorkOrderCreate => ({
 
 describe('W/O 발행·수정 (I-6 PR ④)', () => {
   it('발행 — 유형을 안 보내면 `NORMAL` 을 «명시적으로» 넣는다', async () => {
-    const { service, created } = stub();
+    const { service, created, transact } = stub();
 
-    await service.create(body(), 9);
+    await service.create(body(), 9, transact);
 
     // ⛔ 물리 `@default("NORMAL")` 에 맡기지 않는다 — 정적 기본값은 `prisma generate` 의존이다.
     expect(created[0]).toMatchObject({
@@ -88,9 +89,9 @@ describe('W/O 발행·수정 (I-6 PR ④)', () => {
 
   it('발행 — `productionPlanId` 가 비면 400 `REQUIRED` 다(문의 040)', async () => {
     for (const productionPlanId of [undefined, null]) {
-      const { service, created, next } = stub();
+      const { service, created, next, transact } = stub();
 
-      await expect(service.create(body({ productionPlanId }), 9)).rejects.toMatchObject({
+      await expect(service.create(body({ productionPlanId }), 9, transact)).rejects.toMatchObject({
         errors: [{ field: 'productionPlanId', code: ERROR_CODE.REQUIRED }],
       });
       // ⭐ 채번보다 «앞»이다 — 거부한 요청이 번호를 태우지 않는다.
@@ -100,9 +101,9 @@ describe('W/O 발행·수정 (I-6 PR ④)', () => {
   });
 
   it('발행 — 수량이 0 이면 400 이고 채번을 안 태운다', async () => {
-    const { service, created, next } = stub();
+    const { service, created, next, transact } = stub();
 
-    const caught = await service.create(body({ orderQty: 0 }), 9).catch((e: unknown) => e);
+    const caught = await service.create(body({ orderQty: 0 }), 9, transact).catch((e: unknown) => e);
 
     expect(caught).toBeInstanceOf(ContractException);
     expect((caught as ContractException).errors).toMatchObject([

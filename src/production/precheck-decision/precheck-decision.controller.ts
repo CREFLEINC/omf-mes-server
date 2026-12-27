@@ -4,7 +4,7 @@ import type { Request } from 'express';
 import { currentSession } from '../../auth/session-resolver.service';
 import { Contract } from '../../common/contract';
 import { FAMILY_CONFLICT_CODE, IdempotencyService } from '../../common/idempotency';
-import { runIdempotent } from '../../common/master';
+import { runCreateIdempotent } from '../../common/master';
 import type { PagedResponse } from '../../common/pagination';
 import {
   PrecheckDecisionListQuery,
@@ -43,6 +43,7 @@ export class PrecheckDecisionController {
       workerNo: typeof workerNo === 'string' ? workerNo : undefined,
       appUserId: currentSession(request)?.userId,
     };
-    return runIdempotent(this.idempotency, request, HttpStatus.CREATED, () => this.decisions.create(body, context), FAMILY_CONFLICT_CODE);
+    return runCreateIdempotent(this.idempotency, request, HttpStatus.CREATED, (transact) =>
+      this.decisions.create(body, context, transact), FAMILY_CONFLICT_CODE);
   }
 }

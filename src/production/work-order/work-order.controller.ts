@@ -23,7 +23,7 @@ import { currentTerminal } from '../../auth/terminal-context';
 import { Contract } from '../../common/contract';
 import { messageLocale } from '../../common/errors';
 import { FAMILY_CONFLICT_CODE, IdempotencyService } from '../../common/idempotency';
-import { runIdempotent } from '../../common/master';
+import { runCreateIdempotent, runIdempotent } from '../../common/master';
 import { ifMatchVersion, setEtag } from '../../common/optimistic-lock';
 import { PrismaService } from '../../prisma/prisma.service';
 import { InputCheckResult, checkInput } from '../material-consumption/input-check';
@@ -129,10 +129,12 @@ export class WorkOrderController {
     @Body() body: WorkOrderCreate,
     @Res({ passthrough: true }) response: Response,
   ): Promise<WorkOrderView> {
-    const created = await runIdempotent(this.idempotency, request, HttpStatus.CREATED, async () => {
-      const workOrderId = await this.writes.create(body, currentSession(request)?.userId);
-      return this.queries.detail(workOrderId, {});
-    }, FAMILY_CONFLICT_CODE);
+    const created = await runCreateIdempotent<Awaited<ReturnType<WorkOrderQueryService['detail']>>>(
+      this.idempotency, request, HttpStatus.CREATED,
+      (transact) => this.writes.create(body, currentSession(request)?.userId, (write) =>
+        transact(async (tx) => this.queries.detail(await write(tx), {}, tx))),
+      FAMILY_CONFLICT_CODE,
+    );
     setEtag(response, created.versionNo);
     return created.view;
   }

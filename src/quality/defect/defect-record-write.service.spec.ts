@@ -1,6 +1,6 @@
 import { ContractException } from '../../common/errors';
 import { PrismaService } from '../../prisma/prisma.service';
-import { DefectRecordCreate, DefectRecordWriteService } from './defect-record-write.service';
+import { DefectRecordActor, DefectRecordCreate, DefectRecordWriteService } from './defect-record-write.service';
 
 jest.mock('../../common/master', () => ({
   ...jest.requireActual('../../common/master'),
@@ -67,7 +67,13 @@ function harness(options: {
     $queryRaw: async () => [{ finalized: options.finalized === true, plant_id: options.requestPlantId ?? 1053n }],
     $transaction: async (work: (tx: unknown) => Promise<unknown>) => work(prisma),
   } as unknown as PrismaService;
-  return { service: new DefectRecordWriteService(prisma), created };
+  const writes = new DefectRecordWriteService(prisma);
+  const service = {
+    create: (input: DefectRecordCreate, actor: DefectRecordActor) => writes.create(input, actor, (work) => work(prisma)),
+    prepareInspectionDefects: writes.prepareInspectionDefects.bind(writes),
+    writeInspectionDefectsWithin: writes.writeInspectionDefectsWithin.bind(writes),
+  };
+  return { service, created };
 }
 
 const iqc = (extra: Partial<DefectRecordCreate> = {}): DefectRecordCreate => ({
