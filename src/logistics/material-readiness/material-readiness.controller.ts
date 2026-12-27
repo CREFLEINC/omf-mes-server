@@ -3,9 +3,9 @@ import type { Request } from 'express';
 
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
-import { runIdempotent } from '../../common/master';
+import { runCreateIdempotent } from '../../common/master';
 import { userOf } from '../replenishment/replenishment-item.controller';
-import { MaterialReadinessRequestService, ReadinessRequestBody } from './material-readiness-request.service';
+import { MaterialReadinessRequestService, ReadinessRequestBody, ReadinessRequestCreated } from './material-readiness-request.service';
 import { MaterialReadinessQueryService, ReadinessQuery } from './material-readiness-query.service';
 
 /** W/O별 · 자재별 자재 준비 — 웹 생산 창고 보충(W-02-12). */
@@ -31,8 +31,8 @@ export class MaterialReadinessController {
 
   @Post('requests')
   @Contract('POST /logistics/material-readiness/requests')
-  request(@Req() request: Request, @Body() body: ReadinessRequestBody): Promise<{ issueRequestNos: string[]; requestedItemCount: number }> {
+  request(@Req() request: Request, @Body() body: ReadinessRequestBody): Promise<ReadinessRequestCreated> {
     const appUserId = userOf(request);
-    return runIdempotent(this.idempotency, request, HttpStatus.CREATED, () => this.requests.create(body, appUserId));
+    return runCreateIdempotent(this.idempotency, request, HttpStatus.CREATED, (transact) => this.requests.create(body, appUserId, transact));
   }
 }

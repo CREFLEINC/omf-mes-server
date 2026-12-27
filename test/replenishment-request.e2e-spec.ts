@@ -17,6 +17,7 @@ import { localDate } from '../src/planning/production-plan/plan-window';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { untilLockWaits, whileLocked } from './support/lock-wait';
 import { Place, ReplenishmentFixture } from './support/replenishment-fixture';
+import { expectOnceAfterFailure } from './support/resend-after-failure';
 
 const PREFIX = `RRQ${randomUUID().slice(0, 6)}`;
 const HANOI = 'Asia/Ho_Chi_Minh';
@@ -267,6 +268,19 @@ describe('창고 보충 직접 요청 (e2e)', () => {
       await ask(20).expect(201);
       await ask(20).expect(201);
     });
+  });
+
+  it('저장이 실패하면 요청이 남지 않고, 같은 키로 다시 보내면 요청 한 장만 생긴다', async () => {
+    const shelf = await fx.warehouse(fx.ids.p1, 'MAT5', 'MATERIAL');
+    await fx.stock(shelf, 'Y', 100);
+    const key = randomUUID();
+    const send = () => fx.create({ productionWarehouseId: w.PROD.warehouseId, lines: [{ item: 'Y', qty: 30, source: shelf.warehouseId }] }).set('Idempotency-Key', key);
+
+    const done = await expectOnceAfterFailure(prisma, send, 201);
+
+    expect(created201(done.body)).toBe(true);
+    expect(done.body.requests).toEqual([expect.objectContaining({ sourceWarehouseId: Number(shelf.warehouseId), lineCount: 1 })]);
+    expect(await prisma.material_issue_request.count({ where: { source_warehouse_id: shelf.warehouseId } })).toBe(1);
   });
 
   it('배정은 열린 피킹 지시가 LOT 에 잡아 두고 아직 집지 않은 양을 빼고 센다 — 두 요청이 한 LOT 을 넘치게 받지 않는다(사용자 결정 2026-12-21)', async () => {

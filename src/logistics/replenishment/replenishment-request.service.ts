@@ -2,6 +2,7 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE, ErrorItem, field } from '../../common/errors';
+import type { WriteTransaction } from '../../common/master';
 import { DocumentStateService } from '../../core/document-state';
 import { arrivalLocationId } from '../../core/material-issue/production-warehouse';
 import { lockPairs, pairKey } from '../../core/material-issue/planned-stock';
@@ -11,6 +12,8 @@ import { NumberingService } from '../../core/numbering';
 import { PickingHandoverNotifier } from '../../core/picking';
 import { localDate } from '../../planning/production-plan/plan-window';
 import type { LogisticsWriteActor } from '../logistics-write-actor';
+import { MaterialIssueRequestQueryService } from '../material-issue-request/material-issue-request-query.service';
+import { MaterialIssueRequestView } from '../material-issue-request/material-issue-request-view';
 import { PrismaService } from '../../prisma/prisma.service';
 import { productionWarehousePlant, sourceWarehouseErrors, throwIfAny } from './replenishment-rules';
 import { requestSources } from '../../core/material-issue/replenishment-source';
@@ -30,6 +33,11 @@ export interface SkippedLineView {
   freeQty: number;
 }
 
+export interface ReplenishmentRequestCreated {
+  requests: MaterialIssueRequestView[];
+  skippedLines: SkippedLineView[];
+}
+
 /**
  * 창고 보충 직접 요청(W-02-12 · 피처 004 · US1 · research R-3). 검증·기본값은 여기, 상한·분할·배포는
  * 코어 `ReplenishmentCreator`(자동 보충과 공용).
@@ -41,13 +49,16 @@ export class ReplenishmentRequestService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly numbering: NumberingService,
+    private readonly queries: MaterialIssueRequestQueryService,
     documentState: DocumentStateService,
     pickingNotices: PickingHandoverNotifier,
   ) {
     this.creator = new ReplenishmentCreator(documentState, pickingNotices);
   }
 
-  async create(body: ReplenishmentRequestCreate, actor: LogisticsWriteActor): Promise<{ requestIds: bigint[]; skippedLines: SkippedLineView[] }> {
+  async create(
+    body: ReplenishmentRequestCreate, actor: LogisticsWriteActor, transact: WriteTransaction<ReplenishmentRequestCreated>,
+  ): Promise<ReplenishmentRequestCreated> {
     const warehouseId = BigInt(body.productionWarehouseId);
     const plantId = await productionWarehousePlant(this.prisma, warehouseId);
     const lines = await this.resolveLines(body, warehouseId, plantId);
@@ -58,7 +69,7 @@ export class ReplenishmentRequestService {
     const count = sourceGroups(lines).length;
     const requestNos = await this.numbering.nextMany('MATERIAL_ISSUE_REQUEST', plantId, body.businessDate, count);
     const pickingNos = await this.numbering.nextMany('PICKING_ORDER', plantId, body.businessDate, count);
-    const created = await this.prisma.$transaction(async (tx) => {
+    return transact(async (tx) => {
       // 도착 · 출고 창고를 한 번에 잠근다 — W/O 배포 때 요청과 같다. 나눠 잠그면 서로 기다릴 수 있다.
       await lockPairs(tx, lines.flatMap(({ itemId, sourceWarehouseId }) => [{ warehouseId, itemId }, { warehouseId: sourceWarehouseId, itemId }]));
       await assertConfirmed(tx, warehouseId, body.lines);
@@ -95,17 +106,16 @@ export class ReplenishmentRequestService {
           },
         );
       }
-      return result;
+      return {
+        requests: await this.queries.headers(result.requests.map((r) => Number(r.requestId)), tx),
+        skippedLines: result.skippedLines.map(({ line, freeQty }) => ({
+          itemId: Number(line.itemId),
+          sourceWarehouseId: Number(line.sourceWarehouseId),
+          requestedQty: line.requestedQty.toNumber(),
+          freeQty: freeQty.toNumber(),
+        })),
+      };
     });
-    return {
-      requestIds: created.requests.map((r) => r.requestId),
-      skippedLines: created.skippedLines.map(({ line, freeQty }) => ({
-        itemId: Number(line.itemId),
-        sourceWarehouseId: Number(line.sourceWarehouseId),
-        requestedQty: line.requestedQty.toNumber(),
-        freeQty: freeQty.toNumber(),
-      })),
-    };
   }
 
   /**

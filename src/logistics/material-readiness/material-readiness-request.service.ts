@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 
 import { weeklyWorkingDays } from '../../app/policy/working-days';
 import { ContractException, ERROR_CODE, ErrorItem, field } from '../../common/errors';
+import type { WriteTransaction } from '../../common/master';
 import { DocumentStateService } from '../../core/document-state';
 import { arrivalLocationId } from '../../core/material-issue/production-warehouse';
 import { ReplenishmentCreator, ReplenishmentLine } from '../../core/material-issue/replenishment-create';
@@ -22,6 +23,11 @@ export interface ReadinessRequestBody {
   productionDateFrom: string;
   productionDateTo: string;
   lines: { productionWarehouseId: number; itemId: number; requestedQty: number; carryUnitCount: number | null; workOrderId: number | null }[];
+}
+
+export interface ReadinessRequestCreated {
+  issueRequestNos: string[];
+  requestedItemCount: number;
 }
 
 /** (생산 창고, 출고 자재 창고) 하나 = 요청 한 장. 같은 자재는 한 줄로 더한다. */
@@ -52,7 +58,9 @@ export class MaterialReadinessRequestService {
     this.creator = new ReplenishmentCreator(documentState, pickingNotices);
   }
 
-  async create(body: ReadinessRequestBody, appUserId: number): Promise<{ issueRequestNos: string[]; requestedItemCount: number }> {
+  async create(
+    body: ReadinessRequestBody, appUserId: number, transact: WriteTransaction<ReadinessRequestCreated>,
+  ): Promise<ReadinessRequestCreated> {
     assertRange(body);
     const plantId = BigInt(body.plantId);
     const plant = await this.prisma.plant.findUnique({ where: { plant_id: plantId }, select: { timezone_code: true } });
@@ -66,7 +74,7 @@ export class MaterialReadinessRequestService {
     // ⛔ 번호는 트랜잭션 «밖»에서 — 요청 장 수만큼. 기간 축은 공장 오늘(본문에 업무일이 없다).
     const requestNos = await this.numbering.nextMany('MATERIAL_ISSUE_REQUEST', plantId, today, groups.length);
     const pickingNos = await this.numbering.nextMany('PICKING_ORDER', plantId, today, groups.length);
-    const created = await this.prisma.$transaction(async (tx) => {
+    return transact(async (tx) => {
       const made: { requestNo: string; lineCount: number }[] = [];
       for (const [index, group] of groups.entries()) {
         const result = await this.creator.write(
@@ -95,9 +103,8 @@ export class MaterialReadinessRequestService {
           { scope: 'screen', code: ERROR_CODE.PLANNED_STOCK_CONFLICT, message: '자재 창고에 보낼 수 있는 남은 수량이 없습니다.' },
         ]);
       }
-      return made;
+      return { issueRequestNos: made.map((r) => r.requestNo), requestedItemCount: made.reduce((sum, r) => sum + r.lineCount, 0) };
     });
-    return { issueRequestNos: created.map((r) => r.requestNo), requestedItemCount: created.reduce((sum, r) => sum + r.lineCount, 0) };
   }
 
   /** 줄 검사 · 출고 자재 창고(`requestSources`) · 필요 시각. 틀린 줄을 모아 한 번에 400. */
