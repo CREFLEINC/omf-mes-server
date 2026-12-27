@@ -61,7 +61,8 @@ export async function replenishmentStock(
     }),
     db.inventory_balance.groupBy({
       by: ['warehouse_id', 'item_id'],
-      where: { warehouse_id: { in: warehouseIds }, item_id: { in: itemIds }, inventory_status_code: 'IN_TRANSIT' },
+      // 0 인 줄은 합에 보태는 것이 없고, 이 조건이 있어야 수량이 있는 줄만 담은 부분 색인을 탄다.
+      where: { warehouse_id: { in: warehouseIds }, item_id: { in: itemIds }, inventory_status_code: 'IN_TRANSIT', on_hand_qty: { not: 0 } },
       _sum: { on_hand_qty: true },
     }),
   ]);
