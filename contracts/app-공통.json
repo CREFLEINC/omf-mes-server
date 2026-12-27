@@ -6706,6 +6706,55 @@
      }
     }
    }
+  },
+  "/app/client-events": {
+   "post": {
+    "tags": [
+     "app"
+    ],
+    "summary": "화면 오류 · 느린 요청 기록 보내기",
+    "description": "관리웹 · POP · PDA 가 화면 오류, 서버 오류 응답, 느린 요청, 시간 초과를 묶어 보낸다. 로그인한 사용자와 등록된 POP · PDA 단말이면 권한을 보지 않는다. 진단 기록이라 멱등 키가 없고, 실패해도 다시 보내지 않는다. 30일 뒤 지운다.",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ClientEventBatch"
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "202": {
+      "description": "받았다. 본문 없음"
+     },
+     "400": {
+      "description": "요청 오류 — 형식 오류 등 검증 실패",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — 세션도 단말 토큰도 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
   }
  },
  "components": {
@@ -12474,6 +12523,103 @@
       "type": "integer",
       "description": "GET /app/notifications/unread-count",
       "example": 3
+     }
+    }
+   },
+   "ClientEventBatch": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "appCode",
+     "appVersion",
+     "events"
+    ],
+    "properties": {
+     "appCode": {
+      "type": "string",
+      "enum": [
+       "WEB",
+       "POP",
+       "PDA"
+      ],
+      "description": "보낸 앱"
+     },
+     "appVersion": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 50,
+      "description": "앱 판. 개발 빌드는 dev"
+     },
+     "events": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 20,
+      "items": {
+       "$ref": "#/components/schemas/ClientEvent"
+      }
+     }
+    }
+   },
+   "ClientEvent": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "kindCode",
+     "occurredAt",
+     "route"
+    ],
+    "properties": {
+     "kindCode": {
+      "type": "string",
+      "enum": [
+       "SCREEN_ERROR",
+       "SERVER_ERROR",
+       "SLOW_REQUEST",
+       "TIMEOUT"
+      ],
+      "description": "SCREEN_ERROR 화면 예외 · SERVER_ERROR 5xx 응답 · SLOW_REQUEST 3초 이상 걸린 요청 · TIMEOUT 시간 제한으로 끊은 요청"
+     },
+     "occurredAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "단말 시계의 발생 시각"
+     },
+     "route": {
+      "type": "string",
+      "maxLength": 300,
+      "description": "화면 경로. ? 뒤는 서버가 버린다"
+     },
+     "message": {
+      "type": "string",
+      "maxLength": 500,
+      "description": "화면 예외의 문구"
+     },
+     "stack": {
+      "type": "string",
+      "maxLength": 3000,
+      "description": "화면 예외의 스택"
+     },
+     "method": {
+      "type": "string",
+      "maxLength": 10,
+      "description": "요청 방식"
+     },
+     "path": {
+      "type": "string",
+      "maxLength": 300,
+      "description": "요청 경로. ? 뒤는 서버가 버린다"
+     },
+     "httpStatus": {
+      "type": "integer",
+      "minimum": 100,
+      "maximum": 599,
+      "description": "응답 상태. 응답이 없으면 싣지 않는다"
+     },
+     "durationMs": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2147483647,
+      "description": "걸린 시간(ms)"
      }
     }
    }
