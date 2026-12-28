@@ -54,5 +54,7 @@ jobs:
         run: |
           set -euo pipefail
           cd "$DEPLOY_DIR"
+          install -m 755 "$GITHUB_WORKSPACE/deploy/top-queries.sh" "$DEPLOY_DIR/"
           LIMIT=30 ./top-queries.sh
+          LIMIT=15 ./top-queries.sh mean
           LIMIT=15 ./top-queries.sh calls
