@@ -15,6 +15,8 @@ interface Seed {
   /** 이 문서가 만든 LOT — 입하는 널이 섞인다. */
   lotIds?: (bigint | null)[];
   counts?: Record<string, number>;
+  /** 이 문서의 LOT 을 움직인 원장 — 어떤 원장을 세는지는 SQL 이 정해 e2e 가 본다. */
+  ledgers?: bigint[];
 }
 
 /** 「그 트랜잭션의 표」를 흉내낸다 — 어느 delegate 를 어떤 `where` 로 불렀는지가 이 스위트의 목이다. */
@@ -33,7 +35,7 @@ function fake(seed: Seed = {}) {
   const lotRows = () => (seed.lotIds ?? []).map((lot_id) => ({ lot_id }));
   const tx = {
     // 출고 → W/O 추적 — 이 스위트의 출고는 W/O 출고가 아니다(자재 사용 판정은 e2e 가 본다).
-    $queryRaw: rec('$queryRaw', () => []),
+    $queryRaw: rec('$queryRaw', () => (seed.ledgers === undefined ? [] : [{ document_id: DOC_ID, transaction_ids: seed.ledgers }])),
     inbound_lot: { count: counted('inbound_lot') },
     inbound_receipt: { findUnique: rec('inbound_receipt.findUnique', () => seed.document ?? null) },
     goods_receipt: {
@@ -50,14 +52,6 @@ function fake(seed: Seed = {}) {
     // 수령 · 이동 중 처리 판정은 e2e 가 본다 — 이 스위트의 출고는 받지 않았다.
     shopfloor_receipt: { count: counted('shopfloor_receipt') },
     inbound_lot_replacement: { count: jest.fn().mockResolvedValue(0) },
-    inventory_transaction: {
-      // 입고의 전기 원장 — LOT 9 를 창고 3 의 위치 4 에 넣었다.
-      findFirst: rec('inventory_transaction.findFirst', () => ({
-        inventory_transaction_id: 100n, inventory_transaction_line: [{ lot_id: 9n, to_warehouse_id: 3n, to_location_id: 4n }],
-      })),
-      count: counted('inventory_transaction'),
-      findMany: found('inventory_transaction'),
-    },
     material_consumption: {
       count: counted('material_consumption'),
       findMany: found('material_consumption'),
@@ -234,22 +228,11 @@ describe('CancelEligibilityService', () => {
     }
   });
 
-  it('후속 — 입고는 넣은 자리의 그 LOT 을 나중에 건드린 원장만 센다(자기 원장·앞선 원장·다른 입고는 뺀다)', async () => {
-    const { tx, where, calls } = fake({ document: { status_code: 'POSTED' }, lotIds: [9n], counts: { material_consumption: 2 } });
+  it('후속 — 입고는 움직인 원장이 없으면 그 LOT 의 투입을 세지 않는다(재공에 남은 몫이다)', async () => {
+    const seed = { document: { status_code: 'POSTED' }, lotIds: [9n], counts: { material_consumption: 2 } };
 
-    const result = await service.evaluate(tx, 'GOODS_RECEIPT', DOC_ID);
-
-    const place = { lot_id: 9n };
-    expect(where('inventory_transaction.count')).toMatchObject({
-      inventory_transaction_id: { gt: 100n },
-      source_document_type_code: { not: 'GOODS_RECEIPT' },
-      inventory_transaction_line: { some: { OR: [
-        { ...place, from_warehouse_id: 3n, from_location_id: 4n }, { ...place, to_warehouse_id: 3n, to_location_id: 4n },
-      ] } },
-    });
-    // 움직인 원장이 없으면 그 LOT 의 투입은 재공에 남은 몫이다 — 세지 않는다.
-    expect(calls).not.toContain('material_consumption.count');
-    expect(result.successorCount).toBe(0);
+    expect((await service.evaluate(fake(seed).tx, 'GOODS_RECEIPT', DOC_ID)).successorCount).toBe(0);
+    expect((await service.evaluate(fake({ ...seed, ledgers: [100n] }).tx, 'GOODS_RECEIPT', DOC_ID)).successorCount).toBe(3);
   });
 
   it('후속 — 이미 CANCELLED 인 후속은 세지 않는다(역순 취소가 풀린다)', async () => {
@@ -264,23 +247,12 @@ describe('CancelEligibilityService', () => {
     expect(where('picking_order.count')).not.toHaveProperty('status_code');
   });
 
-  it('후속 — 역처리로 상쇄된 원장 쌍은 세지 않는다', async () => {
-    const { tx, where } = fake({ document: { status_code: 'POSTED' }, lotIds: [9n] });
-
-    await service.evaluate(tx, 'GOODS_RECEIPT', DOC_ID);
-
-    // 가리키는 행(역행)도, 가리켜진 원 행도 뺀다 — 안 빼면 취소가 자기 후속을 만든다(규칙 ③).
-    expect(where('inventory_transaction.count')).toMatchObject({
-      reversal_of_transaction_id: null,
-      reversed_by_transactions: { none: {} },
-    });
-  });
-
   it('후속 — 입하·입고는 자기 LOT 을 쓰는 원장·자재투입을 센다(LOT 축)', async () => {
     const { tx, where } = fake({
       document: { status_code: 'POSTED' },
       lotIds: [9n, null],
-      counts: { inventory_transaction: 1, material_consumption: 2 },
+      ledgers: [100n],
+      counts: { material_consumption: 2 },
     });
 
     const result = await service.evaluate(tx, 'INBOUND_RECEIPT', DOC_ID);
@@ -289,9 +261,6 @@ describe('CancelEligibilityService', () => {
     // 널인 라인(LOT 미발번)은 축에서 빠진다.
     // 취소된 투입·취소 기록은 후속이 아니다(#479).
     expect(where('material_consumption.count')).toEqual({ lot_id: { in: [9n] }, status_code: { not: 'CANCELLED' }, consumption_type_code: { not: 'CANCEL' } });
-    expect(where('inventory_transaction.count')).toMatchObject({
-      inventory_transaction_line: { some: { lot_id: { in: [9n] } } },
-    });
   });
 
   it('후속 — 출고에는 LOT 축을 걸지 않는다(출고가 만든 LOT 이 아니다)', async () => {
@@ -300,7 +269,7 @@ describe('CancelEligibilityService', () => {
     const result = await service.evaluate(tx, 'GOODS_ISSUE', DOC_ID);
 
     // 출고 라인의 LOT 은 출고가 만든 것이 아니다 — 세면 모든 출고가 영구히 취소 불가다(§4-2).
-    expect(calls).not.toContain('inventory_transaction.count');
+    expect(calls).not.toContain('goods_receipt_line.findMany');
     expect(calls).not.toContain('material_consumption.count');
     expect(result.cancellable).toBe(true);
     expect(result.cancelBlockedReasonCode).toBeUndefined();

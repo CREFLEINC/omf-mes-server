@@ -44,9 +44,10 @@ const LIVE_RESULT = Prisma.sql`NOT EXISTS (SELECT 1 FROM production.production_r
  * - 조정은 투입 확인·채움 말고는 전부 「옮겼다」로 본다 — 새 종류가 생기면 막는 쪽이다.
  * - 이관받은 W/O 는 따라가지 않는다 — 살아 있는 이관 자체가 막는다.
  */
-export async function issueMaterialUse(db: Db, issueId: bigint): Promise<IssueMaterialUse> {
-  const [held] = await db.$queryRaw<{ work_order_id: bigint; lot_ids: bigint[]; posted_at: Date; auto_consumption_id: bigint | null; locked: LockedUse | null }[]>`
-    SELECT r.work_order_id, l.lot_ids, t.posted_at, gi.auto_consumption_id,
+export async function issueMaterialUses(db: Db, issueIds: readonly bigint[]): Promise<Map<bigint, IssueMaterialUse>> {
+  if (issueIds.length === 0) return new Map();
+  const held = await db.$queryRaw<{ goods_issue_id: bigint; work_order_id: bigint; lot_ids: bigint[]; posted_at: Date; auto_consumption_id: bigint | null; locked: LockedUse | null }[]>`
+    SELECT gi.goods_issue_id, r.work_order_id, l.lot_ids, t.posted_at, gi.auto_consumption_id,
            CASE
              WHEN EXISTS (SELECT 1 FROM production.work_order_final_close f WHERE f.work_order_id = r.work_order_id) THEN 'FINALIZED'
              WHEN NOT ro.material_input_managed
@@ -76,15 +77,24 @@ export async function issueMaterialUse(db: Db, issueId: bigint): Promise<IssueMa
       CROSS JOIN LATERAL (SELECT COALESCE(min(recorded_at), gi.created_at) AS posted_at FROM inventory.inventory_transaction
                            WHERE source_document_type_code = 'GOODS_ISSUE' AND source_document_id = gi.goods_issue_id
                              AND reversal_of_transaction_id IS NULL) t
-     WHERE gi.goods_issue_id = ${issueId} AND r.request_type_code = 'WORK_ORDER'`;
-  if (held === undefined) return NO_MATERIAL_USE;
+     WHERE gi.goods_issue_id = ANY(${issueIds}::bigint[]) AND r.request_type_code = 'WORK_ORDER'`;
+  if (held.length === 0) return new Map();
   const consumptions = await db.material_consumption.findMany({
-    where: { work_order_id: held.work_order_id, lot_id: { in: held.lot_ids }, ...COUNTED_CONSUMPTION, OR: [
-      { recorded_at: { gt: held.posted_at } },
-      ...(held.auto_consumption_id === null ? [] : [{ material_consumption_id: held.auto_consumption_id }]),
-    ] },
-    select: { material_consumption_id: true, consumption_no: true, input_qty: true },
+    where: {
+      work_order_id: { in: [...new Set(held.map((row) => row.work_order_id))] }, lot_id: { in: [...new Set(held.flatMap((row) => row.lot_ids))] },
+      ...COUNTED_CONSUMPTION,
+    },
+    select: { material_consumption_id: true, consumption_no: true, input_qty: true, work_order_id: true, lot_id: true, recorded_at: true },
     orderBy: { material_consumption_id: 'asc' },
   });
-  return { ...(held.locked === null ? {} : { locked: held.locked }), consumptions };
+  return new Map(held.map((row) => {
+    const lots = new Set(row.lot_ids);
+    const own = consumptions.filter((used) => used.work_order_id === row.work_order_id && lots.has(used.lot_id)
+      // 읽은 시각은 밀리초까지다 — 같은 밀리초는 출고 뒤로 본다(막는 쪽).
+      && (used.recorded_at >= row.posted_at || used.material_consumption_id === row.auto_consumption_id));
+    return [row.goods_issue_id, {
+      ...(row.locked === null ? {} : { locked: row.locked }),
+      consumptions: own.map(({ material_consumption_id, consumption_no, input_qty }) => ({ material_consumption_id, consumption_no, input_qty })),
+    }];
+  }));
 }

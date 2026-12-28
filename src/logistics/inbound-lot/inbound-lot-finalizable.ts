@@ -204,15 +204,14 @@ export async function assertInboundLotMutable(tx: Prisma.TransactionClient, inbo
 }
 
 /**
- * 자재 관리 LOT 들 중 최종 마감된 입하 LOT 소속인 것의 번호 — 입고 취소처럼 LOT 축으로 막는 경로가 쓴다. 잠그지 않는다 —
+ * 자재 관리 LOT 들 중 최종 마감된 입하 LOT 소속인 것 — 입고 취소처럼 LOT 축으로 막는 경로가 쓴다. 잠그지 않는다 —
  * 최종 마감이 그 LOT 들의 입고를 `FOR SHARE` 로 잡으므로, 입고를 `FOR UPDATE` 로 잡은 취소와는 어느 쪽이든 뒤가 앞의 결과를 본다.
  */
-export async function finalizedLotNosOf(db: Pick<Prisma.TransactionClient, 'lot'>, lotIds: readonly bigint[]): Promise<string[]> {
+export async function finalizedLotsOf(db: Pick<Prisma.TransactionClient, 'lot'>, lotIds: readonly bigint[]): Promise<{ lot_id: bigint; lot_no: string }[]> {
   if (lotIds.length === 0) return [];
-  const rows = await db.lot.findMany({
-    where: { lot_id: { in: [...lotIds] }, inbound_lot: { status_code: FINALIZED } }, select: { lot_no: true }, orderBy: { lot_no: 'asc' },
+  return db.lot.findMany({
+    where: { lot_id: { in: [...lotIds] }, inbound_lot: { status_code: FINALIZED } }, select: { lot_id: true, lot_no: true }, orderBy: { lot_no: 'asc' },
   });
-  return rows.map((row) => row.lot_no);
 }
 
 /** W-01-16 쓰기(배정 수정·최종 마감)의 판 번호 — 다르면 409 `VERSION_CONFLICT`(동시 수정의 뒤쪽 · R23-1). */
