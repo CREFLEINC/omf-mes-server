@@ -73,7 +73,7 @@ export async function moveBalances(
     INSERT INTO inventory.inventory_balance
       (legal_entity_id, business_unit_id, plant_id, warehouse_id, location_id, item_id, lot_id,
        quality_status_code, inventory_status_code, ownership_type_code, owner_partner_id, on_hand_qty, uom_id)
-    SELECT le, bu, plant, wh, loc, item, lot, quality, status, ownership, owner, 0, uom
+    SELECT le, bu, plant, wh, loc, item, NULLIF(lot, 0::bigint), quality, status, ownership, NULLIF(owner, 0::bigint), 0, uom
       FROM ${unnested(rows, () => 0, () => 0)}
     ON CONFLICT (legal_entity_id, business_unit_id, plant_id, warehouse_id, location_id, item_id,
                  COALESCE(lot_id, 0::bigint), quality_status_code, inventory_status_code,
@@ -112,20 +112,19 @@ async function add(
   return rows.map((_, index) => byRow.get(index + 1) as Prisma.Decimal);
 }
 
-/** 칸마다 배열 하나로 넘긴다 — 바인드 수가 행 수와 상관없다(`balance-lock.ts` 와 같은 까닭). `k` 는 행 자리(1부터)다. */
+/**
+ * 칸마다 배열 하나로 넘긴다 — 바인드 수가 행 수와 상관없다(`balance-lock.ts` 와 같은 까닭). `k` 는 행 자리(1부터)다.
+ * ⛔ 빈 LOT · 소유자는 null 대신 0 으로 넘긴다 — 값과 null 이 섞인 배열은 드라이버가 08P01 로 깨뜨린다(omf-all-around#536).
+ */
 function unnested(rows: readonly Row[], qtyOf: (row: Row) => Prisma.Decimal | number, hitsOf: (row: Row) => number): Prisma.Sql {
-  const text = (pick: (row: Row) => bigint | number | string | Prisma.Decimal | null | undefined) =>
-    rows.map((row) => {
-      const value = pick(row);
-      return value === null || value === undefined ? null : String(value);
-    });
+  const text = (pick: (row: Row) => bigint | number | string | Prisma.Decimal) => rows.map((row) => String(pick(row)));
   return Prisma.sql`unnest(
       ${text((r) => r.org.legalEntityId)}::bigint[], ${text((r) => r.org.businessUnitId)}::bigint[],
       ${text((r) => r.org.plantId)}::bigint[], ${text((r) => r.endpoint.warehouseId)}::bigint[],
       ${text((r) => r.endpoint.locationId)}::bigint[], ${text((r) => r.line.itemId)}::bigint[],
-      ${text((r) => r.line.lotId)}::bigint[], ${text((r) => r.endpoint.qualityStatusCode)}::text[],
+      ${text((r) => r.line.lotId ?? 0)}::bigint[], ${text((r) => r.endpoint.qualityStatusCode)}::text[],
       ${text((r) => r.endpoint.inventoryStatusCode)}::text[], ${text((r) => r.line.ownershipTypeCode)}::text[],
-      ${text((r) => r.line.ownerPartnerId)}::bigint[], ${text((r) => r.line.uomId)}::bigint[],
+      ${text((r) => r.line.ownerPartnerId ?? 0)}::bigint[], ${text((r) => r.line.uomId)}::bigint[],
       ${text(qtyOf)}::numeric[], ${text(hitsOf)}::int[]
     ) WITH ORDINALITY AS v(le, bu, plant, wh, loc, item, lot, quality, status, ownership, owner, uom, qty, hits, k)`;
 }

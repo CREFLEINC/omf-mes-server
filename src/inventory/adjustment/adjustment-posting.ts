@@ -4,7 +4,8 @@ import { Prisma } from '@prisma/client';
 import { ContractException, ERROR_CODE, ErrorItem, field } from '../../common/errors';
 import { InventoryPostingService } from '../../core/inventory-posting';
 import { InventoryWriteActor } from '../inventory-write-actor';
-import { BalanceLockKey, withoutEmptyBalances } from '../../core/inventory-posting/balance-lock';
+import { BalanceLockKey, withoutEmptyBalances, withoutInTransit } from '../../core/inventory-posting/balance-lock';
+import { FOUND_LOT_SELECT, FoundStockStatus, NO_LOT_STATUS, foundStockStatus } from './count-found-stock';
 import {
   LOCATION_ORG_SELECT,
   LocationOrg,
@@ -43,6 +44,8 @@ export interface AdjustmentLineWriteInput {
   /** 등록·치환이 잔액 행에서 읽어 «저장한» 값이다 — 여기서 다시 도출하지 않는다(§3-3). */
   qualityStatusCode: string;
   inventoryStatusCode: string;
+  /** 실사 차이에서 온 줄 — 그 위치에 재고가 없던 LOT · 품목의 증가분을 받는다(omf-all-around#536). */
+  isCountLine?: boolean;
 }
 
 export interface PostAdjustmentInput {
@@ -71,6 +74,7 @@ interface LockedRow extends BalanceLockKey {
 }
 
 const ZERO = new Prisma.Decimal(0);
+const OWNED = 'OWNED';
 
 const keyOf = (k: BalanceLockKey): string =>
   `${k.legalEntityId}:${k.businessUnitId}:${k.plantId}:${k.warehouseId}:${k.locationId}:${k.itemId}:${k.lotKey}`;
@@ -115,12 +119,28 @@ export async function postAdjustment(
 
   const errors: ErrorItem[] = [];
   const picked = new Map<string, LockedRow>();
+  // 실사에서 처음 발견된 재고(omf-all-around#536) — 되읽을 잔액 행이 없다. 결재를 기다리는 동안 판정이 바뀌었을 수 있어 상태를 다시 정한다.
+  const isFound = (id: string, net: Prisma.Decimal, index: number): boolean =>
+    lines[index].isCountLine === true && net.greaterThan(ZERO)
+    && withoutInTransit(found.get(id) ?? []).length === 0;
+  const foundLotIds = [...demanded].flatMap(([id, { net, index }]) => {
+    const { lotId } = lines[index];
+    return lotId !== null && isFound(id, net, index) ? [lotId] : [];
+  });
+  const foundLots = new Map((foundLotIds.length === 0 ? []
+    : await tx.lot.findMany({ where: { lot_id: { in: foundLotIds } }, select: FOUND_LOT_SELECT })).map((lot) => [lot.lot_id, lot]));
+  const foundStatus = new Map<string, FoundStockStatus>();
   for (const [id, { net, index }] of demanded) {
     // 라인에 저장한 재고 상태의 행만 본다 — 등록 뒤 같은 위치로 오는 중(이동 중) 행이 서거나 이동 중 잔여가 도착해도
     // 검사한 행과 원장이 내는 행(라인 상태)이 같아야 한다.
     const rows = withoutEmptyBalances((found.get(id) ?? []).filter((row) => row.inventory_status_code === lines[index].inventoryStatusCode));
     const at = `lines[${index}].locationId`;
-    if (rows.length === 0) {
+    if (isFound(id, net, index)) {
+      const { lotId } = lines[index];
+      const status = lotId === null ? NO_LOT_STATUS : foundStockStatus(foundLots.get(lotId));
+      if (typeof status === 'string') errors.push(field(at, ERROR_CODE.INVALID, status));
+      else foundStatus.set(id, status);
+    } else if (rows.length === 0) {
       // 등록·치환이 이 행을 읽어 라인의 두 상태 칸을 세웠으므로 여기 0행은 그 사이 차원이
       // 사라졌다는 뜻이다 — 소유 축(`ownershipTypeCode` required)을 되읽을 곳이 없어 증(+)도
       // 전기할 수 없다. ⛔ 등록 경로(§3-3)는 부호로 코드를 가르지만 여기는 «부호와 무관하게»
@@ -154,13 +174,14 @@ export async function postAdjustment(
     createdBy: actor.appUserId,
     lines: lines.map((line, index) => {
       // ⚠ 소유 축은 라인에 저장할 칸이 없다 — «잠근 잔액 행»에서 되읽는다(§3-3).
-      const balance = picked.get(keyOf(keys[index])) as LockedRow;
+      const balance = picked.get(keyOf(keys[index]));
+      const status = foundStatus.get(keyOf(keys[index])) ?? line;
       const endpoint = {
         warehouseId: Number(org(line).warehouse_id),
         locationId: Number(line.locationId),
         // ⚠ 라인 저장값이 이긴다 — 「승인자가 본 것」이 원장에 나가야 한다(§3-3).
-        qualityStatusCode: line.qualityStatusCode,
-        inventoryStatusCode: line.inventoryStatusCode,
+        qualityStatusCode: status.qualityStatusCode,
+        inventoryStatusCode: status.inventoryStatusCode,
       };
       return {
         itemId: Number(line.itemId),
@@ -169,8 +190,8 @@ export async function postAdjustment(
         qty: Number(line.adjustmentQty.abs()),
         uomId: Number(line.uomId),
         ...(line.adjustmentQty.lessThan(ZERO) ? { from: endpoint } : { to: endpoint }),
-        ownershipTypeCode: balance.ownership_type_code,
-        ...(balance.owner_partner_id === null ? {} : { ownerPartnerId: Number(balance.owner_partner_id) }),
+        ownershipTypeCode: balance?.ownership_type_code ?? OWNED,
+        ...(balance === undefined || balance.owner_partner_id === null ? {} : { ownerPartnerId: Number(balance.owner_partner_id) }),
       };
     }),
   });
@@ -193,9 +214,14 @@ export async function postAdjustment(
     throw new Error(`원장 라인 수가 조정 라인과 다르다: ${ledger.length} ≠ ${lines.length}`);
   }
   for (const [index, line] of lines.entries()) {
+    const status = foundStatus.get(keyOf(keys[index]));
     await tx.inventory_adjustment_line.update({
       where: { inventory_adjustment_line_id: line.inventoryAdjustmentLineId },
-      data: { inventory_transaction_line_id: ledger[index].inventory_transaction_line_id },
+      data: {
+        inventory_transaction_line_id: ledger[index].inventory_transaction_line_id,
+        // 반영 때 다시 정한 상태를 줄에도 남긴다 — 줄과 원장이 다른 말을 하지 않게.
+        ...(status === undefined ? {} : { quality_status_code: status.qualityStatusCode, inventory_status_code: status.inventoryStatusCode }),
+      },
     });
   }
 }

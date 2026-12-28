@@ -4,6 +4,7 @@ import { Prisma } from '@prisma/client';
 import { ContractException, ERROR_CODE, ErrorItem, field } from '../../common/errors';
 import { assertCodeValues } from '../../common/master';
 import { withoutEmptyBalances, withoutInTransit } from '../../core/inventory-posting/balance-lock';
+import { FOUND_LOT_SELECT, NO_LOT_STATUS, NO_STATUS_MESSAGE, foundStockStatus } from './count-found-stock';
 import { PrismaService } from '../../prisma/prisma.service';
 import { countLineHolds, postedCountLines } from './count-line-state';
 
@@ -376,6 +377,14 @@ export async function resolveLineDimensions(
   const byKey = new Map<string, typeof rows>();
   for (const row of rows) byKey.set(balanceKey(row), [...(byKey.get(balanceKey(row)) ?? []), row]);
 
+  // 실사에서 처음 발견된 재고는 읽을 잔액 행이 없다 — LOT 의 품질 판정으로 상태를 정하고, LOT 이 없으면 보류다(omf-all-around#536).
+  const isFoundStock = (line: InventoryAdjustmentLineCreate): boolean =>
+    line.inventoryCountLineId != null && line.adjustmentQty > 0;
+  const foundLotIds = lines.flatMap((line, index) =>
+    isFoundStock(line) && line.lotId != null && withoutInTransit(byKey.get(balanceKey(keys[index])) ?? []).length === 0 ? [BigInt(line.lotId)] : []);
+  const foundLots = new Map((foundLotIds.length === 0 ? []
+    : await prisma.lot.findMany({ where: { lot_id: { in: foundLotIds } }, select: FOUND_LOT_SELECT })).map((lot) => [Number(lot.lot_id), lot]));
+
   const errors: ErrorItem[] = [];
   // 못 푼 라인도 자리를 지켜 둔다 — 뒤 라인의 오류가 제 첨자를 짚어야 한다.
   const dimensions = keys.map((key, index) => {
@@ -394,8 +403,12 @@ export async function resolveLineDimensions(
     } else if (lines[index].adjustmentQty < 0) {
       errors.push(field(at, ERROR_CODE.NEGATIVE_BALANCE, '이 위치에 그 LOT 의 재고가 없습니다.'));
     } else {
-      // ⚠ 물리적 불가가 아니라 «정책»이다 — 코어 `moveBalances()` 는 빈 차원을 만들 수 있다.
-      errors.push(field(at, ERROR_CODE.INVALID, '이 위치에 그 품목의 재고가 없어 어느 상태로 넣을지 정할 수 없습니다.'));
+      // ⚠ 물리적 불가가 아니라 «정책»이다 — 코어 `moveBalances()` 는 빈 차원을 만들 수 있다. 실사와 이어지지 않은 직접 조정은 거절한다.
+      const { lotId } = lines[index];
+      const status = !isFoundStock(lines[index]) ? NO_STATUS_MESSAGE
+        : lotId == null ? NO_LOT_STATUS : foundStockStatus(foundLots.get(lotId));
+      if (typeof status !== 'string') return status;
+      errors.push(field(at, ERROR_CODE.INVALID, status));
     }
     return { qualityStatusCode: '', inventoryStatusCode: '' };
   });
