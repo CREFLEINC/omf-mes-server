@@ -7275,7 +7275,7 @@
           },
           "pendingIssues": {
            "type": "array",
-           "description": "아직 출고되지 않은 출고 요청 줄(사용자 결정 2026-12-17) — 이 W/O 의 출고 요청 중 대기(WAITING)·배포(REGISTERED)이고 닫히거나 취소되지 않은 요청에서, 출고 양이 요청 양보다 적은 줄. 요청 순 · 줄 순. 비어 있으면 []. POP 투입 화면은 이것이 비어 있지 않으면 「모든 자재 투입 완료」를 띄우지 않는다",
+           "description": "아직 출고되지 않은 출고 요청 줄(사용자 결정 2026-12-17) — 이 W/O 의 출고 요청 중 대기(WAITING)·배포(REGISTERED)이고 닫히거나 취소되지 않은 요청에서, 요청 양에서 출고 양과 넘김(받은 양·받을 예정)으로 덮인 양을 빼고도 남은 줄. 요청 순 · 줄 순. 비어 있으면 []. POP 투입 화면은 이것이 비어 있지 않으면 「모든 자재 투입 완료」를 띄우지 않는다",
            "items": {
             "$ref": "#/components/schemas/PendingIssueRow"
            }
@@ -20368,7 +20368,7 @@
      "remainingQty": {
       "type": "number",
       "example": 300,
-      "description": "요청 − 출고"
+      "description": "요청 − 출고 − 넘김(받은 양·받을 예정)으로 덮인 양"
      },
      "uomId": {
       "type": "integer",
