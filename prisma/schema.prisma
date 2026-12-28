@@ -2764,6 +2764,7 @@ model production_line {
   default_fg_location_id          BigInt?
   default_scrap_location_id       BigInt?
   department_id                   BigInt?
+  expected_stop_pct               Decimal?                          @db.Decimal(5, 2)
   created_at                      DateTime                          @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
   created_by                      BigInt?
   updated_at                      DateTime                          @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
@@ -3319,6 +3320,8 @@ model production_plan {
   split_reason_code   String?          @db.VarChar(50)
   plan_date_source_code String        @default("USER") @db.VarChar(20)
   created_automatically Boolean       @default(false)
+  line_sequence_no    Int?
+  setup_minutes       Int?
   app_user            app_user?        @relation(fields: [confirmed_by], references: [app_user_id], onDelete: NoAction, onUpdate: NoAction, map: "fk_production_plan_confirmed_by")
   bom                 bom              @relation(fields: [bom_id], references: [bom_id], onDelete: NoAction, onUpdate: NoAction)
   production_line     production_line? @relation(fields: [planned_line_id], references: [production_line_id], onDelete: NoAction, onUpdate: NoAction)
