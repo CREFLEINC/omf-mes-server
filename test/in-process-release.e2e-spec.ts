@@ -119,8 +119,15 @@ describe('재공 재고 — 배포가 재공 위치를 적는다 (e2e)', () => {
         await automatic(false);
       }
 
+      const shownWarehouse = async (workOrderId: bigint) =>
+        (await fx.http().get(`/api/production/work-orders/${workOrderId}`).set('Cookie', fx.cookie).expect(200)).body.inProcessWarehouse;
+      const waiting = await withoutLocation();
+      expect(await shownWarehouse(waiting)).toMatchObject({ id: Number(place.warehouseId) });
       await setActive(place, false);
-      expect((await fx.release(await withoutLocation(), 10).expect(400)).body.errors).toEqual([missing]);
+      expect((await fx.release(waiting, 10).expect(400)).body.errors).toEqual([missing]);
+      // 배포한 W/O 는 배포가 적은 재공창고를 보인다 — 그 뒤 창고를 꺼도 그대로다.
+      expect(await shownWarehouse(semi)).toMatchObject({ id: Number(place.warehouseId) });
+      expect(await shownWarehouse(waiting)).toBeUndefined();
     } finally {
       await setActive(place, true);
       await typeOfX('FINISHED');

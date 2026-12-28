@@ -12073,6 +12073,16 @@
        "name": {"type": "string", "example": "완제품창고"}
       }
      },
+     "inProcessWarehouse": {
+      "type": "object",
+      "description": "반제품(품목 유형 SEMI_FINISHED)의 생산품이 남는 공장의 사용 중인 재공창고 — 이 ERP W/O 로 만드는 W/O 는 완제품 위치를 비운다. 완제품이거나 재공창고가 없는 공장이면 키가 없다. 추적 시스템 연동이 세운 계획인지는 여기서 가르지 않는다(사용자 결정 2026-12-29)",
+      "required": ["id", "code", "name"],
+      "properties": {
+       "id": {"type": "integer", "format": "int64", "example": 1001},
+       "code": {"type": "string", "example": "WIP01"},
+       "name": {"type": "string", "example": "재공창고"}
+      }
+     },
      "erpReworkFlag": {
       "type": "string",
       "maxLength": 2,
@@ -17894,10 +17904,20 @@
       "example": "S520",
       "description": "완제품 위치(defaultFgLocationId)의 창고 코드 — 위치가 없으면 키가 없다"
      },
+     "inProcessWarehouse": {
+      "type": "object",
+      "description": "반제품(품목 유형 SEMI_FINISHED)의 생산품이 남는 재공창고 — 완제품 창고로 가지 않는다. 배포 전에는 공장의 사용 중인 재공창고, 배포 뒤에는 배포가 W/O 에 적은 재공 위치의 창고다. 목록·상세 모두 싣는다. 완제품이거나, 재공창고가 없는 공장이거나, 추적 시스템 연동이 세운 계획이거나, 재공 위치를 적지 않고 배포한 W/O(마지막이 아닌 공정 등)면 키가 없다(사용자 결정 2026-12-29)",
+      "required": ["id", "code", "name"],
+      "properties": {
+       "id": {"type": "integer", "format": "int64", "example": 1001},
+       "code": {"type": "string", "example": "WIP01"},
+       "name": {"type": "string", "example": "재공창고"}
+      }
+     },
      "fgWarehouseDiffersFromErp": {
       "type": "boolean",
       "example": true,
-      "description": "「ERP 입고 창고와 다름」 — ERP W/O 의 SL_CD(erpStorageLocationCode)가 있고 fgWarehouseCode 가 그와 다르다(SL_CD 앞뒤 공백 무시). 목록·상세 모두 싣는다. 저장한 표시가 아니라 읽을 때 판정한다 — 계획 제안에서 사람이 입고 창고를 바꿨든, 확정 뒤 ERP 가 SL_CD 를 바꿨든 참이다. ERP 는 SL_CD 창고로 입고하고 MES 생산입고 송신은 창고를 싣지 않으므로 참이면 MES 와 ERP 의 재고 위치가 다르다. 누가 언제 바꿨는지는 GET /planning/production-orders/{productionOrderId}/audit-events 의 FG_WAREHOUSE_OVERRIDDEN 기록이다"
+      "description": "「ERP 입고 창고와 다름」 — ERP W/O 의 SL_CD(erpStorageLocationCode)가 있고 fgWarehouseCode 가 그와 다르다(SL_CD 앞뒤 공백 무시). inProcessWarehouse 가 있으면 생산품이 재공창고에 남으므로 언제나 거짓이다. 목록·상세 모두 싣는다. 저장한 표시가 아니라 읽을 때 판정한다 — 계획 제안에서 사람이 입고 창고를 바꿨든, 확정 뒤 ERP 가 SL_CD 를 바꿨든 참이다. ERP 는 SL_CD 창고로 입고하고 MES 생산입고 송신은 창고를 싣지 않으므로 참이면 MES 와 ERP 의 재고 위치가 다르다. 누가 언제 바꿨는지는 GET /planning/production-orders/{productionOrderId}/audit-events 의 FG_WAREHOUSE_OVERRIDDEN 기록이다"
      },
      "routingOperationName": {
       "type": "string",

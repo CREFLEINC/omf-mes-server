@@ -443,6 +443,49 @@ describe('ERP W/O 입고 창고(SL_CD) → 완제품 위치 (e2e)', () => {
       }
     });
 
+    it('반제품의 재공창고를 ERP W/O 와 W/O 에 싣고, 사람이 완제품 위치를 넣어도 「ERP 입고 창고와 다름」이 아니다 — 완제품은 키가 없다 (사용자 결정 2026-12-29)', async () => {
+      const get = async (path: string, query = {}) => (await request(app.getHttpServer()).get(`/api${path}`).query(query).set('Cookie', cookie).expect(200)).body;
+      const orderId = await makeOrder(`${PREFIX}A`);
+      const { planId, version } = await draftPlan(orderId);
+      await directConfirm(planId, version).expect(200);
+      const [{ work_order_id: workOrderId }] = await prisma.work_order.findMany({ where: { production_plan_id: planId }, orderBy: { work_order_id: 'asc' } });
+      await prisma.work_order.update({ where: { work_order_id: workOrderId }, data: { default_fg_location_id: wh.B.staging } });
+      const read = async () => ({
+        order: await get(`/planning/production-orders/${orderId}`),
+        detail: await get(`/production/work-orders/${workOrderId}`),
+        listed: (await get('/production/work-orders', { workOrderIds: String(workOrderId) })).items[0],
+      });
+      const plan = (createdAutomatically: boolean) => prisma.production_plan.update({ where: { production_plan_id: planId }, data: { created_automatically: createdAutomatically } });
+      const setInProcess = (isActive: boolean) => prisma.warehouse.update({ where: { warehouse_id: wh.W.id }, data: { is_active: isActive } });
+      await setInProcess(true);
+      try {
+        const finished = await read();
+        for (const body of Object.values(finished)) expect(body).not.toHaveProperty('inProcessWarehouse');
+        expect(finished.detail).toMatchObject({ fgWarehouseCode: `${PREFIX}B`, fgWarehouseDiffersFromErp: true });
+
+        await prisma.item.update({ where: { item_id: id.item }, data: { item_type_code: 'SEMI_FINISHED' } });
+        const inProcessWarehouse = { id: Number(wh.W.id), code: `${PREFIX}W`, name: `${PREFIX} 완제품 W` };
+        const semi = await read();
+        expect(semi.order).toMatchObject({ inProcessWarehouse });
+        expect(semi.detail).toMatchObject({ inProcessWarehouse, fgWarehouseCode: `${PREFIX}B`, fgWarehouseDiffersFromErp: false });
+        expect(semi.listed).toMatchObject({ inProcessWarehouse, fgWarehouseDiffersFromErp: false });
+        expect(validator(response200('/planning/production-orders/{productionOrderId}', 'get'))(semi.order)).toBe(true);
+        expect(validator(response200('/production/work-orders/{workOrderId}', 'get'))(semi.detail)).toBe(true);
+
+        await plan(true);
+        expect((await read()).detail).toMatchObject({ fgWarehouseDiffersFromErp: true });
+        expect((await read()).detail).not.toHaveProperty('inProcessWarehouse');
+        await plan(false);
+
+        await setInProcess(false);
+        const off = await read();
+        for (const body of Object.values(off)) expect(body).not.toHaveProperty('inProcessWarehouse');
+      } finally {
+        await setInProcess(false);
+        await prisma.item.update({ where: { item_id: id.item }, data: { item_type_code: 'FINISHED_GOOD' } });
+      }
+    });
+
     it('자동 계획(:auto-plan)도 같은 판정을 쓴다', async () => {
       const orderId = await makeOrder(`${PREFIX}B`, id.itemAuto);
       const response = await request(app.getHttpServer())
