@@ -24,7 +24,7 @@ import {
 } from './picking-view';
 import { itemPackaging } from './item-packaging';
 import { pickedItemCounts } from './picked-item-count';
-import { OrderReceipt, orderReceipts, waitingReceipts } from './order-receipt';
+import { NO_ITEM_RECEIPT, OrderReceipt, itemReceipts, orderReceipts, waitingReceipts } from './order-receipt';
 import { PickingProgressCounts, WaitingReceipts, needsReceipts, needsRequestOrder, orderedPickings, progressCountsOf, progressWhere } from './picking-list-order';
 import { pickedLotsByLine } from './picking-picked-lots';
 import { completionOf } from './whole-lot/completion-record';
@@ -152,6 +152,7 @@ export class PickingQueryService {
     const holds = await holdsOf(db, lines.map((line) => line.lot_id));
     const demand = await demandWorkOrders(db, requestIdsOf([order]));
     const meta = (await orderMeta(db, [order], demand))(order);
+    const toOther = meta.toWarehouse !== null && meta.toWarehouse.warehouseId !== Number(order.warehouse_id);
     const ranks = meta.wholeLot ? recommendedRanks(lines) : pickSequenceRanks(lines);
     const pickable = meta.wholeLot && pickableOf !== undefined ? await pickableOf(order, lines) : null;
     const pickableLotIds = pickable === null ? null : new Set(pickable.map((lot) => lot.lotId));
@@ -171,12 +172,12 @@ export class PickingQueryService {
       }),
       ...(meta.wholeLot
         ? {
-            items: await itemViews(db, order, lines, pickable, demand),
+            items: await itemViews(db, order, lines, pickable, demand, toOther),
             completion: await completionOf(db, order),
           }
         : order.source_document_type_code === 'MATERIAL_ISSUE_REQUEST'
           // 줄 피킹 지시서도 요청 품목을 다 싣는다 — 재고가 없어 줄이 안 생긴 품목도 보인다(창고 POP P-06-05 · 사용자 결정 2026-12-25).
-          ? { items: await itemViews(db, order, lines, null, demand) }
+          ? { items: await itemViews(db, order, lines, null, demand, toOther) }
           : {}),
     };
   }
@@ -296,6 +297,7 @@ async function itemViews(
   lines: readonly PickingLineRow[],
   pickable: readonly PickableLot[] | null,
   demand: DemandWorkOrders,
+  toOtherWarehouse: boolean,
 ): Promise<PickingItemView[]> {
   const requestLines = forThisOrder(
     await db.material_issue_request_line.findMany({
@@ -331,6 +333,7 @@ async function itemViews(
     exhausted,
     guide?.issueQty,
   );
+  const receiptOf = toOtherWarehouse ? await itemReceipts(db, order.picking_order_id, needItem) : () => NO_ITEM_RECEIPT;
   const packagingOf = await itemPackaging(db, order.warehouse_id, requestLines);
   return needs.map((need) => {
     const own = requestLines.filter((row) => row.item_id === need.itemId);
@@ -350,6 +353,7 @@ async function itemViews(
       fullyPicked: need.fullyPicked,
       noLotLeft: need.noLotLeft,
       ...packagingOf(need.itemId),
+      ...receiptOf(need.itemId),
       ...(order.item_level
         ? {
             noStockQty: own.reduce((sum, row) => sum.plus(shares?.get(row.material_issue_request_line_id)?.noStockQty ?? 0), new Prisma.Decimal(0)).toNumber(),

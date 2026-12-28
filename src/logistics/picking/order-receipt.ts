@@ -105,3 +105,44 @@ export async function waitingReceipts(db: Db): Promise<Map<bigint, OrderReceipt>
   const receipts = await orderReceipts(db, rows.map((row) => row.id));
   return new Map([...receipts].filter(([, receipt]) => receipt.waiting));
 }
+
+/** 계약 `PickingItem` 의 보낸 · 받은 · 안 받은 양. 다른 창고로 보내는 지시서가 아니면 양은 null 이다. */
+export interface ItemReceiptView {
+  issuedQty: number | null;
+  receivedQty: number | null;
+  inTransitQty: number | null;
+  inTransitLots: { lotId: number; lotNo: string; qty: number }[];
+}
+
+interface SentLine {
+  item_id: bigint; material_issue_request_line_id: bigint | null; lot_id: bigint; lot_no: string;
+  issue_qty: Prisma.Decimal; received_qty: Prisma.Decimal; left_qty: Prisma.Decimal;
+}
+
+/** 품목마다 보낸 양과 받은 양. `needItem` 은 재생재 줄을 신재 품목으로 센다(`needItemOf`) — 집은 양과 같은 품목에 든다. */
+export async function itemReceipts(
+  db: Db, pickingOrderId: bigint, needItem: (line: { item_id: bigint; material_issue_request_line_id: bigint | null }) => bigint,
+): Promise<(itemId: bigint) => ItemReceiptView> {
+  const lines = await db.$queryRaw<SentLine[]>`
+    SELECT gil.item_id, pl.material_issue_request_line_id, gil.lot_id, l.lot_no, gil.issue_qty, q.received_qty, q.left_qty
+      FROM ${SENT_TO_OTHER_WAREHOUSE}
+      JOIN trace.lot l ON l.lot_id = gil.lot_id
+      LEFT JOIN logistics.picking_line pl ON pl.picking_line_id = gil.picking_line_id
+     WHERE po.picking_order_id = ${pickingOrderId}
+     ORDER BY gi.issued_at, gil.goods_issue_line_id`;
+  const sum = (own: readonly SentLine[], column: 'issue_qty' | 'received_qty' | 'left_qty') =>
+    own.reduce((total, line) => total.plus(line[column]), new Prisma.Decimal(0)).toNumber();
+  return (itemId) => {
+    const own = lines.filter((line) => needItem(line) === itemId);
+    const left = own.filter((line) => line.left_qty.greaterThan(0));
+    return {
+      issuedQty: sum(own, 'issue_qty'), receivedQty: sum(own, 'received_qty'), inTransitQty: sum(own, 'left_qty'),
+      inTransitLots: [...new Set(left.map((line) => line.lot_id))].map((lotId) => {
+        const lot = left.filter((line) => line.lot_id === lotId);
+        return { lotId: Number(lotId), lotNo: lot[0].lot_no, qty: sum(lot, 'left_qty') };
+      }),
+    };
+  };
+}
+
+export const NO_ITEM_RECEIPT: ItemReceiptView = { issuedQty: null, receivedQty: null, inTransitQty: null, inTransitLots: [] };

@@ -42578,7 +42578,11 @@
      "excessQty",
      "fullyPicked",
      "noLotLeft",
-     "locations"
+     "locations",
+     "issuedQty",
+     "receivedQty",
+     "inTransitQty",
+     "inTransitLots"
     ],
     "properties": {
      "itemId": {
@@ -42692,6 +42696,58 @@
        "$ref": "#/components/schemas/DemandWorkOrder"
       },
       "description": "품목 단위 지시서(pickingOrder.itemLevel)만 — 이 자재를 쓸 W/O. 집기 전에는 피킹 줄이 없어 품목에 싣는다. 정하는 규칙은 `PickingOrder.demandWorkOrders` 와 같다. 근거: 사용자 결정 2026-12-26"
+     },
+     "issuedQty": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "minimum": 0,
+      "description": "보낸 수량 — 이 지시서에서 받을 창고로 나간 양. 취소한 출고는 빼고, 취소 결재를 기다리는 출고는 취소가 끝날 때까지 센다. 재생재로 보낸 양도 이 품목에 든다. 아직 안 보냈으면 0. 받을 창고가 없거나 보낼 창고와 같은 지시서(라인 출고)는 null. 근거: omf-mes-client#3140(사용자 결정 2026-12-28)",
+      "example": 100
+     },
+     "receivedQty": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "minimum": 0,
+      "description": "받은 수량 — 취소한 수령은 뺀다. 이동 중을 쓰기 전에 보낸 출고는 보낸 양을 모두 받은 것으로 본다. issuedQty 가 null 이면 null",
+      "example": 60
+     },
+     "inTransitQty": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "minimum": 0,
+      "description": "아직 안 받은 수량 = 보낸 − 받은 − 파손 · 분실 · 되돌림으로 처리가 끝난 양. GET /inventory/in-transit 의 inTransitQty 와 같은 계산이라 결재를 기다리는 처리는 아직 안 받은 양이다. issuedQty 가 null 이면 null",
+      "example": 40
+     },
+     "inTransitLots": {
+      "type": "array",
+      "description": "안 받은 LOT — 보낸 순. qty 를 더하면 inTransitQty 다. 없으면 빈 배열",
+      "items": {
+       "type": "object",
+       "required": [
+        "lotId",
+        "lotNo",
+        "qty"
+       ],
+       "properties": {
+        "lotId": {
+         "type": "integer",
+         "format": "int64"
+        },
+        "lotNo": {
+         "type": "string"
+        },
+        "qty": {
+         "type": "number",
+         "exclusiveMinimum": 0
+        }
+       }
+      }
      },
      "locations": {
       "type": "array",

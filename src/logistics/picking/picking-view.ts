@@ -4,7 +4,7 @@ import { toDateString } from '../../common/master';
 import { shiftTimeOf } from '../../core/calendar/shift-crossing';
 import type { DemandWorkOrderView } from '../demand-work-orders';
 import type { ItemPackaging } from './item-packaging';
-import type { ReceiptState } from './order-receipt';
+import type { ItemReceiptView, ReceiptState } from './order-receipt';
 import type { PickedLotView } from './picking-picked-lots';
 import { CompletionView } from './whole-lot/completion-record';
 import { GuideLocation } from './whole-lot/location-guide';
@@ -125,7 +125,7 @@ export interface PickingLineView {
 }
 
 /** 통째 지시서 품목 요약(피처 021 FR-021). 집을 양은 음수일 수 있다 — 화면이 0 아래를 0 으로 보인다. */
-export interface PickingItemView extends ItemPackaging {
+export interface PickingItemView extends ItemPackaging, ItemReceiptView {
   itemId: number;
   itemCode: string;
   itemName: string;
