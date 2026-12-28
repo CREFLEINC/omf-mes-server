@@ -49,7 +49,7 @@ function workOrderRow(overrides: Partial<WorkOrderRow> = {}): WorkOrderRow {
     close_judgment_code: null,
     production_plan: null,
     routing_operation: { operation_name: '사출', material_input_managed: true, process: { material_ready_required: true, process_id: 41n, process_code: 'PR-INJ', process_name: '사출공정', name_vi: 'Ép phun' } },
-    item: { item_code: 'ITM-0001', item_name: '품목 하나' },
+    item: { item_code: 'ITM-0001', item_name: '품목 하나', item_type_code: 'FINISHED_GOOD' },
     location_work_order_default_fg_location_idTolocation: null,
     equipment: null,
     shift: null,
@@ -139,7 +139,7 @@ describe('WorkOrder 뷰', () => {
     const view = workOrderView(
       workOrderRow({
         production_plan_id: 21n,
-        production_plan: { production_order_id: 31n, plan_date: new Date('2026-12-16T00:00:00.000Z'), production_order: { production_order_no: 'PO-2026-0001', erp_storage_location_code: 'S410' } },
+        production_plan: { production_order_id: 31n, plan_date: new Date('2026-12-16T00:00:00.000Z'), created_automatically: false, production_order: { production_order_no: 'PO-2026-0001', erp_storage_location_code: 'S410', plant_id: 5n } },
       }),
       { erpMessageQueued: true },
     );
@@ -161,7 +161,7 @@ describe('WorkOrder 뷰', () => {
     const view = workOrderView(
       workOrderRow({
         production_plan_id: 21n,
-        production_plan: { production_order_id: 31n, plan_date: new Date('2026-12-16T00:00:00.000Z'), production_order: { production_order_no: 'PO-2026-0001', erp_storage_location_code: null } },
+        production_plan: { production_order_id: 31n, plan_date: new Date('2026-12-16T00:00:00.000Z'), created_automatically: false, production_order: { production_order_no: 'PO-2026-0001', erp_storage_location_code: null, plant_id: 5n } },
       }),
       { erpMessageQueued: false },
     );
@@ -178,7 +178,7 @@ describe('WorkOrder 뷰', () => {
     const view = workOrderView(
       workOrderRow({
         production_plan_id: 21n,
-        production_plan: { production_order_id: 31n, plan_date: new Date('2026-12-16T00:00:00.000Z'), production_order: { production_order_no: 'PO-2026-0001', erp_storage_location_code: erpCode } },
+        production_plan: { production_order_id: 31n, plan_date: new Date('2026-12-16T00:00:00.000Z'), created_automatically: false, production_order: { production_order_no: 'PO-2026-0001', erp_storage_location_code: erpCode, plant_id: 5n } },
         location_work_order_default_fg_location_idTolocation: fgCode === null ? null : { warehouse: { warehouse_code: fgCode } },
       }),
       { erpMessageQueued: false },
@@ -211,7 +211,7 @@ describe('WorkOrder 뷰', () => {
   it('뷰 — 계획 날짜·교대·생산라인을 피킹 지시와 같은 모양으로 내고, 없으면 키를 생략한다', () => {
     const view = workOrderView(
       workOrderRow({
-        production_plan: { production_order_id: 31n, plan_date: new Date('2026-12-16T00:00:00.000Z'), production_order: { production_order_no: 'PO-1', erp_storage_location_code: null } },
+        production_plan: { production_order_id: 31n, plan_date: new Date('2026-12-16T00:00:00.000Z'), created_automatically: false, production_order: { production_order_no: 'PO-1', erp_storage_location_code: null, plant_id: 5n } },
         shift: { shift_id: 5n, shift_code: 'N', shift_name: '야간', start_time: new Date('1970-01-01T20:00:00.000Z'), end_time: new Date('1970-01-01T08:00:00.000Z') },
         production_line: { production_line_id: 9n, line_code: 'PL11-01', line_name: '사출 1호', name_vi: null },
       }),

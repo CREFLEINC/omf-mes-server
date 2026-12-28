@@ -5,6 +5,7 @@ import { Prisma } from '@prisma/client';
 import { ContractException, ERROR_CODE } from '../../common/errors';
 import { filter } from '../../common/master';
 import { fgKey, resolveFgLocations } from '../../core/erp-warehouse/fg-location';
+import { inProcessWarehousesByPlant, isSemiInProcess } from '../../core/erp-warehouse/semi-in-process';
 import { PageRequest, PagedResponse, pageRequest } from '../../common/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AutoPlanStatus } from './auto-plan';
@@ -272,6 +273,9 @@ export class ProductionOrderService {
       resolveFgLocations(this.prisma, rows.map((row) => ({ plantId: row.plant_id, erpCode: row.erp_storage_location_code }))),
       autoWorkOrderStatesOf(this.prisma, rows, autoEnabled),
     ]);
+    const semi = rows.filter((row) => isSemiInProcess({ itemTypeCode: itemGroups.get(row.item_id)?.typeCode ?? '', createdAutomatically: false }));
+    const semiIds = new Set(semi.map((row) => row.production_order_id));
+    const inProcess = await inProcessWarehousesByPlant(this.prisma, semi.map((row) => row.plant_id));
     return rows.map((row) => {
       const fg = storage.get(fgKey({ plantId: row.plant_id, erpCode: row.erp_storage_location_code }));
       const d = derived.get(row.production_order_id);
@@ -290,6 +294,7 @@ export class ProductionOrderService {
         quantities: quantities.get(row.production_order_id),
         itemGroup: itemGroups.get(row.item_id),
         erpStorageWarehouse: fg?.kind === 'ERP_STORAGE_LOCATION' ? fg.warehouse : undefined,
+        inProcessWarehouse: semiIds.has(row.production_order_id) ? inProcess.get(row.plant_id) : undefined,
         autoWorkOrder: autoWorkOrders.get(row.production_order_id),
       });
     });
@@ -352,13 +357,15 @@ export class ProductionOrderService {
     ]));
   }
 
-  private async itemGroupsOf(rows: ProductionOrderRow[]): Promise<Map<bigint, { code?: string; name?: string }>> {
+  private async itemGroupsOf(rows: ProductionOrderRow[]): Promise<Map<bigint, { code?: string; name?: string; typeCode: string }>> {
     if (rows.length === 0) return new Map();
     const items = await this.prisma.item.findMany({
       where: { item_id: { in: [...new Set(rows.map((row) => row.item_id))] } },
-      select: { item_id: true, erp_item_group_code: true, erp_item_group_name: true },
+      select: { item_id: true, erp_item_group_code: true, erp_item_group_name: true, item_type_code: true },
     });
-    return new Map(items.map((item) => [item.item_id, { code: item.erp_item_group_code ?? undefined, name: item.erp_item_group_name ?? undefined }]));
+    return new Map(items.map((item) => [item.item_id, {
+      code: item.erp_item_group_code ?? undefined, name: item.erp_item_group_name ?? undefined, typeCode: item.item_type_code,
+    }]));
   }
 
   /**

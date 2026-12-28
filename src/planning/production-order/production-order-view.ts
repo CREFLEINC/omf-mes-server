@@ -3,6 +3,7 @@ import type { WorklistReason, WorklistState } from './production-order-worklist'
 
 import { omitEmpty } from '../../common/http/omit-empty';
 import { toDateString } from '../../common/master';
+import type { InProcessWarehouse } from '../../core/erp-warehouse/semi-in-process';
 import type { MasterReason } from '../production-plan/master-choice';
 import { PlanQuantities, PlanSupply } from '../production-plan/plan-quantity';
 import { AutoPlanView } from './auto-plan';
@@ -58,6 +59,8 @@ export interface ProductionOrderExtras {
   itemGroup?: { code?: string; name?: string };
   /** `SL_CD` 가 연결된 MES 창고 — 연결하지 못했거나 `SL_CD` 가 없으면 없다. */
   erpStorageWarehouse?: { id: bigint; code: string; name: string };
+  /** 반제품 생산품이 남는 공장의 재공창고 — 완제품이거나 재공창고가 없는 공장이면 없다. */
+  inProcessWarehouse?: InProcessWarehouse;
   autoWorkOrder?: AutoWorkOrderState;
 }
 
@@ -87,6 +90,7 @@ export function productionOrderView(row: ProductionOrderRow, extras: ProductionO
     erpStorageWarehouse: extras.erpStorageWarehouse === undefined ? undefined : {
       id: Number(extras.erpStorageWarehouse.id), code: extras.erpStorageWarehouse.code, name: extras.erpStorageWarehouse.name,
     },
+    inProcessWarehouse: extras.inProcessWarehouse,
     erpReworkFlag: row.erp_rework_flag ?? undefined,
     statusCode: row.status_code,
     acknowledgedAt: ack?.acknowledgedAt.toISOString(),
