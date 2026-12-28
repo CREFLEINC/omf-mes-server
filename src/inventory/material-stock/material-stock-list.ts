@@ -61,6 +61,8 @@ const SORT_KEYS = {
   itemCode: (row: MaterialStockView) => row.itemCode,
   onHandQty: (row: MaterialStockView) => row.onHandQty,
   availableQty: (row: MaterialStockView) => row.availableQty,
+  /** 요청 후 잔량 — 응답 칸은 없다. 화면이 같은 두 칸으로 계산해 보인다. */
+  afterRequestQty: (row: MaterialStockView) => row.availableQty - row.unpickedRequestQty,
   openPurchaseQty: (row: MaterialStockView) => row.openPurchaseQty,
   lastTransactionAt: (row: MaterialStockView) => row.lastTransactionAt,
   shortageQty: (row: MaterialStockView) => row.shortageQty,

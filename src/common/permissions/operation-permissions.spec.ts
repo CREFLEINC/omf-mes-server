@@ -4,7 +4,7 @@ import { MANUAL_PERMISSIONS } from './manual-permissions';
 import { LOGIN_ONLY_OPERATIONS, OPERATION_PERMISSIONS } from './operation-permissions';
 import { PERMISSION_CODES } from './permissions';
 
-const MANUAL_LIMIT = 398;
+const MANUAL_LIMIT = 393;
 
 describe('오퍼레이션 권한 매핑', () => {
   const registry = ContractRegistry.load();
