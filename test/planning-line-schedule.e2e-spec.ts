@@ -1,10 +1,17 @@
 /** 라인 예상 시각 (e2e) — `GET /planning/line-schedules`(사용자 결정 2026-12-29). 시각 계산 규칙은 `schedule.spec.ts` 가 보고, 여기는 DB 에서 읽는 값을 본다. */
 import { INestApplication } from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
+import Ajv2020 from 'ajv/dist/2020';
+import addFormats from 'ajv-formats';
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import request from 'supertest';
 
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
+import { SESSION_COOKIE } from '../src/auth/session-cookie';
 import { LineScheduleService } from '../src/planning/line-schedule/line-schedule.service';
 import { PrismaService } from '../src/prisma/prisma.service';
 
@@ -16,6 +23,8 @@ const show = (iso: string | null): string | null => (iso === null ? null : new D
 describe('라인 예상 시각 (e2e)', () => {
   let app: INestApplication;
   let prisma: PrismaService;
+  let cookie = '';
+  let scopedCookie = '';
   const id: Record<string, bigint> = {};
   let seq = 0;
 
@@ -63,6 +72,7 @@ describe('라인 예상 시각 (e2e)', () => {
       plant_code: `${PREFIX}_${code}`, plant_name: code, legal_entity_id: base.legal_entity_id, business_unit_id: base.business_unit_id, timezone_code: 'Asia/Ho_Chi_Minh',
     } })).plant_id;
     id.plant = await plant('P');
+    id.other = await plant('Q');
     id.unit = base.business_unit_id as bigint;
     id.uom = (await prisma.uom.findFirstOrThrow({ where: { decimal_scale: 0 } })).uom_id;
     const time = (text: string) => new Date(`1970-01-01T${text}:00Z`);
@@ -88,7 +98,19 @@ describe('라인 예상 시각 (e2e)', () => {
     await prisma.work_calendar_application.create({ data: { work_calendar_id: id.calendar, target_type_code: 'PLANT', target_id: id.plant, effective_from: new Date('2027-01-01') } });
     await prisma.work_calendar_day.create({ data: { work_calendar_id: id.calendar, calendar_date: new Date('2027-03-02'), day_type_code: 'HOLIDAY' } });
 
-    id.user = (await prisma.app_user.create({ data: { login_id: `${PREFIX}_U`, user_name: 'U', status_code: 'EMPLOYED' } })).app_user_id;
+    const role = await prisma.role.create({ data: { role_code: `${PREFIX}_ROLE`, role_name: PREFIX } });
+    await prisma.role_permission.create({ data: { role_id: role.role_id, permission_code: 'W-02-02' } });
+    const user = async (code: string) => {
+      const row = await prisma.app_user.create({ data: { login_id: `${PREFIX}_${code}`, user_name: code, status_code: 'EMPLOYED' } });
+      await prisma.user_role.create({ data: { app_user_id: row.app_user_id, role_id: role.role_id } });
+      return row.app_user_id;
+    };
+    const sign = (userId: bigint) => `${SESSION_COOKIE}=${app.get(JwtService).sign({ sub: Number(userId), typ: 'session' })}`;
+    id.user = await user('U');
+    cookie = sign(id.user);
+    const scoped = await user('S');
+    await prisma.user_data_scope.create({ data: { app_user_id: scoped, plant_id: id.other } });
+    scopedCookie = sign(scoped);
   }, 120_000);
 
   afterAll(async () => {
@@ -113,6 +135,11 @@ describe('라인 예상 시각 (e2e)', () => {
       await prisma.terminal.deleteMany({ where: { terminal_code: mine } });
       await prisma.shift.deleteMany({ where: { plant_id: id.plant } });
       await prisma.production_line.deleteMany({ where: { plant_id: id.plant } });
+      const users = { app_user: { login_id: mine } };
+      await prisma.user_data_scope.deleteMany({ where: users });
+      await prisma.user_role.deleteMany({ where: users });
+      await prisma.role_permission.deleteMany({ where: { role: { role_code: mine } } });
+      await prisma.role.deleteMany({ where: { role_code: mine } });
       await prisma.app_user.deleteMany({ where: { login_id: mine } });
       await prisma.plant.deleteMany({ where: { plant_code: mine } });
     } finally {
@@ -194,5 +221,26 @@ describe('라인 예상 시각 (e2e)', () => {
     await plan(own, 'A', '2027-03-01', 100, { planned_shift_id: null });
     const kept = await plan(own, 'A', '2027-03-01', 100);
     expect((await read(own, '2027-03-01', '2027-03-01', '02-28 12:00')).map((row) => row.productionPlanId)).toEqual([Number(kept)]);
+  });
+
+  it('응답이 계약 모양이고, 기간·라인·공장이 틀리면 400, 범위 밖 공장은 403 이다', async () => {
+    const get = (query: object, session = cookie) => request(app.getHttpServer()).get('/api/planning/line-schedules').set('Cookie', session)
+      .query({ plantId: Number(id.plant), planDateFrom: '2027-03-01', planDateTo: '2027-03-31', ...query });
+    const ajv = new Ajv2020({ strict: false, allErrors: true });
+    addFormats(ajv);
+    for (const f of ['int64', 'int32', 'double', 'float']) ajv.addFormat(f, true);
+    ajv.addSchema(JSON.parse(readFileSync(join(__dirname, '../contracts/production-02생산실행.json'), 'utf8')) as object, 'https://omf-mes.invalid/contract');
+    const valid = ajv.compile({ $ref: 'https://omf-mes.invalid/contract#/components/schemas/LineScheduleResponse' });
+    const response = await get({}).expect(200);
+    expect(valid(response.body)).toBe(true);
+    expect(response.body.items.length).toBeGreaterThan(1);
+
+    const errorOf = async (query: object) => (await get(query).expect(400)).body.errors.map((error: { field: string; code: string }) => [error.field, error.code]);
+    expect(await errorOf({ planDateTo: '2027-02-28' })).toEqual([['planDateTo', 'RANGE']]);
+    expect(await errorOf({ planDateTo: '2027-04-01' })).toEqual([['planDateTo', 'RANGE']]);
+    expect(await errorOf({ plantId: 999_999_999 })).toEqual([['plantId', 'INVALID']]);
+    const elsewhere = await prisma.production_line.findFirst({ where: { plant_id: { not: id.plant } } });
+    expect(await errorOf({ plannedLineId: Number(elsewhere?.production_line_id ?? 999_999_999) })).toEqual([['plannedLineId', 'INVALID']]);
+    expect((await get({}, scopedCookie).expect(403)).body.errors[0].code).toBe('PERMISSION_DENIED');
   });
 });

@@ -29,6 +29,7 @@ import { PlanConfirmService } from './production-plan/plan-confirm.service';
 import { ProductionPlanController } from './production-plan/production-plan.controller';
 import { ProductionPlanService } from './production-plan/production-plan.service';
 import { PlanReorderController } from './production-plan/plan-reorder.controller';
+import { LineScheduleController } from './line-schedule/line-schedule.controller';
 import { LineScheduleService } from './line-schedule/line-schedule.service';
 import { PlanPostponeService } from './production-plan/postpone/plan-postpone.service';
 import { RoutingRevisionService } from './routing/routing-revision.service';
@@ -43,7 +44,7 @@ import { WorkingDayController } from './working-day/working-day.controller';
 @Module({
   // 편성 수정이 배포된 W/O 를 W/O 취소와 같이 정리한다(사용자 결정 2026-12-16).
   imports: [PrismaModule, IdempotencyModule, DocumentStateModule, NumberingModule, OutboxModule, ProductionModule],
-  controllers: [RoutingController, BomController, ProductionPlanController, PlanReorderController, ProductionOrderController, ProductionOrderImportController, PlanProposalController, WorkingDayController, MaterialAvailabilityController, WhereUsedController],
+  controllers: [RoutingController, BomController, ProductionPlanController, PlanReorderController, ProductionOrderController, ProductionOrderImportController, PlanProposalController, WorkingDayController, LineScheduleController, MaterialAvailabilityController, WhereUsedController],
   providers: [
     RoutingService,
     RoutingOperationService,

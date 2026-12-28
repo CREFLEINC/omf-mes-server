@@ -2686,6 +2686,113 @@
     }
    }
   },
+  "/planning/line-schedules": {
+   "get": {
+    "tags": [
+     "planning"
+    ],
+    "x-screens": [
+     "W-02-02"
+    ],
+    "summary": "라인마다 계획의 예상 시작·종료 시각",
+    "description": "라인의 계획을 만드는 차례(계획일 → 교대 시작 → lineSequenceNo)로 세워 예상 시각을 낸다(사용자 결정 2026-12-29). 읽을 때마다 지금 시각과 실적으로 다시 계산하고 저장하지 않는다. W/O 의 계획 시각도 바꾸지 않는다.\n\n한 라인은 한 번에 하나를 만든다고 본다. 끝난 계획은 실제 시각, 만드는 중인 계획은 지금부터 남은 수량만큼(멈춰 둔 계획은 지금 도는 계획이 끝난 뒤부터), 시작하지 않은 계획은 그 뒤에 차례로 준비 시간과 함께 선다 — 자기 교대 시작이나 지금보다 앞서지 않는다. 휴식·휴일·부분 가동일의 쉬는 시각은 건너뛰고, 계획을 세운 휴일은 일하는 날로 본다. 교대를 넘으면 다음 교대로 이어서 센다. 만드는 시간은 Routing 의 가장 느린 공정 표준 C/T 로 세고 라인의 예상 중단 비율을 더한다.\n\n준비 시간은 계획의 setupMinutes, 없으면 자동이다 — 앞과 같은 품목이면 0, 품목이 바뀌면 퍼징, 금형도 바뀌면 금형 교체까지(PlanningItemChangeover 와 같은 값).\n\n살아 있는 계획 가운데 라인과 교대가 있는 것만 싣는다. 계획 라인으로 묶는다 — W/O 의 라인을 4M 에서 바꿨어도 계획 라인에 남는다. 물은 기간 밖의 계획도 오늘 앞뒤의 것은 라인을 쓴다고 센다 — 물은 기간에 따라 예상 시각이 흔들리지 않게. 교대가 끝나거나 작업을 멈춘 지 3일이 지난 계획은 언제 만들지 몰라 라인을 쓰지 않는다고 본다(isStale).",
+    "parameters": [
+     {
+      "name": "plantId",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "format": "int64",
+       "minimum": 1,
+       "example": 1001
+      },
+      "description": "공장"
+     },
+     {
+      "name": "plannedLineId",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "format": "int64",
+       "minimum": 1,
+       "example": 1001
+      },
+      "description": "계획 라인 — 생략하면 그 공장의 모든 라인"
+     },
+     {
+      "name": "planDateFrom",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "date",
+       "example": "2026-12-30"
+      },
+      "description": "계획일 시작"
+     },
+     {
+      "name": "planDateTo",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "date",
+       "example": "2026-12-30"
+      },
+      "description": "계획일 끝 — 시작 이상, 31일 이하(양 끝 포함)"
+     }
+    ],
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "라인마다 만드는 차례대로 — 기간 안에 계획이 없는 라인은 없다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/LineScheduleResponse"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "기간이 거꾸로이거나 31일을 넘는다(RANGE) · 없는 공장 · 그 공장의 라인이 아니다(INVALID)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 게이팅에 막혔다 · 데이터 범위 밖 공장(PERMISSION_DENIED)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/planning/production-plans:reorder": {
    "post": {
     "tags": [
@@ -16180,6 +16287,203 @@
       "type": "string",
       "example": "같은 시간에 다른 라인의 작업지시(WO-20261218-0003)가 이 금형을 씁니다. 금형이나 시간을 바꾸세요.",
       "description": "밀기가 낼 문장과 같다"
+     }
+    }
+   },
+   "LineScheduleResponse": {
+    "type": "object",
+    "required": [
+     "calculatedAt",
+     "items"
+    ],
+    "properties": {
+     "calculatedAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "계산에 쓴 지금 시각"
+     },
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/LineSchedule"
+      }
+     }
+    }
+   },
+   "LineSchedule": {
+    "type": "object",
+    "required": [
+     "productionLineId",
+     "expectedStopPct",
+     "plans"
+    ],
+    "properties": {
+     "productionLineId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "expectedStopPct": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 99.99,
+      "example": 10,
+      "description": "라인의 예상 중단 비율(%) — 정하지 않았으면 0"
+     },
+     "plans": {
+      "type": "array",
+      "minItems": 1,
+      "description": "만드는 차례대로",
+      "items": {
+       "$ref": "#/components/schemas/LineSchedulePlan"
+      }
+     }
+    }
+   },
+   "LineSchedulePlan": {
+    "type": "object",
+    "required": [
+     "productionPlanId",
+     "planNo",
+     "itemId",
+     "planDate",
+     "plannedShiftId",
+     "lineSequenceNo",
+     "progressCode",
+     "isStale",
+     "remainingQty",
+     "plannedStartAt",
+     "plannedEndAt",
+     "setupMinutes",
+     "expectedSetupStartAt",
+     "expectedStartAt",
+     "expectedEndAt",
+     "delayMinutes",
+     "exceedsShift"
+    ],
+    "properties": {
+     "productionPlanId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "planNo": {
+      "type": "string",
+      "example": "PP-20261230-0001"
+     },
+     "itemId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "planDate": {
+      "type": "string",
+      "format": "date",
+      "example": "2026-12-30"
+     },
+     "plannedShiftId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "lineSequenceNo": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "example": 1,
+      "description": "ProductionPlan.lineSequenceNo — 순서가 생기기 전 계획은 null"
+     },
+     "progressCode": {
+      "type": "string",
+      "enum": [
+       "NOT_STARTED",
+       "IN_PROGRESS",
+       "FINISHED"
+      ],
+      "description": "시작 전 · 만드는 중 · 끝남(W/O 가 모두 완료·마감됐거나, 다 만들고 작업을 종료했다)"
+     },
+     "isStale": {
+      "type": "boolean",
+      "example": false,
+      "description": "교대가 끝나거나 작업을 멈춘 지 3일이 지나도록 끝나지 않은 계획 — 예상 끝을 내지 않고 뒤 계획을 밀지도 않는다. 밀거나 취소할지 사람이 정한다"
+     },
+     "remainingQty": {
+      "type": "number",
+      "minimum": 0,
+      "example": 480,
+      "description": "앞으로 만들 수량"
+     },
+     "plannedStartAt": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time",
+      "example": "2026-12-30T01:00:00.000Z",
+      "description": "늦지 않고 계획대로 했을 때의 생산 시작 — 지금 시각과 실적을 보지 않은 값"
+     },
+     "plannedEndAt": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time",
+      "example": "2026-12-30T01:00:00.000Z",
+      "description": "늦지 않고 계획대로 했을 때의 끝"
+     },
+     "setupMinutes": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "minimum": 0,
+      "example": 120,
+      "description": "준비 시간(금형 교체 + 퍼징, 분). 시작한 계획은 사람이 정한 값만 싣고 자동이면 null"
+     },
+     "expectedSetupStartAt": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time",
+      "example": "2026-12-30T01:00:00.000Z",
+      "description": "예상 준비 시작 — 시작한 계획은 null"
+     },
+     "expectedStartAt": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time",
+      "example": "2026-12-30T01:00:00.000Z",
+      "description": "예상 생산 시작. 시작한 계획은 첫 작업 시작 시각"
+     },
+     "expectedEndAt": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time",
+      "example": "2026-12-30T01:00:00.000Z",
+      "description": "예상 끝. 끝난 계획은 실제 끝. isStale 이거나, 표준 C/T 가 없거나, 뒤로 31일 안에 끝나지 않으면 null. 표준 C/T 가 없으면 뒤 계획은 이 계획이 자기 교대 끝까지 라인을 쓴다고 보고 센다"
+     },
+     "delayMinutes": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "minimum": 0,
+      "example": 90,
+      "description": "밀린 시간(분) — 예상 끝에서 plannedEndAt 을 뺀 값, 앞서면 0. 어느 한쪽을 모르면 null"
+     },
+     "exceedsShift": {
+      "type": [
+       "boolean",
+       "null"
+      ],
+      "example": false,
+      "description": "예상 끝이 자기 교대 끝을 넘는가 — 경고용이고 저장·확정을 막지 않는다. 예상 끝을 모르면 null"
      }
     }
    },
