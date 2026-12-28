@@ -66,7 +66,6 @@ export const PERMISSIONS: readonly Permission[] = [
   // 설계 밖 화면 — 재고 직접 등록(omf-all-around#376). 마이그 20261202160000 이 시스템 관리자에게만 준다.
   { code: 'W-01-17', name: '재고 직접 등록', groupCode: '01' },
   // 02 생산 실행
-  { code: 'M-02-01', name: 'WIP 공정 이동 스캔', groupCode: '02' },
   { code: 'M-02-02', name: '수리 왕복 투입·반출 스캔', groupCode: '02' },
   { code: 'P-02-01', name: '작업 시작 (MES W/O 선택)', groupCode: '02' },
   { code: 'P-02-02', name: '작업 전 점검 이력 확인·통제', groupCode: '02' },

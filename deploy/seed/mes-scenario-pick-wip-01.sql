@@ -8,7 +8,7 @@
 -- 담는 것
 --   A. 라우팅 공정 선후행 — RT-F534F50200-01 op1 사출 → op2 조립, FINISH_TO_START.
 --      계획을 확정할 때 서버가 이 행을 W/O 선후행으로 옮긴다(`plan-confirm.service.ts`). 그 W/O 선후행이
---      있어야 모바일 M-02-01 WIP 인계가 후행 W/O 를 찾는다(`successorOfWorkOrderId`).
+--      앞 공정 반제품을 받을 후행 W/O 를 정한다.
 --      ⛔ 그래서 이 파일은 계획을 확정하기 **전**에 넣는다.
 --   B. 교대 — PL13 DAY 08:00~20:00 · NIGHT 20:00~08:00(자정 넘김). PLAN-WO-01 시드의 DAY 08~17 ·
 --      NIGHT 20~05 는 17~20시·05~08시가 비어 그 시각의 작업 세션은 교대 없이 선다(막히지는 않는다).
@@ -40,8 +40,8 @@
 --   1. W-CO-06 단말 3대 토큰 발급 → 모바일 앱·POP 에 등록
 --   2. PLAN-WO-01: 생산오더 PO-ERP-PLANWO-01 → 계획 → 확정(W/O 2건 + 선후행) → 배포(출고요청·피킹 지시)
 --   3. PICK-ISSUE-01: 모바일 M-01-08 피킹·출고 확정 → M-01-09 생산창고 입고 → W-01-13·W-01-07·W-02-10
---   4. WIP-CHAIN-01: POP(사출) 작업 시작 → 자재 투입 → 실적·LOT 라벨·완료 → 모바일 M-02-01 인계 →
---      POP(조립) 작업 시작 → 투입 → 실적·라벨·완료 → W-02-08 확인
+--   4. WIP-CHAIN-01: POP(사출) 작업 시작 → 자재 투입 → 실적·LOT 라벨·완료 →
+--      POP(조립) 작업 시작 → 사출 반제품 LOT 투입 → 실적·라벨·완료 → W-02-08 확인
 --
 -- 알려진 한계
 --   * 단말 등록 토큰은 서버가 서명해 발급하므로 SQL 로 만들 수 없다(위 C).
@@ -346,12 +346,11 @@ BEGIN
   SELECT (SELECT count(*) FROM production.work_session)
        + (SELECT count(*) FROM production.material_consumption)
        + (SELECT count(*) FROM production.production_result)
-       + (SELECT count(*) FROM production.operation_handover)
        + (SELECT count(*) FROM logistics.goods_issue)
        + (SELECT count(*) FROM logistics.shopfloor_receipt)
     INTO actual_count;
   IF actual_count <> 0 THEN
-    RAISE NOTICE '세션·투입·실적·인계·출고·생산창고 입고가 %건 있습니다 — 이 시드가 만든 것은 아닙니다(이전 실행 흔적)', actual_count;
+    RAISE NOTICE '세션·투입·실적·출고·생산창고 입고가 %건 있습니다 — 이 시드가 만든 것은 아닙니다(이전 실행 흔적)', actual_count;
   END IF;
 
   -- 이 파일보다 먼저 확정된 계획이 있으면 그 W/O 에는 선후행이 없다 — 알린다.

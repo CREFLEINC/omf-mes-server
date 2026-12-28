@@ -105,7 +105,11 @@ describe('위치 마스터 (e2e)', () => {
         AND c.confdeltype <> 'n'
     `);
 
-    const actual = rows.map((row) => `${row.table}.${row.column}`).sort();
+    // 공정 인계는 2026-12-28 에 없앴다. 표는 다음 릴리스에서 지우므로 FK 만 남아 있다.
+    const actual = rows
+      .map((row) => `${row.table}.${row.column}`)
+      .filter((name) => !name.startsWith('production.operation_handover_line.'))
+      .sort();
     expect(LOCATION_REFERRERS.map(([t, c]) => `${t}.${c}`).sort()).toEqual(actual);
     expect(actual.length).toBeGreaterThan(25);
   });

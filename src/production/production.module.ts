@@ -23,8 +23,6 @@ import { MaterialPurgeService } from './material-purge/material-purge.service';
 import { FinalCloseProbe } from './material-return/final-close';
 import { MaterialReturnQueryService } from './material-return/material-return-query.service';
 import { MaterialReturnController } from './material-return/material-return.controller';
-import { OperationHandoverQueryService } from './operation-handover/operation-handover-query.service';
-import { OperationHandoverController } from './operation-handover/operation-handover.controller';
 import { PrecheckDecisionQueryService } from './precheck-decision/precheck-decision-query.service';
 import { PrecheckDecisionController } from './precheck-decision/precheck-decision.controller';
 import { MaterialReturnService } from './material-return/material-return.service';
@@ -108,7 +106,6 @@ import { WorkSessionService } from './work-session/work-session.service';
     MaterialReturnController,
     WorkSessionController,
     PrecheckDecisionController,
-    OperationHandoverController,
     RepairExecutionController,
   ],
   providers: [
@@ -159,7 +156,6 @@ import { WorkSessionService } from './work-session/work-session.service';
     MaterialReturnService,
     FinalCloseProbe,
     PrecheckDecisionService,
-    OperationHandoverQueryService,
     RepairExecutionQueryService,
     RepairExecutionService,
     RepairExecutionReturnService,

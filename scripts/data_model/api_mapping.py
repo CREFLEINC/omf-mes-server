@@ -352,10 +352,6 @@ RESOURCE_TABLES: dict[str, list[str]] = {
         "production.material_return",
         "production.material_return_line",
     ],
-    "/production/operation-handovers": [
-        "production.operation_handover",
-        "production.operation_handover_line",
-    ],
     # 작업 전 점검 판정. 계약이 x-source-table 로 표를, 필드마다 x-source-column 으로
     # 컬럼을 확정해 두어 이름을 우리가 정할 것이 없었다.
     "/production/precheck-decisions": [

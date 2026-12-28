@@ -46,20 +46,6 @@ const WORDING: Readonly<Record<MessageLocale, Wording>> = {
   },
 };
 
-/**
- * 닫은 경로 — 맞는 단말의 화면이 없어졌으니 그 화면을 안내하지 않고 바뀐 길을 알린다. 공정 인계는 반제품 투입으로 바뀌었다(피처 016 R-7 ·
- * PDA 「WIP 공정 이동 스캔」 화면 삭제). 맞는 단말로 부르면 409 `HANDOVER_RETIRED` 다.
- */
-const RETIRED: Readonly<Record<string, { screen: string; message: Readonly<Record<MessageLocale, (place: string) => string>> }>> = {
-  'POST /production/operation-handovers': {
-    screen: 'P-02-03',
-    message: {
-      ko: (place) => `공정 인계는 반제품 투입으로 바뀌었습니다 — ${place}에서 반제품 LOT 을 스캔해 투입하세요.`,
-      vi: (place) => `Chuyển công đoạn đã đổi thành đưa bán thành phẩm vào. Hãy quét LOT bán thành phẩm ở ${place} để đưa vào.`,
-    },
-  },
-};
-
 function isScreenOf(type: TerminalType, code: string): boolean {
   const prefix = SCREEN_PREFIX[type];
   return prefix !== undefined && code.startsWith(prefix);
@@ -75,8 +61,6 @@ function denied(message: string): ContractException {
  */
 export function wrongTerminalType(key: string, allowed: readonly TerminalType[], actual: string, locale: MessageLocale): ContractException {
   const say = WORDING[locale];
-  const retired = RETIRED[key];
-  if (retired !== undefined) return denied(retired.message[locale](say.at(say.type.POP, retired.screen)));
   const where = say.where(allowed.map((type) => say.type[type]));
   const screen = (OPERATION_PERMISSIONS[key] ?? []).find((code) => allowed.some((type) => isScreenOf(type, code)));
   const actualLabel = say.type[actual as TerminalType] ?? actual;

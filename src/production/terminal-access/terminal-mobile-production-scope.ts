@@ -24,22 +24,6 @@ export async function assertTerminalMobileProductionScope(
 
   const body = request.body as Record<string, unknown> | undefined;
   switch (key) {
-    case 'POST /production/operation-handovers': {
-      const from = positiveId(body?.fromWorkOrderId);
-      const to = positiveId(body?.toWorkOrderId);
-      const lines = body?.lines;
-      if (from === null || to === null || from === to || !Array.isArray(lines) || lines.length === 0) throw denied();
-      const lotIds = lines.map((line) => positiveId((line as Record<string, unknown>)?.lotId));
-      if (lotIds.some((id) => id === null)) throw denied();
-      const [workOrders, lots] = await Promise.all([
-        prisma.work_order.count({ where: {
-          work_order_id: { in: [from, to] }, production_line: { plant_id: terminal.plantId },
-        } }),
-        prisma.lot.count({ where: { lot_id: { in: lotIds as bigint[] }, plant_id: terminal.plantId } }),
-      ]);
-      if (workOrders !== 2 || lots !== new Set(lotIds.map(String)).size) throw denied();
-      break;
-    }
     case 'POST /production/repair-executions': {
       const defectId = positiveId(body?.defectRecordId);
       if (defectId === null || !await ownDefect(prisma, defectId, terminal.plantId)) throw denied();

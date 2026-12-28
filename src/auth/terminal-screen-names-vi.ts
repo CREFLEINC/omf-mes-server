@@ -1,7 +1,7 @@
 /**
  * POP · PDA 화면의 베트남어 이름 — 단말 메뉴에 보이는 이름 그대로다(omf-mes-client 의 POP 화면 목록
  * `pop-screen-catalog.ts` 와 PDA 화면 번역의 `title` · 2026-12-10 main a3dae031). 단말 종류 안내가 맞는 화면을
- * 가리킬 때 쓴다. 단말 메뉴에 따로 없는 화면(M-01-02 · M-02-01 · P-02-02 · P-02-05 · P-02-06 · P-02-15)은 적지 않는다 —
+ * 가리킬 때 쓴다. 단말 메뉴에 따로 없는 화면(M-01-02 · P-02-02 · P-02-05 · P-02-06 · P-02-15)은 적지 않는다 —
  * 그 화면은 번호만 보인다.
  */
 export const SCREEN_NAME_VI: Readonly<Record<string, string>> = {
