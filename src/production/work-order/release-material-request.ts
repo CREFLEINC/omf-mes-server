@@ -20,7 +20,7 @@ const ZERO = new Prisma.Decimal(0);
  * 배포한 W/O 에도 한다(사용자 결정 2026-12-26). 생산 창고가 없는 공장은 채울 창고가 없어 요청도 없다.
  *
  * 양은 자재마다 min(자재 준비의 공장 전체 부족, 이 W/O 필요량)이다 — 자재 준비는 생산일 순으로 배정해, 생산일이 빠른 W/O 를 나중에 배포하면
- * 앞서 낸 요청을 그 W/O 가 가져가 이 W/O 의 부족은 0 인데 뒤 W/O 가 모자라다. 출고 자재창고는 자재 준비 화면 요청과
+ * 앞서 낸 요청을 그 W/O 가 가져가 이 W/O 의 부족은 0 인데 뒤 W/O 가 모자라다. 라인에 남을 양으로 덮는 몫은 필요량에서 뺀다. 출고 자재창고는 자재 준비 화면 요청과
  * 같이 `requestSources` 가 고른다. 도착 기한과 긴급은 `arrivalDeadline` 이 정한다.
  */
 @Injectable()
@@ -143,7 +143,7 @@ export class ReleaseMaterialRequest {
   }
 }
 
-/** (생산 창고, 자재)마다 min(공장 전체 부족 합 − 이미 요청했지만 재고가 없는 양, 이 W/O 필요량). 0 이면 뺀다. */
+/** (생산 창고, 자재)마다 min(공장 전체 부족 합 − 이미 요청했지만 재고가 없는 양, 이 W/O 필요량 − 라인에 남을 양). 0 이면 뺀다. */
 function shortages(readiness: ReadinessLine[], own: ReadinessLine[]): { warehouseId: bigint; itemId: bigint; qty: Prisma.Decimal }[] {
   const shortOf = new Map<string, Prisma.Decimal>();
   for (const line of readiness) {
@@ -154,7 +154,7 @@ function shortages(readiness: ReadinessLine[], own: ReadinessLine[]): { warehous
   for (const line of own) {
     const key = pairKey(line.warehouseId, line.itemId);
     const seen = need.get(key);
-    need.set(key, { warehouseId: line.warehouseId, itemId: line.itemId, qty: (seen?.qty ?? ZERO).plus(line.requiredQty) });
+    need.set(key, { warehouseId: line.warehouseId, itemId: line.itemId, qty: (seen?.qty ?? ZERO).plus(line.requiredQty).minus(line.lineLeftoverQty) });
   }
   return [...need].flatMap(([key, row]) => {
     const qty = Prisma.Decimal.min(shortOf.get(key) ?? ZERO, row.qty);

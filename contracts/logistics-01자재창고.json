@@ -44832,6 +44832,7 @@
      "itemName",
      "uomCode",
      "requiredQty",
+     "lineLeftoverQty",
      "stockQty",
      "inTransitQty",
      "pendingIssueQty",
@@ -44869,7 +44870,13 @@
      },
      "requiredQty": {
       "type": "number",
-      "description": "필요량 — 요청 줄의 남은 양(요청 − 이미 집은 양)"
+      "description": "필요량 — 요청 줄의 남은 양(요청 − 이미 집은 양 − 실제로 받은 이관). 이관 예정은 빼지 않고 lineLeftoverQty 로 보인다"
+     },
+     "lineLeftoverQty": {
+      "type": "number",
+      "minimum": 0,
+      "description": "라인에 남을 양 — 같은 라인의 앞 W/O 가 다 쓰고 남겨 이 W/O 가 이어 쓸 양. 보류 · 불량 · 검사 대기 LOT 은 세지 않는다. 라인에 있는 LOT 을 W/O 마다 세는 공장만 값이 있고, 차감 창고에서 바로 빼는 추적 W/O 는 0 이다(사용자 결정 2026-12-28)",
+      "example": 990
      },
      "stockQty": {
       "type": "number",
@@ -44885,7 +44892,7 @@
      },
      "shortageQty": {
       "type": "number",
-      "description": "부족 = 필요량 − 재고 − 이동 중 − 출고 대기(0 미만은 0)"
+      "description": "부족 = 필요량 − 라인에 남을 양 − 재고 − 이동 중 − 출고 대기(0 미만은 0)"
      },
      "requestedNoStockQty": {
       "type": "number",
