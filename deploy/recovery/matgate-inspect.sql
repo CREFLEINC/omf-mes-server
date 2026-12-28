@@ -1,12 +1,9 @@
-\echo '== W/O 별 공정 자재 확보 확인 · 투입 스캔'
-SELECT wo.work_order_no, i.item_type_code, p.process_code, p.process_name, p.material_ready_required, ro.material_input_managed, wo.status_code
-  FROM production.work_order wo JOIN mdm.item i ON i.item_id = wo.item_id
-  JOIN planning.routing_operation ro ON ro.routing_operation_id = wo.routing_operation_id
-  JOIN mdm.process p ON p.process_id = ro.process_id
- WHERE wo.work_order_no IN ('WO-20261228-0001','WO-20261228-0003','WO-20261228-0004');
-\echo '== 반제품 W/O 출고 요청'
-SELECT r.issue_request_no, r.status_code, ci.item_code, l.requested_qty, l.issued_qty
-  FROM logistics.material_issue_request r JOIN production.work_order wo ON wo.work_order_id = r.work_order_id
-  JOIN logistics.material_issue_request_line l ON l.material_issue_request_id = r.material_issue_request_id
-  JOIN mdm.item ci ON ci.item_id = l.item_id
- WHERE wo.work_order_no = 'WO-20261228-0001' ORDER BY 1,3;
+\echo '== WH22 재고 LOT 출처와 라벨 발행 횟수'
+SELECT i.item_code, l.lot_no, l.lot_type_code, l.source_type_code, l.status_code, b.available_qty,
+       (SELECT count(*) FROM trace.document_issue_log d WHERE d.lot_id = l.lot_id) AS label_cnt
+  FROM inventory.inventory_balance b
+  JOIN mdm.warehouse w ON w.warehouse_id = b.warehouse_id
+  JOIN trace.lot l ON l.lot_id = b.lot_id
+  JOIN mdm.item i ON i.item_id = l.item_id
+ WHERE w.warehouse_code = 'WH22' AND b.available_qty > 0
+ ORDER BY 1, 2;
