@@ -40,7 +40,7 @@ export interface MaterialStockResponse {
 export interface MaterialStockListing {
   q?: string;
   itemTypeCode?: string[];
-  status?: MaterialStockStatus;
+  status?: MaterialStockStatus[];
   sort?: string;
   page?: number;
   size?: number;
@@ -120,7 +120,7 @@ export function listed(rows: MaterialStockView[], query: MaterialStockListing, f
   const types = query.itemTypeCode?.filter((code) => code !== '') ?? [];
   const searched = rows.filter((row) => matchesText(row, query.q) && (types.length === 0 || types.includes(row.itemTypeCode)));
   const count = (status: MaterialStockStatus): number => searched.filter((row) => row.status === status).length;
-  const shown = (query.status === undefined ? searched : searched.filter((row) => row.status === query.status)).sort(sorterOf(query.sort, finished));
+  const shown = searched.filter((row) => query.status === undefined || query.status.includes(row.status)).sort(sorterOf(query.sort, finished));
   const producible = rows.flatMap((row) => (row.producibleQty === null ? [] : [row.producibleQty]));
   const page = pageRequest(query);
   return {
