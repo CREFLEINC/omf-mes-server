@@ -312,6 +312,51 @@ describe('피킹 지시 조회 2건 — 목록 · 상세 (e2e)', () => {
       expect(closed.items.map((item) => item.remainingQty)).toEqual([6, 5, 3]);
     });
 
+    it('상세 품목에 봉지 · 박스 크기를 재고 단위로 싣는다 — 봉지 정보가 없으면 박스만, 반제품과 재고 단위가 아닌 줄은 비운다(client#3132)', async () => {
+      const uoms = await prisma.uom.findMany({ where: { uom_code: { in: ['EA', 'KG', 'GR'] } } });
+      const bag = await prisma.uom.upsert({ where: { uom_code: 'BAG' }, update: {}, create: { uom_code: 'BAG', uom_name: '봉지', decimal_scale: 0 } });
+      const uom = Object.fromEntries([...uoms, bag].map((row) => [row.uom_code, row.uom_id]));
+      const seeds = [
+        // [품목, 유형, 재고 단위, LOT 보관 단위, LOT 크기, LOT 당 패키징 수량]
+        ['BAGGED', 'RAW_MATERIAL', 'EA', 'EA', 3600, 9],
+        ['KILO', 'RAW_MATERIAL', 'GR', 'KG', 25, 5],
+        ['BOXONLY', 'RAW_MATERIAL', 'EA', 'EA', 500, null],
+        ['PLAIN', 'RAW_MATERIAL', 'EA', null, null, null],
+        ['SEMI', 'SEMI_FINISHED', 'EA', 'EA', 700, 7],
+        ['OTHERUOM', 'RAW_MATERIAL', 'EA', 'EA', 800, 8],
+      ] as const;
+      const lines: { line_no: number; item_id: bigint; requested_qty: number; uom_id: bigint }[] = [];
+      for (const [key, type, base, storage, size, count] of seeds) {
+        const item = await prisma.item.create({
+          data: {
+            item_code: `${PREFIX}-PKG-${key}`, item_name: `포장 품목 ${key}`, item_type_code: type, base_uom_id: uom[base],
+            default_lot_storage_uom_id: storage === null ? null : uom[storage], default_production_lot_size: size,
+            default_package_uom_id: count === null ? null : uom.BAG, default_package_count: count,
+          },
+        });
+        lines.push({ line_no: lines.length + 1, item_id: item.item_id, requested_qty: 10, uom_id: key === 'OTHERUOM' ? uom.GR : uom[base] });
+      }
+      const created = await prisma.material_issue_request.create({
+        data: {
+          issue_request_no: `${PREFIX}-MIR-PKG`, request_type_code: 'REPLENISHMENT', replenishment_origin_code: 'DIRECT',
+          source_warehouse_id: warehouseId, destination_location_id: locationId, status_code: 'REGISTERED',
+          material_issue_request_line: { create: lines },
+        },
+      });
+      const order = await orderOf(Number(created.material_issue_request_id), []);
+      const detail = await request(app.getHttpServer()).get(`/api/logistics/picking-orders/${order}`).set('Cookie', cookie).expect(200);
+      expect(validator('GET /logistics/picking-orders/{pickingOrderId}')(detail.body)).toBe(true);
+      const shown = detail.body.items as { packageQty: number | null; packageUomCode: string | null; boxQty: number | null }[];
+      expect(shown.map((item) => [item.packageQty, item.packageUomCode, item.boxQty])).toEqual([
+        [400, 'BAG', 3600],
+        [5000, 'BAG', 25000],
+        [null, null, 500],
+        [null, null, null],
+        [null, null, null],
+        [null, null, null],
+      ]);
+    });
+
     it('재생재로 집은 양은 신재 품목으로 센다', async () => {
       const { requestId, lineOf } = await requestOf('2', [['A', 10]]);
       const order = await orderOf(requestId, [['A', lineOf.A, 6], ['REGRIND', lineOf.A, 4]]);
