@@ -21706,15 +21706,25 @@
       "name": "status",
       "in": "query",
       "schema": {
-       "type": "string",
-       "enum": [
-        "NONE",
-        "SHORT",
-        "ENOUGH",
-        "NOT_REQUIRED"
-       ]
+       "type": "array",
+       "minItems": 1,
+       "items": {
+        "type": "string",
+        "enum": [
+         "NONE",
+         "SHORT",
+         "ENOUGH",
+         "NOT_REQUIRED"
+        ]
+       }
       },
-      "description": "상태로 거른다. counts 는 이 조건을 빼고 센다"
+      "style": "form",
+      "explode": false,
+      "example": [
+       "SHORT",
+       "ENOUGH"
+      ],
+      "description": "상태로 거른다 — 값 여럿을 쉼표로 이어 보내면 그중 하나라도 맞는 자재를 싣는다. 값 하나만 보내도 된다. counts 는 이 조건을 빼고 센다. 근거: 화면이 SHORT 와 ENOUGH 를 「재고 있음」 하나로 보인다(omf-mes-client#3109 · 사용자 승인 2026-12-28)"
      },
      {
       "name": "sort",

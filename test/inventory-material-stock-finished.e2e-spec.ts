@@ -159,6 +159,16 @@ describe('자재별 재고 목록 — 완제품 기준 (e2e)', () => {
     expect(only.counts).toEqual(listing.counts);
   });
 
+  it('상태를 쉼표로 여럿 보내면 하나라도 맞는 자재를 싣고 건수는 그대로다 — 없는 상태가 섞이면 400 이다', async () => {
+    const all = await list('productionQty=10&sort=itemCode');
+    const stocked = await list('productionQty=10&sort=itemCode&status=SHORT,ENOUGH');
+
+    expect(codes(stocked)).toEqual(['FLM', 'RES', 'SFO', 'X', 'Y'].map(code));
+    expect(stocked.page.total).toBe(all.counts.short + all.counts.enough);
+    expect(stocked.counts).toEqual(all.counts);
+    await get(`finishedItemId=${item.FG}&status=SHORT,STOCKED`).expect(400);
+  });
+
   it('전체 생산 가능 대수는 가장 적게 만들 수 있는 자재의 값이고, 검색 · 쪽으로 줄을 줄여도 그대로다', async () => {
     // X 4 · SFO 30 · RES 40 · Y 100 · FLM 4000 — 셀 수 없는 BX 와 필요 없는 Z0 · SF0 는 건너뛴다.
     expect((await list('productionQty=10')).producibleQty).toBe(4);
