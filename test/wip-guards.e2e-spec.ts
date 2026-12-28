@@ -1,7 +1,6 @@
 /**
  * 피처 016 반제품 막기 — 공정 반제품(WIP) LOT 은 제품 입고·출하 피킹·생산 LOT 분리를 받지 않고(FR-004), 추적 시스템 자동 흐름은
- * 반제품 공정 W/O 의 제품 입고를 건너뛴다(R-9). 긴급 직행 출하는 `logistics-shipment.e2e-spec.ts`, 공정 인계 409 는
- * `production-operation-handover.e2e-spec.ts` 가 본다(omf-all-around#359).
+ * 반제품 공정 W/O 의 제품 입고를 건너뛴다(R-9). 긴급 직행 출하는 `logistics-shipment.e2e-spec.ts` 가 본다(omf-all-around#359).
  */
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';

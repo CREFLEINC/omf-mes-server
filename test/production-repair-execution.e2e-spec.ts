@@ -244,7 +244,7 @@ describe('수리 실행 목록 조회 1건 (e2e)', () => {
    *    계약 미선언이라 가드가 통과시켜 **반증 불가**다(§6-3).
    */
   describe('POST /production/repair-executions · :return', () => {
-    /** ⭐ `M-02-02` 하나 + 토큰 발급용 `M-CO-01` — **`M-02-01` 이 없다**(B18 ⓑ 의 전제). */
+    /** ⭐ `M-02-02` 하나 + 토큰 발급용 `M-CO-01` — 다른 화면 권한이 없다(B18 ⓑ 의 전제). */
     const POST_PERMISSIONS = ['M-02-02', 'M-CO-01'];
 
     let postCookie: string[];
@@ -579,8 +579,8 @@ describe('수리 실행 목록 조회 1건 (e2e)', () => {
       // ⓐ 권한 0건 계정은 403 이다 — 요구 자체가 없어지면 201 이 나와 RED.
       await post(createBody(await makeDefectRecord()), { cookie: noPermCookie }).expect(403);
 
-      // ⓑ ⭐ 성공하는 계정은 `M-02-01` 을 **갖고 있지 않다** — 그래서
-      //    `derived-permissions.ts:235` 를 `['M-02-01']` 로 바꾸는 «값» 변이가 아래 201 을
+      // ⓑ ⭐ 성공하는 계정은 `M-02-02` 말고 업무 화면 권한이 없다 — 그래서
+      //    `derived-permissions.ts` 의 이 경로를 다른 화면 코드로 바꾸는 «값» 변이가 아래 201 을
       //    403 으로 뒤집는다. ⓐ 만으로는 그 변이가 전 테스트 초록이다.
       const granted = await prisma.role_permission.findMany({
         where: { role: { role_code: POST_ROLE } },

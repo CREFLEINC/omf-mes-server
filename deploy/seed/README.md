@@ -321,7 +321,7 @@ SQL_FILE=seed/mes-scenario-plan-wo-01.sql seed/load-mes-initial-data.sh
 
 | 대상 | 내용 |
 |---|---|
-| 라우팅 공정 선후행 | `RT-F534F50200-01` op1 사출 → op2 조립, FINISH_TO_START. 계획을 확정할 때 서버가 W/O 선후행으로 옮기고, 그것이 있어야 모바일 M-02-01 WIP 인계가 후행 W/O를 찾는다 |
+| 라우팅 공정 선후행 | `RT-F534F50200-01` op1 사출 → op2 조립, FINISH_TO_START. 계획을 확정할 때 서버가 W/O 선후행으로 옮기고, 그것이 앞 공정 반제품을 받을 후행 W/O를 정한다 |
 | 교대 | PL13 `DAY` 08:00~20:00 · `NIGHT` 20:00~08:00(자정 넘김). PLAN-WO-01 시드의 08~17 · 20~05를 하루를 덮도록 넓힌다(`-v full_day_shifts=false`면 시각은 두고 없는 행만 만든다) |
 | 단말 | `SEED-MOB-01`(MOBILE) · `SEED-POP-INJ-01`(POP, 설비 INJ-01, 공정 INJ) · `SEED-POP-ASM-01`(POP, 설비 ASM-01, 공정 ASM). 모두 RUNNING, 미등록 |
 | 단말-공정 매핑 | POP 단말마다 공정 하나 — 작업 시작·자재 투입·실적 입력·라벨 인쇄·작업 완료 허용, 검사 입력·투입 취소·자재 반납 불허 |
@@ -334,8 +334,8 @@ SQL_FILE=seed/mes-scenario-plan-wo-01.sql seed/load-mes-initial-data.sh
    POP PC가 한 대면 사출을 마친 뒤 [단말 재등록]으로 조립 단말 토큰을 넣는다.
 3. PLAN-WO-01: `PO-ERP-PLANWO-01` → 계획 → 확정(W/O 2건 + 선후행 1건) → 배포(출고요청·피킹 지시).
 4. PICK-ISSUE-01: 모바일 M-01-08 피킹·출고 확정 → M-01-09 생산창고 입고 → W-01-13 · W-01-07 · W-02-10 확인.
-5. WIP-CHAIN-01: POP(사출) 작업 시작 → 자재 투입 → 실적·LOT 라벨·완료 → 모바일 M-02-01 인계 → POP(조립)
-   작업 시작 → 투입 → 실적·라벨·완료 → W-02-08 확인.
+5. WIP-CHAIN-01: POP(사출) 작업 시작 → 자재 투입 → 실적·LOT 라벨·완료 → POP(조립)
+   작업 시작 → 사출 반제품 LOT 투입 → 실적·라벨·완료 → W-02-08 확인.
 
 ### 실행
 
