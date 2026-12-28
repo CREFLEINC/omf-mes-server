@@ -88,7 +88,7 @@ export const PRODUCTION_VI: Readonly<Record<string, string>> = {
   '배분 합계가 양품수량을 넘을 수 없습니다.': 'Tổng phân bổ không được vượt số lượng đạt.',
   '실적을 받을 수 없는 MES W/O 상태입니다.': 'MES W/O ở trạng thái này không nhận được kết quả.',
   '마감된 작업지시에는 실적을 추가할 수 없습니다.': 'Không thể thêm kết quả vào lệnh sản xuất đã đóng.',
-  '이 MES W/O 의 선발행 LOT 이 아닙니다.': 'Không phải LOT phát trước của MES W/O này.',
+  '이 W/O 에 담을 수 없는 LOT 입니다. 현재 LOT 을 다시 불러온 뒤 저장해 주세요.': 'Không thể ghi vào LOT này cho W/O này. Hãy tải lại LOT hiện tại rồi lưu lại.',
   '재작업 실적은 원래 LOT 에 그대로 기록합니다 — 생산 LOT 을 고르지 않습니다.': 'Kết quả làm lại được ghi vào LOT ban đầu, nên không chọn LOT sản xuất.',
   '실적 단위는 W/O 단위({0})여야 합니다.': 'Đơn vị kết quả phải là đơn vị của W/O ({0}).',
   '{0} 단위는 정수로만 적을 수 있습니다.': 'Đơn vị {0} chỉ nhập được số nguyên.',

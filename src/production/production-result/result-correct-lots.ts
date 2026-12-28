@@ -2,9 +2,10 @@ import { HttpStatus } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE, field, one } from '../../common/errors';
-import { Tx, WORK_ORDER_LOT_SOURCE, liveAllocatedQty } from '../../core/lot';
+import { Tx, WORK_ORDER_LOT_SOURCE, continuableLotIds, liveAllocatedQty } from '../../core/lot';
 import { countedConsumption } from '../../core/lot/counted-consumption';
 import { cancelUnjudgedLotOqcRequests } from '../../core/quality/lot-oqc-auto-request';
+import { NOT_USABLE_LOT, SlotRow } from './production-result-rules';
 
 /** 정정본이 쓸 LOT 배분 한 줄. */
 export interface PlannedAllocation {
@@ -68,8 +69,8 @@ export async function planAllocations(
 }
 
 /**
- * 배분이 없던 체인의 첫 배분 — 양품 0 이던 실적에 양품이 생길 때만 LOT 을 받는다. 그 LOT 은 이 W/O 의 폐번되지 않은 슬롯이어야 한다
- * (실적 등록과 같다). 원래 LOT 을 쓰는 재작업 W/O 는 배분할 슬롯이 없어 배분 없이 둔다.
+ * 배분이 없던 체인의 첫 배분 — 양품 0 이던 실적에 양품이 생길 때만 LOT 을 받는다. 그 LOT 은 이 W/O 의 폐번되지 않은 슬롯이거나
+ * 이어 채울 수 있는 앞 W/O 의 LOT 이어야 한다(실적 등록과 같다). 원래 LOT 을 쓰는 재작업 W/O 는 배분할 슬롯이 없어 배분 없이 둔다.
  */
 async function firstAllocation(
   tx: Tx,
@@ -87,11 +88,8 @@ async function firstAllocation(
     throw one(field('lotId', ERROR_CODE.REQUIRED,
       '양품이 없던 실적에 양품을 넣으려면 배분할 생산 LOT 을 골라야 합니다(예: 양품·불량 재판정으로 불량을 양품으로 돌릴 때).'));
   }
-  const slot = await tx.lot.findFirst({
-    where: { lot_id: chosenLotId, source_type_code: WORK_ORDER_LOT_SOURCE, source_id: target.workOrderId },
-    select: { lifecycle_status_code: true },
-  });
-  if (slot === null) throw one(field('lotId', ERROR_CODE.INVALID, '이 MES W/O 의 선발행 LOT 이 아닙니다.'));
+  const [slot] = await usableLots(tx, target.workOrderId, [chosenLotId]);
+  if (slot === undefined) throw one(field('lotId', ERROR_CODE.INVALID, NOT_USABLE_LOT));
   if (slot.lifecycle_status_code === 'VOIDED') throw one(field('lotId', ERROR_CODE.STATE_LOCKED, '폐번된 LOT 에는 배분할 수 없습니다.'));
   return { rows: [{ lotId: chosenLotId, qty: goodQty.after, uomId: target.uomId }], changed: [chosenLotId], deltas: [{ lotId: chosenLotId, qty: goodQty.after }] };
 }
@@ -205,6 +203,22 @@ export async function assertNoLotHistory(tx: Tx, lotIds: readonly bigint[]): Pro
 export async function lockLots(tx: Tx, lotIds: readonly bigint[]): Promise<void> {
   if (lotIds.length === 0) return;
   await tx.$queryRaw`SELECT lot_id FROM trace.lot WHERE lot_id = ANY(${[...lotIds]}::bigint[]) ORDER BY lot_id FOR UPDATE`;
+}
+
+/**
+ * `lotIds` 중 이 W/O 의 실적을 담을 수 있는 LOT — 자기 선발행 LOT 과, 이어 채울 수 있는 앞 W/O 의 덜 찬 LOT. 앞 W/O 의 LOT 이 섞이면
+ * 잠근 뒤에 남은 자리를 다시 센다. 자기 LOT 의 폐번은 거르지 않고 그대로 낸다(부르는 쪽이 문구를 가른다).
+ */
+export async function usableLots(tx: Tx, workOrderId: bigint, lotIds: readonly bigint[]): Promise<SlotRow[]> {
+  if (lotIds.length === 0) return [];
+  const own = await tx.lot.findMany({
+    where: { lot_id: { in: [...lotIds] }, source_type_code: WORK_ORDER_LOT_SOURCE, source_id: workOrderId },
+    select: { lot_id: true, lifecycle_status_code: true },
+  });
+  const others = lotIds.filter((lotId) => !own.some((slot) => slot.lot_id === lotId));
+  if (others.length === 0) return own;
+  await lockLots(tx, lotIds);
+  return [...own, ...(await continuableLotIds(tx, workOrderId, others)).map((lot_id) => ({ lot_id, lifecycle_status_code: 'ACTIVE' }))];
 }
 
 /**

@@ -11740,7 +11740,7 @@
        "type": "boolean",
        "default": false
       },
-      "description": "true 면 그 W/O 의 «현재» 생산 LOT 한 건만 낸다(items 0~1건 · 받은 page·size 는 무시하고 page 메타는 page 1·size 1) — 완료되지 않고 폐번되지 않은(생명주기 ACTIVE·WAITING) 생산 LOT(유형 PRODUCTION·WIP — 반제품 공정 W/O 의 LOT 도 현재 LOT 이다 · 피처 016) 중 진행 중(ACTIVE)이 먼저, 그 안에서 선발행 회차(W/O 안 LOT 순번)가 가장 앞선 것. 진행 중이 둘 이상이어도 막지 않는다. 다른 질의(completed·lotTypeCode 등)는 이 조건과 함께(AND) 걸려 후보를 넓히지 못한다. workOrderId 가 필수 — 없으면 400 REQUIRED. POP 실적·완료가 다음 LOT 으로 넘어가는 축이다. 장부 P-103"
+      "description": "true 면 그 W/O 의 «현재» 생산 LOT 한 건만 낸다(items 0~1건 · 받은 page·size 는 무시하고 page 메타는 page 1·size 1) — 완료되지 않고 폐번되지 않은(생명주기 ACTIVE·WAITING) 생산 LOT(유형 PRODUCTION·WIP — 반제품 공정 W/O 의 LOT 도 현재 LOT 이다 · 피처 016) 중 진행 중(ACTIVE)이 먼저, 그 안에서 선발행 회차(W/O 안 LOT 순번)가 가장 앞선 것. 진행 중이 둘 이상이어도 막지 않는다. ⭐ 마감된 앞 W/O 가 채우다 만 LOT 이 있으면 자기 LOT 보다 «먼저» 낸다(여럿이면 먼저 만든 것 · sourceWorkOrder 로 구별한다) — 같은 라인·품목·공정·W/O 유형·단위·재공 위치이고, 실적이 0 보다 크고 LOT 수량보다 적으며, 보류·불량·OQC 합격/불합격·입고가 없는 미완료 LOT 이다(사용자 결정 2026-12-29). 다른 질의(completed·lotTypeCode 등)는 이 조건과 함께(AND) 걸려 후보를 넓히지 못한다. workOrderId 가 필수 — 없으면 400 REQUIRED. POP 실적·완료가 다음 LOT 으로 넘어가는 축이다. 장부 P-103"
      },
      {
       "name": "unreceivedOnly",
@@ -30407,6 +30407,36 @@
        }
       },
       "description": "⭐ 4M 변경품 — IQC 판정 때 이 LOT 에 적은 변경 종류·비고. 변경품이 아니면 칸이 없다. 목록(GET /trace/lots)·단건(GET /trace/lots/{lotId}) 이 싣는다 — POP 자재 투입 스캔·러닝 체인지·LOT 상태 상세가 알린다. ⚠ 내부 「4M 자원배정」과 다른 말이다. 서버 선행 · 장부 P-86 · omf-all-around#63 · 변경 종류 선택(#133 · 장부 P-105)"
+     },
+     "sourceWorkOrder": {
+      "type": [
+       "object",
+       "null"
+      ],
+      "required": [
+       "workOrderId",
+       "workOrderNo",
+       "closed"
+      ],
+      "properties": {
+       "workOrderId": {
+        "type": "integer",
+        "format": "int64",
+        "description": "LOT 을 발행한 W/O(= sourceId)",
+        "example": 12
+       },
+       "workOrderNo": {
+        "type": "string",
+        "description": "LOT 을 발행한 W/O 번호",
+        "example": "WO2612010001"
+       },
+       "closed": {
+        "type": "boolean",
+        "description": "그 W/O 가 마감됐는가",
+        "example": true
+       }
+      },
+      "description": "생산 LOT 을 발행한 W/O. 지금 작업하는 W/O 와 workOrderId 가 다르면 «앞 W/O 가 채우다 만 LOT»이다. W/O 가 만든 LOT 이 아니면(자재 · 나눈 LOT · 재고 직접 등록) null. 목록(GET /trace/lots)·단건(GET /trace/lots/{lotId})이 싣는다. 근거: 사용자 결정 2026-12-29"
      },
      "producedOperation": {
       "type": [

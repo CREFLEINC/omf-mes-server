@@ -17276,7 +17276,7 @@
       "items": {
        "$ref": "#/components/schemas/ResultLotAllocation"
       },
-      "description": "실적↔LOT 배분은 본문에 싣는다 — 독립 경로를 두지 않는다. OQC 불합격에서 난 재작업 W/O 에는 보내지 않는다(400 · 사용자 결정 2026-12-17). 생략하면 생산 LOT 이 하나인 W/O 는 서버가 그 LOT 에 양품을 모두 담고, 여럿이면 400 REQUIRED 다(사용자 결정 2026-12-20)"
+      "description": "실적↔LOT 배분은 본문에 싣는다 — 독립 경로를 두지 않는다. OQC 불합격에서 난 재작업 W/O 에는 보내지 않는다(400 · 사용자 결정 2026-12-17). 생략하면 생산 LOT 이 하나인 W/O 는 서버가 그 LOT 에 양품을 모두 담고, 여럿이면 400 REQUIRED 다(사용자 결정 2026-12-20). 마감된 앞 W/O 가 채우다 만 LOT 도 받는다 — 조건은 GET /trace/lots 의 currentOnly 와 같고, 실적은 이 W/O 에 남고 LOT 수량만 합쳐진다. 그사이 다른 W/O 가 다 채웠으면 400 INVALID 다(사용자 결정 2026-12-29)"
      },
      "defects": {
       "type": "array",

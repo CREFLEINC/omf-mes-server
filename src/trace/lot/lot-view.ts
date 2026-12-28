@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { toDateString } from '../../common/master';
 import { LotRow } from '../../core/lot';
 import { LotProgressView } from './lot-progress';
+import type { SourceWorkOrderView } from './lot-source-work-order';
 import type { WipLotView } from './lot-wip-view';
 
 /**
@@ -35,6 +36,8 @@ export interface LotView {
   completionVarianceReasonCode: string | null;
   remarks: string | null;
   held: boolean;
+  /** 생산 LOT 을 발행한 W/O — 목록·단건 조회가 얹는다(`lot-source-work-order.ts`). W/O 가 만든 LOT 이 아니면 null. */
+  sourceWorkOrder?: SourceWorkOrderView | null;
   /** 속한 입하 LOT(피처 005) — 입하 전·자재가 아닌 LOT 은 null. */
   inboundLotId: number | null;
   inboundLotNo: string | null;

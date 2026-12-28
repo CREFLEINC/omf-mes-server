@@ -171,8 +171,9 @@ function stub(options: StubOptions = {}) {
     uom: { findUniqueOrThrow: () => Promise.resolve({ decimal_scale: options.decimalScale ?? 0 }) },
     // 완료된 LOT 이 없다 — 재판정은 읽기만 한다.
     lot: {
-      findMany: () => Promise.resolve([]),
-      findFirst: () => Promise.resolve(options.slot === undefined ? { lifecycle_status_code: 'WAITING' } : options.slot),
+      findMany: ({ where }: { where: { source_id?: bigint } }) => Promise.resolve(
+        where.source_id === undefined || options.slot === null ? [] : [{ lot_id: 501n, lifecycle_status_code: 'WAITING', ...options.slot }],
+      ),
     },
     audit_event: { create: ({ data }: { data: Row }) => { audits.push(data); return Promise.resolve({}); } },
     worker: { findFirst: () => Promise.resolve({ worker_id: 55n }) },

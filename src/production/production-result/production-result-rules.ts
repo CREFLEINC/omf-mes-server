@@ -182,14 +182,16 @@ export interface SlotRow {
   lifecycle_status_code: string | null;
 }
 
-/** 이 W/O 의 선발행 슬롯인가 · 폐번되지 않았는가(§3-1). ⛔ 폐번을 `moveWithin` 의 `skipped` 로
+export const NOT_USABLE_LOT = '이 W/O 에 담을 수 없는 LOT 입니다. 현재 LOT 을 다시 불러온 뒤 저장해 주세요.';
+
+/** 이 W/O 가 담을 수 있는 LOT 인가(`usableLots`) · 폐번되지 않았는가(§3-1). ⛔ 폐번을 `moveWithin` 의 `skipped` 로
  * 흘리지 않는다 — 배분 행만 남으면 마감의 슬롯 집계가 되살아난 것처럼 센다. */
 export function assertSlots(allocations: readonly ResultLotAllocation[], slots: readonly SlotRow[]): void {
   const byId = new Map(slots.map((slot) => [Number(slot.lot_id), slot]));
   for (const allocation of allocations) {
     const slot = byId.get(allocation.lotId);
     if (slot === undefined) {
-      throw one(field('lotAllocations', ERROR_CODE.INVALID, '이 MES W/O 의 선발행 LOT 이 아닙니다.'));
+      throw one(field('lotAllocations', ERROR_CODE.INVALID, NOT_USABLE_LOT));
     }
     if (slot.lifecycle_status_code === VOIDED) {
       throw one(field('lotAllocations', ERROR_CODE.STATE_LOCKED, '폐번된 LOT 에는 배분할 수 없습니다.'));
