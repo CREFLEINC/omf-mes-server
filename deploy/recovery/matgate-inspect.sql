@@ -1,8 +1,5 @@
-SELECT w.work_order_no, i.item_code, l.line_name, e.equipment_name, w.status_code,
-  w.planned_start_at AT TIME ZONE 'Asia/Seoul' AS start_kst, w.planned_end_at AT TIME ZONE 'Asia/Seoul' AS end_kst,
-  w.created_at AT TIME ZONE 'Asia/Seoul' AS created_kst, w.released_at AT TIME ZONE 'Asia/Seoul' AS released_kst,
-  w.completed_at AT TIME ZONE 'Asia/Seoul' AS completed_kst, w.closed_at AT TIME ZONE 'Asia/Seoul' AS closed_kst
-FROM production.work_order w JOIN mdm.item i USING (item_id)
-LEFT JOIN mdm.production_line l ON l.production_line_id = w.production_line_id
-LEFT JOIN mdm.equipment e ON e.equipment_id = w.planned_equipment_id
-WHERE w.work_order_id BETWEEN 50 AND 70 ORDER BY w.work_order_id;
+SELECT w.work_order_no, w.status_code, w.order_qty, i.item_code, i.item_name, c.status_code AS c_status,
+  sum(c.input_qty) AS input_sum, count(*) AS n, max(c.recorded_at AT TIME ZONE 'Asia/Seoul') AS last_kst
+FROM production.material_consumption c JOIN production.work_order w USING (work_order_id) JOIN mdm.item i ON i.item_id = c.item_id
+WHERE c.recorded_at >= now() - interval '3 hours'
+GROUP BY 1,2,3,4,5,6 ORDER BY max(c.recorded_at) DESC LIMIT 20;
