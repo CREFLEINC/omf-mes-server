@@ -24,6 +24,8 @@ describe('disposition pending (omf-all-around#375)', () => {
     expect(sql).toContain("d.disposition_type_code = 'REWORK' AND EXISTS");
     expect(sql).toContain("rl.status_code = 'NORMAL'");
     expect(sql).toContain("d.disposition_type_code IN ('SCRAP', 'RETURN') AND NOT (EXISTS");
+    // 폐기만 뺄 재고가 남았는지 본다.
+    expect(sql).toContain("AND (d.disposition_type_code <> 'SCRAP' OR EXISTS");
   });
 
   it('adds the item type and pending filters only when asked, to rows and count alike', () => {

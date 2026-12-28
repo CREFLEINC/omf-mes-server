@@ -1,4 +1,4 @@
-import { reinstateRemainingSql } from '../disposition/disposition-pending';
+import { reinstateRemainingSql, scrapStockSql } from '../disposition/disposition-pending';
 import { BuiltQuery, REPLACED_QTY, RETURN_METHOD } from '../disposition/disposition-query';
 import { CONCESSION, NORMAL, POSTED, RETURN, REWORK, SCRAP } from '../disposition/disposition-rollup';
 
@@ -50,12 +50,14 @@ const REWORK_UNFINISHED = `EXISTS (
 
 /**
  * 처분은 났는데 실행이 덜 끝났는가.
- * - 폐기 · 반품: 나간 수량이 처분 수량에 못 미친다(등록만 한 출고는 아직 나간 것이 아니다).
+ * - 폐기: 나간 수량이 처분 수량에 못 미치고 뺄 재고가 남았다(등록만 한 출고는 아직 나간 것이 아니다).
+ * - 반품: 나간 수량이 처분 수량에 못 미친다.
  * - 정상 · 특채: 불량창고에 재고가 남았고 재등록 잔량이 있다.
  * - 재작업: 재검사 합격 전이거나, 합격했는데 불량창고 재고의 재등록이 남았다.
  */
 const EXECUTION_PENDING = `(
-        (d.disposition_type_code IN ('${SCRAP}', '${RETURN}') AND d.sent_qty < d.decision_qty)
+        (d.disposition_type_code = '${SCRAP}' AND d.sent_qty < d.decision_qty AND ${scrapStockSql('d')})
+        OR (d.disposition_type_code = '${RETURN}' AND d.sent_qty < d.decision_qty)
         OR (d.disposition_type_code IN ('${NORMAL}', '${CONCESSION}') AND ${DEFECT_STOCK} AND ${reinstateRemainingSql('d')} > 0)
         OR (d.disposition_type_code = '${REWORK}' AND (${REWORK_UNFINISHED} OR (${DEFECT_STOCK} AND ${reinstateRemainingSql('d')} > 0))))`;
 
