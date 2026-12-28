@@ -39,6 +39,8 @@ import { itemLevelShares } from '../../core/material-issue/stock-cover';
 export interface PickingOrderQuery {
   assignedWorkerId?: unknown;
   warehouseId?: unknown;
+  /** 받을 창고 — 다른 창고에서 이 창고로 보낼 출고 요청만(생산 창고 POP 「자재 창고에 요청」 · 사용자 결정 2026-12-28). */
+  toWarehouseId?: unknown;
   statusCode?: string;
   sourceDocumentId?: unknown;
   /** 피처 021 — true 는 통째 지시서만(M-01-16), false 는 그 밖만(M-01-08). */
@@ -73,7 +75,7 @@ export class PickingQueryService {
     const page = pageRequest({ page: number(query.page), size: number(query.size) });
     const where = pickingOrderWhere(query, terminal);
 
-    const [rows, total] = needsRequestOrder(query)
+    const [rows, total] = needsRequestOrder(query) || receivingWarehouseId(query) !== undefined
       ? await this.byRequest(where, query, page)
       : await Promise.all([this.urgentFirst(where, page), this.prisma.picking_order.count({ where })]);
     const meta = await orderMeta(this.prisma, rows, await demandWorkOrders(this.prisma, requestIdsOf(rows)));
@@ -81,7 +83,7 @@ export class PickingQueryService {
   }
 
   private async byRequest(where: Prisma.picking_orderWhereInput, query: PickingOrderQuery, page: { skip: number; take: number }): Promise<[PickingOrderRow[], number]> {
-    const ids = await orderedPickingIds(this.prisma, where, query);
+    const ids = await orderedPickingIds(this.prisma, where, query, receivingWarehouseId(query));
     const shown = ids.slice(page.skip, page.skip + page.take);
     const rows = await this.prisma.picking_order.findMany({ where: { picking_order_id: { in: shown } } });
     const byId = new Map(rows.map((row) => [row.picking_order_id, row]));
@@ -372,15 +374,24 @@ function number(value: unknown): number | undefined {
   return Number.isFinite(parsed) ? parsed : undefined;
 }
 
+export function receivingWarehouseId(query: PickingOrderQuery): bigint | undefined {
+  const id = numeric('toWarehouseId', query.toWarehouseId);
+  return id === undefined ? undefined : BigInt(id);
+}
+
 /** 피킹 지시 목록의 조건 — 단말 작업 수가 같은 함수로 센다(배지 = 목록 · omf-all-around#190). */
 export function pickingOrderWhere(query: PickingOrderQuery, terminal?: TerminalListScope): Prisma.picking_orderWhereInput {
+  const receiving = receivingWarehouseId(query);
+  const own = terminal?.warehouseId ?? null;
   return {
     ...filter('assigned_worker_id', numeric('assignedWorkerId', query.assignedWorkerId)),
     AND: [
       filter('warehouse_id', numeric('warehouseId', query.warehouseId)),
       terminal === undefined ? {} : { warehouse: { plant_id: terminal.plantId } },
-      // 단말에 창고가 있으면 그 창고의 피킹만(research R-5).
-      terminal?.warehouseId == null ? {} : { warehouse_id: terminal.warehouseId },
+      // 단말에 창고가 있으면 그 창고의 피킹만(research R-5). 자기 창고로 «올» 요청을 물으면 보낼 창고로 좁히지 않는다.
+      own === null || receiving === own ? {} : { warehouse_id: own },
+      // 받을 창고는 요청에 있어 `orderedPickingIds` 가 거른다 — 여기서는 같은 창고 안의 지시서(라인 출고)만 뺀다.
+      receiving === undefined ? {} : { source_document_type_code: 'MATERIAL_ISSUE_REQUEST', warehouse_id: { not: receiving } },
       progressWhere(query.progress),
     ],
     // 문자 그대로 건다 — 4값 대조를 걸면 값이 늘 때 목록이 400 을 낸다(출고 목록 선례).

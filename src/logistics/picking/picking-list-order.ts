@@ -29,7 +29,9 @@ export function needsRequestOrder(query: PickingOrderQuery): boolean {
  * 지시서는 요청을 관계로 갖지 않아(원천이 여럿) SQL 로 잇는다. 「재고 없음」은 재고를 나눠 봐야 알아 SQL 로 못 거른다 — 그래서 쪽은
  * 부른 쪽이 자른다.
  */
-export async function orderedPickingIds(db: Db, where: Prisma.picking_orderWhereInput, query: PickingOrderQuery): Promise<bigint[]> {
+export async function orderedPickingIds(
+  db: Db, where: Prisma.picking_orderWhereInput, query: PickingOrderQuery, toWarehouseId?: bigint,
+): Promise<bigint[]> {
   const scope = await db.picking_order.findMany({ where, select: { picking_order_id: true } });
   if (scope.length === 0) return [];
   const rows = await db.$queryRaw<OrderedRow[]>`
@@ -48,6 +50,8 @@ export async function orderedPickingIds(db: Db, where: Prisma.picking_orderWhere
         SELECT 1 FROM logistics.picking_line pl WHERE pl.picking_order_id = po.picking_order_id AND pl.picked_qty > 0) AS has_pick) picks
      WHERE po.picking_order_id = ANY(${scope.map((row) => row.picking_order_id)}::bigint[])
        ${conditions(query)}
+       ${toWarehouseId === undefined ? Prisma.empty
+          : Prisma.sql`AND r.destination_location_id IN (SELECT location_id FROM mdm.location WHERE warehouse_id = ${toWarehouseId})`}
      ORDER BY ${query.sort === 'due' ? DUE_ORDER : DEFAULT_ORDER}`;
   return (await inProgress(db, rows, query.progress)).map((row) => row.picking_order_id);
 }

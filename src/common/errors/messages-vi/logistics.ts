@@ -316,6 +316,7 @@ export const LOGISTICS_VI: Readonly<Record<string, string>> = {
   // 생산 창고 PDA 수령 취소(사용자 결정 2026-12-25)
   '지금 작업 창고로 받은 수령만 취소할 수 있습니다.': 'Chỉ hủy được phiếu nhận hàng đã nhận vào kho làm việc hiện tại.',
   '지금 작업 창고로 받은 수령만 볼 수 있습니다.': 'Chỉ xem được phiếu nhận hàng đã nhận vào kho làm việc hiện tại.',
+  '지금 작업 창고로 올 출고 요청만 볼 수 있습니다.': 'Chỉ xem được yêu cầu xuất kho sẽ chuyển đến kho làm việc hiện tại.',
   '없는 생산창고 입고입니다.': 'Không tìm thấy phiếu nhận hàng vào kho sản xuất.',
   '이미 취소한 수령입니다.': 'Phiếu nhận hàng này đã bị hủy.',
   '적치를 마친 수령은 취소할 수 없습니다. LOT: {0}': 'Không thể hủy phiếu nhận hàng đã xếp lên kệ. LOT: {0}',

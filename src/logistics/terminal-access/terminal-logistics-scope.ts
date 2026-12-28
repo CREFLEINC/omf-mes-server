@@ -136,8 +136,12 @@ export async function assertTerminalLogisticsScope(
       }
       break;
     // 재고 조회(P-06-02)와 같은 기준 — 창고 없는 POP(생산 라인 단말)은 읽지 못한다. 목록 서비스가 단말 창고로 좁힌다.
+    // 받을 창고로 거를 때는 자기 창고만 — 이때 서비스가 보낼 창고로 좁히지 않는다(사용자 결정 2026-12-28).
     case 'GET /logistics/picking-orders':
       if (terminal.terminalTypeCode === 'POP' && (terminal.warehouseId ?? null) === null) throw denied();
+      if (q.toWarehouseId !== undefined && q.toWarehouseId !== '' && id(q.toWarehouseId) !== (terminal.warehouseId ?? null)) {
+        throw denied('지금 작업 창고로 올 출고 요청만 볼 수 있습니다.');
+      }
       break;
     // 서비스가 보낸 plantId 로 거른다 — 공장은 위 공통 검사가 단말 공장으로 묶고, 두 창고 조건은 여기서 같은 공장인지 본다.
     case 'GET /logistics/warehouse-movements':
@@ -172,12 +176,19 @@ export async function assertTerminalLogisticsScope(
         { work_order: { production_line: { plant_id: plant } } },
         { work_order_id: null, source_warehouse: { plant_id: plant } },
       ] }, select: { material_issue_request_id: true } })); break;
-    // 목록(`pickingOrderWhere`)처럼 창고 POP 은 단말 창고에서 나가는 지시서만 — PDA 는 지금처럼 공장만 본다.
+    // 목록(`pickingOrderWhere`)처럼 창고 POP 은 단말 창고에서 나가거나 단말 창고로 오는 지시서만 — PDA 는 지금처럼 공장만 본다.
     case 'GET /logistics/picking-orders/{pickingOrderId}':
       if (terminal.terminalTypeCode === 'POP') {
         const own = terminal.warehouseId ?? null;
         if (own === null) throw denied();
-        await check(await prisma.picking_order.findFirst({ where: { picking_order_id: id(p.pickingOrderId), warehouse_id: own, warehouse: { plant_id: plant } }, select: { picking_order_id: true } }));
+        const order = await prisma.picking_order.findFirst({
+          where: { picking_order_id: id(p.pickingOrderId), warehouse: { plant_id: plant } },
+          select: { warehouse_id: true, source_document_type_code: true, source_document_id: true },
+        });
+        if (order?.warehouse_id === own) break;
+        await check(order?.source_document_type_code === 'MATERIAL_ISSUE_REQUEST' && await prisma.material_issue_request.findFirst({
+          where: { material_issue_request_id: order.source_document_id, location: { warehouse_id: own } }, select: { material_issue_request_id: true },
+        }));
         break;
       }
       await pickOrder(p.pickingOrderId); break;
