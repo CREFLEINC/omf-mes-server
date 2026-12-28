@@ -14,6 +14,7 @@ import { AutoFinalizeView, autoFinalizeViews } from './auto-finalize-status';
 import { FinalCloseFacts, loadFinalCloseFactsMany } from './final-close-load';
 import { TRACKING_WORK_ORDER } from './tracking-work-order';
 import { wipReconcileOf, wipReconcileView } from './wip-reconcile-load';
+import { semiInProcessWarehouses } from './semi-in-process-warehouse';
 import { wipSourceOperations } from './wip-source-operation';
 import { WORK_ORDER_CLOSE_TOLERANCE_PCT_SQL, closeTolerancePctOf } from './close-tolerance';
 import { completionJudgmentSql } from './completion';
@@ -106,7 +107,7 @@ export class WorkOrderQueryService {
     });
     const ids = rows.map((row) => row.work_order_id);
 
-    const [progress, preIssuedLots, erpQueued, validation, closers, awaiting, sources, warehouseMode] = await Promise.all([
+    const [progress, preIssuedLots, erpQueued, validation, closers, awaiting, sources, warehouseMode, inProcess] = await Promise.all([
       query.withProgress === false ? undefined : this.progressMany(rows),
       query.withPreIssuedLots === true ? this.preIssuedLotsMany(ids) : undefined,
       this.erpQueuedMany(ids),
@@ -115,6 +116,7 @@ export class WorkOrderQueryService {
       this.awaitingFinalCloseOf(rows, now, auto.facts),
       wipSourceOperations(this.prisma, rows.map((row) => row.routing_operation_id)),
       query.workOrderIds === undefined ? undefined : this.warehouseModeIds(ids),
+      semiInProcessWarehouses(this.prisma, rows),
     ]);
 
     const items: WorkOrderListItem[] = rows.map((row) => {
@@ -124,6 +126,7 @@ export class WorkOrderQueryService {
         erpMessageQueued: erpQueued.has(row.work_order_id),
         closedByUser: closedByUserOf(row, closers),
         wipSourceOperation: sources.get(row.routing_operation_id) ?? null,
+        inProcessWarehouse: inProcess.get(row.work_order_id),
       });
       const block = awaiting.blocks.get(row.work_order_id);
       const autoFinalize = awaiting.autoFinalize.get(row.work_order_id);
@@ -311,7 +314,7 @@ export class WorkOrderQueryService {
     const row = await db.work_order.findUnique({ where: { work_order_id: workOrderId }, include: DISPLAY_JOIN });
     if (!row) throw new NotFoundException('없는 MES W/O 입니다.');
 
-    const [progress, preIssuedLots, erpMessageQueued, voidedLotCount, closers, warehouses, sources, wipReconcileResult, previousMoldId] = await Promise.all([
+    const [progress, preIssuedLots, erpMessageQueued, voidedLotCount, closers, warehouses, sources, wipReconcileResult, previousMoldId, inProcess] = await Promise.all([
       // 마감 사유 추천은 공장 날짜로 가른다 — 단건만 싣는다(사용자 결정 2026-12-21).
       query.withProgress === false ? undefined : this.timezoneOf(row.work_order_id, db).then((timezone) => workOrderProgressOf(db, row, { timezone })),
       query.withPreIssuedLots === true ? this.preIssuedLots(row.work_order_id, db) : undefined,
@@ -324,12 +327,16 @@ export class WorkOrderQueryService {
       // 플래그가 없으면 셈도 칸도 없다 — 목록·다른 화면 비용 0(R-11). 앞 공정이 없으면 null.
       query.withWipReconcile === true ? wipReconcileOf(db, row.work_order_id).then((facts) => wipReconcileView(db, facts)) : undefined,
       previousMoldOf(db, row),
+      semiInProcessWarehouses(db, [row]),
     ]);
     const closedByUser = closedByUserOf(row, closers);
     const wipSourceOperation = sources.get(row.routing_operation_id) ?? null;
     return {
       view: {
-        ...workOrderView(row, { progress, preIssuedLots, erpMessageQueued, voidedLotCount, closedByUser, wipSourceOperation }), ...warehouses,
+        ...workOrderView(row, {
+          progress, preIssuedLots, erpMessageQueued, voidedLotCount, closedByUser, wipSourceOperation, inProcessWarehouse: inProcess.get(row.work_order_id),
+        }),
+        ...warehouses,
         ...(query.withWipReconcile === true ? { wipReconcileResult } : {}),
         previousMoldId: previousMoldId === null ? null : Number(previousMoldId),
       },
