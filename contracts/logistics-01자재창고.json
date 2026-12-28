@@ -2369,6 +2369,165 @@
     }
    }
   },
+  "/logistics/document-progress/lines": {
+   "get": {
+    "x-screens": [
+     "W-01-13"
+    ],
+    "tags": [
+     "logistics"
+    ],
+    "summary": "입고 · 출고 전표를 LOT 줄로 편 목록",
+    "description": "물류 전표 조회(W-01-13)의 엑셀 다운로드가 쓴다. 한 줄은 전표 줄 하나이고 LOT 하나다. 조건의 뜻은 전표 목록(GET /logistics/document-progress)과 같아 같은 조건이면 같은 전표가 나온다. 정렬은 전표일자 내림차순 · 전표 ID 내림차순 · 줄 번호 오름차순으로 고정이다. cancellableOnly 는 한 쪽을 읽은 뒤에 거르므로 한 쪽의 줄 수가 size 보다 적거나 0 일 수 있고 page.total 은 거르기 전 수다 — 받는 쪽은 줄 수가 아니라 page.total 과 page.size 로 끝을 판단한다. 근거: 사용자 결정 2026-12-28.",
+    "parameters": [
+     {
+      "name": "documentTypeCode",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "enum": [
+        "GOODS_RECEIPT",
+        "GOODS_ISSUE"
+       ]
+      },
+      "description": "전표 유형 — 입고 · 출고만 받는다",
+      "x-code-key": "CD-LOGISTICS-DOCUMENT-TYPE"
+     },
+     {
+      "name": "statusCode",
+      "in": "query",
+      "schema": {
+       "type": "string"
+      },
+      "description": "전표 상태",
+      "x-code-key": "CD-LOGISTICS-DOCUMENT-STATUS"
+     },
+     {
+      "name": "documentDateFrom",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "format": "date"
+      },
+      "description": "전표일자 시작"
+     },
+     {
+      "name": "documentDateTo",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "format": "date"
+      },
+      "description": "전표일자 끝(포함)"
+     },
+     {
+      "name": "warehouseId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "입고는 입고 창고 · 출고는 보낸 창고"
+     },
+     {
+      "name": "q",
+      "in": "query",
+      "schema": {
+       "type": "string"
+      },
+      "description": "전표번호 검색"
+     },
+     {
+      "name": "cancellableOnly",
+      "in": "query",
+      "schema": {
+       "type": "boolean"
+      },
+      "description": "참이면 지금 취소할 수 있는 전표의 줄만"
+     },
+     {
+      "name": "page",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "default": 1
+      }
+     },
+     {
+      "name": "size",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "default": 50
+      },
+      "description": "최대 200 — 넘으면 200 으로 자른다"
+     }
+    ],
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "목록",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "items",
+          "page"
+         ],
+         "properties": {
+          "items": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/DocumentProgressLine"
+           }
+          },
+          "page": {
+           "$ref": "#/components/schemas/PageMeta"
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패 — 입고 · 출고가 아닌 전표 유형이면 여기로 온다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한이 없다 — W-01-13",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/logistics/document-progress/{documentTypeCode}/{documentId}": {
    "parameters": [
     {
@@ -24118,6 +24277,205 @@
       "items": {
        "$ref": "#/components/schemas/DocumentProgressItem"
       }
+     }
+    }
+   },
+   "DocumentProgressLine": {
+    "type": "object",
+    "description": "입고 · 출고 전표의 LOT 줄 하나",
+    "required": [
+     "documentId",
+     "documentNo",
+     "documentDate",
+     "documentSubTypeCode",
+     "statusCode",
+     "warehouse",
+     "toWarehouse",
+     "supplier",
+     "customer",
+     "productionLines",
+     "lineNo",
+     "itemCode",
+     "itemName",
+     "spec",
+     "lotNo",
+     "location",
+     "plannedQty",
+     "processedQty",
+     "unitCode"
+    ],
+    "properties": {
+     "documentId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "documentNo": {
+      "type": "string"
+     },
+     "documentDate": {
+      "type": "string",
+      "format": "date",
+      "description": "전표 목록의 documentDate 와 같은 날짜"
+     },
+     "documentSubTypeCode": {
+      "type": "string",
+      "description": "입고는 입고 유형 · 출고는 출고 유형 코드"
+     },
+     "statusCode": {
+      "type": "string",
+      "x-code-key": "CD-LOGISTICS-DOCUMENT-STATUS"
+     },
+     "warehouse": {
+      "type": "object",
+      "required": [
+       "code",
+       "name"
+      ],
+      "properties": {
+       "code": {
+        "type": "string"
+       },
+       "name": {
+        "type": "string"
+       }
+      },
+      "description": "입고 창고 또는 보낸 창고"
+     },
+     "toWarehouse": {
+      "type": [
+       "object",
+       "null"
+      ],
+      "required": [
+       "code",
+       "name"
+      ],
+      "properties": {
+       "code": {
+        "type": "string"
+       },
+       "name": {
+        "type": "string"
+       }
+      },
+      "description": "출고가 창고 위치로 갔을 때 그 창고. 입고이거나 받는 창고가 없으면 null"
+     },
+     "supplier": {
+      "type": [
+       "object",
+       "null"
+      ],
+      "required": [
+       "code",
+       "name"
+      ],
+      "properties": {
+       "code": {
+        "type": "string"
+       },
+       "name": {
+        "type": "string"
+       }
+      },
+      "description": "입하에서 온 입고의 공급사. 제품 입고와 출고는 null"
+     },
+     "customer": {
+      "type": [
+       "object",
+       "null"
+      ],
+      "required": [
+       "code",
+       "name"
+      ],
+      "properties": {
+       "code": {
+        "type": "string"
+       },
+       "name": {
+        "type": "string"
+       }
+      },
+      "description": "출하 요청에서 온 출고의 고객사. 그 밖과 추적 시스템이 올린 출하는 null"
+     },
+     "productionLines": {
+      "type": "array",
+      "description": "출고 자재를 쓸 W/O 의 생산라인 — 겹치면 한 번만. 실적이 자동으로 뺀 출고는 그 실적의 W/O 라인이다. W/O 를 찾을 수 없는 출고와 입고는 빈 목록",
+      "items": {
+       "type": "object",
+       "required": [
+        "lineCode",
+        "lineName",
+        "nameVi"
+       ],
+       "properties": {
+        "lineCode": {
+         "type": "string"
+        },
+        "lineName": {
+         "type": "string"
+        },
+        "nameVi": {
+         "type": [
+          "string",
+          "null"
+         ]
+        }
+       }
+      }
+     },
+     "lineNo": {
+      "type": "integer",
+      "description": "전표 안의 줄 번호 — documentId 와 함께 줄 하나를 가리킨다"
+     },
+     "itemCode": {
+      "type": "string"
+     },
+     "itemName": {
+      "type": "string"
+     },
+     "spec": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "규격"
+     },
+     "lotNo": {
+      "type": "string"
+     },
+     "location": {
+      "type": "object",
+      "required": [
+       "code",
+       "name",
+       "alias"
+      ],
+      "properties": {
+       "code": {
+        "type": "string"
+       },
+       "name": {
+        "type": "string"
+       },
+       "alias": {
+        "type": [
+         "string",
+         "null"
+        ]
+       }
+      },
+      "description": "입고는 넣은 위치 · 출고는 꺼낸 위치"
+     },
+     "plannedQty": {
+      "type": "number",
+      "description": "계획 수량. 출고이거나 입고 예정 수량이 비어 있으면 처리 수량과 같다"
+     },
+     "processedQty": {
+      "type": "number"
+     },
+     "unitCode": {
+      "type": "string"
      }
     }
    },
