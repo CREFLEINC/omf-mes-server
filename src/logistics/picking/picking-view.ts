@@ -21,7 +21,7 @@ export const PICKING_LINE_INCLUDE = {
   item: { select: { item_code: true, item_name: true, erp_spec: true, shelf_life_days: true } },
   lot: { select: { lot_no: true, expiry_date: true, manufactured_at: true } },
   location: { select: { location_code: true, alias_name: true } },
-  material_issue_request_line: { select: { required_qty: true, package_qty: true } },
+  material_issue_request_line: { select: { required_qty: true, package_qty: true, cart_load_qty: true } },
 } as const;
 
 export type PickingOrderRow = Prisma.picking_orderGetPayload<object>;
@@ -87,6 +87,7 @@ export interface PickingLineView {
   plannedQty: number;
   requiredQty: number | null;
   packageQty: number | null;
+  cartLoadQty: number | null;
   pickedQty: number;
   issuedQty?: number;
   /** 이 라인이 집은 LOT 들 — 피킹 때 나눈 소포장 · 소포장 밖에서 집힌 라인 LOT(R3). */
@@ -125,6 +126,7 @@ export interface PickingItemView {
   itemSpec: string | null;
   uomCode: string;
   requestedQty: number;
+  cartLoadQty: number | null;
   pickedQty: number;
   remainingQty: number;
   plannedIssueQty: number;
@@ -229,6 +231,7 @@ export function pickingLineView(
     plannedQty: Number(row.planned_qty),
     requiredQty: optionalQty(row.material_issue_request_line?.required_qty ?? null),
     packageQty: optionalQty(row.material_issue_request_line?.package_qty ?? null),
+    cartLoadQty: optionalQty(row.material_issue_request_line?.cart_load_qty ?? null),
     pickedQty: Number(row.picked_qty),
     uomId: Number(row.uom_id),
     inventoryReservationId:

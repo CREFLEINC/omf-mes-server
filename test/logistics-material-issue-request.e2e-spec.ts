@@ -349,6 +349,18 @@ describe('자재 출고요청 조회 3건 + 발행 (e2e)', () => {
     expect(rejected.body.errors).toEqual([expect.objectContaining({ field: 'destinationLocationId', code: 'INVALID' })]);
   });
 
+  it('직접 요청도 대차 적재 수량을 줄에 남긴다 — 재고가 없어 필요 수량으로 돌아간 줄에도', async () => {
+    await prisma.item.update({ where: { item_id: ids.componentItemB }, data: { cart_load_qty: 10 } });
+    try {
+      const response = await post(createBody()).expect(201);
+      expect(response.body.lines).toMatchObject([
+        { requestedQty: 12, cartLoadQty: null }, { requestedQty: 7, requiredQty: null, packageQty: null, cartLoadQty: 10 },
+      ]);
+    } finally {
+      await prisma.item.update({ where: { item_id: ids.componentItemB }, data: { cart_load_qty: null } });
+    }
+  });
+
   it('소포장으로 맞춘 양을 배정이 채우지 못하면 필요 수량으로 돌아간다 — 맞춤 때문에 요청이 열린 채 남지 않는다', async () => {
     // LOT 기본 크기 70 ÷ 패키징 7 = 소포장 10 — 7 은 10 으로 맞추지만 B 는 집을 재고가 없어 7 로 돌아간다.
     await prisma.item.update({

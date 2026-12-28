@@ -163,8 +163,8 @@ describe('품목 단위 피킹 (e2e)', () => {
     expect((await pick(order, lot, 200)).body.lines).toEqual([expect.objectContaining({ pickingLineId: line.pickingLineId, plannedQty: 20, pickedQty: 20 })]);
   });
 
-  it('소포장이 있는 자재는 소포장 LOT 으로 나누어 집고, 다시 찍으면 이어서 나눈다', async () => {
-    await prisma.item.update({ where: { item_id: fx.items.W }, data: { default_production_lot_size: 100, default_lot_storage_uom_id: fx.ids.uom, default_package_uom_id: fx.ids.uom, default_package_count: 10 } });
+  it('소포장이 있는 자재는 대차 적재 수량이 있어도 소포장 LOT 으로 나누어 집고, 다시 찍으면 이어서 나눈다', async () => {
+    await prisma.item.update({ where: { item_id: fx.items.W }, data: { default_production_lot_size: 100, default_lot_storage_uom_id: fx.ids.uom, default_package_uom_id: fx.ids.uom, default_package_count: 10, cart_load_qty: 24 } });
     const lot = await fx.stock(mat, 'W', 100);
     const order = await itemLevelOrder([{ item: 'W', qty: 50 }]);
 

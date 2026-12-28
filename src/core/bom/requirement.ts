@@ -34,6 +34,8 @@ export interface MaterialIssueLine {
   /** 소포장 배수로 맞춘 줄만 — 맞추기 전 필요 수량과 쓴 소포장 크기(`core/material-issue/package-rounding`). */
   required_qty?: Prisma.Decimal | null;
   package_qty?: Prisma.Decimal | null;
+  /** 대차로 나르는 품목이면 늘 — 요청을 만들 때의 대차 적재 수량. */
+  cart_load_qty?: Prisma.Decimal | null;
 }
 
 /**

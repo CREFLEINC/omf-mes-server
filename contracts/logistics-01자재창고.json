@@ -32150,7 +32150,7 @@
       ],
       "exclusiveMinimum": 0,
       "example": 250,
-      "description": "요청 수량을 품목 소포장 배수로 맞추기 전 필요 수량(재고 단위). 맞춘 줄만 있고 맞추지 않은 줄(소포장 정보 없음·LOT 통째 출고·이전 줄)은 null — 화면이 「필요 250 EA → 요청 300 EA」를 보인다."
+      "description": "요청 수량을 품목 소포장 또는 대차 배수로 맞추기 전 필요 수량(재고 단위). 맞춘 줄만 있고 맞추지 않은 줄(소포장·대차 정보 없음·LOT 통째 출고·이전 줄)은 null — 화면이 「필요 250 EA → 요청 300 EA」를 보인다."
      },
      "packageQty": {
       "x-source-column": "package_qty",
@@ -32160,7 +32160,17 @@
       ],
       "exclusiveMinimum": 0,
       "example": 100,
-      "description": "요청 수량을 맞출 때 쓴 소포장 크기 = 품목 LOT 기본 크기 ÷ LOT 당 패키징 수량(재고 단위). requiredQty 와 함께 있거나 함께 null."
+      "description": "요청 수량을 맞출 때 쓴 소포장 크기 = 품목 LOT 기본 크기 ÷ LOT 당 패키징 수량(재고 단위). 있으면 requiredQty 도 있다. 대차로 올린 줄은 null(cartLoadQty)."
+     },
+     "cartLoadQty": {
+      "x-source-column": "cart_load_qty",
+      "type": [
+       "number",
+       "null"
+      ],
+      "exclusiveMinimum": 0,
+      "example": 24,
+      "description": "요청을 만들 때 품목의 대차 적재 수량(재고 단위) — 화면이 「24 EA 씩 14대」를 보인다. 올림이 없던 줄에도 있고, 품목 값을 바꿔도 그대로다. 대차로 올린 줄은 requiredQty 만 있고 packageQty 는 null. 재고가 모자라 줄인 요청이나 사람이 고친 요청은 이 값의 배수가 아닐 수 있다. 대차를 쓰지 않는 품목·이전 줄은 null."
      },
      "issuedQty": {
       "x-source-column": "issued_qty",
@@ -32468,7 +32478,7 @@
       ],
       "exclusiveMinimum": 0,
       "example": 250,
-      "description": "이 줄이 나온 출고 요청 줄의 requiredQty — 소포장 배수로 맞추기 전 필요 수량. 맞추지 않은 요청이면 null. PDA 가 「소포장 단위 100 EA에 맞춘 수량입니다(필요 250 EA)」를 보인다."
+      "description": "이 줄이 나온 출고 요청 줄의 requiredQty — 소포장 또는 대차 배수로 맞추기 전 필요 수량. 맞추지 않은 요청이면 null. PDA 가 「소포장 단위 100 EA에 맞춘 수량입니다(필요 250 EA)」를 보인다."
      },
      "packageQty": {
       "type": [
@@ -32478,6 +32488,15 @@
       "exclusiveMinimum": 0,
       "example": 100,
       "description": "이 줄이 나온 출고 요청 줄의 packageQty — 요청을 맞출 때 쓴 품목 소포장 크기. 실제 LOT 봉지 크기와 다를 수 있다(분할은 LOT 봉지를 따른다)."
+     },
+     "cartLoadQty": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "exclusiveMinimum": 0,
+      "example": 24,
+      "description": "이 줄이 나온 출고 요청 줄의 cartLoadQty — 요청을 만들 때의 대차 적재 수량. 대차를 쓰지 않으면 null."
      },
      "issuedQty": {
       "type": "number",
@@ -42512,6 +42531,15 @@
       "minimum": 0,
       "description": "품목 요청 — 요청 줄 requestedQty 합. 같은 요청의 다른 지시서(취소 아님)가 집은 양은 뺀다 — 보충이 들어와 다시 낸 지시서는 남은 양만 맡는다(W/O 배포 자재 부족 개편 ⑤). 그 W/O 가 넘겨받은 양(W/O 자재 넘김 · 요청 줄 transferredInQty)과 받을 이관 예정 몫(C안 · 같은 날 결정)으로 채워진 몫도 뺀다 — 집지 않은 양까지만이라 이미 집은 양 아래로는 내려가지 않는다(⑥ · 사용자 결정 2026-12-10). 지시서가 한 장이고 받은 넘김·이관 예정이 없으면 요청 그대로",
       "example": 150
+     },
+     "cartLoadQty": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "exclusiveMinimum": 0,
+      "example": 24,
+      "description": "이 자재를 부른 출고 요청 줄의 cartLoadQty — 요청을 만들 때의 대차 적재 수량. 대차를 쓰지 않으면 null."
      },
      "pickedQty": {
       "type": "number",

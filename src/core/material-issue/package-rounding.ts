@@ -15,11 +15,18 @@ export interface ItemPackage {
   packageUomId: bigint | null;
 }
 
+/** 요청 수량을 맞출 단위 — 품목 소포장, 또는 대차로 나르는 품목이면 대차 한 대. */
+export interface RequestUnit extends ItemPackage {
+  cart?: boolean;
+}
+
 /** 요청 줄에 실을 수량. 맞추지 않았으면 필요 수량·소포장 크기를 비운다. */
 export interface PackageFit {
   requestedQty: Prisma.Decimal;
   requiredQty: Prisma.Decimal | null;
   packageQty: Prisma.Decimal | null;
+  /** 대차 적재 수량 — 대차를 쓰는 품목이면 올림이 없어도 남는다. 이때 `packageQty` 는 비운다. */
+  cartLoadQty: Prisma.Decimal | null;
 }
 
 /**
@@ -56,30 +63,53 @@ export async function itemPackages(
 }
 
 /**
- * 필요 수량을 소포장 배수로 맞춘다(250 → 300). 출고 «요청» 단계에서 맞춰 피킹 계획·출고 수량이 요청과 같아지게 한다 —
+ * 품목별 요청 단위 — 대차 적재 수량이 있으면 그 수량, 없으면 소포장(사용자 결정 2026-12-28).
+ * ⛔ 피킹·출고의 LOT 분할은 `itemPackages` 를 쓴다 — 대차 수량이 섞이면 라벨과 LOT 이 봉지와 다르게 나뉜다.
+ */
+export async function requestUnits(
+  db: Parameters<typeof itemPackages>[0],
+  itemIds: readonly bigint[],
+  onDate: string,
+): Promise<Map<bigint, RequestUnit>> {
+  const units = new Map<bigint, RequestUnit>(await itemPackages(db, itemIds, onDate));
+  if (itemIds.length === 0) return units;
+  const carts = await db.item.findMany({
+    where: { item_id: { in: [...new Set(itemIds)] }, cart_load_qty: { gt: 0 }, item_type_code: { notIn: PRODUCED_ITEM_TYPES } },
+    select: { item_id: true, base_uom_id: true, cart_load_qty: true },
+  });
+  for (const item of carts) {
+    if (item.cart_load_qty === null) continue;
+    units.set(item.item_id, { size: item.cart_load_qty, stockUomId: item.base_uom_id, packageUomId: null, cart: true });
+  }
+  return units;
+}
+
+/**
+ * 필요 수량을 소포장(대차 품목은 대차 한 대) 배수로 맞춘다(250 → 300). 출고 «요청» 단계에서 맞춰 피킹 계획·출고 수량이 요청과 같아지게 한다 —
  * 그래야 「출고 ≤ 요청」(`ck_material_issue_line_qty`)을 건드리지 않는다.
  * ⛔ 요청 단위가 재고 단위가 아니면 맞추지 않는다 — 소포장 크기는 재고 단위라 견줄 수 없다.
  */
-export function fitToPackage(need: Prisma.Decimal, uomId: bigint, pack: ItemPackage | undefined): PackageFit {
+export function fitToPackage(need: Prisma.Decimal, uomId: bigint, pack: RequestUnit | undefined): PackageFit {
   if (pack === undefined || pack.stockUomId !== uomId || !need.greaterThan(0)) {
-    return { requestedQty: need, requiredQty: null, packageQty: null };
+    return { requestedQty: need, requiredQty: null, packageQty: null, cartLoadQty: null };
   }
+  const cartLoadQty = pack.cart === true ? pack.size : null;
   const fitted = need.dividedBy(pack.size).ceil().times(pack.size);
   return fitted.equals(need)
-    ? { requestedQty: need, requiredQty: null, packageQty: null }
-    : { requestedQty: fitted, requiredQty: need, packageQty: pack.size };
+    ? { requestedQty: need, requiredQty: null, packageQty: null, cartLoadQty }
+    : { requestedQty: fitted, requiredQty: need, packageQty: cartLoadQty === null ? pack.size : null, cartLoadQty };
 }
 
-/** 요청 줄 묶음을 한 번에 맞춘다 — 품목 소포장을 한 번만 읽는다. */
+/** 요청 줄 묶음을 한 번에 맞춘다 — 품목 요청 단위를 한 번만 읽는다. */
 export async function fitLinesToPackage<T extends { item_id: bigint; uom_id: bigint; requested_qty: Prisma.Decimal }>(
   db: Parameters<typeof itemPackages>[0],
   lines: readonly T[],
   onDate: string,
-): Promise<(T & { required_qty: Prisma.Decimal | null; package_qty: Prisma.Decimal | null })[]> {
-  const packages = await itemPackages(db, lines.map((line) => line.item_id), onDate);
+): Promise<(T & Record<'required_qty' | 'package_qty' | 'cart_load_qty', Prisma.Decimal | null>)[]> {
+  const units = await requestUnits(db, lines.map((line) => line.item_id), onDate);
   return lines.map((line) => {
-    const fit = fitToPackage(line.requested_qty, line.uom_id, packages.get(line.item_id));
-    return { ...line, requested_qty: fit.requestedQty, required_qty: fit.requiredQty, package_qty: fit.packageQty };
+    const fit = fitToPackage(line.requested_qty, line.uom_id, units.get(line.item_id));
+    return { ...line, requested_qty: fit.requestedQty, required_qty: fit.requiredQty, package_qty: fit.packageQty, cart_load_qty: fit.cartLoadQty };
   });
 }
 
@@ -93,7 +123,7 @@ export function settleFitToAllocation(fit: PackageFit, shortQty: Prisma.Decimal)
   const requested = Prisma.Decimal.max(fit.requiredQty, fit.requestedQty.minus(shortQty));
   return requested.greaterThan(fit.requiredQty)
     ? { ...fit, requestedQty: requested }
-    : { requestedQty: fit.requiredQty, requiredQty: null, packageQty: null };
+    : { ...fit, requestedQty: fit.requiredQty, requiredQty: null, packageQty: null };
 }
 
 /** 배정 결품을 요청 라인 번호별로 합친다. */

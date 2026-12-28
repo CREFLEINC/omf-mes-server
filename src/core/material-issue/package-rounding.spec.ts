@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client';
 
-import { fitToPackage, settleFitToAllocation, type ItemPackage } from './package-rounding';
+import { fitToPackage, settleFitToAllocation, type ItemPackage, type RequestUnit } from './package-rounding';
 
 const d = (value: number) => new Prisma.Decimal(value);
 const pack: ItemPackage = { size: d(100), stockUomId: 1n, packageUomId: 9n };
@@ -34,7 +34,7 @@ describe('출고 요청 수량을 소포장 배수로 맞추기', () => {
 });
 
 describe('배정이 맞춘 요청을 다 못 채울 때', () => {
-  const fitted = { requestedQty: d(300), requiredQty: d(250), packageQty: d(100) };
+  const fitted = { requestedQty: d(300), requiredQty: d(250), packageQty: d(100), cartLoadQty: null };
   const nums = (fit: ReturnType<typeof settleFitToAllocation>) => [
     fit.requestedQty.toNumber(),
     fit.requiredQty?.toNumber() ?? null,
@@ -54,6 +54,25 @@ describe('배정이 맞춘 요청을 다 못 채울 때', () => {
   });
 
   it('맞추지 않은 줄은 건드리지 않는다', () => {
-    expect(nums(settleFitToAllocation({ requestedQty: d(250), requiredQty: null, packageQty: null }, d(100)))).toEqual([250, null, null]);
+    expect(nums(settleFitToAllocation({ requestedQty: d(250), requiredQty: null, packageQty: null, cartLoadQty: null }, d(100)))).toEqual([250, null, null]);
+  });
+});
+
+describe('대차로 나르는 품목은 대차 적재 수량의 배수로 맞춘다', () => {
+  const cart = (size: number): RequestUnit => ({ size: d(size), stockUomId: 1n, packageUomId: null, cart: true });
+  const all = (fit: ReturnType<typeof fitToPackage>) => [fit.requestedQty, fit.requiredQty, fit.packageQty, fit.cartLoadQty].map((v) => v?.toNumber() ?? null);
+
+  it.each([
+    ['321 은 24 씩 14대', 321, 24, [336, 321, null, 24]],
+    ['이미 배수면 그대로지만 대차 수량은 남긴다', 336, 24, [336, null, null, 24]],
+    ['57 은 18 씩 4대', 57, 18, [72, 57, null, 18]],
+  ])('%s', (_, need, size, expected) => {
+    expect(all(fitToPackage(d(need), 1n, cart(size)))).toEqual(expected);
+  });
+
+  it('배정이 모자라 필요 수량으로 돌아가도 대차 수량은 남는다', () => {
+    const fit = fitToPackage(d(321), 1n, cart(24));
+    expect(all(settleFitToAllocation(fit, d(6)))).toEqual([330, 321, null, 24]);
+    expect(all(settleFitToAllocation(fit, d(100)))).toEqual([321, null, null, 24]);
   });
 });

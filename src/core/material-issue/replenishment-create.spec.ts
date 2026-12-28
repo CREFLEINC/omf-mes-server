@@ -80,3 +80,20 @@ describe('창고 보충 요청 — 소포장 맞춤', () => {
     expect(kept[0].packageQty ?? null).toBeNull();
   });
 });
+
+describe('창고 보충 요청 — 대차 맞춤', () => {
+  const units = new Map([[10n, { size: d(24), stockUomId: 1n, packageUomId: null, cart: true }]]);
+  const plan = (total: number, demand: number, stock: number) => {
+    const [row] = planLines([{ ...line(10n, total, 1n), demandQty: d(demand) }], new Map([[pairKey(1n, 10n), d(stock)]]), new Map(), units).kept;
+    return [row.requested.toNumber(), row.shortage.toNumber(), row.fitted, row.packageQty, row.cartLoadQty?.toNumber()];
+  };
+
+  it.each([
+    ['재고가 넉넉하면 대차 배수', 321, 0, 1000, [336, 0, true, null, 24]],
+    ['최소 재고 몫은 있는 만큼까지 — 부족은 생기지 않는다', 321, 0, 330, [330, 0, true, null, 24]],
+    ['W/O 몫은 재고가 모자라도 대차 배수', 321, 321, 330, [336, 0, true, null, 24]],
+    ['올림이 없어도 대차 수량은 남는다', 336, 0, 1000, [336, 0, false, null, 24]],
+  ])('%s', (_, total, demand, stock, expected) => {
+    expect(plan(total, demand, stock)).toEqual(expected);
+  });
+});
