@@ -64,6 +64,7 @@ function stub(options: {
   const row = {
     order_qty: new Prisma.Decimal(100),
     item_id: 11n,
+    item: { item_type_code: 'FINISHED' },
     uom_id: 22n,
     routing_operation_id: ROUTING_OPERATION,
     work_order_type_code: options.typeCode ?? 'NORMAL',

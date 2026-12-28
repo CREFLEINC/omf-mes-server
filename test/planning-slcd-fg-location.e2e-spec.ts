@@ -418,6 +418,31 @@ describe('ERP W/O 입고 창고(SL_CD) → 완제품 위치 (e2e)', () => {
       expect((await prisma.production_plan.findUniqueOrThrow({ where: { production_plan_id: planId } })).status_code).toBe('DRAFT');
     });
 
+    it('재공창고가 있는 공장의 반제품은 완제품 위치를 비운다 — SL_CD·라인 기본값으로 채우지 않고 연결 실패도 막지 않는다. 연동이 세운 계획은 SL_CD 를 따른다 (사용자 결정 2026-12-29)', async () => {
+      const confirmed = async (slCd: string | null, createdAutomatically = false) => {
+        const orderId = await makeOrder(slCd);
+        const { planId, version } = await draftPlan(orderId);
+        await prisma.production_plan.update({ where: { production_plan_id: planId }, data: { created_automatically: createdAutomatically } });
+        await directConfirm(planId, version).expect(200);
+        return fgOfWorkOrders(orderId);
+      };
+      const setInProcess = (isActive: boolean) => prisma.warehouse.update({ where: { warehouse_id: wh.W.id }, data: { is_active: isActive } });
+      await prisma.item.update({ where: { item_id: id.item }, data: { item_type_code: 'SEMI_FINISHED' } });
+      try {
+        // 재공창고가 꺼진 공장은 지금 방식이다.
+        expect(await confirmed(`${PREFIX}A`)).toEqual([wh.A.whole, wh.A.whole]);
+
+        await setInProcess(true);
+        expect(await confirmed(`${PREFIX}A`)).toEqual([null, null]);
+        expect(await confirmed(null)).toEqual([null, null]);
+        expect(await confirmed(`${PREFIX}Z`)).toEqual([null, null]);
+        expect(await confirmed(`${PREFIX}A`, true)).toEqual([wh.A.whole, wh.A.whole]);
+      } finally {
+        await setInProcess(false);
+        await prisma.item.update({ where: { item_id: id.item }, data: { item_type_code: 'FINISHED_GOOD' } });
+      }
+    });
+
     it('자동 계획(:auto-plan)도 같은 판정을 쓴다', async () => {
       const orderId = await makeOrder(`${PREFIX}B`, id.itemAuto);
       const response = await request(app.getHttpServer())
@@ -534,6 +559,7 @@ describe('ERP W/O 입고 창고(SL_CD) → 완제품 위치 (e2e)', () => {
     wh.F = await warehouse('F', { defect: true });
     wh.G = await warehouse('G', { external: true });
     wh.H = await warehouse('H');
+    wh.W = await warehouse('W', { type: 'IN_PROCESS', active: false });
     const lineWarehouse = await warehouse('L');
     const material = await warehouse('M', { type: 'MATERIAL' });
     id.locWip = (await prisma.location.create({ data: { warehouse_id: lineWarehouse.id, location_code: `${PREFIX}-LW`, location_name: PREFIX, location_type_code: 'BIN' } })).location_id;

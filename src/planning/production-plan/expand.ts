@@ -21,6 +21,8 @@ export interface PlanToExpand {
   line: PlanLine;
   /** ERP W/O 의 입고 창고(`SL_CD`) 판정 — 완제품 위치는 라인이 아니라 이것을 따른다. */
   fg: FgResolution;
+  /** 생산품이 재공창고에 남는 반제품(`semi-in-process.ts`) — 완제품 위치를 비운다. */
+  staysInProcess: boolean;
   /** 공정별 기본 매핑의 설비·금형. 매핑이 없는 공정은 키가 없다. */
   resources: Map<bigint, OperationResource>;
   /** 품목 기본 라인과 그 기본 위치 셋(`item-default-line.ts`) — 계획에 라인이 없을 때 설비 라인보다 먼저 쓴다. 연결이 없으면 null. */
@@ -80,7 +82,7 @@ export function workOrderRows(
       planned_start_at: plan.window.plannedStartAt,
       planned_end_at: plan.window.plannedEndAt,
       production_line_id: line.productionLineId,
-      default_fg_location_id: fgLocationOf(plan.fg, line.defaultFgLocationId).locationId,
+      default_fg_location_id: plan.staysInProcess ? null : fgLocationOf(plan.fg, line.defaultFgLocationId).locationId,
       default_scrap_location_id: null,
       planned_equipment_id: resource?.equipmentId ?? null,
       planned_mold_id: resource?.moldId ?? null,
