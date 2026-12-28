@@ -6297,11 +6297,12 @@
   },
   "/logistics/material-issue-requests/planned-stock": {
    "get": {
+    "x-screens": ["W-01-07", "W-02-10", "W-02-11", "W-02-12"],
     "tags": [
      "logistics"
     ],
     "summary": "생산 창고 출고 예정 재고·부족",
-    "description": "생산 창고의 출고 예정 재고(FR-015)와 부족(FR-016). 행 = (출발 창고, 품목) — 가용 · 예정 · 여유(가용 − 예정, 0 미만은 0) · 부족(예정 − 가용, 0 미만은 0) · 그 쌍을 잡은 요청 배분(부족은 출고 작업일이 늦은 요청부터). onlyShortage=true 면 부족 > 0 인 행만. 기존 …/shortage(W/O BOM 대비 부족)와 다르다. 근거: 피처 003 계획 기반 출고 요청 · omf-all-around#66 창고 보충 요청도 출발 창고의 예정에 든다(requests[].requestTypeCode). 권한: W-02-10·W-02-11·W-02-12. 근거: 피처 004 생산 창고 보충 · omf-all-around#230",
+    "description": "생산 창고의 출고 예정 재고(FR-015)와 부족(FR-016). 행 = (출발 창고, 품목) — 가용 · 예정 · 여유(가용 − 예정, 0 미만은 0) · 부족(예정 − 가용, 0 미만은 0) · 그 쌍을 잡은 요청 배분(부족은 출고 작업일이 늦은 요청부터). onlyShortage=true 면 부족 > 0 인 행만. 기존 …/shortage(W/O BOM 대비 부족)와 다르다. 근거: 피처 003 계획 기반 출고 요청 · omf-all-around#66 창고 보충 요청도 출발 창고의 예정에 든다(requests[].requestTypeCode). 권한: W-01-07·W-02-10·W-02-11·W-02-12 — 재고 관리(W-01-07)는 자재 상세의 「출고 요청」 표가 읽는다(omf-mes-client#3069). 근거: 피처 004 생산 창고 보충 · omf-all-around#230",
     "parameters": [
      {
       "name": "plantId",
@@ -21741,10 +21742,13 @@
         "shortageQty,desc",
         "producibleQty",
         "producibleQty,asc",
-        "producibleQty,desc"
+        "producibleQty,desc",
+        "afterRequestQty",
+        "afterRequestQty,asc",
+        "afterRequestQty,desc"
        ]
       },
-      "description": "정렬. 열만 주면 그 열의 기본 방향이다 — itemCode 는 오름차순, 나머지는 내림차순(큰 것 · 최근 것 먼저). `,asc` · `,desc` 를 붙이면 그 방향이다. 값이 없는 줄은 방향과 상관없이 맨 뒤이고, 같은 값은 품목코드 순이다"
+      "description": "정렬. 열만 주면 그 열의 기본 방향이다 — itemCode 는 오름차순, 나머지는 내림차순(큰 것 · 최근 것 먼저). `,asc` · `,desc` 를 붙이면 그 방향이다. 값이 없는 줄은 방향과 상관없이 맨 뒤이고, 같은 값은 품목코드 순이다. afterRequestQty 는 요청 후 잔량(availableQty − unpickedRequestQty)이다 — 오름차순이면 가장 모자란 자재가 먼저다. 응답 칸은 없다"
      },
      {
       "name": "page",
@@ -28496,7 +28500,7 @@
        "null"
       ],
       "readOnly": true,
-      "description": "출고 요청에서 아직 집지 않은 양 — MaterialStock.unpickedRequestQty 와 같은 값이다. groupBy=ITEM 줄에만 세고(재고 없는 줄 포함) LOT · LOCATION 줄은 null 이다. ⚠ 품목 기준 값이다 — warehouseId 를 주면 그 창고에서 나가는 요청, 안 주면 plantId 의 공장 전체(둘 다 없으면 그 품목의 요청 전체)이고, 위치 · LOT · 품질 같은 다른 조건은 이 값을 좁히지 않는다. 소유 구분으로 갈린 줄에는 같은 값이 실린다. 근거: omf-mes-client#2758 · 사용자 결정 2026-12-25"
+      "description": "출고 요청에서 아직 집지 않은 양 — MaterialStock.unpickedRequestQty 와 같은 값이다. groupBy=ITEM 줄에만 세고(재고 없는 줄 포함) LOT · LOCATION 줄은 null 이다. ⚠ 품목 기준 값이다 — warehouseId 를 주면 그 창고에서 나가는 요청 전부, 안 주면 plantId 의 공장 전체(둘 다 없으면 그 품목 전체)의 W/O 출고 요청만이고, 위치 · LOT · 품질 같은 다른 조건은 이 값을 좁히지 않는다. 소유 구분으로 갈린 줄에는 같은 값이 실린다. 근거: omf-mes-client#2758 · 사용자 결정 2026-12-25"
      },
      "unstocked": {
       "type": "boolean",
@@ -43749,7 +43753,7 @@
      },
      "unpickedRequestQty": {
       "type": "number",
-      "description": "출고 요청에서 아직 집지 않은 양 — 대기(WAITING) · 배포(REGISTERED) 상태이고 닫히지 않은 자재 출고 요청 줄의 「요청 수량 − 집은 양」 합이다. 재고가 없어 피킹 지시가 만들어지지 않은 양도 들어간다. 다른 W/O 에서 넘겨받았거나 넘겨받을 예정이라 창고에서 더 나갈 것이 없는 양은 뺀다(출고 예정 재고와 같은 식이다). warehouseId 를 주면 그 창고에서 나가는 요청만, 안 주면 공장 전체다. 없으면 0. 근거: omf-mes-client#2758 · 사용자 결정 2026-12-25"
+      "description": "출고 요청에서 아직 집지 않은 양 — 대기(WAITING) · 배포(REGISTERED) 상태이고 닫히지 않은 자재 출고 요청 줄의 「요청 수량 − 집은 양」 합이다. 재고가 없어 피킹 지시가 만들어지지 않은 양도 들어간다. 다른 W/O 에서 넘겨받았거나 넘겨받을 예정이라 창고에서 더 나갈 것이 없는 양은 뺀다(출고 예정 재고와 같은 식이다). warehouseId 를 주면 그 창고에서 나가는 요청 전부(W/O 출고 · 창고 보충), 안 주면 공장 전체의 W/O 출고 요청만이다 — 창고 보충은 같은 공장 안에서 옮기는 것이라 함께 더하면 같은 자재를 두 번 센다. 없으면 0. 근거: omf-mes-client#2758 · #3069 · 사용자 결정 2026-12-25 · 2026-12-28"
      },
      "lastTransactionAt": {
       "type": [

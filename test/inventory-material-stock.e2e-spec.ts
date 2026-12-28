@@ -10,6 +10,7 @@ import request from 'supertest';
 
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
+import { SESSION_COOKIE } from '../src/auth/session-cookie';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { MaterialIssueFixture } from './support/material-issue-fixture';
 import { contractValidator } from './support/wip-lot-fixture';
@@ -280,11 +281,16 @@ describe('자재별 재고 목록 (e2e)', () => {
     const inMat = (): string => `plantId=${plantA}&warehouseId=${mat.warehouseId}`;
     const unpicked = async (query: string, key: string): Promise<unknown> => rowOf(await list(query), key).unpickedRequestQty;
 
-    /** 재고 보충 요청 한 건(W/O 없음) — 줄 하나. */
-    const requested = async (key: string, from: Place, qty: number, as: { status?: string; closed?: boolean } = {}): Promise<bigint> => {
+    /** 출고 요청 한 건 — 줄 하나. W/O 를 주면 W/O 출고 요청이고, 없으면 창고 보충 요청이다. */
+    const requested = async (
+      key: string, from: Place, qty: number, as: { status?: string; closed?: boolean; workOrderId?: bigint } = {},
+    ): Promise<bigint> => {
       const created = await prisma.material_issue_request.create({
         data: {
-          issue_request_no: code(`MIR${++seq}`), request_type_code: 'REPLENISHMENT', replenishment_origin_code: 'DIRECT', status_code: as.status ?? 'REGISTERED',
+          issue_request_no: code(`MIR${++seq}`), status_code: as.status ?? 'REGISTERED',
+          ...(as.workOrderId === undefined
+            ? { request_type_code: 'REPLENISHMENT', replenishment_origin_code: 'DIRECT' }
+            : { request_type_code: 'WORK_ORDER', work_order_id: as.workOrderId }),
           source_warehouse_id: from.warehouseId, destination_location_id: (from === mat ? prod : mat).locationId, closed_at: as.closed === true ? new Date() : null,
           material_issue_request_line: { create: [{ line_no: 1, item_id: item[key], requested_qty: qty, uom_id: fx.ids.uom }] },
         },
@@ -310,7 +316,9 @@ describe('자재별 재고 목록 (e2e)', () => {
 
     beforeAll(async () => {
       lineX = await requested('X', mat, 8);
-      await requested('X', prod, 40);
+      const workOrderId = await fx.workOrder({ plantKey: 'A', lineId: await fx.line('A', 'L1', null), operation: 'X20', productionDate: '2026-12-29' });
+      await requested('X', prod, 40, { workOrderId });
+      await requested('X', prod, 2);
       await requested('X', matB, 500);
       // 재고가 한 번도 없던 자재의 대기 요청 — 집을 것이 없어 피킹 줄이 안 만들어진다.
       await requested('Y', mat, 12, { status: 'WAITING' });
@@ -343,18 +351,50 @@ describe('자재별 재고 목록 (e2e)', () => {
 
     it('취소 · 마감된 요청과 다른 창고에서 나가는 요청은 들어가지 않는다', async () => {
       expect(await unpicked(inMat(), 'KG')).toBe(0);
-      expect(await unpicked(`plantId=${plantA}&warehouseId=${prod.warehouseId}`, 'X')).toBe(40);
     });
 
-    it('창고를 안 주면 공장 전체 합이다 — 다른 공장에서 나가는 요청은 들어가지 않는다', async () => {
-      expect(await unpicked(`plantId=${plantA}`, 'X')).toBe(48);
+    it('창고를 주면 그 창고에서 나가는 W/O 요청과 창고 보충 요청을 모두 더한다', async () => {
+      expect(await unpicked(`plantId=${plantA}&warehouseId=${prod.warehouseId}`, 'X')).toBe(42);
+    });
+
+    it('창고를 안 주면 공장 전체의 W/O 요청만이다 — 창고 보충을 더하면 같은 자재를 두 번 센다', async () => {
+      const listing = await list(`plantId=${plantA}`);
+      expect(rowOf(listing, 'X').unpickedRequestQty).toBe(40);
+      // Y 는 보충 요청 12 뿐이다.
+      expect(rowOf(listing, 'Y').unpickedRequestQty).toBe(0);
+      const balances = (await request(app.getHttpServer())
+        .get(`/api/inventory/balances?plantId=${plantA}&itemId=${item.X}`).set('Cookie', fx.cookie).expect(200)).body.items as Row[];
+      expect(balances.map((row) => row.unpickedRequestQty)).toEqual([40]);
+    });
+
+    it('재고 관리 권한만으로 출고 예정 재고를 읽고, 그 요청 합이 목록의 값과 같다(omf-mes-client#3069)', async () => {
+      const user = await prisma.app_user.create({ data: { login_id: code('STOCK'), user_name: '재고 관리', status_code: 'EMPLOYED' } });
+      const role = await prisma.role.create({ data: { role_code: code('STOCK'), role_name: '재고 관리' } });
+      await prisma.role_permission.create({ data: { role_id: role.role_id, permission_code: 'W-01-07' } });
+      await prisma.user_role.create({ data: { app_user_id: user.app_user_id, role_id: role.role_id } });
+      const cookie = `${SESSION_COOKIE}=${app.get(JwtService).sign({ sub: Number(user.app_user_id), typ: 'session' })}`;
+      const requestSum = async (scope: string): Promise<number> => {
+        const { items } = (await request(app.getHttpServer())
+          .get(`/api/logistics/material-issue-requests/planned-stock?plantId=${plantA}&itemId=${item.X}&${scope}`).set('Cookie', cookie).expect(200))
+          .body as { items: { requests: { plannedQty: number }[] }[] };
+        return items.flatMap((row) => row.requests).reduce((sum, row) => sum + row.plannedQty, 0);
+      };
+
+      expect(await requestSum('requestTypeCode=WORK_ORDER')).toBe(await unpicked(`plantId=${plantA}`, 'X'));
+      expect(await requestSum(`sourceWarehouseId=${prod.warehouseId}`)).toBe(await unpicked(`plantId=${plantA}&warehouseId=${prod.warehouseId}`, 'X'));
+    });
+
+    it('요청 후 잔량으로 정렬하면 오름차순은 가장 모자란 자재가, 방향이 없으면 가장 많이 남는 자재가 먼저다', async () => {
+      // 자재 창고의 가용 − 요청: Y 0 − 12, KG 0 − 0, X 10 − 8.
+      expect(codes(await list(`${inMat()}&sort=afterRequestQty,asc`))).toEqual(['Y', 'KG', 'X'].map(code));
+      expect(codes(await list(`${inMat()}&sort=afterRequestQty`))).toEqual(['X', 'KG', 'Y'].map(code));
     });
 
     it('requestShort 는 안 집은 양이 가용보다 큰 품목 수, incoming 은 입고 예정이 있는 품목 수다 — 상태로 걸러도 그대로다', async () => {
       // 자재 창고: X 는 가용 10 ≥ 8, Y 는 가용 0 < 12. 입고 예정은 X · KG 와 셀 수 없는 Y.
       expect((await list(`${inMat()}&status=ENOUGH`)).counts).toMatchObject({ all: 3, requestShort: 1, incoming: 3 });
-      // 공장 전체: X 가용 17 < 48 도 든다.
-      expect((await list(`plantId=${plantA}`)).counts).toMatchObject({ all: 5, requestShort: 2, incoming: 3 });
+      // 공장 전체: X 가용 17 < 40 만 든다 — Y 는 보충 요청뿐이다.
+      expect((await list(`plantId=${plantA}`)).counts).toMatchObject({ all: 5, requestShort: 1, incoming: 3 });
       expect(contractValidator('logistics-01자재창고.json', 'GET /inventory/material-stocks')(await list(inMat()))).toBe(true);
     });
 
