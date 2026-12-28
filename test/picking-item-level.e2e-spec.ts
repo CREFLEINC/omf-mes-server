@@ -178,7 +178,7 @@ describe('품목 단위 피킹 (e2e)', () => {
 
   it('줄 피킹 지시서에는 쓸 수 없고, 품목 단위 지시서는 줄로 집을 수 없다', async () => {
     const lot = await fx.stock(mat, 'X', 50);
-    expect((await pick(await byLineOrder(10), lot, 409)).body).toMatchObject({ code: 'STATE_LOCKED' });
+    expect((await pick(await byLineOrder(lot, 10), lot, 409)).body).toMatchObject({ code: 'STATE_LOCKED' });
 
     const order = await itemLevelOrder([{ item: 'X', qty: 10 }]);
     const [line] = (await pick(order, lot, 200, { qty: 3 })).body.lines;
@@ -255,8 +255,7 @@ describe('품목 단위 피킹 (e2e)', () => {
   });
 
   it('줄 피킹 지시서는 LOT 을 이미 잡아 긴급보다 먼저 센다', async () => {
-    await fx.stock(mat, 'X', 50);
-    const byLine = await byLineOrder(35);
+    const byLine = await byLineOrder(await fx.stock(mat, 'X', 50), 35);
 
     const urgent = await itemLevelOrder([{ item: 'X', qty: 50 }], { is_urgent: true });
 
@@ -266,21 +265,31 @@ describe('품목 단위 피킹 (e2e)', () => {
     expect(await requestLine(byLine)).toMatchObject({ noStockQty: 0, dynamicShortageQty: 0 });
   });
 
-  it('도로 뺀 LOT 은 잡아 두지 않는다 — 다음 줄 피킹 지시서가 오래된 그 LOT 부터 받는다', async () => {
+  it('도로 뺀 LOT 은 잡아 두지 않는다 — 다른 지시서의 위치 안내가 그 LOT 을 쓴다', async () => {
     const [old, recent] = [await fx.stock(mat, 'X', 50), await fx.stock(mat, 'X', 35, '2026-11-01T00:00:00Z')];
     const order = await itemLevelOrder([{ item: 'X', qty: 50 }]);
     const [line] = (await pick(order, old, 200)).body.lines;
     await post(`${order}/lines/${line.pickingLineId}:unpick-lots`, { lotIds: [Number(old)] }).expect(200);
 
-    const lines = await linesOf(await byLineOrder(35));
+    await pick(order, recent, 200);
 
-    expect(lines.map((row) => [row.lot_id === recent, row.planned_qty.toNumber()])).toEqual([[false, 35]]);
+    // 남은 재고는 도로 뺀 LOT 50 뿐이다.
+    const [item] = (await detailOf(await itemLevelOrder([{ item: 'X', qty: 35 }]))).items;
+    expect(item.locations.map((place: { qty: number }) => place.qty)).toEqual([35]);
   });
 
-  /** 직접 요청의 줄 피킹 지시서. */
-  async function byLineOrder(qty: number): Promise<bigint> {
-    const made = await fx.create({ productionWarehouseId: prod.warehouseId, lines: [{ item: 'X', qty, source: mat.warehouseId }] }).expect(201);
-    return (await fx.pickings(BigInt(made.body.requests[0].materialIssueRequestId)))[0].picking_order_id;
+  /** LOT 을 미리 배정한 줄 피킹 지시서 — 더는 만들지 않지만(사용자 결정 2026-12-28) 그 전에 낸 것이 열려 있다. */
+  async function byLineOrder(lotId: bigint, qty: number): Promise<bigint> {
+    const order = await itemLevelOrder([{ item: 'X', qty }]);
+    await prisma.picking_order.update({ where: { picking_order_id: order }, data: { item_level: false } });
+    const line = await prisma.material_issue_request_line.findFirstOrThrow({ where: { material_issue_request_id: await requestOf(order) } });
+    await prisma.picking_line.create({
+      data: {
+        picking_order_id: order, line_no: 1, item_id: line.item_id, lot_id: lotId, location_id: mat.locationId, planned_qty: qty, picked_qty: 0,
+        uom_id: line.uom_id, status_code: 'REGISTERED', recommended: false, material_issue_request_line_id: line.material_issue_request_line_id,
+      },
+    });
+    return order;
   }
 
   /** 보충 요청과 그 품목 단위 지시서 — 지시서에는 줄이 없다. */

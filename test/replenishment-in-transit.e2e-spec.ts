@@ -339,10 +339,13 @@ describe('보충 출고 이동 중 (e2e)', () => {
       const res = await fx.create({ productionWarehouseId: w.PROD2.warehouseId, lines: [{ item: 'W', qty: 4, source: w.PROD.warehouseId }] }).expect(201);
       const id = BigInt(res.body.requests[0].materialIssueRequestId);
       const [order] = await fx.pickings(id);
+      const { lot } = await prisma.inventory_balance.findFirstOrThrow({
+        where: { warehouse_id: w.PROD.warehouseId, item_id: fx.items.W, inventory_status_code: 'AVAILABLE', on_hand_qty: { gt: 0 } }, select: { lot: { select: { lot_no: true } } },
+      });
       await request(app.getHttpServer())
-        .post(`/api/logistics/picking-orders/${order.picking_order_id}/lines/${order.picking_line[0].picking_line_id}:pick`)
+        .post(`/api/logistics/picking-orders/${order.picking_order_id}:pick-item`)
         .set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).set('X-Worker-No', `${PREFIX}-WK`)
-        .send({ pickedQty: 4, businessDate: '2026-11-06', occurredAt: new Date().toISOString() })
+        .send({ lotNo: lot?.lot_no, qty: 4, businessDate: '2026-11-06', occurredAt: new Date().toISOString() })
         .expect(200);
       await fx.issue(id, 4);
 

@@ -114,7 +114,7 @@ describe('생산 창고의 기본 자재 창고 (e2e)', () => {
     expect(await requested(s)).toEqual(full);
   });
 
-  it('자동 보충 — 최소 재고를 채우는 몫은 있는 만큼만 얹는다. W/O 가 부르지 않은 자재만 있는 요청은 지금처럼 줄 피킹 지시서다', async () => {
+  it('자동 보충 — 최소 재고를 채우는 몫은 있는 만큼만 얹는다. W/O 가 부르지 않은 요청도 LOT 을 정하지 않은 품목 단위 지시서다(사용자 결정 2026-12-28)', async () => {
     const [mixed, plain] = [await site(), await site()];
     for (const s of [mixed, plain]) {
       await prisma.replenishment_item.create({
@@ -127,7 +127,7 @@ describe('생산 창고의 기본 자재 창고 (e2e)', () => {
     // W/O 몫 20 · 유지량까지 50 인데 재고 32 — 32 까지.
     expect(await requested(mixed)).toEqual([[mixed.base.warehouseId, fx.items.X, 32, 18], [mixed.base.warehouseId, fx.items.Y, 10, 0]]);
     expect(await requested(plain)).toEqual([[plain.base.warehouseId, fx.items.X, 12, 38]]);
-    expect(await Promise.all([mixed, plain].map(orders))).toEqual([[{ item_level: true, _count: { picking_line: 0 } }], [{ item_level: false, _count: { picking_line: 1 } }]]);
+    expect(await Promise.all([mixed, plain].map(orders))).toEqual([[{ item_level: true, _count: { picking_line: 0 } }], [{ item_level: true, _count: { picking_line: 0 } }]]);
   });
 
   /** 그 생산 창고로 낸 요청의 지시서. */

@@ -270,7 +270,11 @@ export class MaterialIssueFixture {
       where: { source_document_type_code: 'MATERIAL_ISSUE_REQUEST', source_document_id: line.material_issue_request_id, status_code: { not: 'CANCELLED' } },
       include: { _count: { select: { picking_line: true } } },
     });
-    const balance = await this.prisma.inventory_balance.findFirstOrThrow({ where: { warehouse_id: order.warehouse_id, item_id: line.item_id, lot_id: { not: null } } });
+    // 배정과 같은 순서 — 가용이 남은 가장 오래된 LOT.
+    const balance = await this.prisma.inventory_balance.findFirstOrThrow({
+      where: { warehouse_id: order.warehouse_id, item_id: line.item_id, lot_id: { not: null }, inventory_status_code: 'AVAILABLE', available_qty: { gt: 0 } },
+      orderBy: [{ lot: { created_at: 'asc' } }, { lot_id: 'asc' }],
+    });
     return this.prisma.picking_line.create({
       data: {
         picking_order_id: order.picking_order_id, line_no: order._count.picking_line + 1, item_id: line.item_id, lot_id: balance.lot_id as bigint,
