@@ -1,17 +1,13 @@
-\echo '== DB 전체 크기'
-SELECT current_database() AS db, pg_size_pretty(pg_database_size(current_database())) AS size;
-\echo '== 스키마별 테이블 수 · 행 수(추정) · 크기'
-SELECT schemaname, count(*) AS tables, sum(n_live_tup) AS rows_est,
-       pg_size_pretty(sum(pg_total_relation_size(relid))) AS size
-  FROM pg_stat_user_tables GROUP BY 1 ORDER BY sum(pg_total_relation_size(relid)) DESC;
-\echo '== 행 수 많은 테이블 상위 25(추정)'
-SELECT schemaname || '.' || relname AS tbl, n_live_tup AS rows_est, pg_size_pretty(pg_total_relation_size(relid)) AS size
-  FROM pg_stat_user_tables ORDER BY n_live_tup DESC LIMIT 25;
-\echo '== 주요 업무 데이터 정확한 건수'
-SELECT 'W/O' k, count(*) FROM production.work_order
-UNION ALL SELECT '생산 실적', count(*) FROM production.production_result
-UNION ALL SELECT 'LOT', count(*) FROM trace.lot
-UNION ALL SELECT '재고 잔량 줄', count(*) FROM inventory.inventory_balance
-UNION ALL SELECT '출고 요청', count(*) FROM logistics.material_issue_request
-UNION ALL SELECT '품목', count(*) FROM mdm.item
-UNION ALL SELECT '라벨 발행 기록', count(*) FROM app.document_issue_log;
+\echo '== 오늘 투입 기록'
+SELECT mc.consumption_no, wo.work_order_no, i.item_code, l.lot_no, mc.input_qty, mc.status_code, mc.consumption_type_code,
+       mc.recorded_at AT TIME ZONE 'Asia/Seoul' AS kst, mc.terminal_id
+  FROM production.material_consumption mc
+  JOIN production.work_order wo ON wo.work_order_id = mc.work_order_id
+  JOIN mdm.item i ON i.item_id = mc.item_id JOIN trace.lot l ON l.lot_id = mc.lot_id
+ WHERE mc.recorded_at >= TIMESTAMPTZ '2026-12-28 09:00+09' ORDER BY mc.recorded_at;
+\echo '== 오늘 W/O 상태'
+SELECT work_order_no, status_code, updated_at AT TIME ZONE 'Asia/Seoul' kst FROM production.work_order
+ WHERE work_order_no LIKE 'WO-20261228-%' ORDER BY 1;
+\echo '== 지금 오래 도는 쿼리'
+SELECT now() - query_start AS running, state, left(query, 120) q FROM pg_stat_activity
+ WHERE state <> 'idle' AND pid <> pg_backend_pid() ORDER BY 1 DESC LIMIT 10;
