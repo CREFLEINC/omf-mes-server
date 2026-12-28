@@ -36,6 +36,28 @@ export function compareSequence(
   return (a.line_sequence_no ?? 0) - (b.line_sequence_no ?? 0) || Number(a.production_plan_id - b.production_plan_id);
 }
 
+export async function lockSlot(tx: Prisma.TransactionClient, slot: PlanSlot): Promise<void> {
+  const key = `production-plan-slot:${String(slot.lineId)}:${toDateString(slot.planDate) as string}:${String(slot.shiftId)}`;
+  await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))::text`;
+}
+
+/** 그 칸의 살아 있는 계획 — 차례는 정하지 않는다. */
+export async function slotPlans(
+  client: Prisma.TransactionClient,
+  slot: PlanSlot,
+  excludePlanIds: readonly bigint[],
+): Promise<{ production_plan_id: bigint; plan_no: string; line_sequence_no: number | null }[]> {
+  // 날짜는 문자열을 date 로 읽는다 — 시각이 낀 값을 넘기면 시간대 변환이 끼어든다(CLAUDE.md).
+  return client.$queryRaw`
+    SELECT p.production_plan_id, p.plan_no, p.line_sequence_no
+      FROM planning.production_plan p
+      JOIN planning.production_order o ON o.production_order_id = p.production_order_id
+     WHERE p.planned_line_id = ${slot.lineId} AND p.plan_date = ${toDateString(slot.planDate) as string}::date AND p.planned_shift_id = ${slot.shiftId}
+       AND NOT (p.production_plan_id = ANY(${[...excludePlanIds]}::bigint[]))
+       AND o.status_code <> 'CANCELLED'
+       AND NOT (p.status_code = 'CONFIRMED' AND ${PLAN_CANCELLED_SQL})`;
+}
+
 /**
  * 칸을 잠그고 그 칸에서 쓸 번호를 준다 — `requested` 가 없으면 맨 뒤다. 다른 살아 있는 계획이 쓰는 번호를 달라면 400.
  * `excludePlanIds` 는 자기 자신과, 같은 요청이 곧 다시 놓을 계획이다.
@@ -50,17 +72,8 @@ export async function takeSequence(
     if (requested !== undefined) throw one(field('lineSequenceNo', ERROR_CODE.INVALID, '라인과 교대를 정한 계획만 순서를 정할 수 있습니다.'));
     return null;
   }
-  // 날짜는 문자열을 date 로 읽는다 — 시각이 낀 값을 넘기면 시간대 변환이 끼어든다(CLAUDE.md).
-  const planDate = toDateString(slot.planDate) as string;
-  await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`production-plan-slot:${String(slot.lineId)}:${planDate}:${String(slot.shiftId)}`}, 0))::text`;
-  const others = await tx.$queryRaw<{ plan_no: string; line_sequence_no: number | null }[]>`
-    SELECT p.plan_no, p.line_sequence_no
-      FROM planning.production_plan p
-      JOIN planning.production_order o ON o.production_order_id = p.production_order_id
-     WHERE p.planned_line_id = ${slot.lineId} AND p.plan_date = ${planDate}::date AND p.planned_shift_id = ${slot.shiftId}
-       AND NOT (p.production_plan_id = ANY(${[...excludePlanIds]}::bigint[]))
-       AND o.status_code <> 'CANCELLED'
-       AND NOT (p.status_code = 'CONFIRMED' AND ${PLAN_CANCELLED_SQL})`;
+  await lockSlot(tx, slot);
+  const others = await slotPlans(tx, slot, excludePlanIds);
   if (requested === undefined) {
     // 순서가 빈 옛 계획도 자리로 센다 — 그 뒤의 첫 계획이 1번이면 화면에서 먼저 만드는 계획으로 읽힌다.
     return Math.max(others.length, ...others.map((plan) => plan.line_sequence_no ?? 0)) + 1;

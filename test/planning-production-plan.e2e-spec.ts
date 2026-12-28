@@ -19,6 +19,8 @@ import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { hashPassword } from '../src/auth/password';
 import { ShiftService } from '../src/mdm/shift/shift.service';
+import { lockSlot } from '../src/planning/production-plan/plan-slot';
+import { lockPlan } from '../src/planning/production-plan/production-plan.service';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { expectOnceAfterFailure } from './support/resend-after-failure';
 
@@ -70,6 +72,8 @@ describe('생산 계획 조회 · CRUD (e2e)', () => {
     app = moduleRef.createNestApplication();
     configureApp(app, 'api');
     await app.init();
+    // 열어 두지 않으면 supertest 가 첫 요청이 끝날 때 서버를 닫아 동시에 보낸 나머지가 끊긴다.
+    await app.listen(0);
     prisma = app.get(PrismaService);
 
     await cleanup();
@@ -1167,6 +1171,74 @@ describe('생산 계획 조회 · CRUD (e2e)', () => {
       await created(D(7), {}, dead);
       await prisma.production_order.update({ where: { production_order_id: BigInt(dead) }, data: { status_code: 'CANCELLED' } });
       expect((await created(D(7))).lineSequenceNo).toBe(1);
+    });
+
+    describe('순서 바꾸기', () => {
+      const reorder = (planDate: string, productionPlanIds: number[], as = cookie) => request(app.getHttpServer()).post('/api/planning/production-plans:reorder')
+        .set('Cookie', as).set('Idempotency-Key', randomUUID()).send({ plannedLineId: lineId, planDate, plannedShiftId: shiftId, productionPlanIds });
+      const ofDay = async (planDate: string) => (await prisma.production_plan.findMany({
+        where: { planned_line_id: BigInt(lineId), planned_shift_id: BigInt(shiftId), plan_date: new Date(`${planDate}T00:00:00.000Z`) }, orderBy: { production_plan_id: 'asc' },
+      })).map((plan) => [Number(plan.production_plan_id), plan.line_sequence_no, plan.version_no]);
+
+      it('본문 차례로 1번부터 다시 매긴다 — 확정한 계획도 옮기고, 번호가 바뀐 계획만 판이 오른다', async () => {
+        const [a, b, c] = [await created(D(13)), await created(D(13)), await created(D(13))].map((plan) => plan.productionPlanId);
+        await confirmPlan(b);
+        const response = await reorder(D(13), [b, a, c]).expect(200);
+        expect(validator('POST /planning/production-plans:reorder', '200')(response.body)).toBe(true);
+        expect(response.body.items.map((plan: { productionPlanId: number; lineSequenceNo: number }) => [plan.productionPlanId, plan.lineSequenceNo])).toEqual([[b, 1], [a, 2], [c, 3]]);
+        expect(await ofDay(D(13))).toEqual([[a, 2, 2], [b, 1, 3], [c, 3, 1]]);
+      });
+
+      it('그 자리의 계획 전부가 아니면 409, 두 번 실었거나 없는 계획이면 400 이고 아무것도 바꾸지 않는다', async () => {
+        const [a, b] = [await created(D(14)), await created(D(14))].map((plan) => plan.productionPlanId);
+        const elsewhere = (await created(D(15))).productionPlanId;
+        const before = await ofDay(D(14));
+        for (const ids of [[b], [b, a, elsewhere], [b, elsewhere]]) {
+          expect((await reorder(D(14), ids).expect(409)).body).toMatchObject({ code: 'VERSION_CONFLICT', conflictCause: 'user' });
+        }
+        for (const ids of [[b, a, b], [b, a, 999_999_999]]) expect(errorsOf(await reorder(D(14), ids))).toEqual([400, [['productionPlanIds', 'INVALID']]]);
+        expect(await ofDay(D(14))).toEqual(before);
+      });
+
+      /** 앞 트랜잭션이 붙든 채 보낸 순서 바꾸기가 잠금에서 기다릴 때까지 — 끝나 버리면 기다리지 않은 것이다. */
+      const waitsForLock = async (sent: Promise<unknown>): Promise<boolean> => {
+        let done = false;
+        void sent.then(() => { done = true; });
+        for (let i = 0; i < 100 && !done; i += 1) {
+          const [{ waiting }] = await prisma.$queryRaw<{ waiting: bigint }[]>`
+            SELECT count(*) AS waiting FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+          if (waiting > 0n) return true;
+          await new Promise((resolve) => setTimeout(resolve, 30));
+        }
+        return false;
+      };
+      const slotOf = (planDate: string) => ({ lineId: BigInt(lineId), planDate: new Date(`${planDate}T00:00:00.000Z`), shiftId: BigInt(shiftId) });
+
+      it('⭐ 같은 자리에 넣는 중인 계획이 있으면 기다렸다가 409 — 그 계획을 빼고 매기지 않는다', async () => {
+        const [a, b, c] = [await created(D(16)), await created(D(16)), await created(D(17))].map((plan) => plan.productionPlanId);
+        const sent = await prisma.$transaction(async (tx) => {
+          await lockSlot(tx, slotOf(D(16)));
+          await tx.production_plan.update({ where: { production_plan_id: BigInt(c) }, data: { plan_date: new Date(`${D(16)}T00:00:00.000Z`), line_sequence_no: 3 } });
+          const pending = reorder(D(16), [b, a]).then((response) => response);
+          expect(await waitsForLock(pending)).toBe(true);
+          return { pending };
+        }, { timeout: 15_000 });
+        expect((await sent.pending).status).toBe(409);
+      });
+
+      it('⭐ 고치는 중인 계획을 기다리는 동안 자리를 붙들지 않는다 — 서로 기다리다 멈추지 않는다', async () => {
+        const [a, b] = [await created(D(18)), await created(D(18))].map((plan) => plan.productionPlanId);
+        const sent = await prisma.$transaction(async (tx) => {
+          // 계획 수정(PUT)과 같은 차례 — 계획 행을 잠그고 나서 자리를 잠근다.
+          await lockPlan(tx, a);
+          const pending = reorder(D(18), [b, a]).then((response) => response);
+          expect(await waitsForLock(pending)).toBe(true);
+          await tx.$executeRaw`SET LOCAL lock_timeout = '2s'`;
+          await lockSlot(tx, slotOf(D(18)));
+          return { pending };
+        }, { timeout: 15_000 });
+        expect((await sent.pending).status).toBe(200);
+      });
     });
 
     it('⭐ 같은 자리에 동시에 5건을 등록해도 번호가 겹치지 않는다 — ERP W/O 가 서로 달라도', async () => {
