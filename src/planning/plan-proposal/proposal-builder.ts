@@ -237,8 +237,8 @@ function warnSiblingDoubleBooking(plans: readonly ProposalPlan[]): void {
   rows.forEach((row, index) => {
     const others = rows.filter((_, at) => at !== index);
     if (row.equipmentId !== null && !row.issues.some((issue) => issue.code === 'EQUIPMENT_DOUBLE_BOOKED')) {
-      const rivals = others.filter((other) => other.equipmentId !== null).map((other) => ({ planned_equipment_id: other.equipmentId, ...windowOf(other) }));
-      for (const finding of checkDoubleBooked([row.equipmentId], windowOf(row), rivals)) row.issues.push(blockIssue('EQUIPMENT_DOUBLE_BOOKED', finding.message, finding.field));
+      const rivals = others.filter((other) => other.equipmentId !== null).map((other) => ({ planned_equipment_id: other.equipmentId, production_line_id: other.productionLineId, ...windowOf(other) }));
+      for (const finding of checkDoubleBooked([row.equipmentId], { ...windowOf(row), production_line_id: row.productionLineId }, rivals)) row.issues.push(blockIssue('EQUIPMENT_DOUBLE_BOOKED', finding.message, finding.field));
     }
     if (row.moldId !== null && !row.issues.some((issue) => issue.code === MOLD_DOUBLE_BOOKED)) {
       const rivals = others.flatMap((other) => other.moldId === null ? [] : [{ mold_id: other.moldId, production_line_id: other.productionLineId, ...windowOf(other) }]);
@@ -314,7 +314,7 @@ function workOrdersOf(
     const findings = [
       ...checkCalibration(equipmentIds, facts.equipments, today),
       ...checkMoldLife(moldIds, facts.molds),
-      ...checkDoubleBooked(equipmentIds, { planned_start_at: window.plannedStartAt, planned_end_at: window.plannedEndAt }, facts.rivals),
+      ...checkDoubleBooked(equipmentIds, { planned_start_at: window.plannedStartAt, planned_end_at: window.plannedEndAt, production_line_id: lineId }, facts.rivals),
       ...checkMoldDoubleBooked(moldIds, { planned_start_at: window.plannedStartAt, planned_end_at: window.plannedEndAt, production_line_id: lineId }, facts.moldRivals),
     ];
     return {

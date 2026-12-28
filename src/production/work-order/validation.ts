@@ -5,6 +5,7 @@ import { RELEASED_WORK_ORDER_STATUSES, UsableResource, unusable } from '../../co
 import { localDate } from '../../planning/production-plan/plan-window';
 import { siteToday } from '../../planning/routing/routing.service';
 import { PrismaService } from '../../prisma/prisma.service';
+import { sameLine } from './equipment-occupancy';
 import { MOLD_DOUBLE_BOOKED, moldIdsOf, moldWhere, otherLineWhere } from './mold-occupancy';
 
 /**
@@ -29,7 +30,7 @@ export type Usable = UsableResource;
 export interface EquipmentFacts extends Usable { equipment_id: bigint; calibration_required: boolean; calibration_due_date: Date | null }
 export interface MoldFacts extends Usable { mold_id: bigint; guaranteed_shot_count: bigint | null; current_shot_count: bigint }
 export interface PlanWindow { planned_start_at: Date | null; planned_end_at: Date | null }
-export interface RivalWindow extends PlanWindow { planned_equipment_id: bigint | null; work_order_id?: bigint }
+export interface RivalWindow extends PlanWindow { planned_equipment_id: bigint | null; production_line_id: bigint | null; work_order_id?: bigint }
 export interface MoldRivalWindow extends PlanWindow { mold_id: bigint; production_line_id: bigint | null; work_order_id?: bigint; work_order_no?: string }
 
 /** #1 설비 가동 상태. */
@@ -70,15 +71,16 @@ export function checkMoldLife(ids: bigint[], facts: Map<bigint, MoldFacts>): Val
 
 /**
  * #6 설비 중복 배정 — 반열림 구간 `[start, end)` 겹침. 자기 W/O 든 상대 W/O 든 두 시각이 다
- * 있어야 판정한다(도출하지 않는 쪽).
+ * 있어야 판정한다(도출하지 않는 쪽). 같은 라인끼리는 보지 않는다(`equipment-occupancy.ts`).
  * 상대 후보는 `rivalWindows` 가 설비를 더는 붙잡지 않는 W/O(취소·마감·완료)를 빼고 가져온다(omf-all-around#219).
  */
-export function checkDoubleBooked(ids: bigint[], self: PlanWindow, rivals: RivalWindow[]): ValidationFinding[] {
+export function checkDoubleBooked(ids: bigint[], self: LineWindow, rivals: RivalWindow[]): ValidationFinding[] {
   const { planned_start_at: start, planned_end_at: end } = self;
   if (start === null || end === null) return [];
 
   const overlaps = (rival: RivalWindow, id: bigint): boolean =>
     rival.planned_equipment_id === id &&
+    !sameLine(self.production_line_id, rival.production_line_id) &&
     rival.planned_start_at !== null &&
     rival.planned_end_at !== null &&
     start < rival.planned_end_at &&
@@ -86,22 +88,22 @@ export function checkDoubleBooked(ids: bigint[], self: PlanWindow, rivals: Rival
 
   return ids
     .filter((id) => rivals.some((rival) => overlaps(rival, id)))
-    .map((id) => finding('BLOCK', 'EQUIPMENT_DOUBLE_BOOKED', 'plannedEquipmentId', `설비(${id})가 같은 시간대의 다른 MES W/O 에 배정돼 있습니다.`));
+    .map((id) => finding('BLOCK', 'EQUIPMENT_DOUBLE_BOOKED', 'plannedEquipmentId', `설비(${id})가 같은 시간대의 다른 라인 MES W/O 에 배정돼 있습니다.`));
 }
 
 /**
  * #7 금형 중복 배정 — 다른 라인의 W/O 가 겹치는 시간에 같은 금형을 쓴다(사용자 2026-12-02). 같은 라인끼리는 보지 않는다.
  * 라인이 빈 쪽은 라인이 있는 상대와 다른 라인이다 — 저장의 409(`mold-occupancy.ts`)와 같은 판정이다.
  */
-export function checkMoldDoubleBooked(ids: bigint[], self: MoldSelf, rivals: MoldRivalWindow[]): ValidationFinding[] {
+export function checkMoldDoubleBooked(ids: bigint[], self: LineWindow, rivals: MoldRivalWindow[]): ValidationFinding[] {
   return ids
     .filter((id) => rivals.some((rival) => moldOverlaps(self, rival, id)))
     .map((id) => finding('BLOCK', MOLD_DOUBLE_BOOKED, 'plannedMoldId', moldMessage(id)));
 }
 
-export type MoldSelf = PlanWindow & { production_line_id: bigint | null };
+export type LineWindow = PlanWindow & { production_line_id: bigint | null };
 
-export function moldOverlaps(self: MoldSelf, rival: MoldRivalWindow, id: bigint): boolean {
+export function moldOverlaps(self: LineWindow, rival: MoldRivalWindow, id: bigint): boolean {
   const { planned_start_at: start, planned_end_at: end } = self;
   return start !== null && end !== null &&
     rival.mold_id === id && rival.production_line_id !== self.production_line_id &&
@@ -208,11 +210,11 @@ async function resourcesOf(prisma: PrismaService, workOrderIds: bigint[]) {
 export function rivalWindows(prisma: Pick<Prisma.TransactionClient, 'work_order'>, workOrderId: number | null, equipmentIds: bigint[]): Promise<RivalWindow[]> | RivalWindow[] {
   return when(equipmentIds, () => prisma.work_order.findMany({
     where: rivalWindowsWhere(workOrderId, equipmentIds),
-    select: { work_order_id: true, planned_equipment_id: true, planned_start_at: true, planned_end_at: true,
+    select: { work_order_id: true, production_line_id: true, planned_equipment_id: true, planned_start_at: true, planned_end_at: true,
       work_order_resource_assignment: { where: { resource_type_code: 'EQUIPMENT' }, select: { equipment_id: true } } },
   }).then(rows => rows.flatMap(row => [...new Set([row.planned_equipment_id, ...(row.work_order_resource_assignment ?? []).map(resource => resource.equipment_id)])]
     .filter((id): id is bigint => id !== null)
-    .map(id => ({ planned_equipment_id: id, planned_start_at: row.planned_start_at, planned_end_at: row.planned_end_at, work_order_id: row.work_order_id })))));
+    .map(id => ({ planned_equipment_id: id, production_line_id: row.production_line_id, planned_start_at: row.planned_start_at, planned_end_at: row.planned_end_at, work_order_id: row.work_order_id })))));
 }
 
 /** 금형 중복 상대 후보 — 같은 금형을 쓰는 다른 라인의 끝나지 않은 W/O. 계획 제안은 공정마다 라인이 달라 라인을 넘기지 않고(`undefined`) 다 받는다. */

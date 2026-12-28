@@ -639,19 +639,28 @@ describe('생산 계획 조회 · CRUD (e2e)', () => {
         });
         await prisma.item_resource_map.create({ data: { plant_id: farPlant.plant_id, item_id: order.item_id, mold_id: farMold.mold_id, is_default: true } });
 
-        // 확정은 설비 시간 중복을 막는다(7c6e09fa, #310) — 다른 날로 확정한 뒤 시각만 첫 W/O 와 겹치게 옮겨 「사용 중」을 본다.
-        const secondPlanId = await createPlan('2026-11-06', 10);
+        // 같은 라인·같은 날에 같은 설비를 쓰는 둘째 계획도 확정된다 — 이어서 만든다(사용자 2026-12-29).
+        const secondPlanId = await createPlan('2026-11-05', 10);
         await confirmPlan(secondPlanId);
         const [secondInjection] = await workOrdersOf(secondPlanId);
-        await prisma.work_order.update({
-          where: { work_order_id: secondInjection.work_order_id },
-          data: { planned_start_at: injection.planned_start_at, planned_end_at: injection.planned_end_at },
-        });
+        expect(secondInjection).toMatchObject({ planned_equipment_id: equipment.equipment_id, planned_start_at: injection.planned_start_at });
+        // 다른 라인의 W/O 가 그 시간에 그 설비를 쓰면 확정이 막힌다 — 라인이 빈 W/O 도 다른 라인으로 본다.
+        const rivals = { work_order_id: { in: [injection.work_order_id, secondInjection.work_order_id] } };
+        const elsewhere = await prisma.production_line.create({ data: { plant_id: plantId, line_code: `${PREFIX}-LN-EQ`, line_name: '계획검사설비겹침라인' } });
+        const thirdPlanId = await createPlan('2026-11-05', 10);
+        for (const rivalLine of [elsewhere.production_line_id, null]) {
+          await prisma.work_order.updateMany({ where: rivals, data: { production_line_id: rivalLine } });
+          const blocked = await request(app.getHttpServer()).post(`/api/planning/production-plans/${thirdPlanId}:confirm`).set('Cookie', cookie)
+            .set('Idempotency-Key', randomUUID()).set('If-Match', await etagOf(thirdPlanId)).expect(400);
+          expect(blocked.body.errors).toEqual([expect.objectContaining({ field: 'plannedEquipmentId', code: 'EQUIPMENT_DOUBLE_BOOKED' })]);
+        }
+        await prisma.work_order.updateMany({ where: rivals, data: { production_line_id: BigInt(lineId) } });
         const second = await request(app.getHttpServer())
           .get(`/api/production/work-orders/${secondInjection.work_order_id}/resource-recommendations`)
           .set('Cookie', cookie)
           .expect(200);
-        expect(second.body.equipments).toEqual([expect.objectContaining({ equipmentId: Number(equipment.equipment_id), busy: true })]);
+        // 추천도 같은 판정이라 사용 중이 아니다.
+        expect(second.body.equipments).toEqual([expect.objectContaining({ equipmentId: Number(equipment.equipment_id), busy: false })]);
         expect(second.body.molds.map((row: { moldId: number; source: string }) => [row.moldId, row.source])).toEqual([
           [Number(mold.mold_id), 'DEFAULT'],
           [Number(other.mold_id), 'MAPPED'],

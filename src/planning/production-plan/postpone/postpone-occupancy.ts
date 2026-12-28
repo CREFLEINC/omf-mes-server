@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 
 import { RELEASED_WORK_ORDER_STATUSES } from '../../../core/work-order';
+import { otherEquipmentLineWhere, sameLine } from '../../../production/work-order/equipment-occupancy';
 import { MOLD_DOUBLE_BOOKED, moldIdsOf, moldWhere, otherLineWhere } from '../../../production/work-order/mold-occupancy';
 import type { PostponeBlocker, PostponeMove } from './postpone-planner';
 
@@ -22,7 +23,7 @@ const moldMessage = (no: string) => `같은 시간에 다른 라인의 작업지
 
 /**
  * 밀린 W/O 의 새 시각으로 설비·금형 겹침을 본다 — W/O 수정·배포와 같은 규칙(`equipment-occupancy.ts`·`mold-occupancy.ts`)이다.
- * 밀리지 않는 W/O 는 지금 시각으로, 밀리는 W/O 끼리는 둘 다 새 시각으로 견준다. 금형은 다른 라인끼리만 본다.
+ * 밀리지 않는 W/O 는 지금 시각으로, 밀리는 W/O 끼리는 둘 다 새 시각으로 견준다. 설비·금형 모두 다른 라인끼리만 본다.
  */
 export async function occupancyBlockers(client: Prisma.TransactionClient, moves: readonly PostponeMove[]): Promise<PostponeBlocker[]> {
   const bookings = moves.flatMap((move) => move.workOrders.flatMap((work): Booking[] => {
@@ -42,9 +43,9 @@ export async function occupancyBlockers(client: Prisma.TransactionClient, moves:
     const earlier = bookings.slice(0, index).filter((other) => other.start < booking.end && other.end > booking.start);
     if (booking.equipmentIds.length > 0) {
       const ids = booking.equipmentIds;
-      const twin = earlier.find((other) => other.equipmentIds.some((id) => ids.includes(id)));
+      const twin = earlier.find((other) => other.equipmentIds.some((id) => ids.includes(id)) && !sameLine(booking.lineId, other.lineId));
       const rival = twin === undefined ? await client.work_order.findFirst({
-        where: { ...overlap, OR: [{ planned_equipment_id: { in: ids } }, { work_order_resource_assignment: { some: { resource_type_code: 'EQUIPMENT', equipment_id: { in: ids } } } }] },
+        where: { ...overlap, AND: [otherEquipmentLineWhere(booking.lineId)], OR: [{ planned_equipment_id: { in: ids } }, { work_order_resource_assignment: { some: { resource_type_code: 'EQUIPMENT', equipment_id: { in: ids } } } }] },
         select: { work_order_no: true }, orderBy: { work_order_id: 'asc' },
       }) : { work_order_no: twin.workOrderNo };
       if (rival !== null) blockers.push({ planId: booking.planId, code: EQUIPMENT_DOUBLE_BOOKED, message: equipmentMessage(rival.work_order_no) });
