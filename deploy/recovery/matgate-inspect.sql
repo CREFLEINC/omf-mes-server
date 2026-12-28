@@ -1,8 +1,12 @@
-SELECT production_line_id, line_code, line_name FROM mdm.production_line WHERE line_name ILIKE '%사출%' OR line_code ILIKE '%INJ%' ORDER BY 1;
-SELECT p.production_plan_id, p.plan_no, p.status_code, p.plan_date, p.planned_qty, l.line_name, s.shift_code, po.production_order_no, p.updated_at
-FROM planning.production_plan p
-LEFT JOIN mdm.production_line l ON l.production_line_id = p.planned_line_id
-LEFT JOIN mdm.shift s ON s.shift_id = p.planned_shift_id
-JOIN planning.production_order po ON po.production_order_id = p.production_order_id
-WHERE p.plan_date >= DATE '2026-12-28' OR p.updated_at >= TIMESTAMPTZ '2026-12-28 06:00Z'
-ORDER BY l.line_name NULLS LAST, p.plan_date, s.shift_code;
+SELECT w.work_order_id, w.work_order_no, w.status_code, w.production_plan_id, p.plan_no, p.status_code AS plan_status,
+  po.production_order_no, e.equipment_code, e.equipment_name, l.line_name,
+  w.planned_start_at AT TIME ZONE 'Asia/Ho_Chi_Minh' AS start_local, w.planned_end_at AT TIME ZONE 'Asia/Ho_Chi_Minh' AS end_local,
+  w.created_at, w.updated_at
+FROM production.work_order w
+LEFT JOIN planning.production_plan p ON p.production_plan_id = w.production_plan_id
+LEFT JOIN planning.production_order po ON po.production_order_id = p.production_order_id
+LEFT JOIN mdm.equipment e ON e.equipment_id = w.planned_equipment_id
+LEFT JOIN mdm.production_line l ON l.production_line_id = w.production_line_id
+WHERE w.created_at >= TIMESTAMPTZ '2026-12-27 17:00Z' OR w.work_order_no ILIKE 'WO-20261228%'
+ORDER BY w.work_order_id;
+SELECT plant_id, timezone_code FROM mdm.plant;
