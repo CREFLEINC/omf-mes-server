@@ -20,7 +20,7 @@ export function progressWhere(progress: Progress | undefined): Prisma.picking_or
 
 /** 요청 · W/O · 재고를 읽어야 거르거나 줄 세우는 조건이 있는가. 없으면 목록은 지시서 칸만으로 읽는다. */
 export function needsRequestOrder(query: PickingOrderQuery): boolean {
-  return query.sort === 'due' || query.dueFrom !== undefined || query.dueTo !== undefined || wordOf(query.q) !== undefined
+  return query.sort === 'due' || query.dueFrom !== undefined || query.dueTo !== undefined || wordOf(query.q) !== undefined || wordOf(query.lineQ) !== undefined
     || query.progress === 'PICKING' || query.progress === 'NO_STOCK' || query.progress === 'WAITING';
 }
 
@@ -71,24 +71,31 @@ function conditions(query: PickingOrderQuery): Prisma.Sql {
   if (query.dueTo !== undefined) parts.push(Prisma.sql`due.day <= ${query.dueTo}::date`);
   if (query.progress === 'PICKING') parts.push(Prisma.sql`picks.has_pick`);
   if (query.progress === 'NO_STOCK' || query.progress === 'WAITING') parts.push(Prisma.sql`NOT picks.has_pick`);
-  const word = wordOf(query.q);
-  if (word !== undefined) parts.push(matches(`%${word.replace(/[\\%_]/g, (c) => `\\${c}`)}%`));
+  const like = likeOf(query.q);
+  if (like !== undefined) parts.push(matches(like));
+  const line = likeOf(query.lineQ);
+  if (line !== undefined) parts.push(usedBy(Prisma.sql`ln.line_code ILIKE ${line} OR ln.line_name ILIKE ${line} OR ln.name_vi ILIKE ${line}`));
   return parts.length === 0 ? Prisma.empty : Prisma.sql`AND ${Prisma.join(parts, ' AND ')}`;
 }
 
-/** 요청 번호 · 요청 품목 · 자재를 쓸 W/O 와 라인. W/O 는 응답 `demandWorkOrders` 처럼 요청 머리나 줄에 적힌 것이고, 줄의 취소한 W/O 는 뺀다. */
+/** 요청 번호 · 요청 품목 · 자재를 쓸 W/O 와 라인. */
 function matches(like: string): Prisma.Sql {
   return Prisma.sql`(r.issue_request_no ILIKE ${like}
     OR EXISTS (SELECT 1 FROM logistics.material_issue_request_line rl JOIN mdm.item i ON i.item_id = rl.item_id
                 WHERE rl.material_issue_request_id = r.material_issue_request_id AND (i.item_code ILIKE ${like} OR i.item_name ILIKE ${like}))
-    OR EXISTS (SELECT 1
+    OR ${usedBy(Prisma.sql`x.work_order_no ILIKE ${like} OR ln.line_code ILIKE ${like}`)})`;
+}
+
+/** 자재를 쓸 W/O(`x`)나 그 라인(`ln`)이 조건에 맞는 요청. W/O 는 응답 `demandWorkOrders` 처럼 요청 머리나 줄에 적힌 것이고, 줄의 취소한 W/O 는 뺀다. */
+function usedBy(condition: Prisma.Sql): Prisma.Sql {
+  return Prisma.sql`EXISTS (SELECT 1
                  FROM (SELECT r.work_order_id AS id, true AS head UNION ALL SELECT r.demand_work_order_id, true
                        UNION ALL SELECT d.work_order_id, false FROM logistics.material_issue_request_line rl
                          JOIN logistics.material_issue_request_line_demand d ON d.material_issue_request_line_id = rl.material_issue_request_line_id
                         WHERE rl.material_issue_request_id = r.material_issue_request_id) used
                  JOIN production.work_order x ON x.work_order_id = used.id AND (used.head OR x.status_code <> 'CANCELLED')
                  LEFT JOIN mdm.production_line ln ON ln.production_line_id = x.production_line_id
-                WHERE x.work_order_no ILIKE ${like} OR ln.line_code ILIKE ${like}))`;
+                WHERE ${condition})`;
 }
 
 async function inProgress(db: Db, rows: OrderedRow[], progress: Progress | undefined): Promise<OrderedRow[]> {
@@ -100,4 +107,10 @@ async function inProgress(db: Db, rows: OrderedRow[], progress: Progress | undef
 function wordOf(q: string | undefined): string | undefined {
   const word = q?.trim();
   return word ? word : undefined;
+}
+
+/** 글자 그대로 찾는 ILIKE 무늬 — `%` · `_` 를 문자로 본다. */
+function likeOf(q: string | undefined): string | undefined {
+  const word = wordOf(q);
+  return word === undefined ? undefined : `%${word.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
 }
