@@ -24,7 +24,6 @@ export const PROPOSAL_REASONS = [
   'PLAN_QTY_EXCEEDS_ORDER',
   'EQUIPMENT_DOUBLE_BOOKED',
   'MOLD_DOUBLE_BOOKED',
-  'LINE_SHIFT_OCCUPIED',
 ] as const;
 export type ProposalReasonCode = (typeof PROPOSAL_REASONS)[number];
 

@@ -65,7 +65,7 @@ describe('계획 밀기 (e2e)', () => {
     await app.close();
   });
 
-  async function plan(date: string, shiftKey: 'DAY' | 'NIGHT', status = 'CONFIRMED', lineId = line) {
+  async function plan(date: string, shiftKey: 'DAY' | 'NIGHT', status = 'CONFIRMED', lineId = line, lineSequenceNo: number | null = null) {
     const key = `${PREFIX}-${++seq}`;
     const order = await prisma.production_order.create({ data: {
       production_order_no: `${key}-PO`, business_unit_id: fx.ids.unit, plant_id: plantId, item_id: fx.ids.fg, order_qty: 100, uom_id: fx.ids.uom,
@@ -73,7 +73,7 @@ describe('계획 밀기 (e2e)', () => {
     } });
     return (await prisma.production_plan.create({ data: {
       production_order_id: order.production_order_id, plan_no: `${key}-PP`, plan_date: new Date(`${date}T00:00:00.000Z`), planned_qty: 100,
-      uom_id: fx.ids.uom, bom_id: fx.ids.bom, routing_id: fx.ids.routing, status_code: status, planned_line_id: lineId, planned_shift_id: shift[shiftKey],
+      uom_id: fx.ids.uom, bom_id: fx.ids.bom, routing_id: fx.ids.routing, status_code: status, planned_line_id: lineId, planned_shift_id: shift[shiftKey], line_sequence_no: lineSequenceNo,
     } })).production_plan_id;
   }
   /** 그 계획의 주간 W/O 하나 — 그날 08:00~20:00. */
@@ -96,7 +96,7 @@ describe('계획 밀기 (e2e)', () => {
       .map(({ productionPlanId, versionNo }) => ({ productionPlanId, versionNo }));
   const planRow = (id: bigint) => prisma.production_plan.findUniqueOrThrow({ where: { production_plan_id: id } });
 
-  it('같은 라인의 뒤 계획이 근무일로 밀리고, 시작한 계획은 제자리에 두며 그 칸에 닿으면 막는다 — 저장하지 않는다', async () => {
+  it('같은 라인의 뒤 계획이 근무일로 밀리고, 시작한 계획은 제자리에 둔다 — 그 칸에 닿아도 막지 않고, 저장하지 않는다', async () => {
     const a = await plan(day(0), 'DAY');
     await workOrder(a, day(0), 'RELEASED', { moldId: mold });
     const b = await plan(day(0), 'NIGHT', 'DRAFT');
@@ -123,22 +123,21 @@ describe('계획 밀기 (e2e)', () => {
     expect(body.stayed).toEqual([expect.objectContaining({ productionPlanId: Number(started), planDate: day(3), reasonCode: 'WORK_STARTED' })]);
     const rivalNo = (await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: rival } })).work_order_no;
     expect(body.blockers).toEqual([
-      expect.objectContaining({ productionPlanId: Number(c), code: 'LINE_SHIFT_OCCUPIED' }),
       expect.objectContaining({ productionPlanId: Number(a), code: 'MOLD_DOUBLE_BOOKED', message: expect.stringContaining(rivalNo) }),
     ]);
     expect(await prisma.production_plan.findUniqueOrThrow({ where: { production_plan_id: a } })).toMatchObject({ plan_date: before.plan_date, version_no: before.version_no });
   });
 
-  it('밀린 계획끼리 같은 칸에 닿으면 막는다 — 휴일에 앉은 계획이 앞 계획과 같은 날로 간다', async () => {
+  it('밀린 계획끼리 같은 칸에 닿아도 막지 않는다 — 휴일에 앉은 계획이 앞 계획과 같은 날로 간다', async () => {
     const own = await fx.line('P1', 'L5', null);
     await plan(day(1), 'DAY', 'CONFIRMED', own);
-    const onHoliday = await plan(day(2), 'DAY', 'CONFIRMED', own);
+    await plan(day(2), 'DAY', 'CONFIRMED', own);
 
     const { body } = await preview(await plan(day(0), 'NIGHT', 'CONFIRMED', own), 1).expect(200);
 
-    // 월 야간 → 화 야간 · 화 주간 → 목 주간(수요일 휴일) · 수(휴일) 주간 → 목 주간 — 화 주간에서 밀린 계획과 겹친다.
+    // 월 야간 → 화 야간 · 화 주간 → 목 주간(수요일 휴일) · 수(휴일) 주간 → 목 주간.
     expect(body.plans.map((row: { toDate: string }) => row.toDate)).toEqual([day(1), day(3), day(3)]);
-    expect(body.blockers).toEqual([expect.objectContaining({ productionPlanId: Number(onHoliday), code: 'LINE_SHIFT_OCCUPIED' })]);
+    expect(body.blockers).toEqual([]);
   });
 
   it('앞 계획과 앞 교대는 밀지 않고, 근무일을 판정할 수 없는 날을 지나면 막는다', async () => {
@@ -236,18 +235,31 @@ describe('계획 밀기 (e2e)', () => {
       expect(await planRow(a)).toMatchObject({ plan_date: new Date(`${day(0)}T00:00:00.000Z`), version_no: 1 });
     });
 
-    it('막히면 아무것도 옮기지 않는다 — 칸은 409(meta), 시작한 계획은 400 screen', async () => {
+    it('같은 교대에서는 순서가 늦은 계획만 밀고, 새 날에서는 시작한 계획 뒤에 앞뒤를 지켜 선다(사용자 2026-12-29)', async () => {
       const own = await fx.line('P1', 'L8', null);
-      const a = await plan(day(0), 'DAY', 'CONFIRMED', own);
+      // 등록한 차례와 만드는 순서를 엇갈리게 둔다.
+      const last = await plan(day(0), 'DAY', 'CONFIRMED', own, 9);
+      const first = await plan(day(0), 'DAY', 'CONFIRMED', own, 1);
+      const chosen = await plan(day(0), 'DAY', 'CONFIRMED', own, 2);
+      const started = await plan(day(1), 'DAY', 'CONFIRMED', own, 4);
+      await workOrder(started, day(1), 'IN_PROGRESS', { lineId: own });
+
+      const { body } = await postpone(chosen, 1, await sendable(chosen, 1)).expect(200);
+
+      expect(body.plans.map((row: { productionPlanId: number; toDate: string }) => [row.productionPlanId, row.toDate])).toEqual([[Number(chosen), day(1)], [Number(last), day(1)]]);
+      const at = async (id: bigint) => { const row = await planRow(id); return [row.plan_date.toISOString().slice(0, 10), row.line_sequence_no]; };
+      expect(await Promise.all([first, started, chosen, last].map(at))).toEqual([[day(0), 1], [day(1), 4], [day(1), 5], [day(1), 6]]);
+    });
+
+    it('시작한 계획을 고르면 400 screen 이고 아무것도 옮기지 않는다', async () => {
+      const own = await fx.line('P1', 'L8S', null);
       const started = await plan(day(1), 'DAY', 'CONFIRMED', own);
       await workOrder(started, day(1), 'IN_PROGRESS', { lineId: own });
 
-      const occupied = await postpone(a, 1, await sendable(a, 1)).expect(409);
       const locked = await postpone(started, 1, [{ productionPlanId: Number(started), versionNo: 1 }]).expect(400);
 
-      expect(occupied.body).toMatchObject({ code: 'LINE_SHIFT_OCCUPIED', meta: { productionPlanId: Number(started), planDate: day(1) } });
       expect(locked.body.errors).toEqual([expect.objectContaining({ scope: 'screen', code: 'STATE_LOCKED' })]);
-      expect(await planRow(a)).toMatchObject({ plan_date: new Date(`${day(0)}T00:00:00.000Z`), version_no: 1 });
+      expect(await planRow(started)).toMatchObject({ plan_date: new Date(`${day(1)}T00:00:00.000Z`), version_no: 1 });
     });
 
     it('출고 요청 작업일을 새 생산일의 직전 근무일로 옮기고, 배포된 요청은 새 작업일이 오늘 뒤면 피킹을 닫고 대기로 되돌린다', async () => {

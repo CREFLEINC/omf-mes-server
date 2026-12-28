@@ -98,8 +98,8 @@ interface LastPlanRow {
 }
 
 /**
- * 라인마다 `from` 직전의 살아 있는 마지막 계획 — 계획일 → 교대 시작 → 계획 id 순으로 가장 늦은 것.
- * 살아 있는 계획은 칸 판정(`plan-slot.ts`)과 같다: 작성중·확정에서 W/O 가 모두 취소된 확정 계획과 취소된 ERP W/O 의 계획을 뺀다.
+ * 라인마다 `from` 직전의 살아 있는 마지막 계획 — 계획일 → 교대 시작 → 만드는 순서 → 계획 id 순으로 가장 늦은 것.
+ * 살아 있는 계획은 순서 매기기(`plan-slot.ts`)와 같다: 작성중·확정에서 W/O 가 모두 취소된 확정 계획과 취소된 ERP W/O 의 계획을 뺀다.
  * 결과는 `targets` 순서의 배열이고 계획이 없으면 그 자리가 null 이다.
  */
 export async function lastPlansBefore(
@@ -120,7 +120,7 @@ export async function lastPlansBefore(
         WHERE p.planned_line_id = t.line_id AND p.plan_date < t.from_date
           AND o.status_code <> 'CANCELLED'
           AND NOT (p.status_code = 'CONFIRMED' AND ${PLAN_CANCELLED_SQL})
-        ORDER BY p.plan_date DESC, s.start_time DESC NULLS LAST, p.production_plan_id DESC
+        ORDER BY p.plan_date DESC, s.start_time DESC NULLS LAST, p.line_sequence_no DESC NULLS LAST, p.production_plan_id DESC
         LIMIT 1) last`;
   const byIndex = new Map(rows.map((row) => [Number(row.idx) - 1, row]));
   return targets.map((_, index) => {

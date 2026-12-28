@@ -7,7 +7,6 @@ import { FgOverrideBody, judgeFgOverride } from './fg-override';
 import { WorkOrderSupplement } from '../production-plan/expand';
 import { activeCavityOf, cycleTimeEstimate, exceedsWindow, standardCycleQty } from '../production-plan/standard-cycle-time';
 import { PlanWindow, dayStartOf, dayWindow, localDate, shiftWindow, timeOfColumn } from '../production-plan/plan-window';
-import { PlanSlot, findSlotOccupant, planSlotOf, slotKey, slotMessage, slotMeta } from '../production-plan/plan-slot';
 import { Proposal, ProposalBasis, ProposalPlan } from './proposal-builder';
 import { DraftRef, ExistingDraftAction, draftActionOf, draftChoiceErrors, planSetErrors } from './plan-set-rules';
 import { TimeCorrection, TimeSource, TimedOperation, judgeTime, precedenceWarnings } from './plan-times';
@@ -89,14 +88,6 @@ export interface ConfirmJudgment {
   warnings: RevalidationWarning[];
   /** SYSTEM 시각을 다시 계산해 본문과 달라진 칸 — 확정은 다시 계산한 값을 저장한다. */
   corrections: TimeCorrection[];
-  /** 한 칸(라인·날·교대)에 계획 하나를 어긴 계획 — 확정은 409 `LINE_SHIFT_OCCUPIED`, 재검증은 오류로 낸다. */
-  slotConflicts: SlotConflict[];
-}
-
-export interface SlotConflict {
-  field: string;
-  message: string;
-  meta: Record<string, number | string>;
 }
 
 /**
@@ -113,9 +104,9 @@ export async function judgeConfirm(
 ): Promise<ConfirmJudgment> {
   const drafts = draftRefsOf(proposal);
   const choice = draftChoiceErrors(drafts, body);
-  if (choice.length > 0) return { resolved: [], errors: choice, warnings: [], corrections: [], slotConflicts: [] };
+  if (choice.length > 0) return { resolved: [], errors: choice, warnings: [], corrections: [] };
   const planSet = planSetErrors(proposal.plans.length > 0, drafts, draftActionOf(drafts, body), body);
-  if (planSet.length > 0) return { resolved: [], errors: planSet, warnings: [], corrections: [], slotConflicts: [] };
+  if (planSet.length > 0) return { resolved: [], errors: planSet, warnings: [], corrections: [] };
   const { order } = proposal;
   const refs = await readReferences(client, body);
   const usable = new Set((facts.usableRoutings.get(pairKey(order.plant_id, order.item_id)) ?? []).map((row) => row.routing_id));
@@ -249,45 +240,7 @@ export async function judgeConfirm(
     }];
   });
 
-  return { resolved, errors, warnings, corrections, slotConflicts: await slotConflictsOf(client, proposal, body, resolved) };
-}
-
-/**
- * 한 칸(라인·계획일·교대)에 계획 하나 — 같은 요청의 계획끼리 겹친 것(`meta.otherField`)과, 그 칸에 이미 있는 다른 살아 있는 계획.
- * 이 요청이 고치는 작성중 계획과 「새로」가 지울 작성중 계획은 자리를 비운 것으로 본다. 잠그지 않고 읽는다 — 잠근 판정은 확정 전개(`assertSlotFree`)가 한다.
- */
-async function slotConflictsOf(
-  client: Prisma.TransactionClient,
-  proposal: Proposal,
-  body: ProposalConfirmBody,
-  resolved: readonly ResolvedPlan[],
-): Promise<SlotConflict[]> {
-  const leaving = [
-    ...resolved.flatMap((plan) => (plan.proposal.saved === undefined ? [] : [plan.proposal.saved.production_plan_id])),
-    ...(body.existingDraftAction === 'REPLACE' ? proposal.drafts.map(({ row }) => row.production_plan_id) : []),
-  ];
-  const conflicts: SlotConflict[] = [];
-  const firstOf = new Map<string, number>();
-  for (const plan of resolved) {
-    const slot: PlanSlot | null = planSlotOf({
-      lineId: idOf(plan.body.plannedLineId), planDate: new Date(`${plan.body.planDate}T00:00:00.000Z`), shiftId: plan.shiftId,
-    });
-    if (slot === null) continue;
-    const field = `plans[${plan.index}].plannedShiftId`;
-    const first = firstOf.get(slotKey(slot));
-    if (first !== undefined) {
-      conflicts.push({
-        field,
-        message: '같은 요청의 다른 계획과 라인·날짜·교대가 같습니다. 한 칸에는 계획 하나만 둘 수 있습니다.',
-        meta: { field, otherField: `plans[${first}].plannedShiftId`, productionLineId: Number(slot.lineId), planDate: plan.body.planDate, shiftId: Number(slot.shiftId) },
-      });
-      continue;
-    }
-    firstOf.set(slotKey(slot), plan.index);
-    const occupant = await findSlotOccupant(client, slot, leaving);
-    if (occupant !== null) conflicts.push({ field, message: slotMessage(occupant), meta: slotMeta(slot, occupant, field) });
-  }
-  return conflicts;
+  return { resolved, errors, warnings, corrections };
 }
 
 export const PLAN_DATE_SOURCE_MISMATCH = 'PLAN_DATE_SOURCE_MISMATCH';

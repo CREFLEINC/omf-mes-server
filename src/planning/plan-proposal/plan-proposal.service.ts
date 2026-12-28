@@ -14,7 +14,7 @@ import { PlanConfirmService, isDuplicateWorkOrderNo } from '../production-plan/p
 import { PlanDateRow, calendarsOfPlans } from '../production-plan/plan-date-calendar';
 import { assertWithinOrder, isPlanCancelled } from '../production-plan/plan-quantity';
 import { MOLD_DOUBLE_BOOKED } from '../../production/work-order/mold-occupancy';
-import { LINE_SHIFT_OCCUPIED } from '../production-plan/plan-slot';
+import { planSlotOf, sameSlot, takeSequence } from '../production-plan/plan-slot';
 import { deleteDrafts, splitChildConflict } from './draft-replace';
 import { ExistingDraftAction, draftChoiceErrors } from './plan-set-rules';
 import { Proposal, buildProposals } from './proposal-builder';
@@ -221,10 +221,12 @@ export class PlanProposalService {
       updated_by: appUserId ?? null,
     };
     const saved = plan.proposal.saved;
+    const slot = planSlotOf({ lineId: values.planned_line_id, planDate: values.plan_date, shiftId: values.planned_shift_id });
     if (saved === undefined) {
       const created = await tx.production_plan.create({
         data: {
           ...values,
+          line_sequence_no: await takeSequence(tx, slot, []),
           production_order_id: proposal.order.production_order_id,
           plan_no: planNos.shift() as string,
           uom_id: proposal.order.uom_id,
@@ -235,9 +237,11 @@ export class PlanProposalService {
       });
       return { productionPlanId: created.production_plan_id, version: created.version_no };
     }
+    const oldSlot = planSlotOf({ lineId: saved.planned_line_id, planDate: saved.plan_date, shiftId: saved.planned_shift_id });
+    const moved = sameSlot(slot, oldSlot) ? {} : { line_sequence_no: await takeSequence(tx, slot, [saved.production_plan_id]) };
     const updated = await tx.production_plan.updateMany({
       where: { production_plan_id: saved.production_plan_id, version_no: saved.version_no, status_code: DRAFT },
-      data: { ...values, version_no: { increment: 1 } },
+      data: { ...values, ...moved, version_no: { increment: 1 } },
     });
     // basis.plans 가 판을 이미 견줬다 — 잠금 밖 경합의 마지막 그물이다.
     assertUpdated(updated.count, 'user', { code: 'VERSION_CONFLICT' });
@@ -246,7 +250,7 @@ export class PlanProposalService {
 
   /**
    * 취소 400 → OA 자동 W/O 공장 400 → 이미 처리됨 → 기존 작성중 계획 선택 없음 400 → basis·작성중 계획 판 409 → 지울 작성중 계획의 분할 자식 409 → 본문 검증 400
-   * → 한 칸에 계획 하나 409(`LINE_SHIFT_OCCUPIED`) 순.
+   * → 금형 중복 409 순.
    * 같은 판정을 잠그지 않고(채번 전) 한 번, 잠근 트랜잭션에서 한 번 한다.
    */
   private async check(client: Prisma.TransactionClient, orderId: bigint, body: ProposalConfirmBody): Promise<Checked> {
@@ -262,10 +266,9 @@ export class PlanProposalService {
     assertUnchanged(proposal, body);
     const pinned = splitChildConflict(proposal, body.existingDraftAction);
     if (pinned !== null) throw new ConflictException('user', pinned, { code: 'INVALID_STATE' });
-    const { resolved, errors, slotConflicts, moldConflicts } = await validatePlanInputs(client, proposal, facts, body, now);
+    const { resolved, errors, moldConflicts } = await validatePlanInputs(client, proposal, facts, body, now);
     if (errors.length > 0) throw new ContractException(HttpStatus.BAD_REQUEST, errors);
-    // 고칠 값이 아니라 다른 계획·W/O 와의 충돌이다 — 생산계획 등록·확정과 같은 409 로 낸다. 잠근 판정은 확정 전개가 한 번 더 한다.
-    if (slotConflicts.length > 0) throw new ConflictException(null, slotConflicts[0].message, { code: LINE_SHIFT_OCCUPIED, meta: slotConflicts[0].meta });
+    // 고칠 값이 아니라 다른 W/O 와의 충돌이다 — 생산계획 등록·확정과 같은 409 로 낸다. 잠근 판정은 확정 전개가 한 번 더 한다.
     if (moldConflicts.length > 0) throw new ConflictException(null, moldConflicts[0].message, { code: MOLD_DOUBLE_BOOKED, meta: moldConflicts[0].meta });
     return { already: false, proposal, resolved };
   }

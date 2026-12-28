@@ -9,7 +9,7 @@ import { CONSUMPTION_STATUS } from '../../../production/material-consumption/mat
 import { CONSUMPTION_TYPE_CANCEL } from '../../../core/lot/counted-consumption';
 import { startedByResultOnly, workOrdersWithResults } from '../../../production/work-order/live-inputs';
 import { isPlanCancelled } from '../plan-quantity';
-import { findSlotOccupant, LINE_SHIFT_OCCUPIED, slotKey, slotMessage } from '../plan-slot';
+import { compareSequence } from '../plan-slot';
 import { localDate, timeOfColumn } from '../plan-window';
 import { movedInstant, POSTPONE_SEARCH_EXTRA_DAYS, postponedDate } from './postpone-dates';
 import { occupancyBlockers } from './postpone-occupancy';
@@ -69,7 +69,7 @@ const workOrderSelect = {
 } as const;
 
 const planSelect = {
-  production_plan_id: true, plan_no: true, version_no: true, status_code: true, plan_date: true, planned_line_id: true, planned_shift_id: true,
+  production_plan_id: true, plan_no: true, version_no: true, status_code: true, plan_date: true, planned_line_id: true, planned_shift_id: true, line_sequence_no: true,
   shift: { select: { start_time: true } },
   production_order: { select: {
     production_order_id: true, production_order_no: true, erp_order_no: true, status_code: true, due_date: true, plant_id: true,
@@ -85,6 +85,10 @@ const alive = (plan: PlanRow): boolean =>
   !(plan.status_code === 'CONFIRMED' && isPlanCancelled(plan.work_order.map((work) => work.status_code)));
 
 const shiftStart = (plan: PlanRow): string | null => (plan.shift === null ? null : timeOfColumn(plan.shift.start_time));
+
+/** 같은 날에서 고른 계획보다 뒤 — 같은 교대 안에서는 만드는 순서가 늦은 것만이다. */
+const isLaterSameDay = (row: PlanRow, chosen: PlanRow, chosenStart: string): boolean =>
+  row.planned_shift_id === chosen.planned_shift_id ? compareSequence(row, chosen) > 0 : (shiftStart(row) ?? '') >= chosenStart;
 
 const locked = (plan: PlanRow, message: string): PostponePlan => ({
   lineId: plan.planned_line_id, moves: [], stayed: [], blockers: [{ planId: plan.production_plan_id, code: ERROR_CODE.STATE_LOCKED, message }],
@@ -109,10 +113,10 @@ export async function planPostpone(client: Prisma.TransactionClient, planId: big
     orderBy: [{ plan_date: 'asc' }, { production_plan_id: 'asc' }],
   });
   const later = rows
-    .filter((row) => alive(row) && (row.production_plan_id === planId || toDateString(row.plan_date) !== fromDate || (shiftStart(row) ?? '') >= start))
+    .filter((row) => alive(row) && (row.production_plan_id === planId || toDateString(row.plan_date) !== fromDate || isLaterSameDay(row, chosen, start)))
     .sort((a, b) => Number(b.production_plan_id === planId) - Number(a.production_plan_id === planId) ||
       a.plan_date.getTime() - b.plan_date.getTime() || (shiftStart(a) ?? '').localeCompare(shiftStart(b) ?? '') ||
-      Number(a.production_plan_id - b.production_plan_id));
+      compareSequence(a, b));
 
   const reasons = await stayReasons(client, later);
   const chosenReason = reasons.get(planId);
@@ -155,7 +159,7 @@ export async function planPostpone(client: Prisma.TransactionClient, planId: big
         message: `계획(${planNo})의 밀린 계획일 ${move.toDate} 이 오늘(${today})보다 앞입니다. 밀 근무일을 늘리세요.` });
     }
   }
-  blockers.push(...await slotBlockers(client, lineId, moves), ...await occupancyBlockers(client, moves));
+  blockers.push(...await occupancyBlockers(client, moves));
   return { lineId, moves, stayed, blockers };
 }
 
@@ -196,25 +200,4 @@ async function issuedWorkOrders(client: Prisma.TransactionClient, workOrderIds: 
     select: { work_order_id: true },
   });
   return new Set(requests.map((request) => request.work_order_id as bigint));
-}
-
-/** 새 칸 — 밀리지 않는 살아 있는 계획(제자리 계획 포함)과 겹치거나, 밀린 계획끼리 같은 칸에 닿으면 막는다. */
-async function slotBlockers(client: Prisma.TransactionClient, lineId: bigint, moves: readonly PostponeMove[]): Promise<PostponeBlocker[]> {
-  const blockers: PostponeBlocker[] = [];
-  const movingIds = moves.map((move) => move.plan.production_plan_id);
-  const taken = new Map<string, PostponeMove>();
-  for (const move of moves) {
-    if (move.toDate === null || move.plan.planned_shift_id === null) continue;
-    const slot = { lineId, planDate: new Date(`${move.toDate}T00:00:00.000Z`), shiftId: move.plan.planned_shift_id };
-    const planId = move.plan.production_plan_id;
-    const twin = taken.get(slotKey(slot));
-    if (twin !== undefined) {
-      blockers.push({ planId, code: LINE_SHIFT_OCCUPIED, message: slotMessage(twin.plan) });
-      continue;
-    }
-    taken.set(slotKey(slot), move);
-    const occupant = await findSlotOccupant(client, slot, movingIds);
-    if (occupant !== null) blockers.push({ planId, code: LINE_SHIFT_OCCUPIED, message: slotMessage(occupant) });
-  }
-  return blockers;
 }

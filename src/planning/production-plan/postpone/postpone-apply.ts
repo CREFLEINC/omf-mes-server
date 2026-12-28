@@ -8,7 +8,7 @@ import { refreshRequestDeadlines } from '../../../core/material-issue/request-de
 import { assertEquipmentOccupancy, lockEquipmentOccupancy } from '../../../production/work-order/equipment-occupancy';
 import { assertMoldOccupancy } from '../../../production/work-order/mold-occupancy';
 import { recordPlansPostponed } from '../../plan-proposal/proposal-audit';
-import { assertSlotFree } from '../plan-slot';
+import { planSlotOf, takeSequence } from '../plan-slot';
 import { rescheduleIssueRequests } from './postpone-issue-requests';
 import { planPostpone, PostponeMove } from './postpone-planner';
 
@@ -25,12 +25,12 @@ export interface PlanPostponeResult {
 }
 
 const VERSION_CONFLICT = 'VERSION_CONFLICT';
-/** 칸·금형은 409(meta 를 실은 원래 판정이 낸다), 나머지 막힘은 400 screen 이다(계약). */
-const CONFLICT_CODES = ['LINE_SHIFT_OCCUPIED', 'MOLD_DOUBLE_BOOKED'];
+/** 금형은 409(meta 를 실은 원래 판정이 낸다), 나머지 막힘은 400 screen 이다(계약). */
+const CONFLICT_CODES = ['MOLD_DOUBLE_BOOKED'];
 
 /**
  * 계획 밀기 — 미리 보기와 같은 판정(`planPostpone`)을 잠근 뒤 다시 하고, 미리 본 계획·판과 같을 때만 계획일과 W/O 시각을 옮긴다.
- * ⛔ 잠금 순서는 계획 확정과 같다 — 설비 점유 자물쇠 → 계획·W/O 행 → 칸 자물쇠(`assertSlotFree`). 같은 라인의 밀기는 라인 자물쇠로 줄 세운다.
+ * ⛔ 잠금 순서는 계획 확정과 같다 — 설비 점유 자물쇠 → 계획·W/O 행 → 칸 자물쇠(`takeSequence`). 같은 라인의 밀기는 라인 자물쇠로 줄 세운다.
  */
 export async function postponePlans(
   tx: Prisma.TransactionClient,
@@ -69,11 +69,13 @@ export async function postponePlans(
 
   const moves = plan.moves as (PostponeMove & { toDate: string })[];
   for (const move of moves) await apply(tx, move, actorId);
+  // 밀린 계획은 새 칸에서 앞뒤를 지킨 채 제자리 계획의 뒤에 선다 — 아직 놓지 않은 밀린 계획의 옛 번호는 세지 않는다.
+  const unplaced = moves.map((move) => move.plan.production_plan_id);
   for (const move of moves) {
-    const shiftId = move.plan.planned_shift_id;
-    if (shiftId !== null && plan.lineId !== null) {
-      await assertSlotFree(tx, { lineId: plan.lineId, planDate: new Date(`${move.toDate}T00:00:00.000Z`), shiftId }, move.plan.production_plan_id);
-    }
+    const slot = planSlotOf({ lineId: plan.lineId, planDate: new Date(`${move.toDate}T00:00:00.000Z`), shiftId: move.plan.planned_shift_id });
+    const sequenceNo = await takeSequence(tx, slot, unplaced);
+    await tx.production_plan.update({ where: { production_plan_id: move.plan.production_plan_id }, data: { line_sequence_no: sequenceNo } });
+    unplaced.shift();
     for (const work of move.workOrders) {
       await assertEquipmentOccupancy(tx, work.row.work_order_id);
       await assertMoldOccupancy(tx, work.row.work_order_id);
