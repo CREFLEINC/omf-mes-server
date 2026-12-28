@@ -26,7 +26,6 @@ import { assertOqcAcceptsResult, lotsNotHeldByOqc } from './oqc-lot-guard';
 import {
   ProductionResultCreate,
   ResultLotAllocation,
-  SlotRow,
   assertAllocations,
   assertNotClosed,
   assertQtyScale,
@@ -38,6 +37,7 @@ import {
   VOIDED,
 } from './production-result-rules';
 import { ProductionResultView, RecordedResultView, SplitResultView, loadLotAllocations, productionResultView } from './production-result-view';
+import { usableLots } from './result-correct-lots';
 import { assertDefectCodes, loadDefects, resolveDefectQty, writeDefects } from './result-defect';
 import { ReworkDefect, ReworkSplitView, splitReworkDefect, unrepairedQty } from './rework-defect-split';
 import { allocateBySession, loadAllocations } from './worker-allocation';
@@ -227,7 +227,7 @@ export class ProductionResultService {
       await assertReworkResultQty(tx, { workOrderId: BigInt(body.workOrderId), uomId: BigInt(body.uomId), quantities: prepared.quantities });
     }
     const allocations = keepsSourceLot ? [] : await this.allocationsOf(tx, prepared);
-    assertSlots(allocations, await this.slotsOf(tx, body.workOrderId, allocations));
+    assertSlots(allocations, await usableLots(tx, BigInt(body.workOrderId), allocations.map((allocation) => BigInt(allocation.lotId))));
     await assertOqcAcceptsResult(tx, BigInt(body.workOrderId), allocations.map((allocation) => BigInt(allocation.lotId)));
     // ⑥ 이 W/O 를 `FOR UPDATE` 로 잠근 뒤라 경합이 없다 — `uq_production_result_seq` 를 손으로 채운다.
     const max = await tx.production_result.aggregate({
@@ -340,8 +340,17 @@ export class ProductionResultService {
    */
   private async releaseUninspectedLots(tx: Tx, input: LotActivation): Promise<void> {
     if (input.lotIds.length === 0) return;
+    // 앞 W/O 의 LOT 을 이어 채우면 그 W/O 의 PQC 도 끝나 있어야 한다 — 앞 교대가 만든 몫이 검사 없이 정상이 되지 않게.
+    const lots = await tx.lot.findMany({ where: { lot_id: { in: input.lotIds } }, select: { lot_id: true, source_id: true } });
+    for (const sourceId of new Set(lots.map((lot) => lot.source_id))) {
+      const lotIds = lots.filter((lot) => lot.source_id === sourceId).map((lot) => lot.lot_id);
+      await this.releaseLotsOf(tx, { ...input, lotIds }, [...new Set([BigInt(input.workOrderId), sourceId])]);
+    }
+  }
+
+  private async releaseLotsOf(tx: Tx, input: LotActivation, workOrderIds: bigint[]): Promise<void> {
     const requests = await tx.inspection_request.findMany({
-      where: { work_order_id: BigInt(input.workOrderId), inspection_type_code: PQC, status_code: { not: CANCELLED } },
+      where: { work_order_id: { in: workOrderIds }, inspection_type_code: PQC, status_code: { not: CANCELLED } },
       select: {
         status_code: true,
         inspection_result: {
@@ -425,16 +434,6 @@ export class ProductionResultService {
     });
     if (lots.length > 1) throw one(field('lotAllocations', ERROR_CODE.REQUIRED, '양품을 담을 생산 LOT 을 골라 주세요.'));
     return lots.map((lot) => ({ lotId: Number(lot.lot_id), allocatedQty: quantities.good_qty }));
-  }
-
-  /** 배분 대상만 읽는다 — 슬롯 축은 코어 상수(`WORK_ORDER_LOT_SOURCE`)를 그대로 쓴다. */
-  private slotsOf(tx: Tx, workOrderId: number, allocations: readonly ResultLotAllocation[]): Promise<SlotRow[]> {
-    if (allocations.length === 0) return Promise.resolve([]);
-    const lot_id = { in: allocations.map((allocation) => BigInt(allocation.lotId)) };
-    return tx.lot.findMany({
-      where: { lot_id, source_type_code: WORK_ORDER_LOT_SOURCE, source_id: BigInt(workOrderId) },
-      select: { lot_id: true, lifecycle_status_code: true },
-    });
   }
 
   /** FK 존재 검증 — 없으면 400 `INVALID` 다. `P2003` 으로 흘리면 어느 칸인지 못 짚는다. */

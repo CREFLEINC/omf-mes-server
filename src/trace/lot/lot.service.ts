@@ -13,6 +13,7 @@ import {
   INITIAL_LOT_STATUS,
   IqcHandoverNotifier,
   LotRegistryService,
+  continuableLotIds,
   liveAllocatedQty,
   productReceivable,
   nextInboundMaterialLotNo,
@@ -40,6 +41,7 @@ import {
 } from './lot-rules';
 import { lotProgress } from './lot-progress';
 import { type FourMChangeRow, fourMChangeView } from '../../quality/inspection/four-m-change';
+import { sourceWorkOrders } from './lot-source-work-order';
 import { lotSplitDetail } from './lot-split-detail';
 import { HOLD_INCLUDE, HoldRow, LOT_VIEW_RELATIONS, LotDetail, LotRow, LotView, holdView, identifierView, lotView } from './lot-view';
 import { NOT_WIP, wipLotDetail, wipLotViews } from './lot-wip-view';
@@ -129,6 +131,8 @@ export class LotService {
       ]);
     }
     const workOrderId = assertId('workOrderId', query.workOrderId);
+    // 앞 W/O 가 채우다 만 LOT 이 자기 선발행 LOT 보다 먼저다(사용자 결정 2026-12-29).
+    const unfinished = currentOnly && workOrderId !== undefined ? await continuableLotIds(this.prisma, BigInt(workOrderId)) : [];
     const base: Prisma.lotWhereInput = {
       ...(query.lotIds === undefined ? {} : { lot_id: { in: query.lotIds } }),
       ...optional('item_id', assertId('itemId', query.itemId)),
@@ -138,8 +142,8 @@ export class LotService {
       // 「LOT 번호 정확 일치. 스캔 화면이 쓴다」(계약) — 부분 검색으로는 한 건을 못 집는다.
       ...optional('lot_no', query.lotNo),
       ...expiryWhere(query.expiryDateFrom, query.expiryDateTo),
-      // 목록은 제품 분리 자식까지(피처 013 R-10). 「현재 생산 LOT」 후보는 선발행 슬롯(원천 W/O)만이다.
-      ...(currentOnly ? workOrderWhere(workOrderId) : await workOrderFamilyWhere(this.prisma, workOrderId)),
+      // 목록은 제품 분리 자식까지(피처 013 R-10). 「현재 생산 LOT」 후보는 선발행 슬롯(원천 W/O)과 이어 채울 LOT 만이다.
+      ...(currentOnly ? { AND: [{ OR: [workOrderWhere(workOrderId), { lot_id: { in: unfinished } }] }] } : await workOrderFamilyWhere(this.prisma, workOrderId)),
       ...completedWhere(bool(query.completed)),
       ...(bool(query.heldOnly) === true ? { lot_hold: { some: { released_at: null } } } : {}),
       ...(query.q === undefined
@@ -168,12 +172,13 @@ export class LotService {
     // 목록의 `lotView` 는 보류를 `some()` 불리언으로만 쓴다 — 순서가 나가지 않아 정렬하지 않는다.
     const include = { lot_hold: true, lot_four_m_change: { select: { change_type_code: true, remarks: true } }, ...LOT_VIEW_RELATIONS } as const;
     if (currentOnly) {
-      // 한 W/O 의 선발행 슬롯만이라 후보가 적다 — 다 읽고 고른다. 받은 쪽(page·size)은 보지 않고 1쪽·1건으로 답한다.
-      const current = pickCurrentLot(await this.prisma.lot.findMany({ where, include }));
+      // 선발행 슬롯과 이어 채울 LOT 만이라 후보가 적다 — 다 읽고 고른다. 받은 쪽(page·size)은 보지 않고 1쪽·1건으로 답한다.
+      const candidates = await this.prisma.lot.findMany({ where, include, orderBy: { lot_id: 'asc' } });
+      const current = candidates.find((row) => unfinished.includes(row.lot_id)) ?? pickCurrentLot(candidates);
       const items = current === undefined ? [] : [current];
-      const wips = await wipLotViews(this.prisma, items);
+      const [wips, sourceOf] = await Promise.all([wipLotViews(this.prisma, items), sourceWorkOrders(this.prisma, items)]);
       return pagedResponse(
-        items.map((row) => omitEmpty({ ...lotView(row), ...(wips.get(row.lot_id) ?? NOT_WIP), fourMChange: fourMChangeView(row.lot_four_m_change) })),
+        items.map((row) => omitEmpty({ ...lotView(row), sourceWorkOrder: sourceOf(row), ...(wips.get(row.lot_id) ?? NOT_WIP), fourMChange: fourMChangeView(row.lot_four_m_change) })),
         items.length,
         pageRequest({ page: 1, size: 1 }),
       );
@@ -188,9 +193,9 @@ export class LotService {
       }),
       this.prisma.lot.count({ where, take: COUNT_TAKE }),
     ]);
-    const wips = await wipLotViews(this.prisma, rows);
+    const [wips, sourceOf] = await Promise.all([wipLotViews(this.prisma, rows), sourceWorkOrders(this.prisma, rows)]);
     return cappedPagedResponse(
-      rows.map((row) => omitEmpty({ ...lotView(row), ...(wips.get(row.lot_id) ?? NOT_WIP), fourMChange: fourMChangeView(row.lot_four_m_change) })),
+      rows.map((row) => omitEmpty({ ...lotView(row), sourceWorkOrder: sourceOf(row), ...(wips.get(row.lot_id) ?? NOT_WIP), fourMChange: fourMChangeView(row.lot_four_m_change) })),
       total,
       page,
     );
@@ -199,13 +204,14 @@ export class LotService {
   /** `withProgress` 는 **단건에만** 있다 — 계약이 ⌜목록에서는 LOT 마다 세게 되므로 기본은 끈다⌝. */
   async get(lotId: number, withProgress = false): Promise<{ detail: LotDetail; versionNo: number }> {
     const row = await this.row(lotId);
-    const [identifiers, { inbound, ...split }, wips] = await Promise.all([
+    const [identifiers, { inbound, ...split }, wips, sourceOf] = await Promise.all([
       this.prisma.lot_external_identifier.findMany({
         where: { lot_id: lotId },
         orderBy: { lot_external_identifier_id: 'asc' },
       }),
       lotSplitDetail(this.prisma, row),
       wipLotViews(this.prisma, [row]),
+      sourceWorkOrders(this.prisma, [row]),
     ]);
     // 반제품 수량 내역(피처 018 FR-019) — 단건만. 반제품이 아니면 칸이 없다.
     const wipDetail = await wipLotDetail(this.prisma, row);
@@ -213,6 +219,7 @@ export class LotService {
       detail: {
         lot: omitEmpty({
           ...lotView(row),
+          sourceWorkOrder: sourceOf(row),
           ...(wips.get(row.lot_id) ?? NOT_WIP),
           ...(wipDetail ?? {}),
           ...split,
