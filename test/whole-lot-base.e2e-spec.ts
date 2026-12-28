@@ -140,7 +140,7 @@ describe('생산 창고 LOT 통째 — 표시·추천 (e2e)', () => {
     expect([order.whole_lot, order.picking_line]).toEqual([true, []]);
   });
 
-  it('Q17·US1-4 보충 지시는 wholeLot=false · 지금 배정(요청만큼) · 일부 출고는 분할 LOT', async () => {
+  it('Q17·US1-4 보충 지시는 wholeLot=false · 품목 단위(LOT 을 미리 정하지 않음) · 일부 출고는 분할 LOT', async () => {
     const s = await fx.scene();
     const mat = await fx.warehouse(fx.ids.p1, `${s.code}-MAT`);
     const lot = await fx.lot(mat, 'Y', 100);
@@ -150,13 +150,13 @@ describe('생산 창고 LOT 통째 — 표시·추천 (e2e)', () => {
     const row = await prisma.material_issue_request.findUniqueOrThrow({ where: { material_issue_request_id: requestId }, include: { material_issue_request_line: true } });
     expect([row.whole_lot, row.material_issue_request_line[0].whole_lot]).toEqual([false, false]);
     const [order] = await fx.pickings(requestId);
-    expect(order.picking_line.map((line) => line.planned_qty.toNumber())).toEqual([30]);
+    expect([order.item_level, order.picking_line]).toEqual([true, []]);
     const list = await fx.orders({ statusCode: 'REGISTERED', wholeLot: 'false' }).expect(200);
     expect(list.body.items.find((item: { pickingOrderId: number }) => item.pickingOrderId === Number(order.picking_order_id))).toMatchObject({ wholeLot: false });
 
     await fx.pick(requestId, 30);
     await fx.issue(requestId, 30);
-    const issued = await prisma.goods_issue_line.findFirstOrThrow({ where: { picking_line_id: order.picking_line[0].picking_line_id } });
+    const issued = await prisma.goods_issue_line.findFirstOrThrow({ where: { picking_line: { picking_order_id: order.picking_order_id } } });
     expect(issued.lot_id).not.toBe(lot.lotId);
   });
 

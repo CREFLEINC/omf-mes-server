@@ -32777,7 +32777,7 @@
      },
      "itemLevel": {
       "type": "boolean",
-      "description": "품목 단위 지시서 — 품목과 남은 수량(items)만 있고 lines 는 집은 LOT 뿐이다. 집은 것이 없으면 lines 는 빈 배열이다. :pick 대신 :pick-item 으로 집는다. 거짓이거나 키가 없으면 지금처럼 lines 의 LOT 을 :pick 으로 집는다. 근거: 품목 단위 피킹 2단계 · 재고 없는 요청(사용자 결정 2026-12-26)",
+      "description": "품목 단위 지시서 — 품목과 남은 수량(items)만 있고 lines 는 집은 LOT 뿐이다. 집은 것이 없으면 lines 는 빈 배열이다. :pick 대신 :pick-item 으로 집는다. 거짓이거나 키가 없으면 지금처럼 lines 의 LOT 을 :pick 으로 집는다. 창고 보충 요청(직접 · 자동 · W/O 부족분)은 모두 품목 단위로 낸다 — 거짓인 보충 지시서는 2026-12-28 전에 낸 것이다. 근거: 품목 단위 피킹 2단계 · 재고 없는 요청(사용자 결정 2026-12-26) · LOT 미리 배정하지 않기(사용자 결정 2026-12-28)",
       "example": true
      },
      "warehouseName": {

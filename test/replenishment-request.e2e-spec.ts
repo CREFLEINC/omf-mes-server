@@ -102,8 +102,7 @@ describe('창고 보충 직접 요청 (e2e)', () => {
       remarks: '라인 증설',
     });
     const [picking] = await fx.pickings(BigInt(made.materialIssueRequestId));
-    expect(picking).toMatchObject({ warehouse_id: w.MAT.warehouseId, status_code: 'REGISTERED', assigned_worker_id: null });
-    expect(picking.picking_line.reduce((s, l) => s + l.planned_qty.toNumber(), 0)).toBe(100);
+    expect(picking).toMatchObject({ warehouse_id: w.MAT.warehouseId, status_code: 'REGISTERED', assigned_worker_id: null, item_level: true, picking_line: [] });
     const events = await prisma.notification_event.count({ where: { event_type_code: 'MATERIAL_PICKING_REQUESTED', aggregate_type_code: 'PICKING_ORDER', aggregate_id: picking.picking_order_id } });
     expect(events).toBe(1);
   });
@@ -281,24 +280,5 @@ describe('창고 보충 직접 요청 (e2e)', () => {
     expect(created201(done.body)).toBe(true);
     expect(done.body.requests).toEqual([expect.objectContaining({ sourceWarehouseId: Number(shelf.warehouseId), lineCount: 1 })]);
     expect(await prisma.material_issue_request.count({ where: { source_warehouse_id: shelf.warehouseId } })).toBe(1);
-  });
-
-  it('배정은 열린 피킹 지시가 LOT 에 잡아 두고 아직 집지 않은 양을 빼고 센다 — 두 요청이 한 LOT 을 넘치게 받지 않는다(사용자 결정 2026-12-21)', async () => {
-    const shelf = await fx.warehouse(fx.ids.p1, 'MAT4', 'MATERIAL');
-    const older = await fx.stock(shelf, 'Y', 100, '2026-09-01T00:00:00Z');
-    const newer = await fx.stock(shelf, 'Y', 100, '2026-09-02T00:00:00Z');
-    const ask = async (qty: number) => {
-      const made = await fx.create({ productionWarehouseId: w.PROD.warehouseId, lines: [{ item: 'Y', qty, source: shelf.warehouseId }] }).expect(201);
-      const id = BigInt(made.body.requests[0].materialIssueRequestId);
-      const [order] = await fx.pickings(id);
-      return { id, lines: [...order.picking_line].sort((x, y) => x.line_no - y.line_no).map((l) => [l.lot_id, l.planned_qty.toNumber()]) };
-    };
-    const a = await ask(30);
-    expect(a.lines).toEqual([[older, 30]]);
-    // 집은 30 은 이미 가용에서 빠졌다 — A 의 계획을 한 번 더 빼면 B 가 older 40 · newer 40 을 받는다.
-    await fx.pick(a.id, 30);
-    expect((await ask(80)).lines).toEqual([[older, 70], [newer, 10]]);
-    // B 가 older 70 을 잡았다 — 빼지 않으면 C 도 older 를 받아 늦게 집는 쪽이 재고 부족에 막힌다.
-    expect((await ask(20)).lines).toEqual([[newer, 20]]);
   });
 });

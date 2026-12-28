@@ -13,8 +13,8 @@ import { recordRequestAudit, type RequestAuditWorker } from './request-lifecycle
  *
  * 줄을 출고 자재 창고별로 묶어(FR-007) 창고마다 요청 한 장. (출고 자재 창고, 품목) 쌍을 잠근 뒤 쓸 수 있는 양
  * (가용 − 예정)까지만 요청하고 넘는 양은 줄의 부족으로 남긴다. 쓸 수 있는 양이 0 인 줄은 만들지 않는다(건너뛴 줄).
- * W/O 가 부른 몫(`demandQty`)은 재고와 상관없이 전부 요청한다 — 그 요청은 품목 단위 지시서로 내고, 자재가 들어오면 그때 찍는다(사용자 결정 2026-12-26).
- * 만든 요청은 같은 트랜잭션에서 배포한다(003 `MaterialIssueReleaser` — 피킹 지시·인계 알림, 담당자 없음).
+ * W/O 가 부른 몫(`demandQty`)은 재고와 상관없이 전부 요청한다 — 자재가 들어오면 그때 찍는다(사용자 결정 2026-12-26).
+ * 만든 요청은 같은 트랜잭션에서 배포한다(003 `MaterialIssueReleaser` — 품목 단위 피킹 지시·인계 알림, 담당자 없음).
  *
  * ⛔ 채번은 부르는 쪽이 트랜잭션 밖에서 `sourceGroups` 수만큼 한다 — 안에서 부르면 한 요청이 커넥션을 둘 쥔다. 못 쓴 번호는 결번이다.
  * 모든 줄을 건너뛰면 요청이 없다 — 그 판단(409 인지 실행 기록인지)은 부르는 쪽 몫이다.
@@ -142,7 +142,6 @@ export class ReplenishmentCreator {
       await this.releaser.release(tx, requestId, numbers.pickingNos[index], input.actorId, {
         now: input.now,
         worker: input.worker,
-        itemLevel: rows.some((row) => row.line.demandQty?.gt(0)),
         ...(input.zaloNotBefore === undefined ? {} : { zaloNotBefore: input.zaloNotBefore }),
       });
       result.requests.push({ requestId, sourceWarehouseId, lines: rows });

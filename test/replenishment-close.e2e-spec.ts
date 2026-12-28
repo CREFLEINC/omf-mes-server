@@ -132,16 +132,16 @@ describe('창고 보충 요청 취소·잔량 마감·수령 요약 (e2e)', () =
   it('PDA 가 집는 중에 취소하면 집기를 기다렸다가 409 — 취소된 지시서에 집힘이 남지 않는다', async () => {
     const id = await create('W', 20);
     const [order] = await fx.pickings(id);
-    const [line] = order.picking_line;
+    const { lot_id: lotId, lot_no: lotNo } = await prisma.lot.findFirstOrThrow({ where: { item_id: fx.items.W } });
     const { worker_no: workerNo } = await prisma.worker.create({ data: {
       worker_no: `${PREFIX}-W`, worker_name: 'PDA', business_unit_id: fx.ids.unit, plant_id: fx.ids.p1, status_code: 'EMPLOYED',
     } });
-    const pick = () => request(app.getHttpServer()).post(`/api/logistics/picking-orders/${order.picking_order_id}/lines/${line.picking_line_id}:pick`)
+    const pick = () => request(app.getHttpServer()).post(`/api/logistics/picking-orders/${order.picking_order_id}:pick-item`)
       .set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).set('X-Worker-No', workerNo)
-      .send({ pickedQty: 20, businessDate: '2026-11-05', occurredAt: '2026-11-05T01:00:00.000Z' });
+      .send({ lotNo, qty: 20, businessDate: '2026-11-05', occurredAt: '2026-11-05T01:00:00.000Z' });
 
     const [picked, cancelled] = await whileLocked(
-      prisma, (tx) => tx.$queryRaw`SELECT 1 FROM inventory.inventory_balance WHERE lot_id = ${line.lot_id} FOR UPDATE`,
+      prisma, (tx) => tx.$queryRaw`SELECT 1 FROM inventory.inventory_balance WHERE lot_id = ${lotId} FOR UPDATE`,
       async (release) => {
         const picking = pick().then((res) => res.status);
         await untilLockWaits(prisma, 1);
