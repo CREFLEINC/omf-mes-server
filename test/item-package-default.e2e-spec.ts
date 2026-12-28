@@ -82,6 +82,23 @@ describe('피처 014 S1 — 품목 패키징 기본값 (e2e)', () => {
     expect(cleared.body).toMatchObject({ defaultPackageUomId: null, defaultPackageCount: null });
   });
 
+  it('대차 적재 수량을 저장하고, 안 보내면 그대로 두고, null 이면 지운다 — 소포장으로 나누어떨어지지 않아도 된다', async () => {
+    await put({ defaultPackageUomId: Number(roll), defaultPackageCount: 20 }, 200);
+    expect((await put({ cartLoadQty: 18 }, 200)).body).toMatchObject({ cartLoadQty: 18, defaultPackageCount: 20 });
+    expect((await put({}, 200)).body.cartLoadQty).toBe(18);
+    await put({ cartLoadQty: 0 }, 400);
+    expect((await put({ cartLoadQty: null, defaultPackageUomId: null, defaultPackageCount: null }, 200)).body.cartLoadQty).toBeNull();
+  });
+
+  it.each(['SEMI_FINISHED', 'FINISHED'])('%s 에는 대차 적재 수량을 넣을 수 없고, 비우는 것은 된다', async (type) => {
+    const made = await prisma.item.create({
+      data: { item_code: `${PREFIX}-${type}`, item_name: '만드는 품목', item_type_code: type, base_uom_id: ea, lot_controlled: true },
+    });
+    const refused = await put({ cartLoadQty: 24 }, 400, made.item_id);
+    expect(refused.body.errors[0]).toMatchObject({ field: 'cartLoadQty', code: 'INVALID' });
+    await put({ cartLoadQty: null }, 200, made.item_id);
+  });
+
   it('US5-2 Q15 하나만 넣으면 400 이고 저장하지 않는다', async () => {
     const before = await prisma.item.findUniqueOrThrow({ where: { item_id: itemId } });
     const onlyUom = await put({ defaultPackageUomId: Number(roll), defaultPackageCount: null }, 400);

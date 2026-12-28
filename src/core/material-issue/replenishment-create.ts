@@ -4,7 +4,7 @@ import { DocumentStateService } from '../document-state';
 import { PickingHandoverNotifier } from '../picking';
 import { type ArrivalDeadline, earliestDeadline, workOrderDeadlines } from './arrival-deadline';
 import { availableQty, lockPairs, pairKey, plannedLines, sumPlanned } from './planned-stock';
-import { fitToPackage, itemPackages, type ItemPackage } from './package-rounding';
+import { fitToPackage, requestUnits, type RequestUnit } from './package-rounding';
 import { MaterialIssueReleaser } from './release-request';
 import { recordRequestAudit, type RequestAuditWorker } from './request-lifecycle';
 
@@ -66,8 +66,12 @@ export interface CappedLine {
   requested: Prisma.Decimal;
   shortage: Prisma.Decimal;
   freeQty: Prisma.Decimal;
-  /** 소포장 배수로 맞춰 요청이 필요 수량보다 커진 줄만 — 요청 줄의 `required_qty`·`package_qty`. */
+  /** 소포장·대차 배수로 맞춰 요청이 필요 수량보다 커진 줄인가 — 그 줄만 `required_qty` 를 남긴다. */
+  fitted?: boolean;
+  /** 소포장으로 맞춘 줄만 — 요청 줄의 `package_qty`. */
   packageQty?: Prisma.Decimal | null;
+  /** 대차로 나르는 품목이면 늘 — 요청 줄의 `cart_load_qty`. */
+  cartLoadQty?: Prisma.Decimal | null;
 }
 
 export interface ReplenishmentCreated {
@@ -90,7 +94,7 @@ export function planLines(
   lines: readonly ReplenishmentLine[],
   available: ReadonlyMap<string, Prisma.Decimal>,
   planned: ReadonlyMap<string, Prisma.Decimal>,
-  packages: ReadonlyMap<bigint, ItemPackage> = new Map(),
+  units: ReadonlyMap<bigint, RequestUnit> = new Map(),
 ): { kept: CappedLine[]; skipped: CappedLine[] } {
   const used = new Map<string, Prisma.Decimal>();
   const kept: CappedLine[] = [];
@@ -98,13 +102,13 @@ export function planLines(
   for (const line of lines) {
     const key = pairKey(line.sourceWarehouseId, line.itemId);
     const free = Prisma.Decimal.max((available.get(key) ?? ZERO).minus(planned.get(key) ?? ZERO).minus(used.get(key) ?? ZERO), ZERO);
-    // 소포장 배수로 맞춘 양을 가용에서 자른다. 부족은 필요 수량 기준이다 — 맞춤 때문에 부족이 생기지 않는다.
-    const fit = fitToPackage(line.requestedQty, line.uomId, packages.get(line.itemId));
-    const demand = fitToPackage(line.demandQty ?? ZERO, line.uomId, packages.get(line.itemId)).requestedQty;
+    // 소포장(대차 품목은 대차) 배수로 맞춘 양을 가용에서 자른다. 부족은 필요 수량 기준이다 — 맞춤 때문에 부족이 생기지 않는다.
+    const fit = fitToPackage(line.requestedQty, line.uomId, units.get(line.itemId));
+    const demand = fitToPackage(line.demandQty ?? ZERO, line.uomId, units.get(line.itemId)).requestedQty;
     const requested = Prisma.Decimal.max(demand, Prisma.Decimal.min(fit.requestedQty, free));
     const shortage = Prisma.Decimal.max(line.requestedQty.minus(requested), ZERO);
-    const packageQty = fit.packageQty !== null && requested.greaterThan(line.requestedQty) ? fit.packageQty : null;
-    const row = { line, requested, shortage, freeQty: free, packageQty };
+    const fitted = fit.requiredQty !== null && requested.greaterThan(line.requestedQty);
+    const row = { line, requested, shortage, freeQty: free, fitted, packageQty: fitted ? fit.packageQty : null, cartLoadQty: fit.cartLoadQty };
     if (requested.lte(0)) {
       skipped.push(row);
       continue;
@@ -130,8 +134,8 @@ export class ReplenishmentCreator {
       availableQty(tx, sources, itemIds),
       plannedLines(tx, { warehouseIds: sources, itemIds }).then(sumPlanned),
     ]);
-    const packages = await itemPackages(tx, itemIds, input.issueWorkDate);
-    const { kept, skipped } = planLines(await openLines(tx, input), available, planned, packages);
+    const units = await requestUnits(tx, itemIds, input.issueWorkDate);
+    const { kept, skipped } = planLines(await openLines(tx, input), available, planned, units);
     const deadlineOf = await requestDeadlines(tx, input, kept);
 
     const result: ReplenishmentCreated = { requests: [], skippedLines: skipped };
@@ -183,14 +187,15 @@ export class ReplenishmentCreator {
     });
     const id = header.material_issue_request_id;
     const created = await tx.material_issue_request_line.createManyAndReturn({
-      data: rows.map(({ line, requested, shortage, packageQty }, index) => ({
+      data: rows.map(({ line, requested, shortage, fitted, packageQty, cartLoadQty }, index) => ({
         material_issue_request_id: id,
         line_no: index + 1,
         item_id: line.itemId,
         requested_qty: requested,
         shortage_qty: shortage,
-        required_qty: packageQty == null ? null : line.requestedQty,
+        required_qty: fitted === true ? line.requestedQty : null,
         package_qty: packageQty ?? null,
+        cart_load_qty: cartLoadQty ?? null,
         uom_id: line.uomId,
         created_by: actor,
       })),

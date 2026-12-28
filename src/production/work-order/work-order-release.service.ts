@@ -109,7 +109,7 @@ export class WorkOrderReleaseService {
     const short = shortageByLine(picking.shortages);
     const lines = fitted.map((line) => {
       const fit = settleFitToAllocation(
-        { requestedQty: line.requested_qty, requiredQty: line.required_qty, packageQty: line.package_qty },
+        { requestedQty: line.requested_qty, requiredQty: line.required_qty, packageQty: line.package_qty, cartLoadQty: line.cart_load_qty },
         short.get(line.line_no) ?? new Prisma.Decimal(0),
       );
       return { ...line, requested_qty: fit.requestedQty, required_qty: fit.requiredQty, package_qty: fit.packageQty };
