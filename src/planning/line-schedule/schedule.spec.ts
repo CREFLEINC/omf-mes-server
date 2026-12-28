@@ -22,17 +22,27 @@ const BEFORE = at('02-28 12:00');
 describe('라인 예상 시각', () => {
   it('준비 시간 — 같은 품목이면 0, 품목이 바뀌면 퍼징, 금형도 바뀌면 교체까지, 사람이 정하면 그 값', () => {
     const next = plan(2, 1);
-    expect(setupMinutesOf(next, null)).toBe(120);
-    expect(setupMinutesOf(next, { itemId: 2n, moldId: 9 })).toBe(0);
-    expect(setupMinutesOf(next, { itemId: 1n, moldId: 1 })).toBe(120);
-    expect(setupMinutesOf(next, { itemId: 1n, moldId: 2 })).toBe(60);
-    expect(setupMinutesOf({ ...next, moldId: null }, { itemId: 1n, moldId: null })).toBe(120);
-    expect(setupMinutesOf({ ...next, setupMinutes: 90 }, { itemId: 2n, moldId: 2 })).toBe(90);
+    expect(setupMinutesOf(next, null)).toBe(60);
+    expect(setupMinutesOf(next, { itemId: 2n, moldId: 9, busyUntil: at('03-01 06:00') })).toBe(0);
+    expect(setupMinutesOf(next, { itemId: 1n, moldId: 1, busyUntil: at('03-01 06:00') })).toBe(120);
+    expect(setupMinutesOf(next, { itemId: 1n, moldId: 2, busyUntil: at('03-01 06:00') })).toBe(60);
+    expect(setupMinutesOf({ ...next, moldId: null }, { itemId: 1n, moldId: null, busyUntil: at('03-01 06:00') })).toBe(120);
+    expect(setupMinutesOf({ ...next, setupMinutes: 90 }, { itemId: 2n, moldId: 2, busyUntil: at('03-01 06:00') })).toBe(90);
     expect(setupMinutesOf({ ...next, setupMinutes: 0 }, null)).toBe(0);
   });
 
+  it('라인이 멈췄다 다시 돌면 같은 품목이어도 퍼징한다 — 앞 계획이 교대를 넘겨 돌았으면 멈춘 것이 아니다', () => {
+    const next = plan(1, 1, { windowStart: at('03-02 06:00'), windowEnd: at('03-02 18:00') });
+    const setups = (rows: SchedulePlan[]) => scheduleLine(rows, spans, null, BEFORE).map((row) => row.setupMinutes);
+    // 야간이 비었다 — 금형이 바뀌면 퍼징은 한 번만 하고 교체를 더한다.
+    expect(setups([plan(1, 2), next])).toEqual([60, 60]);
+    expect(setups([plan(2, 2), next])).toEqual([60, 120]);
+    expect(setups([plan(1, 2), plan(1, 2, { windowStart: at('03-01 18:00'), windowEnd: at('03-02 06:00') }), next])).toEqual([60, 0, 0]);
+    expect(setups([plan(1, 22), next])).toEqual([60, 0]);
+  });
+
   it('차례로 선다 — 품목이 바뀔 때만 준비 시간이 들고 휴식은 건너뛴다', () => {
-    const rows = scheduleLine([plan(1, 2), plan(1, 2), plan(2, 1)], spans, { itemId: 1n, moldId: 1 }, BEFORE);
+    const rows = scheduleLine([plan(1, 2), plan(1, 2), plan(2, 1)], spans, { itemId: 1n, moldId: 1, busyUntil: at('03-01 06:00') }, BEFORE);
     expect(times(rows)).toEqual([
       ['03-01 06:00', '03-01 06:00', '03-01 08:00'],
       ['03-01 08:00', '03-01 08:00', '03-01 10:00'],
@@ -45,12 +55,12 @@ describe('라인 예상 시각', () => {
     const plans = [plan(1, 9, { started: true, startedAt: at('03-01 07:30') }), plan(2, 4)];
     const late = scheduleLine(plans, spans, null, at('03-01 07:30'));
     expect(times(late)).toEqual([[null, '03-01 07:30', '03-01 17:30'], ['03-01 17:30', '03-01 19:30', '03-02 00:30']]);
-    expect(times(plannedLine(plans, spans, { itemId: 1n, moldId: 1 }))).toEqual([
+    expect(times(plannedLine(plans, spans, { itemId: 1n, moldId: 1, busyUntil: at('03-01 06:00') }))).toEqual([
       ['03-01 06:00', '03-01 06:00', '03-01 16:00'], ['03-01 16:00', '03-01 18:00', '03-01 22:00'],
     ]);
     // 이미 절반을 만들었어도 계획 기준은 계획 수량 전부다.
     const half = [{ ...plans[0], remainingMs: HOUR }];
-    expect(times(plannedLine(half, spans, { itemId: 1n, moldId: 1 }))).toEqual([['03-01 06:00', '03-01 06:00', '03-01 16:00']]);
+    expect(times(plannedLine(half, spans, { itemId: 1n, moldId: 1, busyUntil: at('03-01 06:00') }))).toEqual([['03-01 06:00', '03-01 06:00', '03-01 16:00']]);
   });
 
   it('만드는 중인 계획은 지금부터 남은 만큼만 돈다 — 뒤 차례를 먼저 시작했으면 앞 차례가 그 뒤에 선다', () => {
@@ -87,10 +97,10 @@ describe('라인 예상 시각', () => {
 
   it('오래 손대지 않은 계획은 끝을 내지 않고 뒤 계획을 밀지도 않는다 — 계획 기준에는 그대로 선다', () => {
     const plans = [plan(1, 5, { stale: true }), plan(2, 5, { stale: true, started: true, startedAt: at('03-01 06:00') }), plan(1, 1)];
-    expect(times(scheduleLine(plans, spans, { itemId: 1n, moldId: 1 }, at('03-01 09:00')))).toEqual([
+    expect(times(scheduleLine(plans, spans, { itemId: 1n, moldId: 1, busyUntil: at('03-01 06:00') }, at('03-01 09:00')))).toEqual([
       [null, null, null], [null, '03-01 06:00', null], ['03-01 09:00', '03-01 09:00', '03-01 10:00'],
     ]);
-    expect(times(plannedLine(plans.slice(0, 1), spans, { itemId: 1n, moldId: 1 }))).toEqual([['03-01 06:00', '03-01 06:00', '03-01 11:00']]);
+    expect(times(plannedLine(plans.slice(0, 1), spans, { itemId: 1n, moldId: 1, busyUntil: at('03-01 06:00') }))).toEqual([['03-01 06:00', '03-01 06:00', '03-01 11:00']]);
   });
 
   it('표준 C/T 가 없으면 끝은 모르고, 뒤 계획은 그 교대가 끝난 뒤로 본다', () => {

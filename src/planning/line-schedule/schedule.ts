@@ -7,6 +7,11 @@ export interface Setting {
   moldId: number | null;
 }
 
+/** 라인의 앞 계획 — `busyUntil` 까지는 라인이 돌았다고 본다(그 교대의 끝, 넘겨 돌았으면 그 끝). */
+export interface Previous extends Setting {
+  busyUntil: number;
+}
+
 export interface SchedulePlan extends Setting {
   /** 계획일 그 교대의 시작·끝. */
   windowStart: number;
@@ -39,12 +44,16 @@ export interface ScheduledPlan {
   endAt: number | null;
 }
 
-/** 준비 시간(분) — 같은 품목이 이어지면 0, 품목이 바뀌면 퍼징, 금형도 바뀌면 교체까지. 앞을 모르면 바뀐 것으로 본다(사용자 결정 2026-12-29). */
-export function setupMinutesOf(plan: SchedulePlan, previous: Setting | null): number {
+/**
+ * 준비 시간(분) — 같은 품목이 이어지면 0, 품목이 바뀌면 퍼징, 금형도 바뀌면 교체까지(사용자 결정 2026-12-29).
+ * 라인이 멈췄다 다시 돌면 같은 품목이어도 퍼징한다(사용자 결정 2026-12-16). 앞 계획이 없으면 멈춰 있던 것으로 보아 퍼징만 — 관리웹 자동 분배와 같은 규칙이다.
+ */
+export function setupMinutesOf(plan: SchedulePlan, previous: Previous | null): number {
   if (plan.setupMinutes !== null) return plan.setupMinutes;
-  if (previous?.itemId === plan.itemId) return 0;
+  if (previous === null) return plan.purgeSeconds / 60;
+  if (previous.itemId === plan.itemId) return previous.busyUntil < plan.windowStart ? plan.purgeSeconds / 60 : 0;
   // 둘 다 금형을 모르면 같은 금형이라고 볼 수 없다.
-  const sameMold = previous !== null && plan.moldId !== null && previous.moldId === plan.moldId;
+  const sameMold = plan.moldId !== null && previous.moldId === plan.moldId;
   return (plan.purgeSeconds + (sameMold ? 0 : plan.moldChangeSeconds)) / 60;
 }
 
@@ -75,13 +84,13 @@ export function finishAt(spans: readonly Span[], at: number, workMs: number): nu
  * 오래 손대지 않은 계획(`stale`)은 건너뛴다 — 세면 잊은 계획 하나가 뒤를 며칠씩 민다.
  * 표준 C/T 가 없어 끝을 모르는 계획은 자기 교대 끝까지 라인을 쓴다고 보고 뒤를 잇는다.
  */
-export function scheduleLine(plans: readonly SchedulePlan[], spans: readonly Span[], previous: Setting | null, now: number): ScheduledPlan[] {
+export function scheduleLine(plans: readonly SchedulePlan[], spans: readonly Span[], previous: Previous | null, now: number): ScheduledPlan[] {
   const result = new Map<SchedulePlan, ScheduledPlan>();
   let cursor = -Infinity;
-  let setting = previous;
+  let last = previous;
   const occupy = (plan: SchedulePlan, until: number): void => {
     cursor = Math.max(cursor, until);
-    setting = plan;
+    last = { itemId: plan.itemId, moldId: plan.moldId, busyUntil: Math.max(cursor, plan.windowEnd) };
   };
 
   for (const plan of plans.filter((row) => row.stale)) result.set(plan, { setupMinutes: plan.setupMinutes, setupStartAt: null, startAt: plan.startedAt, endAt: null });
@@ -98,7 +107,7 @@ export function scheduleLine(plans: readonly SchedulePlan[], spans: readonly Spa
     occupy(plan, endAt ?? Math.max(now, plan.windowEnd));
   }
   for (const plan of live.filter((row) => !row.started && !row.finished)) {
-    const setupMinutes = setupMinutesOf(plan, setting);
+    const setupMinutes = setupMinutesOf(plan, last);
     const setupStartAt = nextWorkAt(spans, Math.max(cursor, plan.windowStart, now));
     const setupEndAt = setupStartAt === null ? null : finishAt(spans, setupStartAt, setupMinutes * 60_000);
     const startAt = setupEndAt === null ? null : nextWorkAt(spans, setupEndAt);
@@ -110,6 +119,6 @@ export function scheduleLine(plans: readonly SchedulePlan[], spans: readonly Spa
 }
 
 /** 늦지 않고 계획대로 했을 때의 시각 — 지금과 실적을 보지 않는다. 밀린 시간은 이것과 견준다. */
-export function plannedLine(plans: readonly SchedulePlan[], spans: readonly Span[], previous: Setting | null): ScheduledPlan[] {
+export function plannedLine(plans: readonly SchedulePlan[], spans: readonly Span[], previous: Previous | null): ScheduledPlan[] {
   return scheduleLine(plans.map((plan) => ({ ...plan, started: false, running: false, finished: false, stale: false, remainingMs: plan.fullMs })), spans, previous, -Infinity);
 }

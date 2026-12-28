@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client';
 
 import { MES_MANAGED_OPERATION } from '../../core/work-order';
 import { PLAN_CANCELLED_SQL } from '../production-plan/plan-quantity';
+import { timeOfColumn } from '../production-plan/plan-window';
 import { pairKey } from '../production-plan/resource-assign';
 
 /** 금형 교체와 퍼징의 기본값 — 연결의 시간 칸이 빈 금형 품목에 각각 쓴다(현장 일반값 · 사용자 결정 2026-12-29). */
@@ -112,6 +113,8 @@ interface LastPlanRow {
   idx: bigint;
   plan_date: string;
   planned_shift_id: bigint | null;
+  shift_start: Date | null;
+  shift_end: Date | null;
   item_id: bigint;
 }
 
@@ -123,15 +126,15 @@ interface LastPlanRow {
 export async function lastPlansBefore(
   client: Prisma.TransactionClient,
   targets: readonly { lineId: bigint; from: string }[],
-): Promise<({ planDate: string; shiftId: bigint | null; itemId: bigint } | null)[]> {
+): Promise<({ planDate: string; shiftId: bigint | null; shift: { startTime: string; endTime: string } | null; itemId: bigint } | null)[]> {
   if (targets.length === 0) return [];
   // 날짜는 문자열을 date 로 읽는다 — 시각이 낀 값을 넘기면 시간대 변환이 끼어든다(CLAUDE.md).
   const rows = await client.$queryRaw<LastPlanRow[]>`
-    SELECT t.idx, last.plan_date, last.planned_shift_id, last.item_id
+    SELECT t.idx, last.plan_date, last.planned_shift_id, last.shift_start, last.shift_end, last.item_id
       FROM unnest(${targets.map((target) => target.lineId)}::bigint[], ${targets.map((target) => target.from)}::date[])
            WITH ORDINALITY AS t(line_id, from_date, idx)
      CROSS JOIN LATERAL (
-       SELECT p.plan_date::text AS plan_date, p.planned_shift_id, o.item_id
+       SELECT p.plan_date::text AS plan_date, p.planned_shift_id, s.start_time AS shift_start, s.end_time AS shift_end, o.item_id
          FROM planning.production_plan p
          JOIN planning.production_order o ON o.production_order_id = p.production_order_id
          LEFT JOIN mdm.shift s ON s.shift_id = p.planned_shift_id
@@ -143,6 +146,8 @@ export async function lastPlansBefore(
   const byIndex = new Map(rows.map((row) => [Number(row.idx) - 1, row]));
   return targets.map((_, index) => {
     const row = byIndex.get(index);
-    return row === undefined ? null : { planDate: row.plan_date, shiftId: row.planned_shift_id, itemId: row.item_id };
+    if (row === undefined) return null;
+    const shift = row.shift_start === null || row.shift_end === null ? null : { startTime: timeOfColumn(row.shift_start), endTime: timeOfColumn(row.shift_end) };
+    return { planDate: row.plan_date, shiftId: row.planned_shift_id, shift, itemId: row.item_id };
   });
 }

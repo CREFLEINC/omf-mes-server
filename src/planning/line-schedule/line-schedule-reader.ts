@@ -3,13 +3,13 @@ import { Prisma } from '@prisma/client';
 import { MES_MANAGED_OPERATION } from '../../core/work-order';
 import { FINISHED_WORK_ORDER_STATUSES } from '../../production/work-order/work-order-progress';
 import { PLAN_CANCELLED_SQL, plannedSupply, readPlanSupply } from '../production-plan/plan-quantity';
-import { shiftWindow, timeOfColumn } from '../production-plan/plan-window';
+import { addDays, shiftWindow, timeOfColumn, zonedToUtc } from '../production-plan/plan-window';
 import { compareSequence } from '../production-plan/plan-slot';
 import { bottleneckOf } from '../production-plan/production-plan-view';
 import { pairKey, readDefaultMapsOf } from '../production-plan/resource-assign';
 import { standardCycleTimeSeconds } from '../production-plan/standard-cycle-time';
 import { changeoverOf, lastPlansBefore, lineMaps, moldItems } from '../working-day/line-changeover';
-import { SchedulePlan, Setting } from './schedule';
+import { Previous, SchedulePlan } from './schedule';
 
 /**
  * `from`~`to` 는 물은 기간, `countFrom`~`countTo` 는 라인을 쓴다고 세는 기간이다. 세는 기간은 오늘을 품어 물은 기간이 달라도 같은 계획의
@@ -59,7 +59,7 @@ export interface ScheduledLine {
   /** 만드는 차례대로 — 물은 기간 밖의 계획도 있다(`asked`). */
   plans: LinePlan[];
   /** 세는 기간 직전의 마지막 계획이 라인에 남긴 품목·금형. */
-  previous: Setting | null;
+  previous: Previous | null;
   processTypes: string[];
 }
 
@@ -157,7 +157,10 @@ export async function readLines(
       lineId: id,
       stopPct: stopPctOf.get(id) ?? 0,
       plans,
-      previous: last === null ? null : { itemId: last.itemId, moldId: changeover(id, last.itemId).moldId },
+      previous: last === null ? null : {
+        itemId: last.itemId, moldId: changeover(id, last.itemId).moldId,
+        busyUntil: (last.shift === null ? zonedToUtc(addDays(last.planDate, 1), '00:00:00', plant.timezone) : shiftWindow(last.planDate, last.shift, plant.timezone).plannedEndAt).getTime(),
+      },
       processTypes: [...new Set(operations.filter((operation) => routings.has(operation.routing_id)).map((operation) => operation.process.process_type_code))].sort(),
     };
   });
