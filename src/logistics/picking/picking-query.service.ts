@@ -280,7 +280,7 @@ async function itemViews(
       where: { material_issue_request_id: order.source_document_id },
       orderBy: { line_no: 'asc' },
       select: {
-        material_issue_request_line_id: true, line_no: true, item_id: true, uom_id: true, requested_qty: true,
+        material_issue_request_line_id: true, line_no: true, item_id: true, uom_id: true, requested_qty: true, cart_load_qty: true,
         item: { select: { item_code: true, item_name: true, erp_spec: true } }, uom: { select: { uom_code: true } },
       },
     }),
@@ -320,6 +320,7 @@ async function itemViews(
       itemSpec: line?.item.erp_spec ?? null,
       uomCode: line?.uom.uom_code ?? '',
       requestedQty: need.requestedQty.toNumber(),
+      cartLoadQty: own.find((row) => row.cart_load_qty !== null)?.cart_load_qty?.toNumber() ?? null,
       pickedQty: need.pickedQty.toNumber(),
       remainingQty: need.remainingQty.toNumber(),
       plannedIssueQty: need.plannedIssueQty.toNumber(),

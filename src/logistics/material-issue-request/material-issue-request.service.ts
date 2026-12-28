@@ -4,7 +4,7 @@ import { Prisma } from '@prisma/client';
 import { ContractException, ERROR_CODE, ErrorItem, field, one } from '../../common/errors';
 import { assertCodeValues, type WriteTransaction } from '../../common/master';
 import { loadStockUomTable, toStockUom } from '../../core/bom';
-import { fitToPackage, itemPackages, settleFitToAllocation, shortageByLine, type PackageFit } from '../../core/material-issue/package-rounding';
+import { fitToPackage, requestUnits, settleFitToAllocation, shortageByLine, type PackageFit } from '../../core/material-issue/package-rounding';
 import { usesProductionWarehouses } from '../../core/material-issue/source-warehouse';
 import { NumberingService } from '../../core/numbering';
 import { PickingHandoverNotifier, PickingPlan, planPicking, writePicking } from '../../core/picking';
@@ -137,9 +137,9 @@ export class MaterialIssueRequestService {
     plantId: bigint,
   ): Promise<{ input: MaterialIssueRequestCreate; fits: PackageFit[] }> {
     const plant = await this.prisma.plant.findUniqueOrThrow({ where: { plant_id: plantId }, select: { timezone_code: true } });
-    const packages = await itemPackages(this.prisma, input.lines.map((line) => BigInt(line.itemId)), localDate(new Date(), plant.timezone_code));
+    const units = await requestUnits(this.prisma, input.lines.map((line) => BigInt(line.itemId)), localDate(new Date(), plant.timezone_code));
     const fits = input.lines.map((line) =>
-      fitToPackage(new Prisma.Decimal(line.requestedQty), BigInt(line.uomId), packages.get(BigInt(line.itemId))),
+      fitToPackage(new Prisma.Decimal(line.requestedQty), BigInt(line.uomId), units.get(BigInt(line.itemId))),
     );
     return {
       input: { ...input, lines: input.lines.map((line, index) => ({ ...line, requestedQty: fits[index].requestedQty.toNumber() })) },
@@ -182,6 +182,7 @@ export class MaterialIssueRequestService {
         requested_qty: line.requestedQty,
         required_qty: fits[index].requiredQty,
         package_qty: fits[index].packageQty,
+        cart_load_qty: fits[index].cartLoadQty,
         // 발행은 0 으로 만든다 — 올리는 것은 출고 전기다(P-16 · 046 해소).
         uom_id: line.uomId,
         created_by: appUserId,

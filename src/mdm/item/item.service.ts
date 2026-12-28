@@ -6,6 +6,7 @@ import { ContractException, ERROR_CODE } from '../../common/errors';
 import { assertUpdated } from '../../common/optimistic-lock';
 import { PagedResponse, pagedResponse } from '../../common/pagination';
 import { loadStockUomTable, toStockUom } from '../../core/bom/stock-uom';
+import { PRODUCED_ITEM_TYPES } from '../../core/material-issue/package-rounding';
 import { PrismaService } from '../../prisma/prisma.service';
 import { itemIqcReady } from '../../quality/inspection-plan/confirmed-version';
 import { ensureItemIqcPlan } from '../../quality/inspection-plan/item-iqc-plan-sync';
@@ -40,6 +41,7 @@ interface ItemView {
   defaultProductionLotSize: number | null;
   defaultPackageUomId: number | null;
   defaultPackageCount: number | null;
+  cartLoadQty: number | null;
   erpSpec: string | null;
   erpItemGroupCode: string | null;
   productionWarehouses: ItemProductionWarehouseView[];
@@ -63,6 +65,8 @@ export interface ItemUpdate {
   /** 둘은 함께 있거나 함께 비고, LOT 기본크기 ÷ 패키징 수량(봉지당 양)이 소수 1자리까지 떨어져야 한다(피처 014 FR-018). */
   defaultPackageUomId?: number | null;
   defaultPackageCount?: number | null;
+  /** 대차 한 대에 싣는 수량(재고 단위) — 자재 창고 요청 수량을 이 배수로 올린다. 만드는 품목에는 넣지 않는다. */
+  cartLoadQty?: number | null;
   nameKo?: string | null;
   nameVi?: string | null;
 }
@@ -185,6 +189,7 @@ export class ItemService {
 
     const updated = await this.prisma.$transaction(async (tx) => {
       await assertPackageDefault(tx, itemId, input, lotSize);
+      await assertCartLoad(tx, itemId, input.cartLoadQty);
       const before = await tx.item.findUnique({
         where: { item_id: itemId },
         select: { item_id: true, item_code: true, item_name: true, inspection_required: true },
@@ -207,6 +212,7 @@ export class ItemService {
           ...optional('default_production_lot_size', lotSize),
           ...optional('default_package_uom_id', input.defaultPackageUomId),
           ...optional('default_package_count', input.defaultPackageCount),
+          ...optional('cart_load_qty', input.cartLoadQty),
           ...optional('name_ko', input.nameKo),
           ...optional('name_vi', input.nameVi),
           version_no: { increment: 1 },
@@ -307,6 +313,7 @@ function view(row: ItemRow): ItemView {
     defaultProductionLotSize: lotSize,
     defaultPackageUomId: row.default_package_uom_id === null ? null : Number(row.default_package_uom_id),
     defaultPackageCount: row.default_package_count,
+    cartLoadQty: row.cart_load_qty === null ? null : Number(row.cart_load_qty),
     erpSpec: row.erp_spec,
     erpItemGroupCode: row.erp_item_group_code,
     productionWarehouses: productionWarehouseViews(row.item_production_warehouse),
@@ -384,6 +391,16 @@ async function assertPackageDefault(
   if (size !== null && storageUomId !== null && !await baseSizeDivides(prisma, itemId, BigInt(storageUomId), new Prisma.Decimal(size), count)) {
     throw reject('defaultPackageCount', ERROR_CODE.INVALID, PACKAGE_NOT_DIVISIBLE);
   }
+}
+
+/** 대차 적재 수량은 자재 창고에서 받는 품목에만 쓴다 — 반제품·완제품에 두면 아무 요청에도 쓰이지 않는다. */
+async function assertCartLoad(prisma: Prisma.TransactionClient, itemId: number, cartLoadQty: number | null | undefined): Promise<void> {
+  if (cartLoadQty == null) return;
+  const item = await prisma.item.findUnique({ where: { item_id: itemId }, select: { item_type_code: true } });
+  if (item === null || !PRODUCED_ITEM_TYPES.includes(item.item_type_code)) return;
+  throw new ContractException(HttpStatus.BAD_REQUEST, [
+    { scope: 'field', field: 'cartLoadQty', code: ERROR_CODE.INVALID, message: '대차 적재 수량은 원자재와 부자재에만 넣을 수 있습니다.' },
+  ]);
 }
 
 /**

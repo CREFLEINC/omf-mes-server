@@ -24091,6 +24091,16 @@
       "description": "MES 확장 — 자재 관리 LOT 패키징 단위 기본값(피처 014 · omf-all-around#349). defaultPackageCount 와 함께 있거나 함께 비어야 한다. 조회 때 P/O 몫만큼 자동으로 만드는 자재 관리 LOT 에 복사한다(만든 뒤 바뀌어도 LOT 은 그대로). 근거: W-06-05 lot 그룹",
       "example": 1001
      },
+     "cartLoadQty": {
+      "x-source-column": "cart_load_qty",
+      "type": [
+       "number",
+       "null"
+      ],
+      "exclusiveMinimum": 0,
+      "description": "MES 확장 — 대차 한 대에 싣는 수량(재고 단위). 있으면 자재 창고 요청 수량을 소포장 대신 이 배수로 올린다(필요 321 · 대차 24 → 요청 336). 소포장의 배수가 아니어도 된다. 피킹·출고의 LOT 분할에는 쓰지 않는다. 대차를 쓰지 않는 품목은 null.",
+      "example": 24
+     },
      "defaultPackageCount": {
       "x-source-column": "default_package_count",
       "type": [
@@ -24266,6 +24276,16 @@
       "format": "int64",
       "description": "MES 확장 — 자재 관리 LOT 패키징 단위 기본값(피처 014 · omf-all-around#349). defaultPackageCount 와 함께 있거나 함께 비어야 한다. 조회 때 P/O 몫만큼 자동으로 만드는 자재 관리 LOT 에 복사한다(만든 뒤 바뀌어도 LOT 은 그대로). 근거: W-06-05 lot 그룹. 칸을 보내지 않으면 지금 값을 둔다",
       "example": 1001
+     },
+     "cartLoadQty": {
+      "x-source-column": "cart_load_qty",
+      "type": [
+       "number",
+       "null"
+      ],
+      "exclusiveMinimum": 0,
+      "description": "MES 확장 — 대차 한 대에 싣는 수량(재고 단위). 있으면 자재 창고 요청 수량을 소포장 대신 이 배수로 올린다(필요 321 · 대차 24 → 요청 336). 소포장의 배수가 아니어도 된다. 피킹·출고의 LOT 분할에는 쓰지 않는다. 대차를 쓰지 않는 품목은 null. 칸을 보내지 않으면 지금 값을 둔다. 반제품·완제품에 값을 넣으면 400 INVALID",
+      "example": 24
      },
      "defaultPackageCount": {
       "x-source-column": "default_package_count",

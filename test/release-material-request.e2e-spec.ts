@@ -132,6 +132,32 @@ describe('W/O 배포 뒤 자재창고 요청 (e2e)', () => {
     expect(await fx.pickings(made.material_issue_request_id)).toHaveLength(1);
   });
 
+  it('대차 적재 수량이 있는 자재는 대차 배수로 요청하고, 품목 값을 바꿔도 만든 요청의 대차 수량은 그대로다', async () => {
+    const s = await site('CART');
+    await fx.stock(s.mat, 'X', 1000);
+    await fx.stock(s.mat, 'Y', 1000);
+    await prisma.item.update({ where: { item_id: fx.items.Y }, data: { cart_load_qty: 24 } });
+    try {
+      const wo = await trackingWorkOrder(s, d1, 321);
+      await materials.requestFor(wo);
+      await prisma.item.update({ where: { item_id: fx.items.Y }, data: { cart_load_qty: 30 } });
+
+      const [made] = await demandRequests(wo);
+      const detail = await request(app.getHttpServer())
+        .get(`/api/logistics/material-issue-requests/${made.material_issue_request_id}`).set('Cookie', fx.replenishmentCookie).expect(200);
+      expect(detail.body.lines).toMatchObject([
+        { itemId: Number(fx.items.X), requestedQty: 642, requiredQty: null, packageQty: null, cartLoadQty: null },
+        { itemId: Number(fx.items.Y), requestedQty: 336, requiredQty: 321, packageQty: null, cartLoadQty: 24 },
+      ]);
+      const [order] = await fx.pickings(made.material_issue_request_id);
+      expect((await app.get(PickingQueryService).get(Number(order.picking_order_id))).items).toMatchObject([
+        { itemId: Number(fx.items.X), cartLoadQty: null }, { itemId: Number(fx.items.Y), requestedQty: 336, cartLoadQty: 24 },
+      ]);
+    } finally {
+      await prisma.item.update({ where: { item_id: fx.items.Y }, data: { cart_load_qty: null } });
+    }
+  });
+
   it('W/O 배포가 만든 보충 피킹은 그 W/O 의 라인을 싣는다 — 요청을 일으킨 W/O 가 없으면 null 이다 (PL13 PDA · 사용자 결정 2026-12-21)', async () => {
     const s = await site('P');
     await fx.stock(s.mat, 'X', 100);
