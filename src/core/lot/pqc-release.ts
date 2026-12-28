@@ -2,11 +2,8 @@ import { LotHoldService } from './lot-hold.service';
 import { Tx } from './lot-registry.service';
 
 /**
- * PQC 합격이 생산LOT 을 정상으로 올릴 때(C4)·검사 없는 W/O 실적(C21)의 공통 규칙(omf-all-around#105 리뷰).
- *
- * ⭐ C14 — 합격이어도 불합격 수가 합격판정개수를 넘으면 W/O 생산LOT 전체를 검사 대기로 돌린다. 그 판정 «뒤»에 같은
- *    결과로 정상 전환을 하면 C14 를 바로 덮어쓴다 — 그래서 넘은 결과는 정상 전환의 근거가 되지 못한다.
- *    기준값이 비면(기준 없음) 넘지 않은 것이다(`spreadC14` 와 같은 판정).
+ * C14 — PQC 불합격 수가 합격판정개수를 넘었는가. 불합격·보류 확정이 이때 W/O 생산LOT 전체를 검사 대기로 돌린다.
+ * 합격 확정은 넘었어도 사유를 받은 것이라 보지 않는다(omf-all-around#533). 기준값이 비면 넘지 않은 것이다.
  */
 export function pqcAcceptanceExceeded(rejectedQty: number, acceptanceNumber: number | null | undefined): boolean {
   return acceptanceNumber !== null && acceptanceNumber !== undefined && rejectedQty > acceptanceNumber;

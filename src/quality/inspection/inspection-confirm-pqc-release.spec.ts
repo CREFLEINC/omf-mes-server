@@ -11,7 +11,7 @@ import { IqcRejectedHandoverNotifier } from './iqc-rejected-handover';
 /** omf-all-around#105 — PQC 합격 확정이 그 W/O 의 생산된 검사대기 생산LOT 을 정상으로 올린다. */
 function harness(
   judgment: string,
-  options: { acceptanceNumber?: number | null; rejectedQty?: number; heldLotIds?: bigint[] } = {},
+  options: { acceptanceNumber?: number | null; rejectedQty?: number; heldLotIds?: bigint[]; acceptedBefore?: boolean } = {},
 ) {
   const findMany = jest.fn().mockResolvedValue([{ lot_id: 41n }, { lot_id: 42n }]);
   const openHolds = jest.fn().mockResolvedValue((options.heldLotIds ?? []).map((lot_id) => ({ lot_id })));
@@ -26,6 +26,7 @@ function harness(
         inspection_plan_version: { acceptance_number: options.acceptanceNumber ?? null },
       }),
     },
+    inspection_result: { count: jest.fn().mockResolvedValue(options.acceptedBefore === true ? 1 : 0) },
     lot: { findMany },
     // 제품 분리 자손 넓히기(피처 013 R-15) — 이 시험의 LOT 에는 자식이 없다.
     $queryRaw: jest.fn().mockResolvedValue([{ lot_id: 41n }, { lot_id: 42n }]),
@@ -73,12 +74,26 @@ describe('PQC 확정 — 생산LOT 정상 전환 (omf-all-around#105)', () => {
     );
   });
 
-  /* #105 리뷰 — C14(불합격 수 > 합격판정개수)가 검사 대기로 돌린 LOT 을 같은 트랜잭션에서 C4 로 되돌리면 안 된다. */
-  it('⛔ 합격이어도 C14 가 걸리면 정상으로 올리지 않는다 — C14 만 탄다', async () => {
+  it('허용 수를 넘었어도 합격으로 확정하면 정상으로 올린다 — C14 를 타지 않는다 (#533)', async () => {
     const { run, lots } = harness('ACCEPTED', { acceptanceNumber: 1, rejectedQty: 2 });
     await run();
 
     expect(lots.moveWithin).toHaveBeenCalledTimes(1);
+    expect(lots.moveWithin).toHaveBeenCalledWith(expect.anything(), [41n, 42n], 'inspection-accepted', expect.anything());
+  });
+
+  it.each(['HELD', 'REJECTED'])('허용 수를 넘은 %s 는 생산LOT 을 검사 대기로 돌린다', async (judgment) => {
+    const { run, lots } = harness(judgment, { acceptanceNumber: 1, rejectedQty: 2 });
+    await run();
+
+    expect(lots.moveWithin).toHaveBeenCalledTimes(1);
+    expect(lots.moveWithin).toHaveBeenCalledWith(expect.anything(), [41n, 42n], 'pqc-acceptance-exceeded', expect.anything());
+  });
+
+  it('앞 회차가 합격이면 재검사 불합격이 허용 수 이내여도 검사 대기로 되돌린다 (#533)', async () => {
+    const { run, lots } = harness('REJECTED', { acceptanceNumber: 2, rejectedQty: 1, acceptedBefore: true });
+    await run();
+
     expect(lots.moveWithin).toHaveBeenCalledWith(expect.anything(), [41n, 42n], 'pqc-acceptance-exceeded', expect.anything());
   });
 

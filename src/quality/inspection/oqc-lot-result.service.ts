@@ -11,9 +11,10 @@ import { startInspectionRequestWithin } from './inspection-request-reopen';
 import { recordInspectionRequestEvent } from './inspection-request-event';
 import { INSPECTION_RESULT_JOIN, InspectionResultView, inspectionResultView } from './inspection-result-view';
 import { InspectionResultCreate, InspectionResultUpdate, InspectionResultWriteContext } from './inspection-result-write-input';
-import { VERSION_CONFLICT, assertCodes, resolveInspector } from './inspection-result-write-rules';
+import { VERSION_CONFLICT, assertCodes, resolveInspector, shipmentAcceptReason, storedJudgedMeasurements } from './inspection-result-write-rules';
 import { replaceMeasurementsWithin, writeMeasurementsWithin } from './inspection-measurement-write';
-import { assertMeasurementValues } from './inspection-rules';
+import { assertMeasurementValues, judgmentChangeReasonOf, remarksWithJudgmentChange } from './inspection-rules';
+import { withXrfJudgments } from './inspection-xrf';
 import {
   assertReinspectionReason,
   eventActor,
@@ -79,6 +80,11 @@ export class OqcLotResultService {
     await assertReinspectionReason(this.prisma, request.inspection_request_id, {
       seqNo, judgmentCode: judgment, lotIds: matched.lotIds, reasonCode: body.reinspectionReasonCode,
     });
+    const changeReason = await shipmentAcceptReason(this.prisma, {
+      requestId: request.inspection_request_id, judgment, reason: body.judgmentChangeReason,
+      measured: await withXrfJudgments(this.prisma, body.measurements),
+    });
+    const remarks = changeReason === undefined ? body.remarks : remarksWithJudgmentChange(changeReason, body.remarks);
     const serials = await prepareOqcSerials(this.prisma, body, matched.lotIds);
     const defects = await prepareOqcDefects(this.defects, body.defects, judgment, Number(request.uom_id), request.inspection_request_id);
     const inspectorId = await resolveInspector(this.prisma, context);
@@ -101,7 +107,7 @@ export class OqcLotResultService {
           status_code: DRAFT,
           reinspection_reason_code: body.reinspectionReasonCode ?? null,
           idempotency_key: context.idempotencyKey,
-          remarks: body.remarks ?? null,
+          remarks: remarks ?? null,
           created_by: context.appUserId ?? null,
         },
         select: { inspection_result_id: true },
@@ -145,7 +151,7 @@ export class OqcLotResultService {
       where: { inspection_result_id: inspectionResultId },
       select: {
         inspection_request_id: true, inspection_round: true, status_code: true, version_no: true, overall_judgment_code: true,
-        inspected_at: true, reinspection_reason_code: true, inspection_result_lot: { select: { lot_id: true } },
+        inspected_at: true, reinspection_reason_code: true, remarks: true, inspection_result_lot: { select: { lot_id: true } },
       },
     });
     if (current === null) return null;
@@ -167,6 +173,13 @@ export class OqcLotResultService {
       reasonCode: body.reinspectionReasonCode ?? current.reinspection_reason_code,
     });
     const defects = await prepareOqcDefects(this.defects, body.defects, judgment, Number(request.uom_id), request.inspection_request_id);
+    // 수정 본문에는 사유 칸이 없다(계약 `InspectionResultUpdate`) — 비고 맨 앞 줄의 사유를 본다(P-70 · #533).
+    await shipmentAcceptReason(this.prisma, {
+      requestId: request.inspection_request_id, judgment, reason: judgmentChangeReasonOf(body.remarks ?? current.remarks),
+      measured: body.measurements === undefined
+        ? await storedJudgedMeasurements(this.prisma, BigInt(inspectionResultId))
+        : await withXrfJudgments(this.prisma, body.measurements),
+    });
     const workerId = await resolveInspector(this.prisma, context);
 
     return this.prisma.$transaction(async (tx) => {

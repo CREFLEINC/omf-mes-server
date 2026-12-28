@@ -12,7 +12,7 @@ import {
 } from './inspection-result-write-input';
 import { MANUAL_TARGET } from './manual-request-detail';
 import { AQL_VERSION_SELECT, acceptanceNumberOf, aqlPlanOf } from './inspection-aql-plan';
-import { JudgmentQuantities, assertJudgmentChangeReason } from './inspection-rules';
+import { JudgmentQuantities, assertJudgmentChangeReason, expectedJudgment, requiredAcceptReason } from './inspection-rules';
 import { assertXrfJudgmentChange } from './inspection-xrf';
 import { bundleLotWhere, isBundleIqcTarget } from './inspection-request-lots';
 import {
@@ -200,6 +200,7 @@ export function cancelledRequest(): ContractException {
  * 2. **작성중 1회차를 덮는다** — 오프라인 큐는 서버가 만든 id 를 몰라 `PUT`·`:confirm` 을 못 부르고 늘 `POST` 로
  *    온다. 앞 회차 없이 온 저장인데 그 의뢰의 1회차가 «작성중»이면 409 대신 그 회차를 고친다(확정이면 그 자리에서
  *    확정). 1회차가 이미 확정이면 지금처럼 409 `DUPLICATE_KEY` 다. 고칠 회차의 id 를 돌려준다.
+ *    재검사도 같다 — 같은 앞 회차로 만든 «작성중» 회차가 있으면 그 회차를 덮는다(omf-all-around#533).
  */
 export async function preparePqcWrite(
   prisma: PrismaService,
@@ -207,7 +208,15 @@ export async function preparePqcWrite(
   round: number,
 ): Promise<bigint | null> {
   if (!(await assertPqcAfterProduction(prisma, BigInt(body.inspectionRequestId)))) return null;
-  if (body.previousResultId !== undefined || round !== 1) return null;
+  if (body.previousResultId !== undefined) {
+    const redo = await prisma.inspection_result.findFirst({
+      where: { inspection_request_id: BigInt(body.inspectionRequestId), previous_result_id: BigInt(body.previousResultId), status_code: DRAFT },
+      orderBy: { inspection_round: 'desc' },
+      select: { inspection_result_id: true },
+    });
+    return redo?.inspection_result_id ?? null;
+  }
+  if (round !== 1) return null;
   const first = await prisma.inspection_result.findFirst({
     where: { inspection_request_id: BigInt(body.inspectionRequestId), inspection_round: 1 },
     select: { inspection_result_id: true, status_code: true },
@@ -242,8 +251,12 @@ export async function assertPqcAfterProduction(prisma: PrismaService, inspection
   ]);
 }
 
-/** 합격판정개수 기준 판정 규칙을 거는 검사 유형 — IQC(#125)·OQC(#126). PQC 는 범위 밖이다(담당자 결정 2026-10-20). */
+/** 합격판정개수 기준 판정 규칙을 거는 검사 유형 — IQC(#125)·OQC(#126). PQC 는 `pqcAcceptReason` 이 본다(#533). */
 const JUDGMENT_RULE_TYPES = new Set(['IQC', 'OQC']);
+const PQC = 'PQC';
+const ACCEPTED = 'ACCEPTED';
+const REJECTED = 'REJECTED';
+export const NG_ITEM_BASIS = '불합격(NG)인 검사 항목이 있습니다.';
 
 /**
  * IQC·OQC 확정의 판정 변경 사유(omf-all-around#125·#126 · 장부 P-70) — 의뢰의 검사기준 버전에 합격판정개수가 있으면
@@ -273,10 +286,60 @@ export async function assertJudgmentChange(
   const measured = input.measurements === undefined ? undefined : await input.measurements();
   const ruled = JUDGMENT_RULE_TYPES.has(request.inspection_type_code)
     ? await quantityJudgmentChange(prisma, request, input, measured)
-    : undefined;
+    : request.inspection_type_code === PQC
+      ? pqcAcceptReason(input, request.inspection_plan_version?.acceptance_number ?? null, measured)
+      : undefined;
   if (ruled !== undefined) return ruled;
   // XRF 원소 불합격은 검사 유형 · 합격판정개수와 상관없이 합격 확정에 사유를 요구한다(사용자 결정 2026-12-17).
   return measured === undefined ? undefined : assertXrfJudgmentChange(prisma, input.judgment, measured, input.reason);
+}
+
+/**
+ * PQC 는 자동 판정이 불합격·보류인데 «합격»으로 확정할 때만 사유를 요구한다(omf-all-around#533 · 2026-10-20 「PQC 는 범위 밖」을 바꾼다).
+ * 합격판정개수가 비면 불합격 1개부터 불합격이다 — 관리웹 자동 판정(#524)과 같다.
+ */
+function pqcAcceptReason(
+  input: JudgmentQuantities & { judgment: string; reason: string | undefined },
+  acceptanceNumber: number | null,
+  measured: readonly JudgedMeasurement[] | undefined,
+): string | undefined {
+  if (input.judgment !== ACCEPTED) return undefined;
+  if (measured?.some((m) => m.judgmentCode === REJECTED)) return requiredAcceptReason(NG_ITEM_BASIS, input.reason);
+  const allowed = acceptanceNumber ?? 0;
+  const expected = expectedJudgment(input, allowed);
+  if (expected === ACCEPTED) return undefined;
+  return requiredAcceptReason(
+    expected === REJECTED ? `불합격 수량이 합격 허용 불량 수(${allowed})를 넘었습니다.` : '보류 수량이 있습니다.',
+    input.reason,
+  );
+}
+
+/**
+ * 출하 지시 OQC — 불합격 항목이 있는데 «합격»이면 사유를 요구한다(omf-all-around#533). 수치 항목은 불합격 시료 수가 허용 수를 넘을 때만
+ * 불합격 항목이다(관리웹 자동 판정과 같다). XRF 는 넘겨받은 판정을 그대로 본다.
+ */
+export async function shipmentAcceptReason(
+  prisma: PrismaService,
+  input: { requestId: bigint; judgment: string | null; reason: string | undefined; measured: readonly JudgedMeasurement[] },
+): Promise<string | undefined> {
+  const rejected = input.measured.filter((m) => m.judgmentCode === REJECTED);
+  if (input.judgment !== ACCEPTED || rejected.length === 0) return undefined;
+  const [request, others] = await Promise.all([
+    prisma.inspection_request.findUnique({
+      where: { inspection_request_id: input.requestId },
+      select: { inspection_plan_version: { select: { acceptance_number: true } } },
+    }),
+    prisma.inspection_item_spec.count({
+      where: {
+        inspection_item_spec_id: { in: rejected.map((m) => BigInt(m.inspectionItemSpecId)) },
+        data_type_code: { not: 'NUMERIC' },
+      },
+    }),
+  ]);
+  const isRejected =
+    others > 0 || (await hasRejectedDimension(prisma, rejected, request?.inspection_plan_version?.acceptance_number ?? null));
+  // 허용 수 안의 NG 는 사유를 요구하지 않되, 단말이 보낸 사유는 남긴다.
+  return isRejected ? requiredAcceptReason(NG_ITEM_BASIS, input.reason) : input.reason?.trim() || undefined;
 }
 
 async function quantityJudgmentChange(

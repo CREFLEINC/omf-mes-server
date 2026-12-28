@@ -202,7 +202,7 @@ export type ExpectedJudgment = 'ACCEPTED' | 'REJECTED' | 'HELD';
  * 합격판정개수(`inspection_plan_version.acceptance_number`) 기준 자동 판정(omf-all-around#125 · QI-02 · 장부 P-70).
  * 불합격 > 합격판정개수 → 불합격 · 아니면 보류 > 0 → 보류 · 아니면 합격.
  * ⛔ 합격판정개수가 없으면(기준 없음·칸 비움) 자동 판정이 없다 — `null`(사람이 고른 판정을 그대로 쓴다).
- * ⚠ 검사 유형을 보지 않는다 — 어느 검사에 걸지는 부르는 쪽이 정한다(IQC·OQC · `JUDGMENT_RULE_TYPES`).
+ * ⚠ 검사 유형을 보지 않는다 — 어느 검사에 걸지는 부르는 쪽이 정한다(`assertJudgmentChange`).
  */
 export function expectedJudgment(qty: JudgmentQuantities, acceptanceNumber: number | null): ExpectedJudgment | null {
   if (acceptanceNumber === null) return null;
@@ -244,8 +244,25 @@ export function assertJudgmentChangeReason(
   );
 }
 
+/**
+ * 불합격·보류로 자동 판정된 검사를 «합격»으로 바꿀 때의 사유(omf-all-around#533 · P-70). 다듬은 사유를 돌려주고, 없으면 400 이다.
+ */
+export function requiredAcceptReason(basis: string, reason: string | undefined): string {
+  const trimmed = reason?.trim() ?? '';
+  if (trimmed !== '') return trimmed;
+  throw one(field(JUDGMENT_CHANGE_REASON, ERROR_CODE.REQUIRED, `${basis} 합격으로 판정하려면 변경 사유가 필요합니다.`));
+}
+
+const JUDGMENT_CHANGE_HEAD = '[판정 변경 사유] ';
+
+/** 비고 맨 앞 줄에 남긴 판정 변경 사유 — 없으면 `undefined`. */
+export function judgmentChangeReasonOf(remarks: string | null | undefined): string | undefined {
+  const [head = ''] = (remarks ?? '').split('\n');
+  return head.startsWith(JUDGMENT_CHANGE_HEAD) ? head.slice(JUDGMENT_CHANGE_HEAD.length) : undefined;
+}
+
 /** 판정 변경 사유는 검사 비고 맨 앞에 남긴다 — `[판정 변경 사유] <사유>` 다음 줄에 원래 비고(P-70). */
 export function remarksWithJudgmentChange(reason: string, remarks: string | null | undefined): string {
-  const head = `[판정 변경 사유] ${reason}`;
+  const head = `${JUDGMENT_CHANGE_HEAD}${reason}`;
   return remarks === null || remarks === undefined || remarks === '' ? head : `${head}\n${remarks}`;
 }

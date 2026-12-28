@@ -301,9 +301,9 @@ export class InspectionConfirmService {
         at: input.changedAt,
       });
     }
-    const c14 = await this.spreadC14(tx, request, input.rejectedQty, moveContext);
-    // ⛔ C14 가 걸린 합격은 정상 전환을 하지 않는다 — 방금 검사 대기로 돌린 LOT 을 같은 트랜잭션에서 되돌린다(#105 리뷰).
-    if (!c14) await this.releasePqcLots(tx, request, input.judgment, moveContext);
+    // 합격은 허용 수를 넘었어도 사유를 받고 확정한 것이라 LOT 을 정상으로 올린다(omf-all-around#533) — C14 는 불합격·보류만 탄다.
+    if (input.judgment === ACCEPTED) await this.releasePqcLots(tx, request, moveContext);
+    else await this.spreadC14(tx, request, input, moveContext);
     // 005 이전 흐름 IQC 단건 확정 — 정상·불량이 된 대상 LOT 마다 「적치 대기」(피처 009 · 입하 LOT 요청은 요청 확정이 보낸다).
     if (request.inspection_type_code === IQC) {
       const by = input.appUserId !== undefined ? { appUserId: input.appUserId } : { workerId: terminalAudit?.workerId };
@@ -321,10 +321,9 @@ export class InspectionConfirmService {
   private async releasePqcLots(
     tx: Tx,
     request: { inspection_type_code: string; work_order_id: bigint | null },
-    judgment: string,
     context: LotQualityMoveContext,
   ): Promise<void> {
-    if (request.inspection_type_code !== PQC || request.work_order_id === null || judgment !== ACCEPTED) return;
+    if (request.inspection_type_code !== PQC || request.work_order_id === null) return;
     const roots = await tx.lot.findMany({
       where: {
         source_type_code: WORK_ORDER_LOT_SOURCE,
@@ -479,13 +478,14 @@ export class InspectionConfirmService {
       work_order_id: bigint | null;
       inspection_plan_version: { acceptance_number: number | null } | null;
     },
-    rejectedQty: number,
+    input: { inspectionResultId: bigint; inspectionRequestId: bigint; rejectedQty: number },
     context: LotQualityMoveContext,
-  ): Promise<boolean> {
+  ): Promise<void> {
     const acceptanceNumber = request.inspection_plan_version?.acceptance_number ?? null;
     const workOrderId = request.work_order_id;
-    if (request.inspection_type_code !== PQC || workOrderId === null) return false;
-    if (!pqcAcceptanceExceeded(rejectedQty, acceptanceNumber)) return false;
+    if (request.inspection_type_code !== PQC || workOrderId === null) return;
+    // 앞 회차 합격이 정상으로 올린 LOT 은 재검사 불합격·보류가 허용 수와 상관없이 검사 대기로 되돌린다(omf-all-around#533).
+    if (!pqcAcceptanceExceeded(input.rejectedQty, acceptanceNumber) && !(await acceptedBefore(tx, input))) return;
 
     const lots = await tx.lot.findMany({
       // 선발행 슬롯이 생산LOT 이다(`lot-registry.service.ts:145-160`) — 두 칸으로 좁힌다.
@@ -503,8 +503,19 @@ export class InspectionConfirmService {
       'pqc-acceptance-exceeded',
       context,
     );
-    return true;
   }
+}
+
+async function acceptedBefore(tx: Tx, input: { inspectionResultId: bigint; inspectionRequestId: bigint }): Promise<boolean> {
+  const accepted = await tx.inspection_result.count({
+    where: {
+      inspection_request_id: input.inspectionRequestId,
+      inspection_result_id: { not: input.inspectionResultId },
+      status_code: CONFIRMED,
+      overall_judgment_code: ACCEPTED,
+    },
+  });
+  return accepted > 0;
 }
 
 /** ⛔ `SELECT … FOR UPDATE` — 읽고 판정하고 쓰는 사이에 같은 결과가 확정되면 두 번 전이한다. */

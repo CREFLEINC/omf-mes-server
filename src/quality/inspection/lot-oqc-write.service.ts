@@ -14,8 +14,8 @@ import { InspectionConfirmService } from './inspection-confirm.service';
 import { writeMeasurementsWithin } from './inspection-measurement-write';
 import { recordInspectionRequestEvent } from './inspection-request-event';
 import { InspectionMeasurementInput } from './inspection-result-write-input';
-import { assertCodes } from './inspection-result-write-rules';
-import { CONFIRMED, RESULT_CANCELLED, assertMeasurementValues, remarksWithJudgmentChange } from './inspection-rules';
+import { NG_ITEM_BASIS, assertCodes } from './inspection-result-write-rules';
+import { CONFIRMED, RESULT_CANCELLED, assertMeasurementValues, remarksWithJudgmentChange, requiredAcceptReason } from './inspection-rules';
 import { assertXrfJudgmentChange, restampXrfWithin, withXrfJudgments } from './inspection-xrf';
 import { replaceMatchedLotsWithin, resultSummaryWithin } from './iqc-inbound-lot-result';
 import { lotOqcState } from './lot-oqc-facts';
@@ -35,7 +35,7 @@ export interface LotOqcInspectionCreate extends LotOqcRemovalBody {
   measurements?: InspectionMeasurementInput[];
   defects?: InspectionDefectInput[];
   remarks?: string;
-  /** XRF 불합격 부위가 있는데 합격으로 판정할 때의 사유(사용자 결정 2026-12-17). */
+  /** 불합격 항목(XRF 포함)이 있는데 합격으로 판정할 때의 사유(사용자 결정 2026-12-17 · omf-all-around#533). */
   judgmentChangeReason?: string;
 }
 
@@ -100,10 +100,12 @@ export class LotOqcWriteService {
     const findings = await prepareLotOqcFindings({ prisma: this.prisma, numbering: this.numbering, defects: this.defects }, body, {
       plantId: actor.plantId, period, needsNonconformance: body.overallJudgmentCode === 'REJECTED' || removedQty !== null,
     });
-    // XRF 불합격 부위의 합격 판정은 사유가 있어야 한다 — 결과 `:confirm` 과 같은 규칙(사용자 결정 2026-12-17).
-    const changeReason = await assertXrfJudgmentChange(
-      this.prisma, body.overallJudgmentCode, await withXrfJudgments(this.prisma, body.measurements), body.judgmentChangeReason,
-    );
+    // 불합격 항목이 있는 합격 판정은 사유가 있어야 한다(#533). 불량을 빼고 합격하면 XRF 만 본다(사용자 결정 2026-12-17) — 뺀 수량이 이유다.
+    const measured = await withXrfJudgments(this.prisma, body.measurements);
+    const acceptsNg = body.overallJudgmentCode === 'ACCEPTED' && measured.some((m) => m.judgmentCode === 'REJECTED');
+    const changeReason = acceptsNg && removedQty === null
+      ? requiredAcceptReason(NG_ITEM_BASIS, body.judgmentChangeReason)
+      : await assertXrfJudgmentChange(this.prisma, body.overallJudgmentCode, measured, body.judgmentChangeReason);
     const remarks = changeReason === undefined ? body.remarks : remarksWithJudgmentChange(changeReason, body.remarks);
     return (await this.idempotency.run(context, (tx) =>
       this.createWithin(tx, { ...body, remarks }, { inspectedAt, requestNo, resultNo, key: context.key, findings, removedQty }, actor))).body;
