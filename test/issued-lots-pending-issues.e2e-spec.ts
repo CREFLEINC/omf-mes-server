@@ -72,4 +72,44 @@ describe('W/O 출고 LOT — 출고 대기 줄 (e2e)', () => {
       expect.objectContaining({ materialIssueRequestNo: partial.issue_request_no, statusCode: 'REGISTERED', requestedQty: 100, issuedQty: 40, remainingQty: 60 }),
     ]);
   });
+
+  const planned = async (qty: number) => {
+    const { workOrderId: from } = await fx.released('x_10', 440, 1);
+    const { workOrderId: to } = await fx.released('x_10', 440, 1);
+    const mir = await prisma.material_issue_request.findFirstOrThrow({ where: { work_order_id: to } });
+    await prisma.work_order_transfer_plan.create({ data: {
+      from_work_order_id: from, to_work_order_id: to, item_id: fx.itemA, uom_id: fx.uom,
+      planned_qty: qty, material_issue_request_id: mir.material_issue_request_id,
+    } });
+    return { from, to };
+  };
+
+  it('요청 440을 앞 W/O의 넘김 예정 3,440이 모두 덮으면 대기 줄이 없다', async () => {
+    const { to } = await planned(3440);
+    expect((await read(to)).pendingIssues).toEqual([]);
+  });
+
+  it('예정이 소진된 뒤에도 받은 넘김 3,440이 요청 440을 모두 덮는다', async () => {
+    const { from, to } = await planned(3440);
+    const { lotId } = await fx.materialLot('A', 3440);
+    const worker = await prisma.worker.findFirstOrThrow({ where: { worker_no: fx.wip.workerNo } });
+    await prisma.work_order_close_adjustment.create({ data: {
+      work_order_id: from, to_work_order_id: to, kind_code: 'TRANSFER', item_id: fx.itemA, lot_id: lotId,
+      qty: 3440, uom_id: fx.uom, reason_text: '후속 작업지시로 넘김', worker_id: worker.worker_id, terminal_kind_code: 'POP',
+    } });
+    await prisma.work_order_transfer_plan.updateMany({
+      where: { to_work_order_id: to }, data: { status_code: 'SETTLED', settled_at: new Date(), settle_reason_code: 'STEP_DONE' },
+    });
+    expect((await read(to)).pendingIssues).toEqual([]);
+  });
+
+  it('요청 440에서 넘김 예정 100을 뺀 340만 남는다', async () => {
+    const { to } = await planned(100);
+    expect((await read(to)).pendingIssues).toEqual([expect.objectContaining({ requestedQty: 440, issuedQty: 0, remainingQty: 340 })]);
+  });
+
+  it('다른 W/O로 가는 넘김은 보내는 쪽의 출고 대기 양을 줄이지 않는다', async () => {
+    const { from } = await planned(3440);
+    expect((await read(from)).pendingIssues).toEqual([expect.objectContaining({ remainingQty: 440 })]);
+  });
 });
