@@ -300,6 +300,37 @@ describe('resolveLineDimensions — 잔액 행이 라인의 두 상태 칸을 �
     expect(errors[0]).toMatchObject({ field: 'lines[0].locationId', code: 'INVALID' });
   });
 
+  describe('실사에서 처음 발견된 LOT(#536)', () => {
+    const found = (over: Partial<InventoryAdjustmentLineCreate> = {}) => line({ adjustmentQty: 5, inventoryCountLineId: COUNT_LINE, ...over });
+    const withLot = (rows: Row[], lot: Row = {}): PrismaService => ({
+      inventory_balance: { findMany: async () => rows },
+      lot: {
+        findMany: async () => [{
+          lot_id: BigInt(LOT), lot_no: 'M1', lot_type_code: 'MATERIAL', status_code: 'NORMAL', lifecycle_status_code: 'ACTIVE', ...lot,
+        }],
+      },
+    }) as unknown as PrismaService;
+
+    it('실사 줄의 증(+)은 LOT 판정으로 상태를 정하고, 이동 중 재고만 있어도 같다', async () => {
+      await expect(resolveLineDimensions(withLot([]), [found()], orgs, 'lines')).resolves.toEqual([
+        { qualityStatusCode: 'NORMAL', inventoryStatusCode: 'AVAILABLE' },
+      ]);
+      await expect(resolveLineDimensions(withLot([balance({ inventory_status_code: 'IN_TRANSIT' })], { status_code: 'DEFECTIVE' }), [found()], orgs, 'lines'))
+        .resolves.toEqual([{ qualityStatusCode: 'DEFECTIVE', inventoryStatusCode: 'ON_HOLD' }]);
+    });
+
+    it('실사와 이어지지 않은 직접 조정 · LOT 없는 줄 · 입하 전 LOT 은 그대로 거절한다', async () => {
+      const refused = async (prisma: PrismaService, target: InventoryAdjustmentLineCreate) =>
+        resolveLineDimensions(prisma, [target], orgs, 'lines').then(() => null, (error: ContractException) => error.errors[0]);
+
+      expect(await refused(withLot([]), line({ adjustmentQty: 5 }))).toMatchObject({ code: 'INVALID' });
+      expect(await refused(withLot([]), found({ lotId: null }))).toMatchObject({ code: 'INVALID' });
+      expect(await refused(withLot([], { lifecycle_status_code: 'WAITING' }), found())).toMatchObject({
+        code: 'INVALID', message: '아직 입하되지 않은 LOT입니다. (LOT M1)',
+      });
+    });
+  });
+
   it('2행 이상이면 INVALID 이고 치환은 `items` 를 짚는다', async () => {
     const errors = await reject(
       [line()],

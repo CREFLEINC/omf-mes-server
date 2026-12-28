@@ -89,7 +89,7 @@ interface Recorded {
 }
 
 function fake(
-  seed: { balances?: BalanceSeed[]; allowsNegative?: boolean; ledgerRows?: number } = {},
+  seed: { balances?: BalanceSeed[]; lots?: Row[]; allowsNegative?: boolean; ledgerRows?: number } = {},
 ): { tx: Prisma.TransactionClient; posting: InventoryPostingService; recorded: Recorded } {
   const recorded: Recorded = { lockSql: '', ledgerArgs: undefined, backfilled: [], posted: [] };
   let requested = 0;
@@ -110,6 +110,7 @@ function fake(
           warehouse: { business_unit_id: BU, plant_id: row.plant_id, plant: { legal_entity_id: LE } },
         })),
     },
+    lot: { findMany: async () => seed.lots ?? [] },
     item: {
       findMany: async () => [{ item_id: ITEM, negative_stock_allowed: seed.allowsNegative ?? false }],
     },
@@ -368,6 +369,30 @@ describe('postAdjustment — 음수재고 손검사 세 갈래', () => {
     // 오류가 짚는 자리는 그 키를 «처음» 쓴 라인이다.
     expect((error as ContractException).errors).toHaveLength(1);
     expect((error as ContractException).errors[0]).toMatchObject({ field: 'lines[0].adjustmentQty' });
+  });
+});
+
+describe('postAdjustment — 실사에서 처음 발견된 LOT(#536)', () => {
+  const lot = { lot_id: LOT, lot_no: 'M1', lot_type_code: 'MATERIAL', status_code: 'NORMAL', lifecycle_status_code: 'ACTIVE' };
+  const found = () => line({ adjustmentQty: new Prisma.Decimal(5), isCountLine: true });
+
+  it('잔액 행이 없어도 자사 소유로 넣고, 상태는 반영할 때의 LOT 판정을 따른다', async () => {
+    const { tx, posting, recorded } = fake({ balances: [], lots: [{ ...lot, status_code: 'DEFECTIVE' }] });
+
+    await postAdjustment(tx, posting, input([found()]), 1);
+
+    expect(recorded.posted[0].lines[0]).toMatchObject({
+      qty: 5, ownershipTypeCode: 'OWNED', to: { locationId: 20, qualityStatusCode: 'DEFECTIVE', inventoryStatusCode: 'ON_HOLD' },
+    });
+  });
+
+  it('그 자리에 다른 상태의 재고가 있거나 실사 줄이 아니면 지금처럼 거절한다', async () => {
+    const other = fake({ balances: [balance({ inventory_status_code: 'BLOCKED' })], lots: [lot] });
+    const direct = fake({ balances: [], lots: [lot] });
+
+    expect(await thrown(() => postAdjustment(other.tx, other.posting, input([found()]), 1))).toBeInstanceOf(ContractException);
+    expect(await thrown(() => postAdjustment(direct.tx, direct.posting, input([line({ adjustmentQty: new Prisma.Decimal(5) })]), 1)))
+      .toBeInstanceOf(ContractException);
   });
 });
 

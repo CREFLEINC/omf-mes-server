@@ -882,6 +882,32 @@ describe('재고 조정 7 오퍼레이션 (e2e)', () => {
     expect((await get(`${path}/lines`)).body.items[0]).not.toHaveProperty('movedQtyAfterCount');
   });
 
+  it('⭐ 실사에서 처음 발견된 LOT 은 다른 차이와 함께 등록 · 반영되고 그 위치의 재고로 선다(#536)', async () => {
+    const draft = await draftOnCount('F1', 8);
+    const place = await prisma.location.create({
+      data: { warehouse_id: BigInt(warehouseId), location_code: `${PREFIX}-LOC-RF2`, location_name: '조정검사 발견', location_type_code: 'BIN' },
+    });
+    const at = Number(place.location_id);
+    const countLine = await prisma.inventory_count_line.create({
+      data: {
+        inventory_count_id: draft.inventoryCountId, line_no: 2, location_id: at, item_id: itemId, lot_id: lotId,
+        system_qty: 0, counted_qty: 5, uom_id: uomId, variance_reason_code: 'COUNT_ERROR', counted: true, counted_at: new Date(AT),
+      },
+    });
+    const items = [
+      lineAt({ locationId: draft.locationId, adjustmentQty: -2, inventoryCountLineId: draft.inventoryCountLineId }),
+      lineAt({ locationId: at, adjustmentQty: 5, inventoryCountLineId: Number(countLine.inventory_count_line_id) }),
+    ];
+    const replaced = await replaceLines(draft.fixture, items).expect(200);
+
+    await post(draft.fixture, Number(replaced.headers.etag), randomUUID(), LATER).expect(200);
+
+    const stock = await prisma.inventory_balance.findMany({ where: { location_id: { in: [BigInt(draft.locationId), BigInt(at)] } }, orderBy: { location_id: 'asc' } });
+    expect(stock.map((row) => [Number(row.location_id), Number(row.on_hand_qty), row.ownership_type_code])).toEqual([
+      [draft.locationId, 8, 'OWNED'], [at, 5, 'OWNED'],
+    ]);
+  });
+
   it('반영과 출고가 동시에 들어와도 재고가 맞다', async () => {
     const draft = await draftOnCount('M12', 9);
     const [posted] = await Promise.all([post(draft.fixture), move(draft.locationId, -3, LATER)]);

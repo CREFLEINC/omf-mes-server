@@ -206,6 +206,7 @@ export class InventoryAdjustmentService {
             uomId: line.uom_id,
             qualityStatusCode: line.quality_status_code,
             inventoryStatusCode: line.inventory_status_code,
+            isCountLine: line.inventory_count_line_id !== null,
           })),
           businessDate: input.businessDate,
           occurredAt,
