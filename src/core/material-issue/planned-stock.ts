@@ -131,10 +131,15 @@ export async function plannedTransferQty(
 /**
  * 요청 줄마다 받은 넘김·받을 예정으로 채워진 양 — W/O 가 그 품목으로 넘겨받은 양과 받을 이관 예정 몫을 그 W/O 의 활성 요청 줄에 줄 id 순으로, 줄마다
  * 「아직 집지 않은 양」까지 나눈다. 이미 집었거나 출고한 양은 건드리지 않는다(넘치는 넘김은 초과로 남는다).
+ * `ignorePlans` 는 실제로 받은 넘김만 센다 — 앞 W/O 가 남길 양을 스스로 세는 자재 준비가 두 번 빼지 않게.
  * ⭐ 부르는 쪽의 범위(창고·품목)와 상관없이 그 W/O 의 활성 줄 전부로 나눈다 — 어디서 불러도 같은 줄이 같은 몫을 받는다.
  */
-export async function transferCoverage(db: TransferDb, workOrderIds: readonly bigint[]): Promise<Map<bigint, Prisma.Decimal>> {
-  const [left, planned] = await Promise.all([keptTransferQty(db, workOrderIds), plannedTransferQty(db, workOrderIds)]);
+export async function transferCoverage(
+  db: TransferDb, workOrderIds: readonly bigint[], options: { ignorePlans?: boolean } = {},
+): Promise<Map<bigint, Prisma.Decimal>> {
+  const [left, planned] = await Promise.all([
+    keptTransferQty(db, workOrderIds), options.ignorePlans === true ? new Map<string, Prisma.Decimal>() : plannedTransferQty(db, workOrderIds),
+  ]);
   for (const [key, qty] of planned) left.set(key, (left.get(key) ?? ZERO).plus(qty));
   const covered = new Map<bigint, Prisma.Decimal>();
   if (left.size === 0) return covered;
@@ -198,7 +203,7 @@ export function distributeWithShares(excess: Prisma.Decimal, lines: readonly Pla
 /** 줄 단위 예정. `warehouseIds` 를 비우면 공장의 모든 출발 창고다(`plantId` 필수). */
 export async function plannedLines(
   db: Prisma.TransactionClient,
-  scope: { warehouseIds?: bigint[]; plantId?: bigint; itemIds?: bigint[]; requestTypeCode?: string },
+  scope: { warehouseIds?: bigint[]; plantId?: bigint; itemIds?: bigint[]; requestTypeCode?: string; ignorePlans?: boolean },
 ): Promise<PlannedLine[]> {
   const rows = await db.material_issue_request_line.findMany({
     where: {
@@ -224,7 +229,8 @@ export async function plannedLines(
       },
     },
   });
-  const covered = await transferCoverage(db, rows.flatMap((row) => (row.material_issue_request.work_order_id == null ? [] : [row.material_issue_request.work_order_id])));
+  const workOrderIds = rows.flatMap((row) => (row.material_issue_request.work_order_id == null ? [] : [row.material_issue_request.work_order_id]));
+  const covered = await transferCoverage(db, workOrderIds, { ignorePlans: scope.ignorePlans });
   return rows.map((row) => ({
     warehouseId: row.material_issue_request.source_warehouse_id as bigint,
     itemId: row.item_id,

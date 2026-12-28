@@ -34,6 +34,7 @@ export interface ReadinessLineView {
   itemName: string;
   uomCode: string;
   requiredQty: number;
+  lineLeftoverQty: number;
   stockQty: number;
   inTransitQty: number;
   pendingIssueQty: number;
@@ -206,6 +207,7 @@ function lineView(line: ReadinessLine, names: Names): ReadinessLineView {
     itemName: item.item_name,
     uomCode: item.uom.uom_code,
     requiredQty: n(line.requiredQty),
+    lineLeftoverQty: n(line.lineLeftoverQty),
     stockQty: n(line.stockQty),
     inTransitQty: n(line.inTransitQty),
     pendingIssueQty: n(line.pendingIssueQty),
@@ -223,6 +225,7 @@ function itemView(group: ReadinessLine[], workOrders: Map<bigint, WorkOrderRow>,
   const total: ReadinessLine = {
     ...group[0],
     requiredQty: sum((l) => l.requiredQty),
+    lineLeftoverQty: sum((l) => l.lineLeftoverQty),
     stockQty: sum((l) => l.stockQty),
     inTransitQty: sum((l) => l.inTransitQty),
     pendingIssueQty: sum((l) => l.pendingIssueQty),

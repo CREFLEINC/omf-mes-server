@@ -23,7 +23,7 @@ import { OpenRequestLine } from './open-request-fill';
 type Tx = Prisma.TransactionClient;
 const PRODUCTION_ISSUE = 'PRODUCTION';
 const PICKING_ORDER = 'PICKING_ORDER';
-const REMARK = '투입 스캔으로 자동 출고';
+export const AUTO_ISSUE_REMARK = '투입 스캔으로 자동 출고';
 
 /** 잠그기 전에 받아 둔 번호 — 채번은 트랜잭션 밖이다(결번 허용). */
 export interface AutoIssueNumbers { request: string; picking: string; issue: string; materialReturn: string }
@@ -86,7 +86,7 @@ export async function issueBag(tx: Tx, deps: AutoIssueDeps, input: AutoIssueInpu
     destinationTypeCode: null, destinationId: null,
   };
   const { issue, lines } = await createIssue(tx, {
-    ...source, goodsIssueNo: numbers.issue, issuedAt: input.occurredAt, remarks: REMARK, createdBy,
+    ...source, goodsIssueNo: numbers.issue, issuedAt: input.occurredAt, remarks: AUTO_ISSUE_REMARK, createdBy,
     lines: order.picking_line.map((line) => ({
       pickingLineId: line.picking_line_id, itemId: line.item_id, lotId: line.lot_id, issueQty: line.picked_qty, uomId: line.uom_id, sourceLocationId: line.location_id,
     })),
@@ -105,7 +105,7 @@ async function createRequest(
   const request = await tx.material_issue_request.create({
     data: {
       issue_request_no: numbers.request, work_order_id: input.workOrderId, status_code: 'REGISTERED', source_warehouse_id: input.warehouseId, whole_lot: true,
-      issue_work_date: new Date(`${input.businessDate}T00:00:00.000Z`), released_at: new Date(), remarks: REMARK, requested_by: createdBy, created_by: createdBy,
+      issue_work_date: new Date(`${input.businessDate}T00:00:00.000Z`), released_at: new Date(), remarks: AUTO_ISSUE_REMARK, requested_by: createdBy, created_by: createdBy,
       material_issue_request_line: { create: [{ line_no: 1, item_id: bag.item_id, requested_qty: qty, uom_id: bag.uom_id, whole_lot: true, created_by: createdBy }] },
     },
     include: { material_issue_request_line: true },
