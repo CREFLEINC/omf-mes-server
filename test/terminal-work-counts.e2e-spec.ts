@@ -22,6 +22,7 @@ import { SESSION_COOKIE } from '../src/auth/session-cookie';
 import { localDate } from '../src/planning/production-plan/plan-window';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { acceptLotOqc } from './support/accepted-lot-oqc';
+import { FinalCloseFixture } from './support/final-close-fixture';
 import { legacyGoodsReceiptOk } from './support/legacy-goods-receipt';
 import { ShipmentBuWarehouseFixture, TerminalKey } from './support/shipment-bu-warehouse-fixture';
 
@@ -52,10 +53,9 @@ describe('단말 작업 수 (e2e)', () => {
     await app.close();
   });
 
-  it('US3-1 US3-5 SC-003 모바일 M1(창고 A) — 여섯 키가 같은 단말로 부른 각 목록의 건수와 같다', async () => {
+  it('US3-1 US3-5 SC-003 모바일 M1(창고 A) — 여덟 키가 같은 단말로 부른 각 목록의 건수와 같다', async () => {
     const counts = await countsOf('M1');
-    // 피처 021 이 M-01-16 생산창고 출고(통째 지시서)를, client#2727 이 M-01-09 생산창고 입고를 더했다: 4 → 6.
-    expect(Object.keys(counts).sort()).toEqual(['materialPicking', 'productionIssue', 'putaway', 'shipmentPicking', 'shopfloorReceipt', 'shopfloorReceiptPartial', 'stockTransferArrival']);
+    expect(Object.keys(counts).sort()).toEqual(['materialPicking', 'materialReturn', 'productionIssue', 'putaway', 'shipmentPicking', 'shopfloorReceipt', 'shopfloorReceiptPartial', 'stockTransferArrival']);
     expect(contractValidator()(counts)).toBe(true);
 
     // D-11 US5-7 — 적치 = PENDING 지시 + 적치 대기 LOT(공장 기준 — LOT 은 아직 창고에 없다 · 피처 009).
@@ -74,6 +74,48 @@ describe('단말 작업 수 (e2e)', () => {
     expect(pending).toBeGreaterThanOrEqual(1);
     expect(counts).toMatchObject({ putaway: 1 + pending, materialPicking: 1, stockTransferArrival: 1, shipmentPicking: 1 });
   });
+
+  it('#2098 반납 입고 — 출고 창고와 공장 범위에서 일부 입고·전량 입고·취소 뒤 목록과 같은 LOT 수를 센다', async () => {
+    const fx = new FinalCloseFixture(app, prisma, `RT${randomUUID().slice(0, 6).toUpperCase()}`);
+    await fx.setup();
+    const plant = fx.wip.ids.plant;
+    const other = await prisma.warehouse.findFirstOrThrow({ where: { plant_id: plant, warehouse_id: { not: fx.ids.g } } });
+    for (const [key, warehouse] of [['SOURCE', fx.ids.g], ['OTHER', other.warehouse_id], ['ALL', null]] as const) {
+      const terminal = await prisma.terminal.create({
+        data: { terminal_code: `${fx.prefix}-${key}`, plant_id: plant, terminal_type_code: 'MOBILE', status_code: 'RUNNING', warehouse_id: warehouse },
+      });
+      tokens[key] = app.get(JwtService).sign({
+        sub: Number(terminal.terminal_id), typ: 'terminal', tv: terminal.token_version, terminalCode: terminal.terminal_code, plantId: Number(plant),
+      });
+    }
+    const { workOrderId } = await fx.released('x_10', 100, 2);
+    const first = await fx.issuedLot(workOrderId, 50, '2026-11-28T00:10:00.000Z');
+    const second = await fx.issuedLot(workOrderId, 50, '2026-11-28T00:20:00.000Z');
+    const path = `/api/production/work-orders/${workOrderId}/close-adjustments`;
+    const adjust = (lotId: bigint) => fx.http().post(path).set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID())
+      .send({ kind: 'FIELD_RETURN', lotId: Number(lotId), qty: 10 }).expect(201);
+    const check = async (expected: number) => {
+      const { items } = await list('SOURCE', '/api/production/material-returns/work-orders', {
+        scope: 'fieldReturn', withLots: 'true', issueWarehouseId: Number(fx.ids.g),
+      });
+      const lots = items.flatMap((order: { lots: { fieldReturnPendingQty: number }[] }) => order.lots);
+      expect(lots.filter((lot: { fieldReturnPendingQty: number }) => lot.fieldReturnPendingQty > 0)).toHaveLength(expected);
+      expect((await countsOf('SOURCE')).materialReturn).toBe(expected);
+    };
+    await adjust(first.lotId);
+    const pending = await adjust(second.lotId);
+    await check(2);
+    expect((await countsOf('OTHER')).materialReturn).toBe(0);
+    expect((await countsOf('ALL')).materialReturn).toBe(2);
+    expect((await countsOf('M3')).materialReturn).toBe(0);
+    expect(await countsOf('P1')).not.toHaveProperty('materialReturn');
+    await fx.returnLot(first.lotId, 4).expect(201);
+    await check(2);
+    await fx.returnLot(first.lotId, 6).expect(201);
+    await check(1);
+    await fx.http().post(`${path}/${pending.body.adjustmentId}:cancel`).set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).send().expect(200);
+    await check(0);
+  }, 120_000);
 
   it('FR-017 창고가 지정된 단말의 목록도 같은 창고로 걸리고, 창고 없는 단말 목록은 공장 전체다', async () => {
     const m1 = await list('M1', '/api/logistics/picking-orders', { statusCode: 'REGISTERED', size: 100 });

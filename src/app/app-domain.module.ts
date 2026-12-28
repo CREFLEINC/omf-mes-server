@@ -9,6 +9,7 @@ import { SyncLease } from '../integration/erp/sync-lease';
 import { DowntimeSummaryCalendarService } from '../maintenance/downtime/downtime-summary-calendar.service';
 import { PrismaModule } from '../prisma/prisma.module';
 import { PrismaService } from '../prisma/prisma.service';
+import { ProductionModule } from '../production/production.module';
 import { ApprovalRequestController } from './approval/approval-request.controller';
 import { ApprovalRequestService } from './approval/approval-request.service';
 import { ApprovalRouteController } from './approval/approval-route.controller';
@@ -87,7 +88,7 @@ import { TerminalWorkCountService } from './terminal-work/terminal-work-count.se
   // AuthModule 이 CredentialService 를 내보낸다 — 내 비밀번호 변경이 그것을 쓴다.
   // ApprovalModule(core) 은 결재함의 「현재 단계」 판정이 :approve/:reject 와 같은
   // 함수여야 해서 끌어온다(I-1.md R-2).
-  imports: [PrismaModule, IdempotencyModule, AuthModule, ApprovalModule, NumberingModule],
+  imports: [PrismaModule, IdempotencyModule, AuthModule, ApprovalModule, NumberingModule, ProductionModule],
   controllers: [
     PermissionController,
     RoleController,

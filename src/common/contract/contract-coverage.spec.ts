@@ -233,7 +233,8 @@ describe('계약 커버리지', () => {
     // 입하 예정(ASN) 조회 3 제거(사용자 결정 2026-12-27): 774 → 771.
     // 옛 알림 구독 조회·저장과 미리보기 3 제거(사용자 결정 2026-12-27): 771 → 768.
     // 공정 인계 3 제거(사용자 결정 2026-12-28): 768 → 765.
-    expect(registry.size).toBe(765);
+    // 전표 LOT 줄 목록 GET /logistics/document-progress/lines(사용자 승인 2026-12-28): 765 → 766.
+    expect(registry.size).toBe(766);
     expect(implemented).toBeLessThanOrEqual(registry.size);
   });
 });

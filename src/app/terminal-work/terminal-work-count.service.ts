@@ -14,6 +14,7 @@ import { stockTransferWhere } from '../../logistics/stock-transfer/stock-transfe
 import { TerminalListScope } from '../../logistics/terminal-list-scope';
 import { localDate } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
+import { MaterialReturnQueryService } from '../../production/material-return/material-return-query.service';
 import { workOrderListWhere } from '../../production/work-order/work-order-query.service';
 import { inspectionRequestListWhere } from '../../quality/inspection/inspection-request.service';
 
@@ -27,6 +28,7 @@ export interface MobileWorkCounts {
   shopfloorReceipt: number;
   /** 같은 화면의 덜 받은 출고 — 나머지를 더 받을 수 있는 것. */
   shopfloorReceiptPartial: number;
+  materialReturn: number;
   shipmentPicking: number;
 }
 
@@ -55,7 +57,7 @@ export function daysBefore(date: string, days: number): string {
 
 @Injectable()
 export class TerminalWorkCountService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService, private readonly returns: MaterialReturnQueryService) {}
 
   async counts(terminal: TerminalContext): Promise<MobileWorkCounts | PopWorkCounts> {
     const scope: TerminalListScope = { plantId: terminal.plantId, warehouseId: terminal.warehouseId ?? null };
@@ -68,7 +70,7 @@ export class TerminalWorkCountService {
     const request = shipmentRequestWhereSql({ shipDateFrom: today, shipDateTo: today }, { ...scope, rule: 'LINE' });
     // 이 기기 범위 안 줄의 피킹이 남은 지시서만(피처 012 FR-010) — 다른 공장 창고 줄만 남았으면 세지 않는다.
     const open = requestHasOpenLineInScopeSql('sr', scope, (value) => `$${request.params.push(value)}`);
-    const [putawayTasks, pendingLots, materialPicking, productionIssue, stockTransferArrival, shopfloorReceipt, shopfloorReceiptPartial, shipmentPicking] = await Promise.all([
+    const [putawayTasks, pendingLots, materialPicking, productionIssue, stockTransferArrival, shopfloorReceipt, shopfloorReceiptPartial, materialReturn, shipmentPicking] = await Promise.all([
       // M-01-05 적치: statusCode=PENDING
       this.prisma.putaway_task.count({ where: putawayTaskWhere({ statusCode: 'PENDING' }, scope) }),
       // M-01-05 적치 대기 LOT(피처 009): GET /logistics/putaway-pending-lots — 창고가 있으면 그 창고에 둘 LOT 만(2026-12-11)
@@ -84,10 +86,11 @@ export class TerminalWorkCountService {
       shopfloorReceiptWhere(this.prisma, scope, 'WAITING').then((where) => this.prisma.goods_issue.count({ where })),
       // 같은 화면: partiallyReceivedOnly=true · destinationWarehouseId=단말 창고
       shopfloorReceiptWhere(this.prisma, scope, 'PARTIAL').then((where) => this.prisma.goods_issue.count({ where })),
+      this.returns.fieldReturnLotCount(scope.plantId, scope.warehouseId),
       // 제품 출하 피킹: 오늘 출하일 중 피킹이 끝나지 않은 출하지시(확정 항목 5 — 목록은 끝난 것도 보인다)
       this.rawCount(`SELECT count(*)::int AS total FROM ${REQUEST_FROM_SQL} WHERE (${request.sql}) AND ${open}`, request.params),
     ]);
-    return { putaway: putawayTasks + pendingLots, materialPicking, productionIssue, stockTransferArrival, shopfloorReceipt, shopfloorReceiptPartial, shipmentPicking };
+    return { putaway: putawayTasks + pendingLots, materialPicking, productionIssue, stockTransferArrival, shopfloorReceipt, shopfloorReceiptPartial, materialReturn, shipmentPicking };
   }
 
   private async stockedOrderCount(where: Prisma.picking_orderWhereInput): Promise<number> {

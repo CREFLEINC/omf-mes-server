@@ -161,6 +161,6 @@ import { WorkSessionService } from './work-session/work-session.service';
     RepairExecutionReturnService,
   ],
   // 추적 시스템 연동(`src/integration/tracking-system`)이 자동 W/O 를 배포하고, 포장 실적을 쓰고, 마감·취소한다.
-  exports: [WorkOrderReleaseService, ProductionResultService, WorkOrderCloseService, WorkOrderCancelService, WorkOrderFinalizeService],
+  exports: [MaterialReturnQueryService, WorkOrderReleaseService, ProductionResultService, WorkOrderCloseService, WorkOrderCancelService, WorkOrderFinalizeService],
 })
 export class ProductionModule {}

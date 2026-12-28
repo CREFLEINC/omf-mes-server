@@ -112,6 +112,14 @@ const lastIssuedAt = (lots: readonly MaterialReturnWorkOrderLot[]): string => lo
 export class MaterialReturnQueryService {
   constructor(private readonly prisma: PrismaService, private readonly finalClose: FinalCloseProbe) {}
 
+  /** PDA 반납 입고 — fieldReturn 목록에서 미입고량이 남은 LOT을 쪽 나누기 전에 센다. */
+  async fieldReturnLotCount(plantId: bigint, warehouseId: bigint | null): Promise<number> {
+    const { open } = await this.openWorkOrders(plantId, {
+      scope: 'fieldReturn', withLots: true, issueWarehouseId: warehouseId === null ? undefined : Number(warehouseId),
+    }, {}, () => true);
+    return open.reduce((count, order) => count + order.lots.length, 0);
+  }
+
   /**
    * LOT 스캔(§1) — 반납할 수 있으면 품목·반납 가능 양·귀속될 W/O·출고 생산창고. `plantId` 가 있으면(단말) 그 공장 LOT 만 찾는다.
    * 없으면 404, 반납 대상이 아니면 400 NOT_RETURNABLE, 남은 양이 없으면 400 NOTHING_TO_RETURN — 화면은 문구를 그대로 보인다.

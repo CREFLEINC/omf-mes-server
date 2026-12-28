@@ -31,6 +31,7 @@ import {
   DocumentCancelService,
   isCancelableType,
 } from './document-cancel.service';
+import { DocumentLineQuery, DocumentLineQueryService, DocumentProgressLine } from './document-line-query.service';
 import { DocumentProgress, DocumentProgressDetail } from './document-progress-view';
 import { DocumentProgressQuery, DocumentProgressQueryService } from './document-progress-query.service';
 import { LogisticsDocumentType } from './document-type-registry';
@@ -44,6 +45,7 @@ import { LogisticsDocumentType } from './document-type-registry';
 export class DocumentProgressController {
   constructor(
     private readonly queries: DocumentProgressQueryService,
+    private readonly lines: DocumentLineQueryService,
     private readonly cancels: DocumentCancelService,
     private readonly executes: DocumentCancelExecuteService,
     private readonly idempotency: IdempotencyService,
@@ -53,6 +55,12 @@ export class DocumentProgressController {
   @Contract('GET /logistics/document-progress')
   list(@Query() query: DocumentProgressQuery): Promise<PagedResponse<DocumentProgress>> {
     return this.queries.list(query);
+  }
+
+  @Get('lines')
+  @Contract('GET /logistics/document-progress/lines')
+  listLines(@Query() query: DocumentLineQuery): Promise<PagedResponse<DocumentProgressLine>> {
+    return this.lines.list(query);
   }
 
   @Get(':documentTypeCode/:documentId')
