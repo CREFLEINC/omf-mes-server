@@ -10,6 +10,7 @@ import { PrismaModule } from '../../prisma/prisma.module';
 import { CancelEligibilityService } from './cancel-eligibility.service';
 import { DocumentCancelExecuteService } from './document-cancel-execute.service';
 import { DocumentCancelService } from './document-cancel.service';
+import { DocumentLineQueryService } from './document-line-query.service';
 import { DocumentProgressController } from './document-progress.controller';
 import { DocumentProgressQueryService } from './document-progress-query.service';
 import { DocumentTypeRegistryChecker } from './document-type-registry';
@@ -43,6 +44,7 @@ import { IssueRegisteredCancelService } from './issue-registered-cancel.service'
     IssueRegisteredCancelService,
     DocumentTypeRegistryChecker,
     DocumentProgressQueryService,
+    DocumentLineQueryService,
   ],
   exports: [CancelEligibilityService],
 })
