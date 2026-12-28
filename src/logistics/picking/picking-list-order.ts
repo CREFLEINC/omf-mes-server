@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 
+import { OrderReceipt, SENT_TO_OTHER_WAREHOUSE, orderReceipts } from './order-receipt';
 import type { PickingOrderQuery } from './picking-query.service';
 import { ordersWithoutStock } from './whole-lot/stock-availability';
 
@@ -11,28 +12,47 @@ interface OrderedRow {
   whole_lot: boolean; item_level: boolean; has_pick: boolean;
 }
 
-/** 지시서 칸만으로 거르는 진행 상태 — 끝나지 않은 것(REGISTERED) · 출고를 마친 것(POSTED). */
+/** 받을 것이 남은 지시서(`waitingReceipts`). */
+export type WaitingReceipts = ReadonlyMap<bigint, OrderReceipt>;
+
+const RECEIPT_PROGRESS: readonly (Progress | undefined)[] = ['NOT_RECEIVED', 'IN_TRANSIT', 'PARTIAL', 'RECEIVED'];
+
+/** 수령을 읽어야 거르거나 줄 세우는 조건이 있는가. */
+export function needsReceipts(query: PickingOrderQuery): boolean {
+  return query.sort === 'due' || RECEIPT_PROGRESS.includes(query.progress);
+}
+
+/** 수령 상태로 거르는 범위 — 받을 것이 남은 것은 늘 적어 id 로 좁힌다. 이동 중과 일부 수령은 `inProgress` 가 가른다. */
+export function receiptWhere(progress: Progress | undefined, waiting: WaitingReceipts): Prisma.picking_orderWhereInput {
+  const ids = [...waiting.keys()];
+  if (progress === 'RECEIVED') return { picking_order_id: { notIn: ids } };
+  if (!RECEIPT_PROGRESS.includes(progress)) return {};
+  return { OR: [{ status_code: 'REGISTERED' }, { picking_order_id: { in: ids } }] };
+}
+
+/** 지시서 칸만으로 거르는 진행 상태 — 끝나지 않은 것(REGISTERED) · 출고를 마친 것(POSTED). 수령 상태는 `receiptWhere` 가 더 좁힌다. */
 export function progressWhere(progress: Progress | undefined): Prisma.picking_orderWhereInput {
   if (progress === undefined) return {};
-  if (progress === 'ALL') return { status_code: { in: ['REGISTERED', 'POSTED'] } };
+  if (progress === 'RECEIVED') return { status_code: 'POSTED' };
+  if (progress === 'ALL' || RECEIPT_PROGRESS.includes(progress)) return { status_code: { in: ['REGISTERED', 'POSTED'] } };
   return { status_code: progress === 'DONE' ? 'POSTED' : 'REGISTERED' };
 }
 
 /** 요청 · W/O · 재고를 읽어야 거르거나 줄 세우는 조건이 있는가. 없으면 목록은 지시서 칸만으로 읽는다. */
 export function needsRequestOrder(query: PickingOrderQuery): boolean {
-  return query.sort === 'due' || query.dueFrom !== undefined || query.dueTo !== undefined || wordOf(query.q) !== undefined || wordOf(query.lineQ) !== undefined
+  return needsReceipts(query) || query.dueFrom !== undefined || query.dueTo !== undefined || wordOf(query.q) !== undefined || wordOf(query.lineQ) !== undefined
     || query.progress === 'PICKING' || query.progress === 'NO_STOCK' || query.progress === 'WAITING';
 }
 
 /**
- * `where` 에 맞는 지시서 가운데 납기 · 검색어 · 진행 상태에 맞는 것의 id 를 줄 세워 준다(창고 POP 「출고 요청」 · 사용자 승인 2026-12-26).
+ * `where` 에 맞는 지시서 가운데 납기 · 검색어 · 진행 상태에 맞는 것을 줄 세워 준다(창고 POP 「출고 요청」 · 사용자 승인 2026-12-26).
  * 지시서는 요청을 관계로 갖지 않아(원천이 여럿) SQL 로 잇는다. 「재고 없음」은 재고를 나눠 봐야 알아 SQL 로 못 거른다 — 그래서 쪽은
  * 부른 쪽이 자른다.
  */
-export async function orderedPickingIds(
-  db: Db, where: Prisma.picking_orderWhereInput, query: PickingOrderQuery, toWarehouseId?: bigint,
-): Promise<bigint[]> {
-  const scope = await db.picking_order.findMany({ where, select: { picking_order_id: true } });
+export async function orderedPickings(
+  db: Db, where: Prisma.picking_orderWhereInput, query: PickingOrderQuery, waiting: WaitingReceipts, toWarehouseId?: bigint,
+): Promise<OrderedRow[]> {
+  const scope = await db.picking_order.findMany({ where: { AND: [where, receiptWhere(query.progress, waiting)] }, select: { picking_order_id: true } });
   if (scope.length === 0) return [];
   const rows = await db.$queryRaw<OrderedRow[]>`
     SELECT po.picking_order_id, po.source_document_id, po.warehouse_id, po.status_code, po.whole_lot, po.item_level, picks.has_pick
@@ -52,8 +72,15 @@ export async function orderedPickingIds(
        ${conditions(query)}
        ${toWarehouseId === undefined ? Prisma.empty
           : Prisma.sql`AND r.destination_location_id IN (SELECT location_id FROM mdm.location WHERE warehouse_id = ${toWarehouseId})`}
-     ORDER BY ${query.sort === 'due' ? DUE_ORDER : DEFAULT_ORDER}`;
-  return (await inProgress(db, rows, query.progress)).map((row) => row.picking_order_id);
+     ORDER BY ${query.sort === 'due' ? Prisma.sql`${lateFirst(waiting)}, ${DUE_ORDER}` : DEFAULT_ORDER}`;
+  return inProgress(db, rows, query.progress);
+}
+
+/** 수령이 늦은 것을 맨 앞에, 많이 늦은 것부터(사용자 결정 2026-12-28). 나머지와 같은 날짜만큼 늦은 것은 뒤 열이 가른다. */
+function lateFirst(waiting: WaitingReceipts): Prisma.Sql {
+  const late = [...waiting].filter(([, receipt]) => receipt.lateDays > 0);
+  return Prisma.sql`COALESCE((${late.map(([, receipt]) => receipt.lateDays)}::int[])[
+    array_position(${late.map(([id]) => id)}::bigint[], po.picking_order_id)], 0) DESC`;
 }
 
 /** 목록의 기본 순서(`PickingQueryService.urgentFirst`)와 같다 — 조건을 걸어도 순서가 바뀌지 않는다. */
@@ -75,6 +102,9 @@ function conditions(query: PickingOrderQuery): Prisma.Sql {
   if (query.dueTo !== undefined) parts.push(Prisma.sql`due.day <= ${query.dueTo}::date`);
   if (query.progress === 'PICKING') parts.push(Prisma.sql`picks.has_pick`);
   if (query.progress === 'NO_STOCK' || query.progress === 'WAITING') parts.push(Prisma.sql`NOT picks.has_pick`);
+  if (query.progress === 'RECEIVED') {
+    parts.push(Prisma.sql`po.picking_order_id IN (SELECT po.picking_order_id FROM ${SENT_TO_OTHER_WAREHOUSE})`);
+  }
   const like = likeOf(query.q);
   if (like !== undefined) parts.push(matches(like));
   const line = likeOf(query.lineQ);
@@ -103,9 +133,25 @@ function usedBy(condition: Prisma.Sql): Prisma.Sql {
 }
 
 async function inProgress(db: Db, rows: OrderedRow[], progress: Progress | undefined): Promise<OrderedRow[]> {
+  if (progress === 'IN_TRANSIT' || progress === 'PARTIAL') {
+    const receipts = await orderReceipts(db, rows.map((row) => row.picking_order_id));
+    return rows.filter((row) => receipts.get(row.picking_order_id)?.stateCode === progress);
+  }
   if (progress !== 'NO_STOCK' && progress !== 'WAITING') return rows;
   const empty = await ordersWithoutStock(db, rows);
   return rows.filter((row) => empty.has(row.picking_order_id) === (progress === 'NO_STOCK'));
+}
+
+/** 목록 단추에 보이는 건수 — 진행 상태만 뺀 나머지 조건으로 센다. 나눠 보내는 지시서는 OPEN 과 수령 상태에 함께 든다. */
+export interface PickingProgressCounts { NOT_RECEIVED: number; OPEN: number; IN_TRANSIT: number; PARTIAL: number }
+
+export async function progressCountsOf(db: Db, notReceived: readonly OrderedRow[]): Promise<PickingProgressCounts> {
+  const receipts = [...(await orderReceipts(db, notReceived.map((row) => row.picking_order_id))).values()];
+  const inState = (state: string) => receipts.filter((receipt) => receipt.stateCode === state).length;
+  return {
+    NOT_RECEIVED: notReceived.length, OPEN: notReceived.filter((row) => row.status_code === 'REGISTERED').length,
+    IN_TRANSIT: inState('IN_TRANSIT'), PARTIAL: inState('PARTIAL'),
+  };
 }
 
 function wordOf(q: string | undefined): string | undefined {
