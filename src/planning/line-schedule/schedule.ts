@@ -46,11 +46,11 @@ export interface ScheduledPlan {
 
 /**
  * 준비 시간(분) — 같은 품목이 이어지면 0, 품목이 바뀌면 퍼징, 금형도 바뀌면 교체까지(사용자 결정 2026-12-29).
- * 라인이 멈췄다 다시 돌면 같은 품목이어도 퍼징한다(사용자 결정 2026-12-16). 앞 계획이 없으면 멈춰 있던 것으로 보아 퍼징만 — 관리웹 자동 분배와 같은 규칙이다.
+ * 라인이 멈췄다 다시 돌면 같은 품목이어도 퍼징한다(사용자 결정 2026-12-16). 앞 계획이 없으면 무슨 금형이 걸려 있는지 모르므로 교체와 퍼징을 모두 넣는다(사용자 결정 2026-12-29).
  */
 export function setupMinutesOf(plan: SchedulePlan, previous: Previous | null): number {
   if (plan.setupMinutes !== null) return plan.setupMinutes;
-  if (previous === null) return plan.purgeSeconds / 60;
+  if (previous === null) return (plan.purgeSeconds + plan.moldChangeSeconds) / 60;
   if (previous.itemId === plan.itemId) return previous.busyUntil < plan.windowStart ? plan.purgeSeconds / 60 : 0;
   // 둘 다 금형을 모르면 같은 금형이라고 볼 수 없다.
   const sameMold = plan.moldId !== null && previous.moldId === plan.moldId;

@@ -220,8 +220,8 @@ describe('라인 예상 시각 (e2e)', () => {
     await plan(own, 'B', '2027-03-03', 200);
     await plan(own, 'B', '2027-03-03', 200, { planned_shift_id: id.night });
     await plan(own, 'B', '2027-03-04', 200);
-    // 첫 계획은 앞이 없고, 03-02 는 휴일이라 멈췄고, 그 뒤로는 이어진다.
-    expect((await read(own, '2027-03-01', '2027-03-04', '02-28 12:00')).map((row) => row.setupMinutes)).toEqual([60, 60, 0, 0]);
+    // 첫 계획은 앞이 없어 금형 교체까지 들고, 03-02 는 휴일이라 멈췄고, 그 뒤로는 이어진다.
+    expect((await read(own, '2027-03-01', '2027-03-04', '02-28 12:00')).map((row) => row.setupMinutes)).toEqual([120, 60, 0, 0]);
     const plannedStart = async (from: string) => show((await read(own, from, '2027-03-04', '03-20 12:00'))[0].plannedStartAt);
     expect([await plannedStart('2027-03-03'), await plannedStart('2027-03-04')]).toEqual(['03-03 07:00', '03-04 06:00']);
   });

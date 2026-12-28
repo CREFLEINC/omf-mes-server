@@ -22,7 +22,7 @@ const BEFORE = at('02-28 12:00');
 describe('라인 예상 시각', () => {
   it('준비 시간 — 같은 품목이면 0, 품목이 바뀌면 퍼징, 금형도 바뀌면 교체까지, 사람이 정하면 그 값', () => {
     const next = plan(2, 1);
-    expect(setupMinutesOf(next, null)).toBe(60);
+    expect(setupMinutesOf(next, null)).toBe(120);
     expect(setupMinutesOf(next, { itemId: 2n, moldId: 9, busyUntil: at('03-01 06:00') })).toBe(0);
     expect(setupMinutesOf(next, { itemId: 1n, moldId: 1, busyUntil: at('03-01 06:00') })).toBe(120);
     expect(setupMinutesOf(next, { itemId: 1n, moldId: 2, busyUntil: at('03-01 06:00') })).toBe(60);
@@ -35,10 +35,10 @@ describe('라인 예상 시각', () => {
     const next = plan(1, 1, { windowStart: at('03-02 06:00'), windowEnd: at('03-02 18:00') });
     const setups = (rows: SchedulePlan[]) => scheduleLine(rows, spans, null, BEFORE).map((row) => row.setupMinutes);
     // 야간이 비었다 — 금형이 바뀌면 퍼징은 한 번만 하고 교체를 더한다.
-    expect(setups([plan(1, 2), next])).toEqual([60, 60]);
-    expect(setups([plan(2, 2), next])).toEqual([60, 120]);
-    expect(setups([plan(1, 2), plan(1, 2, { windowStart: at('03-01 18:00'), windowEnd: at('03-02 06:00') }), next])).toEqual([60, 0, 0]);
-    expect(setups([plan(1, 22), next])).toEqual([60, 0]);
+    expect(setups([plan(1, 2), next])).toEqual([120, 60]);
+    expect(setups([plan(2, 2), next])).toEqual([120, 120]);
+    expect(setups([plan(1, 2), plan(1, 2, { windowStart: at('03-01 18:00'), windowEnd: at('03-02 06:00') }), next])).toEqual([120, 0, 0]);
+    expect(setups([plan(1, 22), next])).toEqual([120, 0]);
   });
 
   it('차례로 선다 — 품목이 바뀔 때만 준비 시간이 들고 휴식은 건너뛴다', () => {
