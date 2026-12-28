@@ -32738,10 +32738,41 @@
      "issueRequestNo",
      "requestedAt",
      "requiredAt",
-     "demandWorkOrders"
+     "demandWorkOrders",
+     "receiptStateCode",
+     "issuedAt",
+     "receiptLateDays"
     ],
     "description": "피킹 지시. 근거: M-01-08",
     "properties": {
+     "receiptStateCode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "enum": [
+       "IN_TRANSIT",
+       "PARTIAL",
+       "RECEIVED",
+       null
+      ],
+      "description": "다른 창고로 보낸 자재의 수령 상태 — IN_TRANSIT = 보냈고 하나도 받지 않음 · PARTIAL = 일부만 받음, 또는 지금까지 보낸 것은 다 받았지만 아직 더 보낼 것이 있음(지시서가 끝나지 않음) · RECEIVED = 출고가 끝났고 더 받을 것이 없음(파손 · 분실 · 되돌림으로 처리가 끝난 양은 받을 것이 아니다). 수령을 취소하면 앞 상태로 돌아간다. 아직 보내지 않았거나, 받을 창고가 없거나 보낼 창고와 같거나(라인 출고), 출하 피킹이면 null. 이동 중을 쓰기 전에 보낸 출고는 이미 받을 창고 재고라 받은 것으로 본다. 취소 결재를 기다리는 출고는 취소가 끝날 때까지 보낸 것이다. 근거: omf-mes-client#3140(사용자 결정 2026-12-28)",
+      "example": "IN_TRANSIT"
+     },
+     "issuedAt": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time",
+      "description": "보낸 일시 — 출고 전표가 여럿이면 아직 안 받은 것 가운데 가장 이른 일시, 다 받았으면 마지막 출고의 일시. receiptStateCode 가 null 이면 null"
+     },
+     "receiptLateDays": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "수령 지연 근무일 수 — 아직 안 받은 출고 가운데 가장 이른 업무일로 센다. 받을 창고 공장의 근무일 기준이고 GET /inventory/in-transit 의 lateDays 와 같은 계산이다. 일부만 받은 것도 센다. 받을 것이 없으면 0",
+      "example": 2
+     },
      "pickingOrderId": {
       "x-source-column": "picking_order_id",
       "type": "integer",

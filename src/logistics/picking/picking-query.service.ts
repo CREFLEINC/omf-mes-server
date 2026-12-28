@@ -24,6 +24,7 @@ import {
 } from './picking-view';
 import { itemPackaging } from './item-packaging';
 import { pickedItemCounts } from './picked-item-count';
+import { OrderReceipt, orderReceipts } from './order-receipt';
 import { needsRequestOrder, orderedPickingIds, progressWhere } from './picking-list-order';
 import { pickedLotsByLine } from './picking-picked-lots';
 import { completionOf } from './whole-lot/completion-record';
@@ -178,7 +179,7 @@ async function orderMeta(
   db: Prisma.TransactionClient, rows: readonly PickingOrderRow[], demand: DemandWorkOrders,
 ): Promise<(row: PickingOrderRow) => OrderMeta> {
   const requestIds = requestIdsOf(rows);
-  const [warehouses, requests, picked, empty, pickedItems] = await Promise.all([
+  const [warehouses, requests, picked, empty, pickedItems, receipts] = await Promise.all([
     db.warehouse.findMany({
       where: { warehouse_id: { in: [...new Set(rows.map((row) => row.warehouse_id))] } },
       select: { warehouse_id: true, warehouse_name: true },
@@ -212,6 +213,7 @@ async function orderMeta(
     }),
     ordersWithoutStock(db, rows),
     pickedItemCounts(db, rows),
+    orderReceipts(db, rows.map((row) => row.picking_order_id)),
   ]);
   const nameOf = new Map(warehouses.map((row) => [row.warehouse_id, row.warehouse_name]));
   const requestOf = new Map(requests.map((row) => [row.material_issue_request_id, row]));
@@ -234,8 +236,13 @@ async function orderMeta(
       urgent: request?.is_urgent ?? false,
       demandWorkOrders: request === undefined ? [] : demand.ofRequest(request.material_issue_request_id),
       ...requestSummary(request),
+      ...receiptSummary(receipts.get(row.picking_order_id)),
     };
   };
+}
+
+function receiptSummary(receipt: OrderReceipt | undefined): Pick<OrderMeta, 'receiptStateCode' | 'issuedAt' | 'receiptLateDays'> {
+  return { receiptStateCode: receipt?.stateCode ?? null, issuedAt: receipt?.issuedAt.toISOString() ?? null, receiptLateDays: receipt?.lateDays ?? 0 };
 }
 
 type RequestForMeta = {

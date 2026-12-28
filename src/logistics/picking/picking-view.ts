@@ -4,6 +4,7 @@ import { toDateString } from '../../common/master';
 import { shiftTimeOf } from '../../core/calendar/shift-crossing';
 import type { DemandWorkOrderView } from '../demand-work-orders';
 import type { ItemPackaging } from './item-packaging';
+import type { ReceiptState } from './order-receipt';
 import type { PickedLotView } from './picking-picked-lots';
 import { CompletionView } from './whole-lot/completion-record';
 import { GuideLocation } from './whole-lot/location-guide';
@@ -76,6 +77,10 @@ export interface PickingOrderView {
   urgent: boolean;
   /** 이 지시서의 자재를 쓸 W/O — 줄들의 W/O 를 합친 것(client#2727). */
   demandWorkOrders: DemandWorkOrderView[];
+  /** 다른 창고로 보낸 지시서의 수령 상태 · 보낸 일시 · 수령 지연 근무일(client#3140). 아직 안 보냈거나 같은 창고 안의 출고면 null · null · 0. */
+  receiptStateCode: ReceiptState | null;
+  issuedAt: string | null;
+  receiptLateDays: number;
 }
 
 export interface PickingLineView {
