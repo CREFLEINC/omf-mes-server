@@ -81,11 +81,11 @@ export async function workOrderWarnings(
     const equipment = row.equipmentId === null ? [] : [row.equipmentId];
     const others: RivalWindow[] = rows
       .filter((other, at) => at !== index && other.equipmentId !== null)
-      .map((other) => ({ planned_equipment_id: other.equipmentId, ...other.window }));
+      .map((other) => ({ planned_equipment_id: other.equipmentId, production_line_id: other.lineId, ...other.window }));
     const findings = [
       ...checkCalibration(equipment, equipmentFacts, today),
       ...checkMoldLife(row.moldId === null ? [] : [row.moldId], moldFacts),
-      ...checkDoubleBooked(equipment, row.window, [...rivals, ...others]),
+      ...checkDoubleBooked(equipment, { ...row.window, production_line_id: row.lineId }, [...rivals, ...others]),
     ];
     return findings.map((finding) => ({ code: finding.code, field: `${row.path}.${finding.field}`, message: finding.message }));
   });

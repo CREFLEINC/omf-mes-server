@@ -106,10 +106,11 @@ describe('4M 유효성 점검', () => {
   it('점검 — `planned_end_at` 이 없으면 중복 배정을 판정하지 않는다', () => {
     const rival: RivalWindow = {
       planned_equipment_id: 5n,
+      production_line_id: 2n,
       planned_start_at: new Date('2026-09-06T00:00:00.000Z'),
       planned_end_at: new Date('2026-09-06T12:00:00.000Z'),
     };
-    const self = { planned_start_at: new Date('2026-09-06T06:00:00.000Z'), planned_end_at: new Date('2026-09-06T18:00:00.000Z') };
+    const self = { production_line_id: 1n, planned_start_at: new Date('2026-09-06T06:00:00.000Z'), planned_end_at: new Date('2026-09-06T18:00:00.000Z') };
 
     expect(codes(checkDoubleBooked([5n], self, [rival]))).toEqual(['EQUIPMENT_DOUBLE_BOOKED']);
     // 자기 W/O 의 끝이 없으면 판정하지 않는다.
@@ -117,7 +118,10 @@ describe('4M 유효성 점검', () => {
     // 상대의 끝이 없어도 판정하지 않는다.
     expect(checkDoubleBooked([5n], self, [{ ...rival, planned_end_at: null }])).toEqual([]);
     // 반열림 구간 — 맞닿기만 하면 겹침이 아니다.
-    expect(checkDoubleBooked([5n], { planned_start_at: rival.planned_end_at, planned_end_at: new Date('2026-09-06T18:00:00.000Z') }, [rival])).toEqual([]);
+    expect(checkDoubleBooked([5n], { ...self, planned_start_at: rival.planned_end_at, planned_end_at: new Date('2026-09-06T18:00:00.000Z') }, [rival])).toEqual([]);
+    // 같은 라인끼리는 이어서 만드는 계획이라 막지 않는다. 라인이 빈 W/O 는 둘 다 비어도 견준다.
+    expect(checkDoubleBooked([5n], self, [{ ...rival, production_line_id: 1n }])).toEqual([]);
+    expect(codes(checkDoubleBooked([5n], { ...self, production_line_id: null }, [{ ...rival, production_line_id: null }]))).toEqual(['EQUIPMENT_DOUBLE_BOOKED']);
   });
 
   it('점검 — 중복 배정 상대에서 취소·마감·완료 W/O 를 뺀다 (#219)', () => {

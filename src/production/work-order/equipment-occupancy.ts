@@ -36,12 +36,22 @@ export async function lockResourcePlants(tx: Prisma.TransactionClient, resource:
   await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${LOCK} || ':' || t.plant_id, 0))::text FROM (${plants} ORDER BY plant_id) t`;
 }
 
+/**
+ * 같은 라인 안의 겹침은 막지 않는다(사용자 결정 2026-12-29) — 한 교대에 이어서 만드는 계획의 W/O 는 계획 시각이 모두 교대 전체다.
+ * 라인이 빈 W/O 는 어느 라인에서 돌지 몰라 모두와 견준다.
+ */
+export function otherEquipmentLineWhere(lineId: bigint | null): Prisma.work_orderWhereInput {
+  return lineId === null ? {} : { OR: [{ production_line_id: null }, { production_line_id: { not: lineId } }] };
+}
+
+export const sameLine = (lineId: bigint | null, otherLineId: bigint | null): boolean => lineId !== null && lineId === otherLineId;
+
 const resourceSelect = { resource_type_code: true, equipment_id: true } as const;
 
 export async function assertEquipmentOccupancy(tx: Prisma.TransactionClient, workOrderId: number | bigint, requireWindow = false): Promise<void> {
   const row = await tx.work_order.findUniqueOrThrow({
     where: { work_order_id: BigInt(workOrderId) },
-    select: { work_order_id: true, status_code: true, planned_equipment_id: true, planned_start_at: true, planned_end_at: true,
+    select: { work_order_id: true, status_code: true, production_line_id: true, planned_equipment_id: true, planned_start_at: true, planned_end_at: true,
       work_order_resource_assignment: { select: resourceSelect } },
   });
   if (RELEASED_WORK_ORDER_STATUSES.includes(row.status_code)) return;
@@ -58,6 +68,7 @@ export async function assertEquipmentOccupancy(tx: Prisma.TransactionClient, wor
   const rival = await tx.work_order.findFirst({
     where: { work_order_id: { not: row.work_order_id }, status_code: { notIn: RELEASED_WORK_ORDER_STATUSES },
       planned_start_at: { lt: row.planned_end_at }, planned_end_at: { gt: row.planned_start_at },
+      AND: [otherEquipmentLineWhere(row.production_line_id)],
       OR: [{ planned_equipment_id: { in: ids } }, { work_order_resource_assignment: { some: { resource_type_code: 'EQUIPMENT', equipment_id: { in: ids } } } }] },
     select: { work_order_no: true, planned_start_at: true, planned_end_at: true },
     orderBy: { work_order_id: 'asc' },

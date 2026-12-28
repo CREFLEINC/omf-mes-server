@@ -861,11 +861,13 @@ describe('ERP W/O 계획 제안 (e2e)', () => {
       await confirm(orderId, body).expect(400);
     });
 
-    it('교대를 바꾸면 계획 시각을 다시 계산하고, 같은 설비를 겹치게 고르면 본문 안의 다른 공정과 시간이 겹쳐 확정이 차단된다', async () => {
+    it('교대를 바꾸면 계획 시각을 다시 계산하고, 다른 라인의 공정에 같은 설비를 겹치게 고르면 확정이 차단된다', async () => {
       const orderId = await newOrder('RV-WARN', planStart);
       const body = bodyOf(await proposalOf(orderId));
       Object.assign(body.plans[0].workOrders[0], { plannedShiftId: Number(id.nightShift) });
       for (const workOrder of body.plans[0].workOrders) workOrder.plannedEquipmentId = Number(id.eq1);
+      // 같은 라인끼리는 이어서 만들 수 있어 막지 않는다 — 둘째 공정을 다른 라인에 둔다(사용자 2026-12-29).
+      body.plans[0].workOrders[1].productionLineId = Number(id.line2);
 
       const result = revalidated(await revalidate(orderId, body).expect(200));
       expect(result.confirmable).toBe(false);
@@ -886,10 +888,11 @@ describe('ERP W/O 계획 제안 (e2e)', () => {
       const body = bodyOf(await proposalOf(orderId));
       body.plans[0].plannedQty = 101;
       for (const row of body.plans[0].workOrders) row.plannedEquipmentId = Number(id.eq1);
+      body.plans[0].workOrders[1].productionLineId = Number(id.line2);
       const before = await snapshot();
       const result = revalidated(await revalidate(orderId, body).expect(200));
       expect(result.errors.map(({ code }) => code)).toEqual([
-        'PLAN_QTY_EXCEEDS_ORDER', 'EQUIPMENT_DOUBLE_BOOKED', 'EQUIPMENT_DOUBLE_BOOKED',
+        'EQUIPMENT_LINE_MISMATCH', 'PLAN_QTY_EXCEEDS_ORDER', 'EQUIPMENT_DOUBLE_BOOKED', 'EQUIPMENT_DOUBLE_BOOKED',
       ]);
       expect((await confirm(orderId, body).expect(400)).body.errors).toEqual(result.errors);
       expect(await snapshot()).toEqual(before);
