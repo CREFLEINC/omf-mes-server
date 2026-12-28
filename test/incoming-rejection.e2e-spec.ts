@@ -122,6 +122,31 @@ describe('불합격 처리 이력 (e2e)', () => {
     expect((await rowOf(kept.nonconformanceId)).stageCode).toBe('DONE');
   });
 
+  it('창고에 넣지 않고 폐기한 LOT 은 처분만으로 끝이다 — 넣은 LOT 의 폐기 출고만 기다린다(omf-all-around#530)', async () => {
+    const rejectedWith = async (putaway: number) => {
+      const inbound = await fx.closedInbound(2);
+      await fx.judge(inbound, 'REJECTED');
+      for (const lot of inbound.lots.slice(0, putaway)) await fx.putaway(lot.lotId, fx.ids.defectLocation);
+      const nc = await prisma.nonconformance.findFirstOrThrow({ where: { inspection_request_id: BigInt(inbound.requestId) } });
+      return { lots: inbound.lots, nonconformanceId: nc.nonconformance_id };
+    };
+    const pendingOf = async (nonconformanceId: bigint) =>
+      ((await fx.session(fx.http.get('/api/quality/disposition-decisions')).query({ itemId: Number(fx.ids.item), actionPending: true, size: 100 }).expect(200))
+        .body as { items: { nonconformanceId: number }[] }).items.some((row) => row.nonconformanceId === Number(nonconformanceId));
+    const none = await rejectedWith(0);
+    await fx.decide(none.nonconformanceId, 'SCRAP', 20);
+    expect((await rowOf(none.nonconformanceId)).stageCode).toBe('DONE');
+    expect(await pendingOf(none.nonconformanceId)).toBe(false);
+
+    const one = await rejectedWith(1);
+    const scrap = idOf(await fx.decide(one.nonconformanceId, 'SCRAP', 20), 'dispositionDecisionId');
+    expect((await rowOf(one.nonconformanceId)).stageCode).toBe('AWAITING_EXECUTION');
+    expect(await pendingOf(one.nonconformanceId)).toBe(true);
+    await fx.issue({ issueTypeCode: 'OTHER', sourceDocumentTypeCode: 'DISPOSITION_DECISION', sourceDocumentId: scrap, reasonCode: 'IQC_FAIL' }, [[one.lots[0], 10]]);
+    expect((await rowOf(one.nonconformanceId)).stageCode).toBe('DONE');
+    expect(await pendingOf(one.nonconformanceId)).toBe(false);
+  });
+
   it('⭐ 공장간 교환 — 반송해야 교환 대기가 되고, 보낸 공장에서 다시 와야 끝이다', async () => {
     const moved = await fx.returnDecided(1, 'EXCHANGE');
     const stage = async () => { const row = await rowOf(moved.nonconformanceId); return [row.stageCode, row.sentOutQty, row.replacedQty]; };
