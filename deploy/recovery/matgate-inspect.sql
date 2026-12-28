@@ -1,14 +1,6 @@
-\echo '== 확장'
-SELECT extname, extversion FROM pg_extension ORDER BY 1;
-\echo '== DB 크기'
-SELECT pg_size_pretty(pg_database_size(current_database())) db;
-\echo '== 표 크기 기록 날짜'
-SELECT measured_at::date d, count(*) tables, pg_size_pretty(sum(total_bytes)) total FROM app.table_size_daily GROUP BY 1 ORDER BY 1;
-\echo '== 지금 큰 표 25 (줄 수 · 죽은 줄)'
-SELECT schemaname||'.'||relname t, n_live_tup live, n_dead_tup dead, pg_size_pretty(pg_total_relation_size(relid)) size,
-       seq_scan, seq_tup_read, idx_scan
-  FROM pg_stat_user_tables ORDER BY pg_total_relation_size(relid) DESC LIMIT 25;
-\echo '== 통째 읽기가 많은 표 20 (읽은 줄 수 기준)'
-SELECT schemaname||'.'||relname t, n_live_tup live, seq_scan, seq_tup_read, idx_scan,
-       CASE WHEN seq_scan>0 THEN seq_tup_read/seq_scan END avg_rows_per_seq
-  FROM pg_stat_user_tables ORDER BY seq_tup_read DESC LIMIT 20;
+\echo '== 통계 시작 시각 · DB 활동'
+SELECT stats_reset, xact_commit, tup_returned, tup_fetched, blks_read, blks_hit, now() FROM pg_stat_database WHERE datname = current_database();
+\echo '== 연동 기록 상태별'
+SELECT direction_code, status_code, count(*), min(created_at)::date first, max(created_at)::date last FROM integration.integration_message GROUP BY 1,2 ORDER BY 3 DESC;
+\echo '== 연동 기록 하루 증가'
+SELECT created_at::date d, count(*) FROM integration.integration_message WHERE created_at > now() - interval '10 days' GROUP BY 1 ORDER BY 1;
