@@ -2,6 +2,7 @@ import { HttpStatus } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE } from '../../common/errors';
+import { staysInProcessSql } from '../../core/erp-warehouse/semi-in-process';
 import { closeTolerancePctSql } from '../../production/work-order/close-tolerance';
 import {
   LIVE_TARGET_WORK_ORDER_SQL,
@@ -40,7 +41,9 @@ const ITEM_DEFAULT_LINE = Prisma.sql`EXISTS (
     JOIN mdm.production_line dl ON dl.production_line_id = ipl.production_line_id AND dl.is_active
    WHERE ipl.plant_id = po.plant_id AND ipl.item_id = po.item_id AND ipl.is_default AND ipl.is_active)`;
 const LINE_MISSING = Prisma.sql`(w.production_line_id IS NULL AND NOT pp.created_automatically AND NOT ${ITEM_DEFAULT_LINE})`;
-const LOCATION_MISSING = Prisma.sql`w.default_fg_location_id IS NULL`;
+const LOCATION_MISSING = Prisma.sql`(w.default_fg_location_id IS NULL AND NOT ${staysInProcessSql({
+  itemId: Prisma.sql`w.item_id`, plantId: Prisma.sql`po.plant_id`, createdAutomatically: Prisma.sql`pp.created_automatically`,
+})})`;
 const LINE_PLANT_MISMATCH = Prisma.sql`(w.production_line_id IS NOT NULL AND l.production_line_id IS NULL)`;
 const BLOCKED = Prisma.sql`(${LINE_MISSING} OR ${LOCATION_MISSING} OR ${LINE_PLANT_MISMATCH})`;
 

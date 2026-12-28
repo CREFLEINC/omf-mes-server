@@ -89,6 +89,51 @@ describe('재공 재고 — 배포가 재공 위치를 적는다 (e2e)', () => {
     }
   });
 
+  it('반제품은 완제품 위치 없이 배포하고 실적이 재공에 쌓인다 — 완제품·연동 W/O·재공창고가 꺼진 공장은 지금처럼 막는다 (사용자 결정 2026-12-29)', async () => {
+    const typeOfX = (type: string) => prisma.item.update({ where: { item_id: fx.ids.itemX }, data: { item_type_code: type } });
+    const withoutLocation = async () => {
+      const workOrderId = await fx.plannedWorkOrder('x_10', 10);
+      await prisma.work_order.update({ where: { work_order_id: workOrderId }, data: { default_fg_location_id: null } });
+      return workOrderId;
+    };
+    const missing = expect.objectContaining({ field: 'defaultFgLocationId', code: 'REQUIRED' });
+    expect((await fx.release(await withoutLocation(), 10).expect(400)).body.errors).toEqual([missing]);
+
+    await typeOfX('SEMI_FINISHED');
+    try {
+      const semi = await withoutLocation();
+      await fx.release(semi, 10).expect(200);
+      await fx.backdateRelease(semi);
+      const [lot] = await fx.slots(semi);
+      await fx.result(semi, lot.lot_id, 10, '2026-11-25T03:00:00.000Z').expect(201);
+      expect(await locationOf(semi)).toBe(place.locationId);
+      expect(await inProcessStock(lot.lot_id, place)).toBe(1);
+
+      const tracked = await withoutLocation();
+      const { production_plan_id: planId } = await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: tracked } });
+      const automatic = (on: boolean) => prisma.production_plan.update({ where: { production_plan_id: planId as bigint }, data: { created_automatically: on } });
+      await automatic(true);
+      try {
+        expect((await fx.release(tracked, 10).expect(400)).body.errors).toEqual([missing]);
+      } finally {
+        await automatic(false);
+      }
+
+      const shownWarehouse = async (workOrderId: bigint) =>
+        (await fx.http().get(`/api/production/work-orders/${workOrderId}`).set('Cookie', fx.cookie).expect(200)).body.inProcessWarehouse;
+      const waiting = await withoutLocation();
+      expect(await shownWarehouse(waiting)).toMatchObject({ id: Number(place.warehouseId) });
+      await setActive(place, false);
+      expect((await fx.release(waiting, 10).expect(400)).body.errors).toEqual([missing]);
+      // 배포한 W/O 는 배포가 적은 재공창고를 보인다 — 그 뒤 창고를 꺼도 그대로다.
+      expect(await shownWarehouse(semi)).toMatchObject({ id: Number(place.warehouseId) });
+      expect(await shownWarehouse(waiting)).toBeUndefined();
+    } finally {
+      await setActive(place, true);
+      await typeOfX('FINISHED');
+    }
+  });
+
   it('사용 중인 재공창고가 있는 공장에는 재공창고를 하나 더 등록하거나 켤 수 없다', async () => {
     const warehouse = await prisma.warehouse.findUniqueOrThrow({ where: { warehouse_id: place.warehouseId } });
     const create = (code: string) => fx.http().post('/api/mdm/warehouses').set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).send({

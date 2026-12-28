@@ -4,6 +4,7 @@ import { Prisma } from '@prisma/client';
 import { weeklyWorkingDays } from '../../app/policy/working-days';
 import { ContractException, ERROR_CODE, field, one } from '../../common/errors';
 import { issueWorkDate } from '../../core/calendar/issue-work-date';
+import { staysInProcess } from '../../core/erp-warehouse/semi-in-process';
 import { slotQtys } from '../../core/lot';
 import { availableQty } from '../../core/material-issue/planned-stock';
 import { PRODUCT_WAREHOUSE, plantInProcessLocationId, plantInProcessWarehouses } from '../../core/material-issue/production-warehouse';
@@ -24,6 +25,7 @@ import { keepsReworkSourceLot } from './rework-source-lot';
 const RELEASE_SELECT = {
   order_qty: true,
   item_id: true,
+  item: { select: { item_type_code: true } },
   uom_id: true,
   routing_operation_id: true,
   work_order_type_code: true,
@@ -142,7 +144,10 @@ export async function releasePlan(
   // 추적 시스템 연동이 세운 계획의 W/O 는 라인 없이도 배포한다 — 현장 단말이 다루지 않는다(사용자 2026-11-12). 제품은 완제품 위치로 들어간다.
   const tracking = plan.created_automatically;
   const lineless = tracking && row.production_line_id === null;
-  const locationErrors = row.default_fg_location_id === null
+  const locationMissing = row.default_fg_location_id === null && !(await staysInProcess(prisma, {
+    plantId: plan.production_order.plant_id, itemTypeCode: row.item.item_type_code, createdAutomatically: plan.created_automatically,
+  }));
+  const locationErrors = locationMissing
     ? [field('defaultFgLocationId', ERROR_CODE.REQUIRED, '배포 전에 생산품 입고 위치를 지정해야 합니다.')]
     : [];
   const preconditionErrors = [...locationErrors, ...(lineless ? [] : lineErrors(row, plan))];

@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { omitEmpty } from '../../common/http/omit-empty';
 import { toDateString } from '../../common/master';
 import { shiftTimeOf } from '../../core/calendar/shift-crossing';
+import type { InProcessWarehouse } from '../../core/erp-warehouse/semi-in-process';
 import { WipSourceOperation, wipSourceOperationView } from './wip-source-operation';
 import { PreIssuedLotSummaryView, WorkOrderProgressView } from './work-order-progress';
 
@@ -18,11 +19,12 @@ import { PreIssuedLotSummaryView, WorkOrderProgressView } from './work-order-pro
 /** 표시용 파생 칸의 조인 — 물리에 칸이 없다. 공정 셋은 Routing 공정의 공정이다(POP 이 단말 공정 매핑과 견준다). ERP W/O 는 계획을 경유해 잇는다(계약이 그렇게 적었다). */
 export const DISPLAY_JOIN = {
   production_plan: { select: {
-    production_order_id: true, plan_date: true, production_order: { select: { production_order_no: true, erp_storage_location_code: true } },
+    production_order_id: true, plan_date: true, created_automatically: true,
+    production_order: { select: { production_order_no: true, erp_storage_location_code: true, plant_id: true } },
   } },
   // 「자재 투입 스캔」(피처 017 · 018 FR-014 이름) — POP 투입 화면이 자재 LOT 을 미리 막고 안내한다. 반제품은 대조 대상 W/O 면 받는다.
   routing_operation: { select: { operation_name: true, material_input_managed: true, process: { select: { material_ready_required: true, process_id: true, process_code: true, process_name: true, name_vi: true } } } },
-  item: { select: { item_code: true, item_name: true } },
+  item: { select: { item_code: true, item_name: true, item_type_code: true } },
   // 「ERP 입고 창고와 다름」을 읽을 때 판정한다 — 완제품 위치의 창고 코드를 ERP W/O 의 SL_CD 와 견준다.
   location_work_order_default_fg_location_idTolocation: { select: { warehouse: { select: { warehouse_code: true } } } },
   // 설비 없는 단말이 W/O 의 계획 설비로 작업 전 점검을 할 때 화면이 그 설비를 보인다.
@@ -51,6 +53,8 @@ export function workOrderView(
     closedByUser?: { id: bigint; name?: string };
     /** Routing 바로 앞 공정(피처 018 FR-009a) — 없거나 외주면 null. 목록·단건 조회만 싣는다. */
     wipSourceOperation?: WipSourceOperation | null;
+    /** 반제품 생산품이 남는 재공창고(`semi-in-process-warehouse.ts`) — 완제품이면 없다. */
+    inProcessWarehouse?: InProcessWarehouse;
   },
 ) {
   return omitEmpty({
@@ -97,7 +101,9 @@ export function workOrderView(
     productionOrderNo: row.production_plan?.production_order.production_order_no,
     erpStorageLocationCode: row.production_plan?.production_order.erp_storage_location_code ?? undefined,
     fgWarehouseCode: row.location_work_order_default_fg_location_idTolocation?.warehouse.warehouse_code,
-    fgWarehouseDiffersFromErp: fgDiffersFromErp(
+    inProcessWarehouse: extras.inProcessWarehouse,
+    // 재공창고에 남는 반제품은 완제품 창고로 가지 않는다 — SL_CD 와 견줄 것이 없다.
+    fgWarehouseDiffersFromErp: extras.inProcessWarehouse === undefined && fgDiffersFromErp(
       row.production_plan?.production_order.erp_storage_location_code ?? null,
       row.location_work_order_default_fg_location_idTolocation?.warehouse.warehouse_code ?? null,
     ),

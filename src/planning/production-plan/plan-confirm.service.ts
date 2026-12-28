@@ -5,6 +5,7 @@ import { Prisma } from '@prisma/client';
 
 import { ConflictException, ERROR_CODE, field, one } from '../../common/errors';
 import { fgLinkMessage, resolveFgLocation } from '../../core/erp-warehouse/fg-location';
+import { staysInProcess } from '../../core/erp-warehouse/semi-in-process';
 import { assertUpdated } from '../../common/optimistic-lock';
 import { DocumentStateService } from '../../core/document-state';
 import { NumberingService } from '../../core/numbering';
@@ -66,7 +67,8 @@ export class PlanConfirmService {
       where: { production_plan_id: BigInt(productionPlanId) },
       select: {
         planned_qty: true, routing_id: true, status_code: true, uom_id: true, plan_date: true, planned_line_id: true, planned_shift_id: true,
-        production_order: { select: { item_id: true, plant_id: true, erp_storage_location_code: true } },
+        created_automatically: true,
+        production_order: { select: { item_id: true, plant_id: true, erp_storage_location_code: true, item: { select: { item_type_code: true } } } },
       },
     });
     if (!plan) throw new NotFoundException('없는 생산계획입니다.');
@@ -88,6 +90,9 @@ export class PlanConfirmService {
     const window = await planWindow(client, plantId, plan.plan_date, plan.planned_shift_id);
     const line = await planLine(client, plan.planned_line_id);
     const fg = await resolveFgLocation(client, { plantId, erpCode: plan.production_order.erp_storage_location_code });
+    const inProcess = await staysInProcess(client, {
+      plantId, itemTypeCode: plan.production_order.item.item_type_code, createdAutomatically: plan.created_automatically,
+    });
     const needs = operations.map((operation) => ({
       routingOperationId: operation.routing_operation_id,
       processId: operation.process_id,
@@ -100,7 +105,7 @@ export class PlanConfirmService {
     const itemLine = itemLineId === undefined ? null : await planLine(client, itemLineId);
     return {
       productionPlanId, statusCode: plan.status_code, itemId, plannedQty: plan.planned_qty, uomId: plan.uom_id,
-      operationIds, shiftId: plan.planned_shift_id, window, line, fg, resources, itemLine, equipmentLines, dependencies,
+      operationIds, shiftId: plan.planned_shift_id, window, line, fg, staysInProcess: inProcess, resources, itemLine, equipmentLines, dependencies,
     };
   }
 
@@ -143,26 +148,33 @@ export class PlanConfirmService {
     // 저장한 뒤 ERP 가 BOM 판을 바꿨을 수 있다 — 확정 직전에 다시 본다. 확정된 계획은 위 전이가 이미 막았다.
     const currentPlan = await tx.production_plan.findUniqueOrThrow({
       where: { production_plan_id: productionPlanId },
-      select: { bom_id: true, production_order: { select: { item_id: true, plant_id: true, is_mes_internal: true } } },
+      select: {
+        bom_id: true, created_automatically: true,
+        production_order: { select: { item_id: true, plant_id: true, is_mes_internal: true, item: { select: { item_type_code: true } } } },
+      },
     });
     await assertOrderBom(tx, currentPlan.bom_id, currentPlan.production_order);
     // 계획 제안 확정은 공정마다 완제품 위치를 본문으로 받아 이미 같은 판정으로 검증했다 — 직접 확정만 여기서 다시 판정한다.
     // 읽은 뒤 창고가 꺼지거나 SL_CD 가 바뀌었을 수 있어 잠근 트랜잭션에서 새로 푼다.
     let fg = plan.fg;
+    let inProcess = plan.staysInProcess;
     if (supplements === undefined) {
       const order = await tx.production_order.findUniqueOrThrow({
         where: { production_order_id: locked.production_order_id },
         select: { plant_id: true, erp_storage_location_code: true },
       });
       fg = await resolveFgLocation(tx, { plantId: order.plant_id, erpCode: order.erp_storage_location_code });
-      if (fg.kind === 'LINK_FAILED') throw one(field('erpStorageLocationCode', fg.reason, fgLinkMessage(fg)));
+      inProcess = await staysInProcess(tx, {
+        plantId: order.plant_id, itemTypeCode: currentPlan.production_order.item.item_type_code, createdAutomatically: currentPlan.created_automatically,
+      });
+      if (fg.kind === 'LINK_FAILED' && !inProcess) throw one(field('erpStorageLocationCode', fg.reason, fgLinkMessage(fg)));
     }
 
     // 작성 → 확정은 합계를 바꾸지 않는다 — 오더 수량이 줄어 이미 넘은 계획이 확정되는 것을 막는다.
     await assertWithinOrder(tx, locked.production_order_id, new Prisma.Decimal(0));
 
     const created = await tx.work_order.createManyAndReturn({
-      data: workOrderRows({ ...plan, fg }, workOrderNos, appUserId, supplements),
+      data: workOrderRows({ ...plan, fg, staysInProcess: inProcess }, workOrderNos, appUserId, supplements),
       select: { work_order_id: true, routing_operation_id: true },
     });
     for (const row of created) {
