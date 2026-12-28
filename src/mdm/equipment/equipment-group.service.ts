@@ -51,6 +51,8 @@ interface EquipmentGroupView {
   /** 라인 담당 부서 — 알림 부서 판정 기준. 상위 그룹에서 상속하지 않는다(장부 P-90). */
   departmentId: number | null;
   departmentName: string | null;
+  /** 생산 중 멈추는 시간의 예상 비율(%) — 계획의 최대 수량에서 뺀다. null = 정하지 않음(0% 로 셈 · 사용자 결정 2026-12-29). */
+  expectedStopPct: number | null;
   itemCount: number;
 }
 
@@ -73,6 +75,7 @@ export interface EquipmentGroupCreate extends LineDefaultLocations {
   groupTypeCode: string;
   parentGroupId?: number | null;
   departmentId?: number | null;
+  expectedStopPct?: number | null;
 }
 
 export interface EquipmentGroupUpdate extends LineDefaultLocations {
@@ -84,6 +87,7 @@ export interface EquipmentGroupUpdate extends LineDefaultLocations {
   parentGroupId?: number | null;
   /** 생략 = 유지, null = 해제. */
   departmentId?: number | null;
+  expectedStopPct?: number | null;
 }
 
 export interface EquipmentGroupQuery extends ReferenceQuery {
@@ -169,6 +173,7 @@ export class EquipmentGroupService {
             ...optionalText('name_vi', input.nameVi),
             ...optional('parent_line_id', input.parentGroupId),
             ...optional('department_id', input.departmentId),
+            ...optional('expected_stop_pct', input.expectedStopPct),
             ...defaultLocationData(input),
           },
           include: WITH_DEPARTMENT,
@@ -204,6 +209,7 @@ export class EquipmentGroupService {
         ...optional('line_code', input.groupCode),
         ...optional('parent_line_id', input.parentGroupId),
         ...optional('department_id', input.departmentId),
+        ...optional('expected_stop_pct', input.expectedStopPct),
         ...defaultLocationData(input),
         version_no: { increment: 1 },
       },
@@ -357,6 +363,7 @@ function view(row: LineRow): EquipmentGroupView {
     defaultScrapLocationId: idOrNull(row.default_scrap_location_id),
     departmentId: idOrNull(row.department_id),
     departmentName: row.department?.department_name ?? null,
+    expectedStopPct: row.expected_stop_pct?.toNumber() ?? null,
     itemCount: row._count.item_production_line,
   };
 }

@@ -1,17 +1,21 @@
 import { Prisma } from '@prisma/client';
 
+import { MES_MANAGED_OPERATION } from '../../core/work-order';
 import { PLAN_CANCELLED_SQL } from '../production-plan/plan-quantity';
 import { pairKey } from '../production-plan/resource-assign';
 
-/** 계약 `PlanningWorkingDayChangeover` — 시간은 초. 연결이 없거나 칸이 비면 null. */
+/** 금형 교체와 퍼징의 기본값 — 연결의 시간 칸이 빈 금형 품목에 각각 쓴다(현장 일반값 · 사용자 결정 2026-12-29). */
+const DEFAULT_SETUP_MINUTES = 60;
+
+/** 계약 `PlanningItemChangeover` — 시간은 초. */
 export interface Changeover {
   itemId: number;
   moldId: number | null;
   /** 기본 금형의 캐비티·사용 캐비티 — 화면이 자동 분배 기준 수량의 기본값으로 쓴다(사용자 2026-12-02). */
   cavityCount: number | null;
   activeCavityCount: number | null;
-  moldChangeSeconds: number | null;
-  purgeSeconds: number | null;
+  moldChangeSeconds: number;
+  purgeSeconds: number;
 }
 
 /** 계약 `PlanningWorkingDayLastPlan`. */
@@ -79,14 +83,28 @@ export async function lineMaps(
   };
 }
 
-export function changeoverOf(itemId: bigint, map: LineMap | undefined): Changeover {
+/**
+ * (공장 · 품목) 가운데 금형으로 만드는 것 — 확정 Routing 의 MES 관리 공정에 금형이 필요하다고 적혀 있다.
+ * 금형 연결만 보면 연결을 빠뜨린 사출품의 준비 시간이 0 이 된다.
+ */
+export async function moldItems(client: Prisma.TransactionClient, pairs: readonly { plantId: bigint; itemIds: readonly bigint[] }[]): Promise<Set<string>> {
+  const itemIds = [...new Set(pairs.flatMap((pair) => pair.itemIds))];
+  const rows = itemIds.length === 0 ? [] : await client.routing_operation.findMany({
+    where: { mold_required: true, ...MES_MANAGED_OPERATION, routing: { item_id: { in: itemIds }, status_code: 'CONFIRMED' }, process: { plant_id: { in: pairs.map((pair) => pair.plantId) } } },
+    select: { routing: { select: { item_id: true } }, process: { select: { plant_id: true } } },
+  });
+  return new Set(rows.map((row) => pairKey(row.process.plant_id, row.routing.item_id)));
+}
+
+export function changeoverOf(itemId: bigint, map: LineMap | undefined, usesMold: boolean): Changeover {
+  const fallback = usesMold || map?.moldId != null ? DEFAULT_SETUP_MINUTES : 0;
   return {
     itemId: Number(itemId),
     moldId: map?.moldId == null ? null : Number(map.moldId),
     cavityCount: map?.cavityCount ?? null,
     activeCavityCount: map?.activeCavityCount ?? null,
-    moldChangeSeconds: map?.moldChangeMinutes == null ? null : map.moldChangeMinutes * 60,
-    purgeSeconds: map?.purgeMinutes == null ? null : map.purgeMinutes * 60,
+    moldChangeSeconds: (map?.moldChangeMinutes ?? fallback) * 60,
+    purgeSeconds: (map?.purgeMinutes ?? fallback) * 60,
   };
 }
 

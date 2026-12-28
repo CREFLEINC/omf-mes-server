@@ -1142,6 +1142,16 @@ describe('생산 계획 조회 · CRUD (e2e)', () => {
       for (const plan of plans) expect((await confirmPlan(plan.productionPlanId)).body.statusCode).toBe('CONFIRMED');
     });
 
+    it('준비 시간은 정한 값만 싣고, 생략하면 그대로 두고 null 이면 자동으로 되돌린다 — 0 은 「준비 없음」이라 자동과 다르다', async () => {
+      expect(await created(D(20))).not.toHaveProperty('setupMinutes');
+      const plan = await created(D(20), { setupMinutes: 120 });
+      expect(plan).toMatchObject({ setupMinutes: 120 });
+      expect((await put(plan.productionPlanId, { remarks: '메모' })).body).toMatchObject({ setupMinutes: 120 });
+      expect((await put(plan.productionPlanId, { setupMinutes: 0 })).body).toMatchObject({ setupMinutes: 0 });
+      expect((await put(plan.productionPlanId, { setupMinutes: null })).body).not.toHaveProperty('setupMinutes');
+      expect((await post(D(20), { setupMinutes: 1441 })).status).toBe(400);
+    });
+
     it('번호를 골라 넣을 수 있고, 다른 계획이 쓰는 번호와 라인 없는 계획의 번호는 400 이다', async () => {
       await created(D(3));
       expect((await created(D(3), { lineSequenceNo: 5 })).lineSequenceNo).toBe(5);

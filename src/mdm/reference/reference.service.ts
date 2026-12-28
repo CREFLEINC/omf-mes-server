@@ -169,6 +169,7 @@ export class ReferenceService {
         defaultScrapLocationId: row.default_scrap_location_id === null ? null : Number(row.default_scrap_location_id),
         departmentId: row.department_id === null ? null : Number(row.department_id),
         departmentName: row.department?.department_name ?? null,
+        expectedStopPct: row.expected_stop_pct?.toNumber() ?? null,
       })),
       total,
       page,

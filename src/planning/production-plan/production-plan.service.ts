@@ -49,6 +49,8 @@ export interface ProductionPlanCreate {
   plannedShiftId?: number;
   /** 같은 라인·계획일·교대 안에서 만드는 순서 — 비우면 맨 뒤(사용자 결정 2026-12-29). */
   lineSequenceNo?: number;
+  /** 이 계획 앞의 준비(금형 교체 + 퍼징) 분 — 비우면 자동(사용자 결정 2026-12-29). */
+  setupMinutes?: number | null;
   splitOfPlanId?: ProductionPlanSplitRef;
   remarks?: string;
   planDateSourceCode?: PlanDateSource;
@@ -57,7 +59,7 @@ export interface ProductionPlanCreate {
 /** 계획일을 시스템이 정했나(자동 분배·분할 순차 생성) 사람이 정했나 — 생략하면 사람이다. */
 type PlanDateSource = 'SYSTEM' | 'USER';
 
-/** 계약 `ProductionPlanUpdate` — required 0. 뒤 셋만 명시적 null = 해제. 라인을 비우면 교대도 비운다. */
+/** 계약 `ProductionPlanUpdate` — required 0. 라인·교대·준비 시간·비고만 명시적 null = 해제. 라인을 비우면 교대도 비운다. */
 export interface ProductionPlanUpdate {
   planDate?: string;
   plannedQty?: number;
@@ -67,6 +69,8 @@ export interface ProductionPlanUpdate {
   plannedShiftId?: number | null;
   /** 비우면 그대로 두고, 라인·계획일·교대가 바뀌면 새 자리의 맨 뒤로 간다. */
   lineSequenceNo?: number;
+  /** 생략 = 유지, null = 자동으로 되돌림. */
+  setupMinutes?: number | null;
   remarks?: string | null;
   planDateSourceCode?: PlanDateSource;
 }
@@ -207,6 +211,7 @@ export class ProductionPlanService {
               planned_line_id: idOf(body.plannedLineId),
               planned_shift_id: idOf(body.plannedShiftId),
               line_sequence_no: sequenceNo,
+              setup_minutes: body.setupMinutes ?? null,
               status_code: DRAFT,
               ...optional('split_of_plan_id', idOf(body.splitOfPlanId?.sourcePlanId)),
               ...optional('split_reason_code', body.splitOfPlanId?.reasonCode),
@@ -300,6 +305,7 @@ export class ProductionPlanService {
           ...optional('planned_line_id', idOf(body.plannedLineId)),
           ...(shiftChanged ? { planned_shift_id: shiftId } : {}),
           line_sequence_no: sequenceNo,
+          ...optional('setup_minutes', body.setupMinutes),
           ...optional('remarks', body.remarks),
           ...(dateChanged ? { plan_date_source_code: body.planDateSourceCode ?? 'USER' } : {}),
           updated_by: appUserId ?? null,

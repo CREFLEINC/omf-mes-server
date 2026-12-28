@@ -40,11 +40,12 @@ export function exceedsWindow(available: PlanWindow, expectedDurationSec: number
   return expectedDurationSec !== null && Math.ceil(expectedDurationSec * 1000) > available.plannedEndAt.getTime() - available.plannedStartAt.getTime();
 }
 
-/** 최대 수량 = 가동 초 × 기준 수량 ÷ C/T — 곱을 먼저 해 1개당 시간을 소수로 자르지 않는다(10초에 3개면 3.333…초가 아니다). */
-export function cycleTimeCapacity(availableSeconds: number, cycleTimeSeconds: number, decimalScale: number, cycleQty = 1): number {
+/** 최대 수량 = 가동 초 × (100 − 예상 중단 %) ÷ 100 × 기준 수량 ÷ C/T — 곱을 먼저 해 1개당 시간을 소수로 자르지 않는다(10초에 3개면 3.333…초가 아니다). */
+export function cycleTimeCapacity(availableSeconds: number, cycleTimeSeconds: number, decimalScale: number, cycleQty = 1, stopPct = 0): number {
   return new Prisma.Decimal(availableSeconds)
     .mul(cycleQty)
-    .div(cycleTimeSeconds)
+    .mul(new Prisma.Decimal(100).minus(stopPct))
+    .div(new Prisma.Decimal(cycleTimeSeconds).mul(100))
     .toDecimalPlaces(decimalScale, Prisma.Decimal.ROUND_DOWN)
     .toNumber();
 }

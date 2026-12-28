@@ -13052,7 +13052,7 @@
      "capacityQty": {
       "type": "number",
       "minimum": 0,
-      "description": "C/T를 요청한 경우 하루 최대 수량 — 근무일 창(공장 전체에서 가장 이른 사용 중 교대 시작부터 24시간) 안에서 교대(processId 를 보내면 그 공정 유형에 쓰는 교대 · 사용자 결정 2026-12-16)마다 휴식을 뺀 가동 시간의 합집합 × cycleQty ÷ C/T(decimalScale 자리 버림). 겹친 교대는 한 번만 센다. 부분 가동일(PARTIAL)은 그날 가동 시각과 겹친 만큼만 센다. 활성 교대 미설정 공장은 24시간을 사용한다. 휴일·판정 불가도 같은 값이다 — 휴일 포함 여부는 계획 화면에서 선택한다(사용자 2026-12-02)."
+      "description": "C/T를 요청한 경우 하루 최대 수량 — 근무일 창(공장 전체에서 가장 이른 사용 중 교대 시작부터 24시간) 안에서 교대(processId 를 보내면 그 공정 유형에 쓰는 교대 · 사용자 결정 2026-12-16)마다 휴식을 뺀 가동 시간의 합집합 × (100 − 라인의 예상 중단 %) ÷ 100 × cycleQty ÷ C/T(decimalScale 자리 버림). 겹친 교대는 한 번만 센다. 부분 가동일(PARTIAL)은 그날 가동 시각과 겹친 만큼만 센다. 활성 교대 미설정 공장은 24시간을 사용한다. 휴일·판정 불가도 같은 값이다 — 휴일 포함 여부는 계획 화면에서 선택한다(사용자 2026-12-02)."
      },
      "shifts": {
       "type": "array",
@@ -13193,7 +13193,7 @@
         "type": "number",
         "exclusiveMinimum": 0,
         "default": 1,
-        "description": "기준 수량 — 표준 C/T 동안 만드는 수량(사용자 2026-12-02). 최대 수량 = 가동 초 × cycleQty ÷ cycleTimeSec(decimalScale 자리 버림). 화면은 1개당 시간을 소수로 보내지 말고 C/T 와 이 값을 따로 보낸다 — 나누어떨어지지 않아도 버림이 틀리지 않게. 기본값은 changeovers[].activeCavityCount"
+        "description": "기준 수량 — 표준 C/T 동안 만드는 수량(사용자 2026-12-02). 최대 수량 = 가동 초 × (100 − 라인의 예상 중단 %) ÷ 100 × cycleQty ÷ cycleTimeSec(decimalScale 자리 버림). 화면은 1개당 시간을 소수로 보내지 말고 C/T 와 이 값을 따로 보낸다 — 나누어떨어지지 않아도 버림이 틀리지 않게. 기본값은 changeovers[].activeCavityCount"
        }
       }
      },
@@ -13518,6 +13518,13 @@
           "$ref": "#/components/schemas/PlanningCalendarDay"
          }
         },
+        "expectedStopPct": {
+         "type": "number",
+         "minimum": 0,
+         "maximum": 99.99,
+         "example": 10,
+         "description": "capacity 와 productionLineId 를 보낸 묶음만 — 그 라인의 예상 중단 비율(%), 정하지 않았으면 0. availableSeconds 에서는 빼지 않았다 — 화면이 최대 수량을 셀 때 전환 시간을 먼저 빼고 남은 시간에 (100 − 이 값) ÷ 100 을 곱한다(사용자 결정 2026-12-29)"
+        },
         "changeovers": {
          "type": "array",
          "description": "itemIds 를 보낸 묶음만 — itemIds 와 같은 순서·같은 수",
@@ -13564,13 +13571,13 @@
      "capacityQty": {
       "type": "number",
       "minimum": 0,
-      "description": "availableSeconds × cycleQty ÷ C/T(decimalScale 자리 버림) — 전환 시간은 빼지 않은 값이다. 앞 칸과 품목·금형이 다를 때 빼는 것은 화면 몫이다"
+      "description": "availableSeconds × (100 − expectedStopPct) ÷ 100 × cycleQty ÷ C/T(decimalScale 자리 버림) — 라인의 예상 중단 비율만 빼고 전환 시간은 빼지 않은 값이다. 앞 칸과 품목·금형이 다를 때 빼는 것은 화면 몫이다"
      }
     }
    },
    "PlanningItemChangeover": {
     "type": "object",
-    "description": "그 라인에서 그 품목의 기본 금형과 생산 전환 시간 — 그 라인 설비에 걸린 사용 중 품목 설비·금형 연결 가운데 기본 → 우선순위 → id 순 첫 줄. 그 라인 설비의 연결이 없으면 설비를 비운 사용 중 연결(같은 공장·품목)에서 같은 순서로 고르고, 다른 라인 설비의 연결은 쓰지 않는다(사용자 2026-12-16). 둘 다 없으면 moldId 와 두 시간이 모두 null, 연결은 있는데 시간 칸이 비면 그 시간만 null. W/O 에서 바꾼 금형은 보지 않는다(안내 값 · 사용자 2026-12-02)",
+    "description": "그 라인에서 그 품목의 기본 금형과 생산 전환 시간 — 그 라인 설비에 걸린 사용 중 품목 설비·금형 연결 가운데 기본 → 우선순위 → id 순 첫 줄. 그 라인 설비의 연결이 없으면 설비를 비운 사용 중 연결(같은 공장·품목)에서 같은 순서로 고르고, 다른 라인 설비의 연결은 쓰지 않는다(사용자 2026-12-16). 둘 다 없으면 moldId 는 null 이다. 시간 칸이 비었거나 연결이 없으면 금형 품목(기본 금형이 있거나 확정 Routing 에 금형이 필요한 공정이 있는 품목)은 금형 교체·퍼징 각 60분, 그 밖의 품목은 0 이다(사용자 결정 2026-12-29). W/O 에서 바꾼 금형은 보지 않는다(안내 값 · 사용자 2026-12-02)",
     "required": [
      "itemId",
      "moldId",
@@ -13607,20 +13614,14 @@
       "description": "기본 금형의 사용 캐비티 수 — 자동 분배 기준 수량(capacity.cycleQty)의 기본값. 금형이 없으면 null(기준 수량 1)"
      },
      "moldChangeSeconds": {
-      "type": [
-       "integer",
-       "null"
-      ],
+      "type": "integer",
       "minimum": 0,
-      "description": "금형 교체 시간(초) — 연결의 moldChangeMinutes × 60"
+      "description": "금형 교체 시간(초) — 연결의 moldChangeMinutes × 60, 비면 기본값"
      },
      "purgeSeconds": {
-      "type": [
-       "integer",
-       "null"
-      ],
+      "type": "integer",
       "minimum": 0,
-      "description": "퍼징 시간(초) — 연결의 purgeMinutes × 60. 앞 칸과 품목이 다를 때만 뺀다(교대 시작마다 빼지 않는다)"
+      "description": "퍼징 시간(초) — 연결의 purgeMinutes × 60, 비면 기본값. 앞 칸과 품목이 다를 때만 뺀다(교대 시작마다 빼지 않는다)"
      }
     }
    },
@@ -15734,6 +15735,13 @@
       "example": 1001,
       "description": "계획 교대 — 라인(plannedLineId)을 정한 계획이 가진다. 없으면 키가 없다(plannedLineId 와 같다) — 라인 없는 계획, 그리고 사용 중 교대가 없는 공장의 옛 라인 계획. 근거: 사용자 2026-12-02"
      },
+     "setupMinutes": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1440,
+      "example": 120,
+      "description": "이 계획을 시작하기 전 준비 시간(금형 교체 + 퍼징, 분 · 사용자 결정 2026-12-29). 사람이 정한 값이 있을 때만 싣는다 — 키가 없으면 자동이다"
+     },
      "lineSequenceNo": {
       "type": "integer",
       "minimum": 1,
@@ -15847,6 +15855,16 @@
       "format": "int64",
       "example": 1001,
       "description": "계획 교대 — plannedLineId 를 보내면 필수다(없으면 400 REQUIRED). 그 계획 공장(ERP W/O 의 공장)의 사용 중 교대여야 하고(아니면 400 INVALID), plannedLineId 없이 보내면 400 INVALID. 계획 Routing 의 MES 관리 공정들에 쓰는 교대여야 한다(그 공정 유형의 사용 중 교대가 있으면 그 유형만, 없으면 공통 교대 · 아니면 400 INVALID · 사용자 결정 2026-12-16). 근거: 사용자 2026-12-02"
+     },
+     "setupMinutes": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "minimum": 0,
+      "maximum": 1440,
+      "example": 120,
+      "description": "이 계획을 시작하기 전 준비 시간(금형 교체 + 퍼징, 분 · 사용자 결정 2026-12-29). 생략·null 이면 자동이다"
      },
      "lineSequenceNo": {
       "type": "integer",
@@ -16366,6 +16384,16 @@
       "format": "int64",
       "example": 1001,
       "description": "계획 교대. 명시적 null = 해제 · 필드 생략 = 기존 값 유지. plannedLineId 를 null 로 비우면 교대도 비운다. 라인·교대를 바꾼 결과가 「라인은 있는데 교대가 없다」면 400 REQUIRED, 「라인이 없는데 교대가 있다」면 400 INVALID. 교대나 Routing 을 바꿀 때만 그 계획 공장의 사용 중 교대인지와 계획 Routing 의 MES 관리 공정들에 쓰는 교대인지를 본다(그 공정 유형의 사용 중 교대가 있으면 그 유형만, 없으면 공통 교대 · 아니면 400 INVALID · 사용자 결정 2026-12-16) — 저장된 값을 그대로 다시 보내는 것은 바꾼 것이 아니다. 근거: 사용자 2026-12-02"
+     },
+     "setupMinutes": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "minimum": 0,
+      "maximum": 1440,
+      "example": 120,
+      "description": "이 계획을 시작하기 전 준비 시간(금형 교체 + 퍼징, 분 · 사용자 결정 2026-12-29). 생략 = 유지, null = 자동으로 되돌림"
      },
      "lineSequenceNo": {
       "type": "integer",
