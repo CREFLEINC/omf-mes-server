@@ -69,6 +69,10 @@ export class MoveDayCloser {
     return made;
   }
 
+  /**
+   * ⛔ `origin` · `reversed` 의 MATERIALIZED 를 빼지 않는다 — 한데 이으면 원장 줄끼리 `line_no` 만으로 먼저 짝짓는 계획이 골라져
+   * 30초 제한을 넘긴다(현장 2026-12-28 · 원장 줄 5천에서).
+   */
   private async closePlant(plantId: bigint, cutoff: Cutoff): Promise<number> {
     const candidates = await this.prisma.$queryRaw<Candidate[]>`
       WITH received AS (
@@ -82,17 +86,23 @@ export class MoveDayCloser {
           FROM logistics.stock_transfer_line stl
           JOIN logistics.stock_transfer st ON st.stock_transfer_id = stl.stock_transfer_id AND st.erp_move_daily
           JOIN inventory.inventory_transaction_line l ON l.inventory_transaction_line_id = stl.receipt_transaction_line_id
+      ), origin AS MATERIALIZED (
+        SELECT r.day, r.from_wh, r.to_wh, ol.inventory_transaction_id AS tx_id, ol.business_date AS tx_day, ol.line_no
+          FROM received r
+          JOIN inventory.inventory_transaction_line ol ON ol.inventory_transaction_line_id = r.line_id
+      ), reversed AS MATERIALIZED (
+        SELECT o.day, o.from_wh, o.to_wh, o.line_no, rt.inventory_transaction_id AS tx_id, rt.business_date AS tx_day
+          FROM origin o
+          JOIN inventory.inventory_transaction rt
+            ON rt.reversal_of_transaction_id = o.tx_id AND rt.reversal_of_business_date = o.tx_day
       ), lines AS (
         SELECT r.line_id, r.day, r.from_wh, r.to_wh, l.created_at FROM received r
           JOIN inventory.inventory_transaction_line l ON l.inventory_transaction_line_id = r.line_id
         UNION ALL
-        SELECT rl.inventory_transaction_line_id, r.day, r.from_wh, r.to_wh, rl.created_at
-          FROM received r
-          JOIN inventory.inventory_transaction_line ol ON ol.inventory_transaction_line_id = r.line_id
-          JOIN inventory.inventory_transaction rt
-            ON rt.reversal_of_transaction_id = ol.inventory_transaction_id AND rt.reversal_of_business_date = ol.business_date
+        SELECT rl.inventory_transaction_line_id, v.day, v.from_wh, v.to_wh, rl.created_at
+          FROM reversed v
           JOIN inventory.inventory_transaction_line rl
-            ON rl.inventory_transaction_id = rt.inventory_transaction_id AND rl.business_date = rt.business_date AND rl.line_no = ol.line_no
+            ON rl.inventory_transaction_id = v.tx_id AND rl.business_date = v.tx_day AND rl.line_no = v.line_no
       )
       SELECT c.line_id, c.day, c.from_wh, c.to_wh
         FROM lines c
