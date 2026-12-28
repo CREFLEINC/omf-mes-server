@@ -36,17 +36,29 @@ describe('terminal logistics scope', () => {
     await expect(call(mobile)).resolves.toBeUndefined();
   });
 
-  it('피킹 상세는 창고 POP 이 자기 창고에서 나가는 지시서만 읽는다(P-06-05 · 사용자 결정 2026-12-25)', async () => {
+  it('피킹 상세는 창고 POP 이 자기 창고에서 나가거나 자기 창고로 오는 지시서만 읽는다(P-06-05 · 사용자 결정 2026-12-25 · 2026-12-28)', async () => {
     const key = 'GET /logistics/picking-orders/{pickingOrderId}';
     const own = { ...pop, warehouseId: 4n };
-    const db = prisma();
-    await expect(assertTerminalLogisticsScope(db, request({ pickingOrderId: '12' }), key, own)).resolves.toBeUndefined();
-    expect((db.picking_order.findFirst as jest.Mock).mock.calls[0][0].where).toEqual({ picking_order_id: 12n, warehouse_id: 4n, warehouse: { plant_id: 3n } });
-    // 다른 창고 · 다른 공장 지시서는 질의가 비어 막힌다.
-    const none = prisma({ picking_order: { findFirst: jest.fn().mockResolvedValue(null) } });
-    await expect(assertTerminalLogisticsScope(none, request({ pickingOrderId: '12' }), key, own)).rejects.toBeDefined();
-    await expect(assertTerminalLogisticsScope(prisma(), request({ pickingOrderId: '12' }), key, { ...pop, warehouseId: null })).rejects.toBeDefined();
-    await expect(assertTerminalLogisticsScope(prisma(), request({ pickingOrderId: '12' }), key, pop)).rejects.toBeDefined();
+    const read = (order: object | null, toOwn: object | null, terminal: TerminalContext = own) => {
+      const db = prisma({
+        picking_order: { findFirst: jest.fn().mockResolvedValue(order) }, material_issue_request: { findFirst: jest.fn().mockResolvedValue(toOwn) },
+      });
+      return { db, done: assertTerminalLogisticsScope(db, request({ pickingOrderId: '12' }), key, terminal) };
+    };
+    const from = (warehouse_id: bigint, source_document_type_code = 'MATERIAL_ISSUE_REQUEST') => ({ warehouse_id, source_document_type_code, source_document_id: 7n });
+
+    const sending = read(from(4n), null);
+    await expect(sending.done).resolves.toBeUndefined();
+    expect((sending.db.picking_order.findFirst as jest.Mock).mock.calls[0][0].where).toEqual({ picking_order_id: 12n, warehouse: { plant_id: 3n } });
+    const receiving = read(from(5n), {});
+    await expect(receiving.done).resolves.toBeUndefined();
+    expect((receiving.db.material_issue_request.findFirst as jest.Mock).mock.calls[0][0].where)
+      .toEqual({ material_issue_request_id: 7n, location: { warehouse_id: 4n } });
+    // 자기와 상관없는 지시서 · 다른 공장 지시서는 질의가 비어 막힌다. 출하 피킹의 원천 id 는 출고 요청이 아니다.
+    await expect(read(from(5n), null).done).rejects.toBeDefined();
+    await expect(read(null, {}).done).rejects.toBeDefined();
+    await expect(read(from(5n, 'SHIPMENT_REQUEST'), {}).done).rejects.toBeDefined();
+    await expect(read(from(4n), {}, { ...pop, warehouseId: null }).done).rejects.toBeDefined();
     // PDA 는 지금처럼 공장만 본다 — 창고 조건이 없다.
     const pda = prisma();
     await expect(assertTerminalLogisticsScope(pda, request({ pickingOrderId: '12' }), key, { ...mobile, warehouseId: 4n })).resolves.toBeUndefined();
