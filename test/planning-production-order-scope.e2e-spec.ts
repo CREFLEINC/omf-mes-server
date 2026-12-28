@@ -238,6 +238,25 @@ describe('ERP W/O 사용자 데이터 범위 (e2e)', () => {
     await link(erpOrderNo).expect(404);
   });
 
+  it('공장 범위 — 만드는 순서 바꾸기는 범위 밖 계획이 섞이면 없는 계획으로 막는다', async () => {
+    const bom = await prisma.bom.findFirstOrThrow({ where: { parent_item_id: ids.item } });
+    const routing = await prisma.routing.findFirstOrThrow({ where: { item_id: ids.item } });
+    const planOf = (key: string) => prisma.production_plan.create({ data: {
+      production_order_id: ids[key], plan_no: `${PREFIX}-REORDER-${key}`, plan_date: new Date('2026-12-19'), status_code: 'DRAFT', planned_qty: 1, uom_id: ids.uom,
+      bom_id: bom.bom_id, routing_id: routing.routing_id,
+    } });
+    const [inside, outside] = [await planOf('A1'), await planOf('A3')].map((plan) => Number(plan.production_plan_id));
+    const reorder = (productionPlanIds: number[]) => request(app.getHttpServer()).post('/api/planning/production-plans:reorder').set('Cookie', cookie)
+      .set('Idempotency-Key', randomUUID()).send({ plannedLineId: 1, planDate: '2026-12-19', plannedShiftId: 1, productionPlanIds });
+    await setScopes([{ plant_id: ids.plant1 }]);
+
+    expect((await reorder([inside, outside]).expect(400)).body.errors).toEqual([expect.objectContaining({ field: 'productionPlanIds', code: 'INVALID' })]);
+    // 범위 안 계획만이면 범위를 지나, 라인이 없는 계획이라 그 자리의 계획이 아니라는 409 에 닿는다.
+    await reorder([inside]).expect(409);
+    // 남기면 뒤 시험의 오더 A1 계획 수량을 차지한다.
+    await prisma.production_plan.deleteMany({ where: { production_plan_id: { in: [BigInt(inside), BigInt(outside)] } } });
+  });
+
   it('작업 시작 전 확정 계획 전체를 되돌리고 재요청을 재생하며 취소 사유를 남긴다', async () => {
     await setScopes([{ plant_id: ids.plant1 }]);
     const bom = await prisma.bom.findFirstOrThrow({ where: { parent_item_id: ids.item } });
