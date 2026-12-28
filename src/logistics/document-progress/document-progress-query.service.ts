@@ -34,6 +34,9 @@ export interface DocumentProgressQuery {
 
 type Row = Record<string, unknown>;
 
+/** 전표를 거르는 조건만 — 유형은 매핑이 말한다. */
+export type DocumentProgressFilter = Omit<DocumentProgressQuery, 'documentTypeCode' | 'cancellableOnly' | 'page' | 'size'>;
+
 /** 유형별 delegate 를 명시적으로 부르는 자리 하나 — `$queryRawUnsafe`·`UNION ALL` 없이 정적 표로 고른다. */
 interface ListableDelegate {
   findMany(args: Row): Promise<Row[]>;
@@ -190,7 +193,7 @@ export class DocumentProgressQueryService {
    * 낸다 — 객체 스프레드로 합치면 뒤가 앞을 조용히 덮는다(`q` 유실). `AND` 배열로 묶어 조각을
    * 살린다(빈 조각은 안 넣는다).
    */
-  private buildWhere(mapping: DocumentTypeMapping, query: DocumentProgressQuery): Row {
+  buildWhere(mapping: DocumentTypeMapping, query: DocumentProgressFilter): Row {
     const clauses = [
       query.statusCode === undefined ? {} : { status_code: query.statusCode },
       this.dateWhere(mapping.dateColumn, query.documentDateFrom, query.documentDateTo),
