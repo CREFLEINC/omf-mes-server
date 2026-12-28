@@ -121,6 +121,22 @@ describe('피킹 목록의 조건과 납기 순서 (e2e)', () => {
     expect(await found('%')).toEqual([]);
   });
 
+  it('lineQ 는 자재를 쓸 W/O 의 라인 코드 · 이름 · 베트남어 이름을 찾고, q 와 함께 보내면 둘 다 맞아야 한다', async () => {
+    const line = (code: string) => prisma.production_line.findFirstOrThrow({ where: { line_code: `${PREFIX}-${code}` } });
+    await prisma.production_line.update({ where: { production_line_id: (await line('LINE-P')).production_line_id }, data: { line_name: `${PREFIX} 사출 1호기`, name_vi: `${PREFIX} Máy ép 1` } });
+    await prisma.production_line.update({ where: { production_line_id: (await line('LINE-D')).production_line_id }, data: { line_name: `${PREFIX} 사출 2호기` } });
+    const found = (query: Record<string, string>) => names({ progress: 'ALL', sort: 'due', ...query });
+    expect(await found({ lineQ: `${PREFIX} 사출` })).toEqual(['plan9', 'noDue']);
+    expect(await found({ lineQ: `${PREFIX} 사출 1` })).toEqual(['plan9']);
+    expect(await found({ lineQ: `${PREFIX} máy` })).toEqual(['plan9']);
+    expect(await found({ lineQ: `${PREFIX}-line-d` })).toEqual(['noDue']);
+    expect(await found({ lineQ: `${PREFIX}-LINE-C` })).toEqual([]);
+    // q 만으로는 X 를 요청한 것이 모두 걸린다.
+    expect(await found({ lineQ: `${PREFIX} 사출 1`, q: `${PREFIX}-X` })).toEqual(['plan9']);
+    expect(await found({ lineQ: `${PREFIX}-X` })).toEqual([]);
+    expect(await names({ lineQ: `${PREFIX} 사출` })).toEqual(['plan9', 'noDue']);
+  });
+
   it('정렬을 비우면 조건을 걸어도 지금 순서(긴급 먼저 · 나중에 만든 것 먼저)다', async () => {
     const before = await names({});
     expect(before).toEqual(['urgent12', 'shipment', 'cancelled', 'plan9', 'done15', 'due11', 'noDue', 'done8']);

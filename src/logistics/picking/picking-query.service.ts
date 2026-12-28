@@ -48,6 +48,8 @@ export interface PickingOrderQuery {
   dueFrom?: string;
   dueTo?: string;
   q?: string;
+  /** 자재를 쓸 생산 라인의 코드 · 이름. */
+  lineQ?: string;
   sort?: 'due';
   page?: unknown;
   size?: unknown;
