@@ -22,6 +22,7 @@ import {
   recommendedRanks,
   workOrderPlan,
 } from './picking-view';
+import { itemPackaging } from './item-packaging';
 import { pickedItemCounts } from './picked-item-count';
 import { needsRequestOrder, orderedPickingIds, progressWhere } from './picking-list-order';
 import { pickedLotsByLine } from './picking-picked-lots';
@@ -308,6 +309,7 @@ async function itemViews(
     exhausted,
     guide?.issueQty,
   );
+  const packagingOf = await itemPackaging(db, order.warehouse_id, requestLines);
   return needs.map((need) => {
     const own = requestLines.filter((row) => row.item_id === need.itemId);
     const line = own.at(0);
@@ -325,6 +327,7 @@ async function itemViews(
       excessQty: need.excessQty.toNumber(),
       fullyPicked: need.fullyPicked,
       noLotLeft: need.noLotLeft,
+      ...packagingOf(need.itemId),
       ...(order.item_level
         ? {
             noStockQty: own.reduce((sum, row) => sum.plus(shares?.get(row.material_issue_request_line_id)?.noStockQty ?? 0), new Prisma.Decimal(0)).toNumber(),

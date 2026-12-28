@@ -42574,6 +42574,32 @@
       "description": "집을 LOT 없음 — 집을 양 > 0 인데 그 생산 창고에 그 품목의 더 집을 수 있는 LOT 이 없다. 참이면 fullyPicked 도 참이지만 화면은 「다 집음」 대신 「집을 LOT 없음」으로 보인다. ⭐ 줄 피킹 지시서(통째 아님 · 사용자 결정 2026-12-25)는 지시서 출발 창고를 같은 규칙으로 보고, 열린(REGISTERED) 지시서만 판정한다 — 닫힌 지시서는 거짓이다. 근거: omf-all-around#469",
       "example": false
      },
+     "packageQty": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "exclusiveMinimum": 0,
+      "example": 400,
+      "description": "봉지 하나 수량(재고 단위) = 품목 LOT 기본 크기 ÷ LOT 당 패키징 수량. 조회 시점의 품목 기준값이다 — 요청 수량을 맞출 때 쓴 크기인 PickingLine.packageQty 와 다르다. 실제 LOT 봉지 크기와도 다를 수 있다. 패키징 정보가 없거나 딱 나누어떨어지지 않으면 null. 근거: client#3132(사용자 승인 2026-12-28)"
+     },
+     "packageUomCode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "example": "BAG",
+      "description": "봉지 단위 코드(BAG · ROLL 등). packageQty 와 함께 있거나 함께 null"
+     },
+     "boxQty": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "exclusiveMinimum": 0,
+      "example": 3600,
+      "description": "박스 하나 수량(재고 단위) = 품목 LOT 기본 크기. 조회 시점의 품목 기준값. 패키징 정보가 없어도 LOT 기본 크기가 있으면 있다. LOT 기본 크기나 단위 환산이 없으면 null. 반제품 · 완제품은 LOT 크기가 생산 LOT 이라 packageQty 까지 모두 null"
+     },
      "noStockQty": {
       "type": "number",
       "minimum": 0,
