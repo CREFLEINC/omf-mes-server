@@ -54,7 +54,13 @@ describe('W/O 로 찾기 — 생산 POP 반납 미입고 범위 (#1866)', () => 
         returnableMaterial: { item: { itemId: 1 }, otherItemCount: 0 },
       }],
     });
+    expect(await service.fieldReturnLotCount(1n, 7n)).toBe(2);
+    expect(returnWorkOrders).toHaveBeenLastCalledWith(prisma, 1n, expect.objectContaining({ scope, issueWarehouseId: 7n }));
+    issues[2].fieldReturns.push({ workOrderId: 1n, qty: pending });
+    expect(await service.fieldReturnLotCount(1n, null)).toBe(3);
+    issues[2].fieldReturns.pop();
     issues[0].returns.push({ workOrderId: 1n, qty: pending });
+    expect(await service.fieldReturnLotCount(1n, null)).toBe(1);
     expect(await service.workOrders(null, { scope })).toMatchObject({ page: { total: 1 }, items: [{ workOrderId: 2 }] });
     expect(await service.workOrderLots(null, 1, scope)).toEqual({ items: [] });
   });
@@ -84,9 +90,21 @@ describe('W/O 로 찾기 — 기간 없이 부르면 최근 출고부터', () =>
       }))) },
       work_order: { count: jest.fn().mockResolvedValue(Math.min(ages.length, COUNT_ALL_UNDER)) },
     } as unknown as PrismaService;
-    return { read, service: new MaterialReturnQueryService(prisma, { finalizedWorkOrders: jest.fn().mockResolvedValue(new Set()) }) };
+    return { read, all, service: new MaterialReturnQueryService(prisma, { finalizedWorkOrders: jest.fn().mockResolvedValue(new Set()) }) };
   }
   const times = (n: number, age: number) => Array.from({ length: n }, () => age);
+
+  it('창고 없는 단말은 기본 쪽 크기 50을 넘는 오래된 현장 반납 LOT까지 센다', async () => {
+    const { read, all, service } = serviceWith([...times(50, 3), 900]);
+    jest.mocked(issueCandidates).mockResolvedValueOnce(all.map((lot) => ({
+      lotId: lot.lot_id, goodsIssueLineId: lot.goods_issue_line_id, issuedAt: lot.issued_at, issueQty: qty, uomId: 1n,
+      issueStatusCode: 'POSTED', cancelled: false, requestTypeCode: 'WORK_ORDER', workOrderId: lot.work_order_id,
+      workOrderNo: String(lot.work_order_id), sourceWarehouseId: 1n, destinationLocationId: null, transfers: [], returns: [],
+      fieldReturns: [{ workOrderId: lot.work_order_id, qty }],
+    })));
+    expect(await service.fieldReturnLotCount(1n, null)).toBe(51);
+    expect(read).toHaveBeenCalledWith(expect.anything(), 1n, expect.objectContaining({ issueWarehouseId: undefined }));
+  });
 
   it('볼 쪽이 차면 멈추고 더 있음을 알린다 — 뒤쪽을 보면 더 읽어 이어진다', async () => {
     // 7일 창이 시작되기 한 시간 전 — SQL 이 넉넉히 읽어 와도 그 창의 줄로 세면 안 된다(같은 때의 다른 W/O 를 빠뜨렸을 수 있다).
