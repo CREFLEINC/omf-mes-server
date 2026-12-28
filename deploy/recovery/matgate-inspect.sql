@@ -1,14 +1,14 @@
-\echo '== 오늘 마감 조정(현장 반납 · 폐기 · 넘김)'
-SELECT a.work_order_close_adjustment_id id, w.work_order_no, a.kind_code, i.item_code, l.lot_no, a.qty, a.terminal_kind_code term,
-       a.created_at AT TIME ZONE 'Asia/Seoul' kst, a.cancelled_at IS NOT NULL AS cancelled, a.lot_id
-  FROM production.work_order_close_adjustment a JOIN production.work_order w ON w.work_order_id = a.work_order_id
-  JOIN trace.lot l ON l.lot_id = a.lot_id JOIN mdm.item i ON i.item_id = l.item_id
- WHERE a.created_at >= TIMESTAMPTZ '2026-12-28 00:00+09' AND a.kind_code <> 'TRANSFER' ORDER BY a.created_at;
-\echo '== 오늘 라벨 발행(자재 LOT 재인쇄 포함)'
-SELECT d.document_type_code, d.reissue_reason_code, d.target_type_code, d.print_outcome_code, d.issued_at AT TIME ZONE 'Asia/Seoul' kst, l.lot_no, d.lot_id
-  FROM app.document_issue_log d LEFT JOIN trace.lot l ON l.lot_id = d.lot_id
- WHERE d.issued_at >= TIMESTAMPTZ '2026-12-28 12:00+09' ORDER BY d.issued_at;
-\echo '== 오늘 반납 12건의 LOT'
-SELECT r.material_return_no, ln.lot_id, l.lot_no, ln.return_qty FROM production.material_return r
-  JOIN production.material_return_line ln ON ln.material_return_id = r.material_return_id JOIN trace.lot l ON l.lot_id = ln.lot_id
- WHERE r.created_at >= TIMESTAMPTZ '2026-12-28 00:00+09' ORDER BY 1;
+\echo '== 확장'
+SELECT extname, extversion FROM pg_extension ORDER BY 1;
+\echo '== DB 크기'
+SELECT pg_size_pretty(pg_database_size(current_database())) db;
+\echo '== 표 크기 기록 날짜'
+SELECT measured_at::date d, count(*) tables, pg_size_pretty(sum(total_bytes)) total FROM app.table_size_daily GROUP BY 1 ORDER BY 1;
+\echo '== 지금 큰 표 25 (줄 수 · 죽은 줄)'
+SELECT schemaname||'.'||relname t, n_live_tup live, n_dead_tup dead, pg_size_pretty(pg_total_relation_size(relid)) size,
+       seq_scan, seq_tup_read, idx_scan
+  FROM pg_stat_user_tables ORDER BY pg_total_relation_size(relid) DESC LIMIT 25;
+\echo '== 통째 읽기가 많은 표 20 (읽은 줄 수 기준)'
+SELECT schemaname||'.'||relname t, n_live_tup live, seq_scan, seq_tup_read, idx_scan,
+       CASE WHEN seq_scan>0 THEN seq_tup_read/seq_scan END avg_rows_per_seq
+  FROM pg_stat_user_tables ORDER BY seq_tup_read DESC LIMIT 20;
