@@ -1558,6 +1558,22 @@ describe('검사 의뢰·결과 (e2e)', () => {
       expect(await eventsOf(notASlot)).toHaveLength(0);
     });
 
+    it('PQC 허용 수를 넘은 합격 확정은 사유가 있어야 하고, 확정하면 생산LOT 이 정상이 된다 (omf-all-around#533)', async () => {
+      const workOrderId = await newWorkOrder();
+      const slot = await newLot('INSPECTION_PENDING', { workOrderId, seq: 1 });
+      await prisma.lot.update({ where: { lot_id: slot }, data: { lifecycle_status_code: 'ACTIVE' } });
+      const inspectionRequestId = await newConfirmRequest({ typeCode: 'PQC', workOrderId, planVersionId: ids.c14PlanVersion });
+      const inspectionResultId = await newDraft(inspectionRequestId, { acceptedQty: 80, rejectedQty: 20 });
+
+      const refused = await confirm(inspectionResultId, { overallJudgmentCode: 'ACCEPTED' }, 1).expect(400);
+      expect(refused.body.errors).toEqual([expect.objectContaining({ field: 'judgmentChangeReason', code: 'REQUIRED' })]);
+      expect((await lotOfId(slot)).status_code).toBe('INSPECTION_PENDING');
+
+      const confirmed = await confirm(inspectionResultId, { overallJudgmentCode: 'ACCEPTED', judgmentChangeReason: '재확인' }, 1).expect(200);
+      expect(confirmed.body.remarks).toContain('[판정 변경 사유] 재확인');
+      expect((await lotOfId(slot)).status_code).toBe('NORMAL');
+    });
+
     it('`acceptance_number` 가 null 이면 C14 판정을 «건너뛴다» — 0 으로 접지 않는다', async () => {
       const workOrderId = await newWorkOrder();
       const slot = await newLot('NORMAL', { workOrderId, seq: 1 });

@@ -10,7 +10,6 @@ import {
   LotLifecycleService,
   LotQualityStatusService,
   lotsFreeOfOpenHolds,
-  pqcAcceptanceExceeded,
   Tx,
   WORK_ORDER_LOT_SOURCE,
 } from '../../core/lot';
@@ -345,26 +344,19 @@ export class ProductionResultService {
       where: { work_order_id: BigInt(input.workOrderId), inspection_type_code: PQC, status_code: { not: CANCELLED } },
       select: {
         status_code: true,
-        inspection_plan_version: { select: { acceptance_number: true } },
         inspection_result: {
           where: { status_code: RESULT_STATUS },
           orderBy: { inspection_round: 'desc' },
           take: 1,
-          select: { inspection_result_id: true, overall_judgment_code: true, rejected_qty: true },
+          select: { inspection_result_id: true, overall_judgment_code: true },
         },
       },
     });
     // PQC 기준이 생략 허용이라 배포가 생략(SKIPPED)으로 만든 의뢰는 검사가 아니다 — 그것만 있으면 C26 으로 정상이다(#119 · P-82).
     const pqc = requests.filter((request) => request.status_code !== SKIPPED);
     const skippedOnly = pqc.length === 0 && requests.length > 0;
-    // ⛔ 합격이어도 C14(불합격 수 > 합격판정개수)가 걸린 결과는 정상 전환의 근거가 아니다 — 확정이 검사 대기로 돌린 것을 덮는다(#105 리뷰).
-    const accepted = pqc.every((request) => {
-      const latest = request.inspection_result[0];
-      return (
-        latest?.overall_judgment_code === ACCEPTED &&
-        !pqcAcceptanceExceeded(latest.rejected_qty.toNumber(), request.inspection_plan_version?.acceptance_number)
-      );
-    });
+    // 허용 수를 넘은 합격도 사유를 받고 확정한 합격이다 — 확정과 같이 정상으로 올린다(omf-all-around#533).
+    const accepted = pqc.every((request) => request.inspection_result[0]?.overall_judgment_code === ACCEPTED);
     if (pqc.length > 0 && !accepted) return;
     const source =
       pqc.length === 0

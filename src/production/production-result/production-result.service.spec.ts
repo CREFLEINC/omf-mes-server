@@ -349,11 +349,10 @@ describe('생산 실적 등록 (I-7 PR ②)', () => {
       });
     });
 
-    /* #105 리뷰 — 확정이 C14 로 검사 대기에 둔 W/O 에서 실적이 「최신 PQC 합격」만 보고 정상으로 올리면 C14 를 덮는다. */
-    it('⛔ 최신 PQC 가 합격이어도 C14(불합격 수 > 합격판정개수)가 걸렸으면 옮기지 않는다', async () => {
+    it('최신 PQC 가 합격이면 불합격 수가 허용 수를 넘었어도 정상으로 올린다 — 사유를 받고 확정한 합격이다 (#533)', async () => {
       const result = [{ inspection_result_id: 5n, overall_judgment_code: 'ACCEPTED', rejected_qty: new Prisma.Decimal(3) }];
       const pqc = [{ status_code: 'COMPLETED', inspection_plan_version: { acceptance_number: 1 }, inspection_result: result }];
-      expect(await record(pqc)).toEqual([]);
+      expect(await record(pqc)).toEqual([{ lotIds: [31n], action: 'inspection-accepted', ctx: expect.anything() }]);
     });
 
     it('⛔ 다른 열린 보류가 있는 LOT 은 정상으로 올리지 않는다(C21 도 같다)', async () => {

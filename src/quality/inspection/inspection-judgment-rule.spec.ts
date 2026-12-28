@@ -1,8 +1,9 @@
 import type { Prisma } from '@prisma/client';
 
 import { ContractException } from '../../common/errors';
-import { assertJudgmentChange, storedJudgedMeasurements } from './inspection-result-write-rules';
-import { assertJudgmentChangeReason, expectedJudgment, remarksWithJudgmentChange } from './inspection-rules';
+import type { PrismaService } from '../../prisma/prisma.service';
+import { assertJudgmentChange, shipmentAcceptReason, storedJudgedMeasurements } from './inspection-result-write-rules';
+import { assertJudgmentChangeReason, expectedJudgment, judgmentChangeReasonOf, remarksWithJudgmentChange } from './inspection-rules';
 
 /** omf-all-around#125 — IQC 판정은 합격판정개수 기준 자동 판정과 다르면 변경 사유가 필요하다(장부 P-70). */
 const qty = (rejectedQty: number, heldQty = 0) => ({ acceptedQty: 100 - rejectedQty - heldQty, rejectedQty, heldQty });
@@ -96,7 +97,6 @@ describe('assertJudgmentChange', () => {
   });
 
   it.each([
-    ['PQC', 5],
     ['OQC', null],
     ['IQC', null],
     ['IQC', undefined],
@@ -236,12 +236,83 @@ describe('assertJudgmentChange — XRF 원소 불합격', () => {
     ).resolves.toBe('특채');
   });
 
-  it('불합격 · 보류 확정이거나 XRF 불합격이 없으면 사유를 보지 않는다', async () => {
+  it('불합격 · 보류 확정이면 사유를 보지 않는다', async () => {
     for (const judgment of ['REJECTED', 'HELD']) {
       await expect(assertJudgmentChange(pqcDb(true), 1n, { ...qty(0), judgment, reason: undefined, measurements: rejectedPart })).resolves.toBeUndefined();
     }
-    await expect(
-      assertJudgmentChange(pqcDb(false), 1n, { ...qty(0), judgment: 'ACCEPTED', reason: undefined, measurements: rejectedPart }),
-    ).resolves.toBeUndefined();
+  });
+});
+
+describe('assertJudgmentChange — PQC 를 합격으로 바꿀 때 (#533)', () => {
+  function pqcDb(acceptanceNumber: number | null) {
+    return {
+      inspection_request: {
+        findUnique: jest.fn().mockResolvedValue({
+          inspection_type_code: 'PQC', target_qty: null, inspection_plan_version: { acceptance_number: acceptanceNumber },
+        }),
+      },
+      inspection_item_spec: { count: jest.fn().mockResolvedValue(0) },
+    } as unknown as Prisma.TransactionClient;
+  }
+  const judge = (acceptanceNumber: number | null, q: ReturnType<typeof qty>, input: { judgment?: string; reason?: string; item?: string } = {}) =>
+    assertJudgmentChange(pqcDb(acceptanceNumber), 1n, {
+      ...q, judgment: input.judgment ?? 'ACCEPTED', reason: input.reason,
+      measurements: () => [{ inspectionItemSpecId: 1, judgmentCode: input.item ?? 'ACCEPTED' }],
+    });
+  const required = { errors: [{ field: 'judgmentChangeReason', code: 'REQUIRED' }] };
+
+  it('허용 수 초과 · 보류 수량 · 항목 NG 는 사유가 없으면 400', async () => {
+    await expect(judge(2, qty(3))).rejects.toMatchObject(required);
+    await expect(judge(null, qty(1))).rejects.toMatchObject(required);
+    await expect(judge(2, qty(0, 3))).rejects.toMatchObject(required);
+    await expect(judge(2, qty(0), { item: 'REJECTED', reason: '  ' })).rejects.toMatchObject(required);
+  });
+
+  it('사유가 있으면 다듬어 돌려준다', async () => {
+    await expect(judge(2, qty(3), { reason: ' 재확인 ' })).resolves.toBe('재확인');
+  });
+
+  it('자동 판정이 합격이거나 불합격 · 보류로 확정하면 사유를 보지 않는다', async () => {
+    await expect(judge(2, qty(2))).resolves.toBeUndefined();
+    for (const judgment of ['REJECTED', 'HELD']) await expect(judge(2, qty(0), { judgment })).resolves.toBeUndefined();
+  });
+});
+
+describe('shipmentAcceptReason — 출하 지시 OQC (#533)', () => {
+  const db = (kinds: { others?: number; numericAcceptance?: number | null }) => ({
+    inspection_request: { findUnique: jest.fn().mockResolvedValue({ inspection_plan_version: { acceptance_number: null } }) },
+    inspection_item_spec: {
+      count: jest.fn().mockResolvedValue(kinds.others ?? 0),
+      findMany: jest.fn().mockResolvedValue(
+        kinds.numericAcceptance === undefined ? [] : [{ inspection_item_spec_id: 1n, acceptance_number: kinds.numericAcceptance }],
+      ),
+    },
+  }) as unknown as PrismaService;
+  const input = (judgment: string, reason?: string, judgmentCode = 'REJECTED') =>
+    ({ requestId: 1n, judgment, reason, measured: [{ inspectionItemSpecId: 1, judgmentCode }] });
+
+  it('NG 항목이 있는 합격은 사유가 없으면 400, 있으면 다듬어 돌려준다', async () => {
+    await expect(shipmentAcceptReason(db({ others: 1 }), input('ACCEPTED'))).rejects.toMatchObject({
+      errors: [{ field: 'judgmentChangeReason', code: 'REQUIRED' }],
+    });
+    await expect(shipmentAcceptReason(db({ others: 1 }), input('ACCEPTED', ' 재확인 '))).resolves.toBe('재확인');
+  });
+
+  it('수치 항목은 허용 수를 넘은 NG 만 본다', async () => {
+    await expect(shipmentAcceptReason(db({ numericAcceptance: null }), input('ACCEPTED'))).rejects.toBeInstanceOf(ContractException);
+    await expect(shipmentAcceptReason(db({ numericAcceptance: 1 }), input('ACCEPTED'))).resolves.toBeUndefined();
+  });
+
+  it('NG 가 없거나 불합격 · 보류 판정이면 보지 않는다', async () => {
+    await expect(shipmentAcceptReason(db({ others: 1 }), input('ACCEPTED', undefined, 'ACCEPTED'))).resolves.toBeUndefined();
+    await expect(shipmentAcceptReason(db({ others: 1 }), input('REJECTED'))).resolves.toBeUndefined();
+  });
+});
+
+describe('judgmentChangeReasonOf', () => {
+  it('비고 맨 앞 줄의 사유만 읽는다', () => {
+    expect(judgmentChangeReasonOf(remarksWithJudgmentChange('재확인', '현장 비고'))).toBe('재확인');
+    expect(judgmentChangeReasonOf('현장 비고')).toBeUndefined();
+    expect(judgmentChangeReasonOf(null)).toBeUndefined();
   });
 });

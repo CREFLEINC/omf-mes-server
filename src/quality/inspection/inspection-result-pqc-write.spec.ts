@@ -55,10 +55,15 @@ describe('preparePqcWrite', () => {
     ).resolves.toBeNull();
   });
 
-  it('재검사 회차(앞 회차 지정)는 덮지 않는다', async () => {
+  it('재검사는 같은 앞 회차로 만든 작성중 회차만 덮는다 — 없으면 새 회차다 (#533)', async () => {
     const { prisma, findFirst } = prismaFor({ first: { status_code: 'DRAFT' } });
-    await expect(preparePqcWrite(prisma, { inspectionRequestId: 1, previousResultId: 11 }, 2)).resolves.toBeNull();
-    expect(findFirst).not.toHaveBeenCalled();
+    await expect(preparePqcWrite(prisma, { inspectionRequestId: 1, previousResultId: 11 }, 3)).resolves.toBe(12n);
+    expect(findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { inspection_request_id: 1n, previous_result_id: 11n, status_code: 'DRAFT' } }),
+    );
+    await expect(
+      preparePqcWrite(prismaFor({ first: null }).prisma, { inspectionRequestId: 1, previousResultId: 11 }, 2),
+    ).resolves.toBeNull();
   });
 
   it('IQC·OQC 는 실적을 묻지도 덮지도 않는다 — 동작 불변', async () => {
