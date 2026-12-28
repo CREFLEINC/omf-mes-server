@@ -108,6 +108,21 @@ describe('이미 쓴 자재의 출고 취소 (e2e)', () => {
     expect(await fx.onHand(lot.lotId)).toBe(200);
   });
 
+  it('같은 LOT 이 두 W/O 로 나갔으면 투입한 W/O 의 출고만 막는다 — 한꺼번에 물어도 전표마다 제 판정이다', async () => {
+    const first = await fx.released('x_10', 100, 2);
+    const second = await fx.released('x_10', 100, 2);
+    const lot = await fx.materialLot('A', 200);
+    await fx.stock(lot.lotId, 200);
+    const unused = await issued(first.workOrderId, 100, lot);
+    const used = await issued(second.workOrderId, 100, lot);
+    await openSession(second.workOrderId);
+    await fx.consume(second.workOrderId, lot, 50, AT(1)).expect(201);
+
+    const judged = await app.get(CancelEligibilityService).evaluateMany(prisma, 'GOODS_ISSUE', [unused.issueId, used.issueId]);
+    expect(judged.get(unused.issueId)).toMatchObject({ cancellable: true, successorCount: 0 });
+    expect(judged.get(used.issueId)).toMatchObject({ cancellable: false, materialUse: 'CONSUMED', successorCount: 1 });
+  });
+
   it('최종 마감된 W/O 의 출고는 취소를 요청할 수 없고 재고가 되살아나지 않는다', async () => {
     const { workOrderId, slots } = await fx.released('x_10', 100, 2);
     const { lot, issueId } = await issued(workOrderId);
