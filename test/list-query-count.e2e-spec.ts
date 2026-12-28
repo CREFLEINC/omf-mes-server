@@ -131,6 +131,8 @@ describe('목록의 질의 수 (e2e)', () => {
     ['/logistics/goods-issues', () => ({ withLines: true })],
     ['/logistics/shipment-requests', () => ({ shipDateFrom: DAYS.from, shipDateTo: DAYS.to })],
     ['/logistics/shipments', () => ({ shipDateFrom: DAYS.from, shipDateTo: DAYS.to })],
+    ...['INBOUND_RECEIPT', 'GOODS_RECEIPT', 'GOODS_ISSUE'].map((documentTypeCode): [string, () => Record<string, unknown>] => [
+      '/logistics/document-progress', () => ({ documentTypeCode })]),
     ['/mdm/items', () => ({})],
   ];
 

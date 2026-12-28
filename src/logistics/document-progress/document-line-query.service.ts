@@ -44,10 +44,8 @@ export class DocumentLineQueryService {
     if (query.cancellableOnly !== true) return pagedResponse(items, total, page);
 
     // 전표 목록과 같다 — 쪽을 읽은 뒤에 거르고 전체 수는 거르기 전이다.
-    const documentIds = [...new Set(items.map((item) => item.documentId))];
-    const judged = await Promise.all(documentIds.map((id) => this.eligibility.evaluate(this.prisma, query.documentTypeCode, BigInt(id))));
-    const cancellable = new Set(documentIds.filter((_, index) => judged[index].cancellable));
-    return pagedResponse(items.filter((item) => cancellable.has(item.documentId)), total, page);
+    const judged = await this.eligibility.evaluateMany(this.prisma, query.documentTypeCode, items.map((item) => BigInt(item.documentId)));
+    return pagedResponse(items.filter((item) => judged.get(BigInt(item.documentId))?.cancellable === true), total, page);
   }
 
   private async receipts(document: Prisma.goods_receiptWhereInput, page: { skip: number; take: number }) {

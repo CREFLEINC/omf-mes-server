@@ -2,7 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 
 import { PagedResponse, pageRequest, pagedResponse } from '../../common/pagination/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
-import { CancelEligibilityService } from './cancel-eligibility.service';
+import { CancelEligibility, CancelEligibilityService } from './cancel-eligibility.service';
 import { DOCUMENT_TYPES, DocumentTypeMapping, LogisticsDocumentType } from './document-type-registry';
 import {
   DocumentProgress,
@@ -85,10 +85,8 @@ export class DocumentProgressQueryService {
       delegate.count({ where }),
     ]);
 
-    const eligibilities = await Promise.all(
-      rows.map((row) => this.eligibility.evaluate(this.prisma, typeCode, this.idOf(mapping, row))),
-    );
-    let items = rows.map((row, i) => documentProgressView(typeCode, this.toRow(mapping, row), eligibilities[i]));
+    const judged = await this.eligibility.evaluateMany(this.prisma, typeCode, rows.map((row) => this.idOf(mapping, row)));
+    let items = rows.map((row) => documentProgressView(typeCode, this.toRow(mapping, row), judged.get(this.idOf(mapping, row)) as CancelEligibility));
 
     // cancellableOnly 는 뒤에서 거른다 — 판정이 후속 조회를 품어 SQL 로 못 민다 ·
     // totalElements 는 거르기 전 수다(I-5.md §5-3).

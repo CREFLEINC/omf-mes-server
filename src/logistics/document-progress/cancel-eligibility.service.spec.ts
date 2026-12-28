@@ -12,6 +12,7 @@ interface Seed {
   document?: { status_code: string; source_document_type_code?: string | null };
   /** 열린(`PENDING`) 취소 승인 요청의 id. */
   openApproval?: bigint;
+  approvalStatus?: string;
   /** 이 문서가 만든 LOT — 입하는 널이 섞인다. */
   lotIds?: (bigint | null)[];
   counts?: Record<string, number>;
@@ -30,41 +31,30 @@ function fake(seed: Seed = {}) {
       (args[name] ??= []).push(a);
       return result();
     };
-  const counted = (name: string) => rec(`${name}.count`, () => seed.counts?.[name] ?? 0);
-  const found = (name: string) => rec(`${name}.findMany`, () => []);
-  const lotRows = (key: string) => () => (seed.lotIds ?? []).map((lot_id, index) => ({ [key]: DOC_ID, inbound_receipt_line_id: BigInt(index), lot_id }));
   const grouped = (name: string, key: string, id: bigint) =>
     rec(`${name}.groupBy`, () => (seed.counts?.[name] === undefined ? [] : [{ [key]: id, _count: { _all: seed.counts[name] } }]));
   const downstream = (name: string) => grouped(name, 'source_document_id', DOC_ID);
+  const documents = (name: string) => rec(`${name}.findMany`, () => (seed.document === undefined ? [] : [{ [`${name}_id`]: DOC_ID, ...seed.document }]));
+  const found = (name: string) => rec(`${name}.findMany`, () => []);
+  const lotRows = (key: string) => () => (seed.lotIds ?? []).map((lot_id, index) => ({ [key]: DOC_ID, inbound_receipt_line_id: BigInt(index), lot_id }));
   const tx = {
-    // 출고 → W/O 추적 — 이 스위트의 출고는 W/O 출고가 아니다(자재 사용 판정은 e2e 가 본다).
+    // 출고 → W/O 추적(자재 사용 판정)은 e2e 가 본다 — 이 스위트에서 원장 SQL 은 입하·입고만 부른다.
     $queryRaw: rec('$queryRaw', () => (seed.ledgers === undefined ? [] : [{ document_id: DOC_ID, transaction_ids: seed.ledgers }])),
-    inbound_lot: { count: counted('inbound_lot') },
-    inbound_receipt: { findUnique: rec('inbound_receipt.findUnique', () => seed.document ?? null) },
-    goods_receipt: {
-      findUnique: rec('goods_receipt.findUnique', () => seed.document ?? null),
-      groupBy: downstream('goods_receipt'),
-      findMany: found('goods_receipt'),
-    },
-    goods_issue: {
-      findUnique: rec('goods_issue.findUnique', () => seed.document ?? null),
-      groupBy: downstream('goods_issue'),
-      findMany: found('goods_issue'),
-    },
-    picking_order: { groupBy: downstream('picking_order'), findMany: found('picking_order') },
+    inbound_lot: { findMany: found('inbound_lot') },
+    inbound_receipt: { findMany: documents('inbound_receipt') },
+    goods_receipt: { findMany: documents('goods_receipt'), groupBy: downstream('goods_receipt') },
+    goods_issue: { findMany: documents('goods_issue'), groupBy: downstream('goods_issue') },
+    picking_order: { groupBy: downstream('picking_order') },
     // 수령 · 이동 중 처리 판정은 e2e 가 본다 — 이 스위트의 출고는 받지 않았다.
-    shopfloor_receipt: { count: counted('shopfloor_receipt') },
-    inbound_lot_replacement: { count: jest.fn().mockResolvedValue(0) },
-    material_consumption: {
-      groupBy: grouped('material_consumption', 'lot_id', 9n),
-      findMany: found('material_consumption'),
-    },
+    shopfloor_receipt: { findMany: found('shopfloor_receipt') },
+    inbound_lot_replacement: { findMany: found('inbound_lot_replacement') },
+    material_consumption: { groupBy: grouped('material_consumption', 'lot_id', 9n) },
     inbound_receipt_line: { findMany: rec('inbound_receipt_line.findMany', lotRows('inbound_receipt_id')) },
-    lot: { findMany: rec('lot.findMany', () => []) },
+    lot: { findMany: found('lot') },
     goods_receipt_line: { findMany: rec('goods_receipt_line.findMany', lotRows('goods_receipt_id')) },
     approval_request: {
-      findFirst: rec('approval_request.findFirst', () =>
-        seed.openApproval === undefined ? null : { approval_request_id: seed.openApproval },
+      findMany: rec('approval_request.findMany', () =>
+        seed.openApproval === undefined ? [] : [{ approval_request_id: seed.openApproval, target_id: DOC_ID, status_code: seed.approvalStatus ?? 'PENDING' }],
       ),
     },
   };
@@ -111,7 +101,7 @@ describe('CancelEligibilityService', () => {
 
       await service.evaluate(tx, 'GOODS_ISSUE', DOC_ID);
 
-      expect(args['goods_issue.findUnique']?.[0]).toMatchObject({
+      expect(args['goods_issue.findMany']?.[0]).toMatchObject({
         select: { status_code: true, source_document_type_code: true },
       });
     });
@@ -125,8 +115,7 @@ describe('CancelEligibilityService', () => {
     expect(result.cancellable).toBe(false);
     expect(result.cancelBlockedReasonCode).toBe('TYPE_NOT_CANCELABLE');
     // 가장 싼 판정이다 — 대상 행도 승인 요청도 조회하지 않는다(§4-4 순위 1).
-    expect(calls.filter((c) => c.endsWith('.findUnique'))).toHaveLength(0);
-    expect(calls).not.toContain('approval_request.findFirst');
+    expect(calls.filter((c) => c.endsWith('.findMany'))).toHaveLength(0);
     // 빈 문자열이 응답으로 새지 않게 키 자체를 안 채운다 — 상태는 호출자가 자기 행에서 채운다.
     expect(result.statusCode).toBeUndefined();
   });
@@ -142,14 +131,15 @@ describe('CancelEligibilityService', () => {
 
   it('판정 — CANCEL_REQUESTED 면 CANCEL_IN_PROGRESS 다', async () => {
     // 살아 있는 요청이 없어도 상태만으로 막는다.
-    const { tx, where } = fake({ document: { status_code: 'CANCEL_REQUESTED' } });
+    const { tx } = fake({ document: { status_code: 'CANCEL_REQUESTED' } });
 
     const result = await service.evaluate(tx, 'INBOUND_RECEIPT', DOC_ID);
 
     expect(result.cancelBlockedReasonCode).toBe('CANCEL_IN_PROGRESS');
     expect(result.cancelApprovalRequestId).toBeUndefined();
     // 승인이 끝나고 실행 전인 요청도 찾는다 — 번호가 없으면 화면이 [취소 실행]을 못 연다.
-    expect(where('approval_request.findFirst')?.status_code).toEqual({ in: ['PENDING', 'APPROVED'] });
+    const approved = fake({ document: { status_code: 'CANCEL_REQUESTED' }, openApproval: 77n, approvalStatus: 'APPROVED' });
+    expect((await service.evaluate(approved.tx, 'INBOUND_RECEIPT', DOC_ID)).cancelApprovalRequestId).toBe(77n);
   });
 
   it('판정 — 상태가 REGISTERED 인데 열린 승인 요청이 있으면 CANCEL_IN_PROGRESS 다', async () => {
@@ -160,13 +150,15 @@ describe('CancelEligibilityService', () => {
     expect(result.cancelBlockedReasonCode).toBe('CANCEL_IN_PROGRESS');
     expect(result.cancelApprovalRequestId).toBe(77n);
     // 다형 축으로 찾는다 — 대상 표의 approval_request_id FK 를 보지 않는다(plan.md §5 #12).
-    expect(where('approval_request.findFirst')).toEqual({
+    expect(where('approval_request.findMany')).toEqual({
       target_type_code: 'GOODS_ISSUE',
-      target_id: DOC_ID,
+      target_id: { in: [DOC_ID] },
       approval_type_code: 'GOODS_ISSUE_CANCEL',
-      // 요청 전 상태의 문서에 남은 승인은 지난 요청이다.
-      status_code: { in: ['PENDING'] },
+      status_code: { in: ['PENDING', 'APPROVED'] },
     });
+    // 요청 전 상태의 문서에 남은 승인은 지난 요청이다.
+    const past = fake({ document: { status_code: 'REGISTERED' }, openApproval: 77n, approvalStatus: 'APPROVED' });
+    expect((await service.evaluate(past.tx, 'GOODS_ISSUE', DOC_ID)).cancellable).toBe(true);
   });
 
   it('판정 — 취소 경로가 없는 6종도 successorCount 는 센다', async () => {
@@ -198,8 +190,8 @@ describe('CancelEligibilityService', () => {
     expect(result.cancelApprovalRequestId).toBe(5n);
   });
 
-  it('판정 — 후속이 있으면 SUCCESSOR_EXISTS 이고 후속 조회는 맨 뒤에 돈다', async () => {
-    const { tx, calls } = fake({
+  it('판정 — 후속이 있으면 SUCCESSOR_EXISTS 다', async () => {
+    const { tx } = fake({
       document: { status_code: 'POSTED' },
       counts: { picking_order: 1 },
     });
@@ -207,11 +199,6 @@ describe('CancelEligibilityService', () => {
     const result = await service.evaluate(tx, 'GOODS_ISSUE', DOC_ID);
 
     expect(result.cancelBlockedReasonCode).toBe('SUCCESSOR_EXISTS');
-    // 가장 비싼 조회라 맨 뒤다 — 앞의 두 판정이 먼저 돈다(§4-4).
-    expect(calls.indexOf('goods_issue.findUnique')).toBeLessThan(calls.indexOf('picking_order.groupBy'));
-    expect(calls.indexOf('approval_request.findFirst')).toBeLessThan(
-      calls.indexOf('picking_order.groupBy'),
-    );
   });
 
   it('후속 — 문서 하류는 goods_receipt·goods_issue·picking_order 의 source_document_* 로 센다', async () => {

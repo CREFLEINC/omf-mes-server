@@ -28,7 +28,10 @@ function fakePrisma(delegates: Record<string, ReturnType<typeof delegateStub>>):
 /** `evaluate()` 를 실제로 돌리지 않는다 — 이 스위트의 목은 질의·매핑이지 취소 판정이 아니다. */
 function fakeEligibility(result: Partial<CancelEligibility> = {}): CancelEligibilityService {
   const full: CancelEligibility = { successorCount: 0, successors: [], cancellable: true, statusCode: '', ...result };
-  return { evaluate: async () => full } as unknown as CancelEligibilityService;
+  return {
+    evaluate: async () => full,
+    evaluateMany: async (_tx: unknown, _type: unknown, ids: bigint[]) => new Map(ids.map((id) => [id, full])),
+  } as unknown as CancelEligibilityService;
 }
 
 const BASE_ELIGIBILITY: CancelEligibility = {

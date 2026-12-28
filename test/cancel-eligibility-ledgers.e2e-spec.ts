@@ -88,9 +88,8 @@ describe('취소 판정이 세는 원장 (e2e)', () => {
       ['되돌린 원장과 그 역행', 0, await receipt({ after: async (lot) => ledger(lot, { to: here, reverses: await ledger(lot, { from: here }) }) })],
       ['입고를 되돌린 뒤 움직임', 0, await receipt({ reversed: true, after: (lot) => ledger(lot, { from: here }) })],
     ];
-    const service = app.get(CancelEligibilityService);
-    const judged = await Promise.all(cases.map(async ([name, , id]) => [name, (await service.evaluate(prisma, 'GOODS_RECEIPT', id)).successorCount]));
-    expect(judged).toEqual(cases.map(([name, count]) => [name, count]));
+    const judged = await app.get(CancelEligibilityService).evaluateMany(prisma, 'GOODS_RECEIPT', cases.map(([, , id]) => id));
+    expect(cases.map(([name, , id]) => [name, judged.get(id)?.successorCount])).toEqual(cases.map(([name, count]) => [name, count]));
   });
 
   it('입하 — 그 입하가 만든 LOT 을 건드린 살아 있는 원장을 자리와 상관없이 전표마다 센다', async () => {
@@ -108,8 +107,8 @@ describe('취소 판정이 세는 원장 (e2e)', () => {
     await ledger(b, { from: there });
     await ledger(c, { to: here, reverses: await ledger(c, { from: here }) });
     const service = app.get(CancelEligibilityService);
-    const counts = await Promise.all([moved, undone].map(async (id) => (await service.evaluate(prisma, 'INBOUND_RECEIPT', id)).successorCount));
-    expect(counts).toEqual([2, 0]);
+    const judged = await service.evaluateMany(prisma, 'INBOUND_RECEIPT', [moved, undone]);
+    expect([moved, undone].map((id) => judged.get(id)?.successorCount)).toEqual([2, 0]);
     const detail = await service.evaluate(prisma, 'INBOUND_RECEIPT', moved, { withSuccessorRows: true });
     expect(detail.successors.map((row) => [row.successorTypeCode, row.qty])).toEqual([['INVENTORY_TRANSACTION', 1], ['INVENTORY_TRANSACTION', 1]]);
   });
