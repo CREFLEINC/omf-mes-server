@@ -369,18 +369,20 @@ describe('생산계획 근무일 판정 조회 (e2e)', () => {
         parent_item_id: co.IA, bom_code: `${PREFIX}_BOM`, bom_version: 1, status_code: 'CONFIRMED', effective_from: new Date('2026-01-01'), base_qty: 1, base_uom_id: uom,
       } })).bom_id;
       let seq = 0;
-      const plan = async (itemId: bigint, planDate: string, shiftId: bigint, status: string, orderStatus = 'RECEIVED') => {
+      const plan = async (itemId: bigint, planDate: string, shiftId: bigint, status: string, orderStatus = 'RECEIVED', lineSequenceNo: number | null = null) => {
         seq += 1;
         const order = await prisma.production_order.create({ data: {
           production_order_no: `${PREFIX}_PO${seq}`, business_unit_id: plant.business_unit_id as bigint, plant_id: id.P, item_id: itemId, order_qty: 100, uom_id: uom, status_code: orderStatus,
         } });
         return (await prisma.production_plan.create({ data: {
           production_order_id: order.production_order_id, plan_no: `${PREFIX}_PP${seq}`, plan_date: new Date(planDate), planned_qty: 100, uom_id: uom,
-          bom_id: co.bom, routing_id: co.routing, planned_line_id: co.line, planned_shift_id: shiftId, status_code: status,
+          bom_id: co.bom, routing_id: co.routing, planned_line_id: co.line, planned_shift_id: shiftId, status_code: status, line_sequence_no: lineSequenceNo,
         } })).production_plan_id;
       };
       // 03-01 은 주간 IB, 야간 IA — 같은 날은 늦은 교대가 마지막이다(야간을 먼저 만들어 계획 id 순과 갈리게 한다).
-      await plan(co.IA, '2027-03-01', co.N, 'DRAFT');
+      // 야간 안에서는 만드는 순서가 가장 늦은 IA 가 마지막이다 — 이것도 계획 id 순과 갈린다.
+      await plan(co.IA, '2027-03-01', co.N, 'DRAFT', 'RECEIVED', 2);
+      await plan(co.IC, '2027-03-01', co.N, 'DRAFT', 'RECEIVED', 1);
       await plan(co.IB, '2027-03-01', co.D, 'DRAFT');
       // 03-02 — W/O 가 모두 취소된 확정 계획과 취소된 ERP W/O 의 계획은 살아 있지 않다.
       const cancelledPlan = await plan(co.IC, '2027-03-02', co.D, 'CONFIRMED');
@@ -428,7 +430,7 @@ describe('생산계획 근무일 판정 조회 (e2e)', () => {
       ]);
     });
 
-    it('lastPlanBefore 는 기간 직전 그 라인의 살아 있는 마지막 계획 — 같은 날은 늦은 교대, 취소된 계획은 건너뛴다', async () => {
+    it('lastPlanBefore 는 기간 직전 그 라인의 살아 있는 마지막 계획 — 같은 날은 늦은 교대, 같은 교대는 늦은 순서, 취소된 계획은 건너뛴다', async () => {
       const response = await resolve([target(), { ...target(), productionLineId: Number(id.OFF) }, { ...target(), capacity: undefined }]).expect(200);
       expect(resultValidator()(response.body)).toBe(true);
       expect(response.body.items[0].lastPlanBefore).toEqual({ planDate: '2027-03-01', shiftId: Number(co.N), itemId: Number(co.IA), moldId: Number(co.MA) });

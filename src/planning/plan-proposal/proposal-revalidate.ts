@@ -7,7 +7,6 @@ import { PlanningCalendarDay } from '../../core/calendar/working-day';
 import { calendarsOfPlans } from '../production-plan/plan-date-calendar';
 import { precheckWithinOrder } from '../production-plan/plan-quantity';
 import { MOLD_DOUBLE_BOOKED } from '../../production/work-order/mold-occupancy';
-import { LINE_SHIFT_OCCUPIED } from '../production-plan/plan-slot';
 import { Proposal, ProposalBasis, buildProposals, planDayIssues } from './proposal-builder';
 import { ProposalConfirmBody, ResolvedPlan, draftRefsOf, judgeConfirm, quantityDelta } from './proposal-confirm-check';
 import { TimeCorrection } from './plan-times';
@@ -104,11 +103,9 @@ export async function revalidateProposal(client: Prisma.TransactionClient, order
   if (proposal.kind === 'AUTO_WORK_ORDER') return { ...head, ...nothing, alreadyProcessed: false, errors: [AUTO_WORK_ORDER_PLANT_ERROR] };
   if (proposal.kind === 'KEEP_CONFIRMED') return { ...head, ...nothing, alreadyProcessed: true, errors: [] };
 
-  const { resolved, errors, warnings: planWarnings, corrections, slotConflicts, moldConflicts } = await validatePlanInputs(client, proposal, facts, body, now);
+  const { resolved, errors, warnings: planWarnings, corrections, moldConflicts } = await validatePlanInputs(client, proposal, facts, body, now);
   const pinned = splitChildConflict(proposal, body.existingDraftAction);
   if (pinned !== null) errors.unshift({ scope: 'screen', code: 'INVALID_STATE', message: pinned });
-  // 확정은 409 로 내는 것 — 재검증은 고를 칸(계획 교대)의 오류로 싣는다.
-  errors.push(...slotConflicts.map((conflict) => ({ scope: 'field' as const, field: conflict.field, code: LINE_SHIFT_OCCUPIED, message: conflict.message })));
   errors.push(...moldConflicts.map((conflict) => ({ scope: 'field' as const, field: conflict.field, code: MOLD_DOUBLE_BOOKED, message: conflict.message })));
   const days = await calendarsOfPlans(client, resolved.map((plan) => ({
     production_order_id: orderId,
