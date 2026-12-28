@@ -87,7 +87,7 @@ export async function resolveTargets(
     : null));
   const asked = lineTargets.flatMap((target) => (target === null ? [] : [target]));
   const [shiftsByPlant, days, lastPlanList] = await Promise.all([
-    capacityShifts(client, body.targets),
+    capacityShifts(client, [...new Set(body.targets.flatMap((target) => (target.capacity === undefined ? [] : [BigInt(target.plantId)])))]),
     resolveWorkingDays(client, body.targets.map((target) => ({
       plantId: BigInt(target.plantId),
       lineId: target.productionLineId == null ? null : BigInt(target.productionLineId),
@@ -167,11 +167,10 @@ function targetErrors(
   return errors;
 }
 
-/** 최대 수량을 물은 공장의 사용 중 교대와 그 휴식 — 시작 시각 순(근무일은 가장 이른 교대에서 시작하므로 그대로 근무일 안의 순서다). */
-async function capacityShifts(client: Prisma.TransactionClient, targets: readonly Target[]): Promise<Map<bigint, PlantShift[]>> {
-  const plantIds = [...new Set(targets.flatMap((target) => (target.capacity === undefined ? [] : [BigInt(target.plantId)])))];
+/** 공장의 사용 중 교대와 그 휴식 — 시작 시각 순(근무일은 가장 이른 교대에서 시작하므로 그대로 근무일 안의 순서다). */
+export async function capacityShifts(client: Prisma.TransactionClient, plantIds: readonly bigint[]): Promise<Map<bigint, PlantShift[]>> {
   const rows = plantIds.length === 0 ? [] : await client.shift.findMany({
-    where: { plant_id: { in: plantIds }, is_active: true },
+    where: { plant_id: { in: [...plantIds] }, is_active: true },
     select: { shift_id: true, plant_id: true, process_type_code: true, start_time: true, end_time: true, shift_break: { select: { start_time: true, end_time: true } } },
     orderBy: [{ start_time: 'asc' }, { shift_id: 'asc' }],
   });
