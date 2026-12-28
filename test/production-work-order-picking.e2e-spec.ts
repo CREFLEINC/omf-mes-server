@@ -123,6 +123,30 @@ describe('배포 → 자재 출고요청 → 피킹 지시 (P-12 e2e)', () => {
     }
   });
 
+  it('배포 — 대차 적재 수량이 있으면 소포장 대신 대차 배수로 맞추고, 피킹 줄은 소포장 없이 대차 수량을 낸다', async () => {
+    // B 소요 100, 소포장 30, 대차 18 → 요청 108.
+    await prisma.item.update({
+      where: { item_id: ids.itemB },
+      data: { default_production_lot_size: 90, default_lot_storage_uom_id: ids.uom, default_package_count: 3, default_package_uom_id: ids.uom, cart_load_qty: 18 },
+    });
+    try {
+      const workOrderId = await workOrder(ids.operation1);
+      await release(workOrderId).expect(200);
+
+      const line = await prisma.material_issue_request_line.findFirstOrThrow({ where: { item_id: ids.itemB, material_issue_request: { work_order_id: workOrderId } } });
+      expect([line.requested_qty, line.required_qty, line.package_qty, line.cart_load_qty].map((v) => v?.toNumber() ?? null)).toEqual([108, 100, null, 18]);
+      const order = await prisma.picking_order.findFirstOrThrow({ where: { source_document_id: line.material_issue_request_id, warehouse_id: ids.materialWh2 } });
+      const detail = await request(app.getHttpServer()).get(`/api/logistics/picking-orders/${order.picking_order_id}`).set('Authorization', `Bearer ${mobileToken}`).expect(200);
+      expect(detail.body.lines[0]).toMatchObject({ requiredQty: 100, packageQty: null, cartLoadQty: 18 });
+      expect((detail.body.lines as { plannedQty: number }[]).reduce((sum, row) => sum + row.plannedQty, 0)).toBe(108);
+    } finally {
+      await prisma.item.update({
+        where: { item_id: ids.itemB },
+        data: { default_production_lot_size: null, default_lot_storage_uom_id: null, default_package_count: null, default_package_uom_id: null, cart_load_qty: null },
+      });
+    }
+  });
+
   it('배포 — 재고가 맞춘 수량에 못 미치면 요청은 max(필요, 배정량) — 맞춤 때문에 요청이 열린 채 남지 않는다', async () => {
     // B 소요 100, 소포장 1000 → 맞춤 1000 이지만 B 재고는 그보다 적다.
     await prisma.item.update({
