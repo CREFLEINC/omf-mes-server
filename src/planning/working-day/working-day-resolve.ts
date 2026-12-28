@@ -7,8 +7,9 @@ import { PlanningCalendarDay, daysBetween } from '../../core/calendar/working-da
 
 import { shiftsForProcessTypes } from '../../mdm/shift/shift-process-type';
 import { dayStartOf, timeOfColumn } from '../production-plan/plan-window';
+import { pairKey } from '../production-plan/resource-assign';
 import { cycleTimeCapacity } from '../production-plan/standard-cycle-time';
-import { Changeover, LastPlan, changeoverOf, lastPlansBefore, lineMaps } from './line-changeover';
+import { Changeover, LastPlan, changeoverOf, lastPlansBefore, lineMaps, moldItems } from './line-changeover';
 import { CapacityShift, dayAvailableSeconds, shiftAvailableSeconds } from './shift-capacity';
 
 /** 묶음 하나의 기간 상한(양 끝 포함) — 계약과 같은 값. 묶음 수 상한은 계약 maxItems 가 막는다. */
@@ -42,6 +43,7 @@ export interface WorkingDayResolveResult {
     from: string;
     to: string;
     days: ResolvedDay[];
+    expectedStopPct?: number;
     changeovers?: Changeover[];
     lastPlanBefore?: LastPlan | null;
   }[];
@@ -62,12 +64,13 @@ export async function resolveTargets(
   const processIds = [...new Set(body.targets.flatMap((target) => (target.processId == null ? [] : [BigInt(target.processId)])))];
   const [plants, lines, items, processes] = await Promise.all([
     client.plant.findMany({ where: { plant_id: { in: plantIds } }, select: { plant_id: true, timezone_code: true } }),
-    lineIds.length === 0 ? [] : client.production_line.findMany({ where: { production_line_id: { in: lineIds } }, select: { production_line_id: true, plant_id: true } }),
+    lineIds.length === 0 ? [] : client.production_line.findMany({ where: { production_line_id: { in: lineIds } }, select: { production_line_id: true, plant_id: true, expected_stop_pct: true } }),
     itemIds.length === 0 ? [] : client.item.findMany({ where: { item_id: { in: itemIds } }, select: { item_id: true } }),
     processIds.length === 0 ? [] : client.process.findMany({ where: { process_id: { in: processIds } }, select: { process_id: true, plant_id: true, process_type_code: true } }),
   ]);
   const timezones = new Map(plants.map((plant) => [plant.plant_id, plant.timezone_code]));
   const plantOfLine = new Map(lines.map((line) => [line.production_line_id, line.plant_id]));
+  const stopPctOf = new Map(lines.map((line) => [line.production_line_id, line.expected_stop_pct?.toNumber() ?? 0]));
   const knownItems = new Set(items.map((item) => item.item_id));
   const processOf = new Map(processes.map((process) => [process.process_id, process]));
 
@@ -94,16 +97,22 @@ export async function resolveTargets(
     lastPlansBefore(client, asked),
   ]);
   const lastPlans = new Map(asked.map((target, index) => [target, lastPlanList[index]]));
-  const mapOf = await lineMaps(client, asked.map((target) => {
-    const last = lastPlans.get(target);
-    return { plantId: target.plantId, lineId: target.lineId, itemIds: last == null ? target.itemIds : [...target.itemIds, last.itemId] };
-  }));
+  const [mapOf, moldItemKeys] = await Promise.all([
+    lineMaps(client, asked.map((target) => {
+      const last = lastPlans.get(target);
+      return { plantId: target.plantId, lineId: target.lineId, itemIds: last == null ? target.itemIds : [...target.itemIds, last.itemId] };
+    })),
+    moldItems(client, asked),
+  ]);
 
   return {
     items: body.targets.map((target, index) => {
       const lineTarget = lineTargets[index];
-      const changeover = (itemId: bigint): Changeover => changeoverOf(itemId, lineTarget === null ? undefined : mapOf(lineTarget.lineId, itemId));
+      const changeover = (itemId: bigint): Changeover => changeoverOf(
+        itemId, lineTarget === null ? undefined : mapOf(lineTarget.lineId, itemId), moldItemKeys.has(pairKey(BigInt(target.plantId), itemId)),
+      );
       const last = lineTarget === null ? null : lastPlans.get(lineTarget);
+      const stopPct = target.productionLineId == null ? 0 : stopPctOf.get(BigInt(target.productionLineId)) ?? 0;
       return {
         plantId: target.plantId,
         productionLineId: target.productionLineId ?? null,
@@ -113,8 +122,9 @@ export async function resolveTargets(
           ? days[index]
           : withCapacity(
             days[index], timezones.get(BigInt(target.plantId)) as string, shiftsByPlant.get(BigInt(target.plantId)) ?? [],
-            target.processId == null ? [] : [processOf.get(BigInt(target.processId))?.process_type_code as string], target.capacity,
+            target.processId == null ? [] : [processOf.get(BigInt(target.processId))?.process_type_code as string], target.capacity, stopPct,
           ),
+        ...(lineTarget === null ? {} : { expectedStopPct: stopPct }),
         ...(lineTarget === null || target.itemIds === undefined ? {} : { changeovers: lineTarget.itemIds.map(changeover) }),
         ...(lineTarget === null ? {} : {
           lastPlanBefore: last == null ? null : {
@@ -185,10 +195,11 @@ function withCapacity(
   plantShifts: readonly PlantShift[],
   processTypeCodes: readonly string[],
   capacity: { cycleTimeSec: number; decimalScale: number; cycleQty?: number },
+  stopPct: number,
 ): ResolvedDay[] {
   const shifts = shiftsForProcessTypes(plantShifts, processTypeCodes);
   const dayStart = dayStartOf(plantShifts.map((shift) => shift.startTime));
-  const quantity = (seconds: number): number => cycleTimeCapacity(seconds, capacity.cycleTimeSec, capacity.decimalScale, capacity.cycleQty ?? 1);
+  const quantity = (seconds: number): number => cycleTimeCapacity(seconds, capacity.cycleTimeSec, capacity.decimalScale, capacity.cycleQty ?? 1, stopPct);
   return days.map((day) => {
     const partial = day.statusCode === 'PARTIAL' && day.startTime !== null && day.endTime !== null ? { startTime: day.startTime, endTime: day.endTime } : null;
     return {

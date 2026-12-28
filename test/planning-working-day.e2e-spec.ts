@@ -411,13 +411,13 @@ describe('생산계획 근무일 판정 조회 (e2e)', () => {
       await prisma.production_line.deleteMany({ where: { production_line_id: co.line } });
     });
 
-    it('itemIds 마다 그 라인 설비의 연결에서 기본 금형·전환 시간(초)을 낸다 — 기본이 먼저, 다른 라인 설비뿐이면 null', async () => {
+    it('itemIds 마다 그 라인 설비의 연결에서 기본 금형·전환 시간(초)을 낸다 — 기본이 먼저, 다른 라인 설비뿐이면 금형이 없다', async () => {
       const response = await resolve([target({ itemIds: [Number(co.IA), Number(co.IB), Number(co.IC)] })]).expect(200);
       expect(resultValidator()(response.body)).toBe(true);
       expect(response.body.items[0].changeovers).toEqual([
         { itemId: Number(co.IA), moldId: Number(co.MA), cavityCount: 4, activeCavityCount: 3, moldChangeSeconds: 2700, purgeSeconds: 1200 },
-        { itemId: Number(co.IB), moldId: null, cavityCount: null, activeCavityCount: null, moldChangeSeconds: null, purgeSeconds: null },
-        { itemId: Number(co.IC), moldId: Number(co.MA), cavityCount: 4, activeCavityCount: 3, moldChangeSeconds: null, purgeSeconds: null },
+        { itemId: Number(co.IB), moldId: null, cavityCount: null, activeCavityCount: null, moldChangeSeconds: 0, purgeSeconds: 0 },
+        { itemId: Number(co.IC), moldId: Number(co.MA), cavityCount: 4, activeCavityCount: 3, moldChangeSeconds: 3600, purgeSeconds: 3600 },
       ]);
     });
 
@@ -425,9 +425,55 @@ describe('생산계획 근무일 판정 조회 (e2e)', () => {
       const response = await resolve([target({ itemIds: [Number(co.ID), Number(co.IC)] })]).expect(200);
       expect(resultValidator()(response.body)).toBe(true);
       expect(response.body.items[0].changeovers).toEqual([
-        { itemId: Number(co.ID), moldId: Number(co.MA), cavityCount: 4, activeCavityCount: 3, moldChangeSeconds: 900, purgeSeconds: null },
-        { itemId: Number(co.IC), moldId: Number(co.MA), cavityCount: 4, activeCavityCount: 3, moldChangeSeconds: null, purgeSeconds: null },
+        { itemId: Number(co.ID), moldId: Number(co.MA), cavityCount: 4, activeCavityCount: 3, moldChangeSeconds: 900, purgeSeconds: 3600 },
+        { itemId: Number(co.IC), moldId: Number(co.MA), cavityCount: 4, activeCavityCount: 3, moldChangeSeconds: 3600, purgeSeconds: 3600 },
       ]);
+    });
+
+    it('금형 연결이 없어도 그 공장의 확정 Routing 에 금형 공정이 있으면 교체·퍼징을 60분씩 낸다 — 작성중 Routing 은 보지 않는다(사용자 2026-12-29)', async () => {
+      const routing = await prisma.routing.create({ data: { item_id: co.IB, routing_code: `${PREFIX}_RT_B`, routing_version: 1, status_code: 'DRAFT' } });
+      const operation = await prisma.routing_operation.create({
+        data: { routing_id: routing.routing_id, operation_seq: 10, process_id: co.process, operation_name: '사출', mold_required: true },
+      });
+      try {
+        const setup = async () => {
+          const [changeover] = (await resolve([target({ itemIds: [Number(co.IB)] })]).expect(200)).body.items[0].changeovers;
+          return [changeover.moldId, changeover.moldChangeSeconds, changeover.purgeSeconds];
+        };
+        expect(await setup()).toEqual([null, 0, 0]);
+        await prisma.routing.update({ where: { routing_id: routing.routing_id }, data: { status_code: 'CONFIRMED' } });
+        expect(await setup()).toEqual([null, 3600, 3600]);
+        // 같은 품목을 다른 공장이 금형으로 만드는 것은 이 공장의 준비 시간이 아니다.
+        const elsewhere = await prisma.plant.findFirstOrThrow({ where: { plant_id: { not: id.P } } });
+        await prisma.process.update({ where: { process_id: co.process }, data: { plant_id: elsewhere.plant_id } });
+        const seenFromHere = await setup().finally(() => prisma.process.update({ where: { process_id: co.process }, data: { plant_id: id.P } }));
+        expect(seenFromHere).toEqual([null, 0, 0]);
+        await prisma.routing_operation.update({ where: { routing_operation_id: operation.routing_operation_id }, data: { mes_managed: false } });
+        expect(await setup()).toEqual([null, 0, 0]);
+      } finally {
+        await prisma.routing_operation.delete({ where: { routing_operation_id: operation.routing_operation_id } });
+        await prisma.routing.delete({ where: { routing_id: routing.routing_id } });
+      }
+    });
+
+    it('라인의 예상 중단 비율은 최대 수량에서만 빼고 가동 시간은 그대로 둔다 — 비율은 따로 낸다(사용자 2026-12-29)', async () => {
+      const read = async () => {
+        const response = await resolve([target(), { ...target(), productionLineId: null }]).expect(200);
+        expect(resultValidator()(response.body)).toBe(true);
+        return response.body.items as { expectedStopPct?: number; days: { capacityQty: number; shifts: { shiftId: number; availableSeconds: number; capacityQty: number }[] }[] }[];
+      };
+      const [before] = await read();
+      await prisma.production_line.update({ where: { production_line_id: co.line }, data: { expected_stop_pct: 12.5 } });
+      try {
+        const [line, plantOnly] = await read();
+        expect([before.expectedStopPct, line.expectedStopPct]).toEqual([0, 12.5]);
+        expect(plantOnly).not.toHaveProperty('expectedStopPct');
+        expect(plantOnly.days[0].capacityQty).toBe(before.days[0].capacityQty);
+        expect(line.days[0].capacityQty).toBe(Math.floor(before.days[0].capacityQty * 0.875));
+        expect(line.days[0].shifts).toEqual(before.days[0].shifts.map((shift) => ({ ...shift, capacityQty: Math.floor(shift.capacityQty * 0.875) })));
+      } finally {
+        await prisma.production_line.update({ where: { production_line_id: co.line }, data: { expected_stop_pct: null } });
+      }
     });
 
     it('lastPlanBefore 는 기간 직전 그 라인의 살아 있는 마지막 계획 — 같은 날은 늦은 교대, 같은 교대는 늦은 순서, 취소된 계획은 건너뛴다', async () => {

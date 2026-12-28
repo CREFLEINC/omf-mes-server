@@ -28683,6 +28683,17 @@
       "default": true,
       "example": true
      },
+     "expectedStopPct": {
+      "x-source-column": "expected_stop_pct",
+      "type": [
+       "number",
+       "null"
+      ],
+      "minimum": 0,
+      "maximum": 99.99,
+      "example": 10,
+      "description": "생산 중 멈추는 시간의 예상 비율(%) — 소수 둘째 자리까지. 계획의 최대 수량에서 뺀다. null 이면 0% 로 센다. 사용자 결정 2026-12-29"
+     },
      "defaultFgLocationId": {
       "type": [
        "integer",
@@ -29981,6 +29992,17 @@
       "default": true,
       "x-source-column": "is_active"
      },
+     "expectedStopPct": {
+      "x-source-column": "expected_stop_pct",
+      "type": [
+       "number",
+       "null"
+      ],
+      "minimum": 0,
+      "maximum": 99.99,
+      "example": 10,
+      "description": "생산 중 멈추는 시간의 예상 비율(%) — 소수 둘째 자리까지. 계획의 최대 수량에서 뺀다. null 이면 0% 로 센다. 사용자 결정 2026-12-29"
+     },
      "defaultFgLocationId": {
       "type": [
        "integer",
@@ -30086,6 +30108,17 @@
       "example": 1001,
       "format": "int64"
      },
+     "expectedStopPct": {
+      "x-source-column": "expected_stop_pct",
+      "type": [
+       "number",
+       "null"
+      ],
+      "minimum": 0,
+      "maximum": 99.99,
+      "example": 10,
+      "description": "생산 중 멈추는 시간의 예상 비율(%) — 소수 둘째 자리까지. 계획의 최대 수량에서 뺀다. null 이면 0% 로 센다. 생략·null 이면 정하지 않는다. 사용자 결정 2026-12-29"
+     },
      "defaultFgLocationId": {
       "type": [
        "integer",
@@ -30166,6 +30199,17 @@
       ],
       "example": 1001,
       "format": "int64"
+     },
+     "expectedStopPct": {
+      "x-source-column": "expected_stop_pct",
+      "type": [
+       "number",
+       "null"
+      ],
+      "minimum": 0,
+      "maximum": 99.99,
+      "example": 10,
+      "description": "생산 중 멈추는 시간의 예상 비율(%) — 소수 둘째 자리까지. 계획의 최대 수량에서 뺀다. null 이면 0% 로 센다. 생략하면 그대로 두고 null 이면 비운다. 사용자 결정 2026-12-29"
      },
      "defaultFgLocationId": {
       "type": [

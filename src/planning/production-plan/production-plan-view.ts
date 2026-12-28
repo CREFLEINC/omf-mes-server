@@ -124,6 +124,7 @@ export function productionPlanView(row: ProductionPlanRow, day: PlanningCalendar
     plannedLineId: id(row.planned_line_id),
     plannedShiftId: id(row.planned_shift_id),
     lineSequenceNo: row.line_sequence_no ?? undefined,
+    setupMinutes: row.setup_minutes ?? undefined,
     statusCode: row.status_code,
     confirmedAt: at(row.confirmed_at),
     confirmedBy: id(row.confirmed_by),

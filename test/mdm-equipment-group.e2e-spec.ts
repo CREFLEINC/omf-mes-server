@@ -324,6 +324,21 @@ describe('설비 그룹 (e2e)', () => {
     expect(kept.body).toMatchObject({ groupName: '이름만', defaultScrapLocationId: null });
   });
 
+  it('예상 중단 비율 — 등록·조회하고 생산라인 목록에도 싣는다 · 생략하면 그대로 두고 null 이면 비운다 · 100% 로 반올림될 값은 400', async () => {
+    const { id, etag } = await create(`${PREFIX}-STOP`, { expectedStopPct: 1.15 });
+    const lineStop = async () => (await request(app.getHttpServer()).get(`/api/mdm/production-lines?q=${PREFIX}-STOP`).set('Cookie', cookie).expect(200))
+      .body.items.find((line: { productionLineId: number }) => line.productionLineId === id).expectedStopPct;
+    expect(await lineStop()).toBe(1.15);
+
+    const put = (match: string, body: object) => request(app.getHttpServer()).put(`/api/mdm/equipment-groups/${id}`).set('Cookie', cookie)
+      .set('Idempotency-Key', key()).set('If-Match', match).send({ ...updateBody(`${PREFIX}-STOP`), ...body });
+    const kept = await put(etag, {}).expect(200);
+    expect(kept.body.expectedStopPct).toBe(1.15);
+    await put(kept.headers.etag, { expectedStopPct: 99.999 }).expect(400);
+    expect((await put(kept.headers.etag, { expectedStopPct: null }).expect(200)).body.expectedStopPct).toBeNull();
+    expect(await lineStop()).toBeNull();
+  });
+
   it('베트남어 이름 — 등록에 싣고 생산라인 목록에도 나온다 · 수정에서 생략하면 그대로 두고 빈 글이면 지운다', async () => {
     const { id, etag } = await create(`${PREFIX}-VI`, { nameVi: ' Dây chuyền A ' });
     const lines = await request(app.getHttpServer())
