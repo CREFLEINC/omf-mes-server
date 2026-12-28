@@ -71,7 +71,7 @@ describe('전표 LOT 줄 목록 (e2e)', () => {
   async function receipt(input: { at?: Place; when?: string; items?: ItemKey[]; expected?: number; inboundLineId?: bigint; type?: string }) {
     const at = input.at ?? mat;
     const items = input.items ?? ['X'];
-    const lots = [];
+    const lots: bigint[] = [];
     for (const item of items) lots.push(await fx.stock(at, item, 10));
     const head = await prisma.goods_receipt.create({ data: {
       goods_receipt_no: no('GR'), receipt_type_code: input.type ?? 'MATERIAL', plant_id: plantId, warehouse_id: at.warehouseId,

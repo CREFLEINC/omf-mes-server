@@ -51,7 +51,7 @@ describe('취소 판정이 세는 원장 (e2e)', () => {
     const no = `${PREFIX}-T${String(++seq)}`;
     const made = await prisma.inventory_transaction.create({ data: {
       business_date: DAY, transaction_no: no, transaction_type_code: source, plant_id: plantId, occurred_at: DAY, source_document_type_code: source,
-      source_document_id: sourceId, status_code: 'POSTED', idempotency_key: no, reversal_of_transaction_id: reverses, reversal_of_business_date: reverses && DAY,
+      source_document_id: sourceId, status_code: 'POSTED', idempotency_key: no, reversal_of_transaction_id: reverses, reversal_of_business_date: reverses === undefined ? undefined : DAY,
       inventory_transaction_line: { create: {
         line_no: 1, item_id: fx.items.X, lot_id: lotId, qty: 1, uom_id: fx.ids.uom, ownership_type_code: 'OWNED',
         from_warehouse_id: from?.warehouseId, from_location_id: from?.locationId, to_warehouse_id: to?.warehouseId, to_location_id: to?.locationId,
