@@ -1,10 +1,6 @@
 import { omitEmpty } from '../../common/http/omit-empty';
-import {
-  CancelBlockedReason,
-  CancelEligibility,
-  DocumentSuccessorRow,
-  DocumentSuccessorType,
-} from './cancel-eligibility.service';
+import { CancelBlockedReason, CancelEligibility } from './cancel-eligibility.service';
+import { DocumentSuccessorRow, DocumentSuccessorType } from './document-successors';
 import { LogisticsDocumentType } from './document-type-registry';
 
 /** 계약 `DocumentProgress`. required 11 · 선택 5(전부 `[…,null]`) — 형제 `goods-issue-view.ts` 관행. */

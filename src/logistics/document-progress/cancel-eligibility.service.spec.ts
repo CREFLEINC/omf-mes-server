@@ -32,7 +32,10 @@ function fake(seed: Seed = {}) {
     };
   const counted = (name: string) => rec(`${name}.count`, () => seed.counts?.[name] ?? 0);
   const found = (name: string) => rec(`${name}.findMany`, () => []);
-  const lotRows = () => (seed.lotIds ?? []).map((lot_id) => ({ lot_id }));
+  const lotRows = (key: string) => () => (seed.lotIds ?? []).map((lot_id, index) => ({ [key]: DOC_ID, inbound_receipt_line_id: BigInt(index), lot_id }));
+  const grouped = (name: string, key: string, id: bigint) =>
+    rec(`${name}.groupBy`, () => (seed.counts?.[name] === undefined ? [] : [{ [key]: id, _count: { _all: seed.counts[name] } }]));
+  const downstream = (name: string) => grouped(name, 'source_document_id', DOC_ID);
   const tx = {
     // 출고 → W/O 추적 — 이 스위트의 출고는 W/O 출고가 아니다(자재 사용 판정은 e2e 가 본다).
     $queryRaw: rec('$queryRaw', () => (seed.ledgers === undefined ? [] : [{ document_id: DOC_ID, transaction_ids: seed.ledgers }])),
@@ -40,25 +43,25 @@ function fake(seed: Seed = {}) {
     inbound_receipt: { findUnique: rec('inbound_receipt.findUnique', () => seed.document ?? null) },
     goods_receipt: {
       findUnique: rec('goods_receipt.findUnique', () => seed.document ?? null),
-      count: counted('goods_receipt'),
+      groupBy: downstream('goods_receipt'),
       findMany: found('goods_receipt'),
     },
     goods_issue: {
       findUnique: rec('goods_issue.findUnique', () => seed.document ?? null),
-      count: counted('goods_issue'),
+      groupBy: downstream('goods_issue'),
       findMany: found('goods_issue'),
     },
-    picking_order: { count: counted('picking_order'), findMany: found('picking_order') },
+    picking_order: { groupBy: downstream('picking_order'), findMany: found('picking_order') },
     // 수령 · 이동 중 처리 판정은 e2e 가 본다 — 이 스위트의 출고는 받지 않았다.
     shopfloor_receipt: { count: counted('shopfloor_receipt') },
     inbound_lot_replacement: { count: jest.fn().mockResolvedValue(0) },
     material_consumption: {
-      count: counted('material_consumption'),
+      groupBy: grouped('material_consumption', 'lot_id', 9n),
       findMany: found('material_consumption'),
     },
-    inbound_receipt_line: { findMany: rec('inbound_receipt_line.findMany', lotRows) },
+    inbound_receipt_line: { findMany: rec('inbound_receipt_line.findMany', lotRows('inbound_receipt_id')) },
     lot: { findMany: rec('lot.findMany', () => []) },
-    goods_receipt_line: { findMany: rec('goods_receipt_line.findMany', lotRows) },
+    goods_receipt_line: { findMany: rec('goods_receipt_line.findMany', lotRows('goods_receipt_id')) },
     approval_request: {
       findFirst: rec('approval_request.findFirst', () =>
         seed.openApproval === undefined ? null : { approval_request_id: seed.openApproval },
@@ -205,9 +208,9 @@ describe('CancelEligibilityService', () => {
 
     expect(result.cancelBlockedReasonCode).toBe('SUCCESSOR_EXISTS');
     // 가장 비싼 조회라 맨 뒤다 — 앞의 두 판정이 먼저 돈다(§4-4).
-    expect(calls.indexOf('goods_issue.findUnique')).toBeLessThan(calls.indexOf('picking_order.count'));
+    expect(calls.indexOf('goods_issue.findUnique')).toBeLessThan(calls.indexOf('picking_order.groupBy'));
     expect(calls.indexOf('approval_request.findFirst')).toBeLessThan(
-      calls.indexOf('picking_order.count'),
+      calls.indexOf('picking_order.groupBy'),
     );
   });
 
@@ -221,9 +224,9 @@ describe('CancelEligibilityService', () => {
 
     expect(result.successorCount).toBe(6);
     for (const delegate of ['goods_receipt', 'goods_issue', 'picking_order']) {
-      expect(where(`${delegate}.count`)).toMatchObject({
+      expect(where(`${delegate}.groupBy`)).toMatchObject({
         source_document_type_code: 'INBOUND_RECEIPT',
-        source_document_id: DOC_ID,
+        source_document_id: { in: [DOC_ID] },
       });
     }
   });
@@ -240,11 +243,11 @@ describe('CancelEligibilityService', () => {
 
     await service.evaluate(tx, 'INBOUND_RECEIPT', DOC_ID);
 
-    expect(where('goods_receipt.count')).toMatchObject({ status_code: { not: 'CANCELLED' } });
-    expect(where('goods_issue.count')).toMatchObject({ status_code: { not: 'CANCELLED' } });
+    expect(where('goods_receipt.groupBy')).toMatchObject({ status_code: { not: 'CANCELLED' } });
+    expect(where('goods_issue.groupBy')).toMatchObject({ status_code: { not: 'CANCELLED' } });
     // 피킹지시는 상태 값 목록이 없어 'CANCELLED' 를 지어 넣지 않는다(R-6 ⓑ).
     expect(DOCUMENT_TYPES.PICKING_ORDER.cancelledStatus).toBeNull();
-    expect(where('picking_order.count')).not.toHaveProperty('status_code');
+    expect(where('picking_order.groupBy')).not.toHaveProperty('status_code');
   });
 
   it('후속 — 입하·입고는 자기 LOT 을 쓰는 원장·자재투입을 센다(LOT 축)', async () => {
@@ -260,7 +263,7 @@ describe('CancelEligibilityService', () => {
     expect(result.successorCount).toBe(3);
     // 널인 라인(LOT 미발번)은 축에서 빠진다.
     // 취소된 투입·취소 기록은 후속이 아니다(#479).
-    expect(where('material_consumption.count')).toEqual({ lot_id: { in: [9n] }, status_code: { not: 'CANCELLED' }, consumption_type_code: { not: 'CANCEL' } });
+    expect(where('material_consumption.groupBy')).toEqual({ lot_id: { in: [9n] }, status_code: { not: 'CANCELLED' }, consumption_type_code: { not: 'CANCEL' } });
   });
 
   it('후속 — 출고에는 LOT 축을 걸지 않는다(출고가 만든 LOT 이 아니다)', async () => {
@@ -270,7 +273,7 @@ describe('CancelEligibilityService', () => {
 
     // 출고 라인의 LOT 은 출고가 만든 것이 아니다 — 세면 모든 출고가 영구히 취소 불가다(§4-2).
     expect(calls).not.toContain('goods_receipt_line.findMany');
-    expect(calls).not.toContain('material_consumption.count');
+    expect(calls).not.toContain('material_consumption.groupBy');
     expect(result.cancellable).toBe(true);
     expect(result.cancelBlockedReasonCode).toBeUndefined();
   });
