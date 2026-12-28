@@ -7076,10 +7076,14 @@
         "NO_STOCK",
         "WAITING",
         "PICKING",
-        "DONE"
+        "DONE",
+        "NOT_RECEIVED",
+        "IN_TRANSIT",
+        "PARTIAL",
+        "RECEIVED"
        ]
       },
-      "description": "진행 상태로 거른다 — ALL = 끝나지 않은 것과 출고를 마친 것(취소는 빠진다) · OPEN = 끝나지 않은 것 · PICKING = 그중 집은 LOT 이 있는 것 · NO_STOCK = 집은 것이 없고 집을 재고도 없는 것(stockAvailable 거짓) · WAITING = 집은 것이 없고 재고는 있는 것 · DONE = 출고를 마친 것. statusCode 와 함께 오면 둘 다 건다"
+      "description": "진행 상태로 거른다 — ALL = 끝나지 않은 것과 출고를 마친 것(취소는 빠진다) · OPEN = 끝나지 않은 것 · PICKING = 그중 집은 LOT 이 있는 것 · NO_STOCK = 집은 것이 없고 집을 재고도 없는 것(stockAvailable 거짓) · WAITING = 집은 것이 없고 재고는 있는 것 · DONE = 출고를 마친 것 · NOT_RECEIVED = 끝나지 않은 것과, 다른 창고로 보냈는데 아직 다 받지 않은 것 · IN_TRANSIT · PARTIAL · RECEIVED = receiptStateCode 가 그 값인 것. 나눠 보내는 지시서는 끝나지 않은 채 이동 중일 수 있어 OPEN 과 IN_TRANSIT · PARTIAL 에 함께 든다. statusCode 와 함께 오면 둘 다 건다"
      },
      {
       "name": "dueFrom",
@@ -7126,7 +7130,15 @@
         "due"
        ]
       },
-      "description": "due = 끝나지 않은 것이 앞이고 그 안은 긴급 먼저, 납기가 이른 순 · 끝난 것은 뒤에 납기가 늦은 순. 납기가 없으면 저마다 맨 뒤다. 비우면 지금 순서(끝나지 않은 긴급 먼저, 나중에 만든 것 먼저)"
+      "description": "due = 수령이 늦은 것(receiptLateDays 가 1 이상)이 많이 늦은 순으로 맨 앞이고(omf-mes-client#3140 · 사용자 결정 2026-12-28), 그 밖은 끝나지 않은 것이 앞이고 그 안은 긴급 먼저, 납기가 이른 순 · 끝난 것은 뒤에 납기가 늦은 순. 납기가 없으면 저마다 맨 뒤다. 비우면 지금 순서(끝나지 않은 긴급 먼저, 나중에 만든 것 먼저)"
+     },
+     {
+      "name": "withProgressCounts",
+      "in": "query",
+      "schema": {
+       "type": "boolean"
+      },
+      "description": "참이면 progressCounts 를 함께 준다. 비우면 세지 않는다"
      },
      {
       "name": "page",
@@ -7170,6 +7182,34 @@
           },
           "page": {
            "$ref": "#/components/schemas/PageMeta"
+          },
+          "progressCounts": {
+           "type": "object",
+           "required": [
+            "NOT_RECEIVED",
+            "OPEN",
+            "IN_TRANSIT",
+            "PARTIAL"
+           ],
+           "properties": {
+            "NOT_RECEIVED": {
+             "type": "integer",
+             "minimum": 0
+            },
+            "OPEN": {
+             "type": "integer",
+             "minimum": 0
+            },
+            "IN_TRANSIT": {
+             "type": "integer",
+             "minimum": 0
+            },
+            "PARTIAL": {
+             "type": "integer",
+             "minimum": 0
+            }
+           },
+           "description": "진행 상태별 건수 — withProgressCounts 가 참일 때만 있다. progress 만 빼고 나머지 조건은 그대로 건다. 나눠 보내는 지시서는 OPEN 과 IN_TRANSIT · PARTIAL 에 함께 들어 셋의 합이 NOT_RECEIVED 보다 클 수 있다. 근거: omf-mes-client#3140(사용자 결정 2026-12-28)"
           }
          }
         }

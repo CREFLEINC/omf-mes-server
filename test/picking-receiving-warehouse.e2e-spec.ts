@@ -10,10 +10,12 @@ import request from 'supertest';
 
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
+import { localDate } from '../src/planning/production-plan/plan-window';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { beforeAlwaysOn } from './support/legacy-in-transit-issue';
 import { ItemKey } from './support/material-issue-fixture';
 import { Place, ReplenishmentFixture } from './support/replenishment-fixture';
+import { contractValidator } from './support/wip-lot-fixture';
 
 const PREFIX = `PRW${randomUUID().slice(0, 6)}`;
 const ORDERS = '/api/logistics/picking-orders';
@@ -37,9 +39,10 @@ describe('받을 창고에서 보는 출고 요청 (e2e)', () => {
     plantId = await fx.plant('P1', 'Asia/Ho_Chi_Minh');
     w.PROD = await fx.warehouse(plantId, 'PROD');
     w.PROD2 = await fx.warehouse(plantId, 'PROD2');
+    w.PROD3 = await fx.warehouse(plantId, 'PROD3');
     w.MAT = await fx.warehouse(plantId, 'MAT', 'MATERIAL');
     w.MAT2 = await fx.warehouse(plantId, 'MAT2', 'MATERIAL');
-    await fx.department('D', [w.PROD.warehouseId, w.PROD2.warehouseId]);
+    await fx.department('D', [w.PROD.warehouseId, w.PROD2.warehouseId, w.PROD3.warehouseId]);
     for (const item of ['X', 'Y', 'Z'] as const) for (const place of [w.MAT, w.MAT2]) await fx.stock(place, item, 1_000);
     await terminal('popProd', 'POP', w.PROD);
     await terminal('popMat', 'POP', w.MAT);
@@ -144,6 +147,62 @@ describe('받을 창고에서 보는 출고 요청 (e2e)', () => {
     });
   });
 
+  describe('수령 상태로 거르기 · 건수 · 순서', () => {
+    const id: Record<string, number> = {};
+
+    beforeAll(async () => {
+      const today = localDate(new Date(), 'Asia/Ho_Chi_Minh');
+      const order = async (name: string, qty: number, sent: number, received: number, businessDate = today) => {
+        const { requestId, pickingOrderId } = await ask('X', qty, { to: w.PROD3 });
+        id[name] = pickingOrderId;
+        if (sent === 0) return;
+        const goodsIssueId = await ship(requestId, sent, businessDate);
+        if (received > 0) await receive(goodsIssueId, received);
+      };
+      // 많이 늦은 것을 먼저 만든다 — 늦은 날 수로 가르지 않으면 나중에 만든 것이 앞에 온다.
+      await order('latest', 10, 10, 4, '2026-11-05');
+      await order('received', 10, 10, 10);
+      await order('late', 10, 10, 0, '2026-12-01');
+      await order('split', 10, 6, 0);
+      await order('moving', 10, 10, 0);
+      await order('open', 10, 0, 0);
+    }, 120_000);
+
+    it.each([
+      ['NOT_RECEIVED', ['late', 'latest', 'moving', 'open', 'split']],
+      ['IN_TRANSIT', ['late', 'moving', 'split']],
+      ['PARTIAL', ['latest']],
+      ['RECEIVED', ['received']],
+      ['OPEN', ['open', 'split']],
+      ['DONE', ['late', 'latest', 'moving', 'received']],
+    ])('진행 상태 %s', async (progress, expected) => {
+      expect((await names({ progress })).sort()).toEqual(expected);
+    });
+
+    it('⭐ 건수는 진행 상태만 빼고 센다 — 나눠 보내는 요청은 출고 전과 이동 중에 함께 들고, 다른 조건은 그대로 걸린다', async () => {
+      const body = await list({ progress: 'RECEIVED', withProgressCounts: true, size: 1 });
+      expect(body.progressCounts).toEqual({ NOT_RECEIVED: 5, OPEN: 2, IN_TRANSIT: 3, PARTIAL: 1 });
+      const validate = contractValidator('logistics-01자재창고.json', 'GET /logistics/picking-orders');
+      expect(validate(body) ? [] : validate.errors).toEqual([]);
+      expect((await list({ q: '없는 품목', withProgressCounts: true })).progressCounts).toEqual({ NOT_RECEIVED: 0, OPEN: 0, IN_TRANSIT: 0, PARTIAL: 0 });
+      expect((await list({})).progressCounts).toBeUndefined();
+    });
+
+    it('⭐ 납기순은 수령이 많이 늦은 것부터 맨 앞에 둔다', async () => {
+      const ordered = await names({ progress: 'NOT_RECEIVED', sort: 'due' });
+      expect(ordered.slice(0, 2)).toEqual(['latest', 'late']);
+      expect(ordered.slice(2, 4).sort()).toEqual(['open', 'split']);
+      expect(ordered[4]).toBe('moving');
+    });
+
+    async function list(query: object) {
+      const res = await request(app.getHttpServer()).get(ORDERS).query({ toWarehouseId: Number(w.PROD3.warehouseId), size: 100, ...query }).set('Cookie', fx.cookie).expect(200);
+      return res.body as { items: { pickingOrderId: number }[]; progressCounts?: Record<string, number> };
+    }
+    const names = async (query: object) =>
+      (await list(query)).items.map((row) => Object.keys(id).find((name) => id[name] === row.pickingOrderId));
+  });
+
   /** 받는 창고 POP 이 본 수령 상태 — 보내는 창고 POP 도 같은 값을 본다. */
   async function stateOf(pickingOrderId: number): Promise<unknown[]> {
     const seen = async (key: string, query: object) => {
@@ -158,9 +217,9 @@ describe('받을 창고에서 보는 출고 요청 (e2e)', () => {
   const issuedAtOf = async (goodsIssueId: number) =>
     (await prisma.goods_issue.findUniqueOrThrow({ where: { goods_issue_id: goodsIssueId } })).issued_at.toISOString();
 
-  async function ship(requestId: bigint, qty: number): Promise<number> {
+  async function ship(requestId: bigint, qty: number, businessDate?: string): Promise<number> {
     await fx.pick(requestId, qty);
-    return (await fx.issue(requestId, qty)).body.goodsIssue.goodsIssueId as number;
+    return (await fx.issue(requestId, qty, 201, businessDate)).body.goodsIssue.goodsIssueId as number;
   }
 
   /** 남은 양 가운데 `qty` 만 받는다. 수령 id 를 낸다. */

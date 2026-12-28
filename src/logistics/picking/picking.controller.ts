@@ -18,14 +18,13 @@ import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
 import { idempotencyContextOf, runCreateIdempotent, runIdempotent } from '../../common/master';
 import { ifMatchVersion } from '../../common/optimistic-lock';
-import { PagedResponse } from '../../common/pagination';
 import { assertTerminalLogisticsScope } from '../terminal-access/terminal-logistics-scope';
 import { terminalListScope } from '../terminal-list-scope';
 import { PICK_IDEMPOTENCY_OPTIONS, PickingLinePick, PickingPickService } from './picking-pick.service';
 import { PickItemService, PickingItemPick } from './pick-item.service';
 import { PickingOrderQuery, PickingQueryService } from './picking-query.service';
 import { PickingLineLotUnpick, PickingUnpickLotsService } from './picking-unpick-lots.service';
-import { PickingLineView, PickingOrderDetail, PickingOrderView } from './picking-view';
+import { PickingLineView, PickingOrderDetail } from './picking-view';
 import { CompletionPreview } from './whole-lot/completion-preview';
 import { COMPLETION_IDEMPOTENCY_OPTIONS, PickingCompletionBody, PickingCompletionResult, PickingCompletionService } from './whole-lot/completion.service';
 import { PickLotService, PickingLotPick, PickingLotUnpick } from './whole-lot/pick-lot.service';
@@ -52,7 +51,7 @@ export class PickingController {
   @Contract('GET /logistics/picking-orders')
   // POP 은 창고가 지정된 단말만 — 창고 POP 홈이 그 창고의 열린 출고 요청을 보인다(omf-mes-client#2758 · 사용자 결정 2026-12-25).
   @TerminalAccess(['POP', 'MOBILE'], assertTerminalLogisticsScope)
-  list(@Req() request: Request, @Query() query: PickingOrderQuery): Promise<PagedResponse<PickingOrderView>> {
+  list(@Req() request: Request, @Query() query: PickingOrderQuery): ReturnType<PickingQueryService['list']> {
     return this.queries.list(query, terminalListScope(request));
   }
 

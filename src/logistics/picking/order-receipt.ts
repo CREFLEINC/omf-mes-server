@@ -29,7 +29,7 @@ interface Row {
  * 남은 양은 이동 중 재고 조회(`InTransitService`)와 같은 식이다 — 보낸 − 받은(취소 안 된 수령) − 처리 끝난 양. 이동 중을 쓰기 전에 보낸
  * 출고(`in_transit` 아님)는 확정 때 이미 받을 창고에 섰다. 취소 결재를 기다리는 출고는 아직 나간 것이다(`ISSUED_OUT`).
  */
-const SENT_TO_OTHER_WAREHOUSE = Prisma.sql`
+export const SENT_TO_OTHER_WAREHOUSE = Prisma.sql`
   logistics.picking_order po
   JOIN logistics.material_issue_request r
     ON po.source_document_type_code = 'MATERIAL_ISSUE_REQUEST' AND r.material_issue_request_id = po.source_document_id
@@ -88,4 +88,20 @@ async function lateDaysByPlant(db: Db, rows: readonly Row[]): Promise<(row: Row)
     if (calendar === undefined || row.waiting_date === null) return 0;
     return lateWorkingDays(row.waiting_date.toISOString().slice(0, 10), calendar.today, calendar.days);
   };
+}
+
+/**
+ * 받을 것이 남은 지시서 모두. 이동 중 재고에서 거꾸로 찾는다 — 다 받은 출고는 계속 쌓이지만 이동 중 재고는 늘 적다
+ * (`partiallyReceivedIssueIds` 와 같은 길).
+ */
+export async function waitingReceipts(db: Db): Promise<Map<bigint, OrderReceipt>> {
+  const rows = await db.$queryRaw<{ id: bigint }[]>`
+    SELECT DISTINCT gi.source_document_id AS id
+      FROM inventory.inventory_balance b
+      JOIN logistics.goods_issue_line gil ON gil.lot_id = b.lot_id
+      JOIN logistics.goods_issue gi ON gi.goods_issue_id = gil.goods_issue_id
+     WHERE b.inventory_status_code = 'IN_TRANSIT' AND b.on_hand_qty > 0
+       AND gi.in_transit AND gi.source_document_type_code = 'PICKING_ORDER' AND ${ISSUED_OUT_SQL}`;
+  const receipts = await orderReceipts(db, rows.map((row) => row.id));
+  return new Map([...receipts].filter(([, receipt]) => receipt.waiting));
 }

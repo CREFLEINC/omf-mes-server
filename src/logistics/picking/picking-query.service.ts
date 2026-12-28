@@ -24,8 +24,8 @@ import {
 } from './picking-view';
 import { itemPackaging } from './item-packaging';
 import { pickedItemCounts } from './picked-item-count';
-import { OrderReceipt, orderReceipts } from './order-receipt';
-import { needsRequestOrder, orderedPickingIds, progressWhere } from './picking-list-order';
+import { OrderReceipt, orderReceipts, waitingReceipts } from './order-receipt';
+import { PickingProgressCounts, WaitingReceipts, needsReceipts, needsRequestOrder, orderedPickings, progressCountsOf, progressWhere } from './picking-list-order';
 import { pickedLotsByLine } from './picking-picked-lots';
 import { completionOf } from './whole-lot/completion-record';
 import { LocationGuide, locationGuide } from './whole-lot/location-guide';
@@ -48,7 +48,9 @@ export interface PickingOrderQuery {
   wholeLot?: unknown;
   sourceDocumentTypeCode?: string;
   /** 창고 POP 「출고 요청」(P-06-05)의 조건 — 뜻은 계약에 있다(사용자 승인 2026-12-26). */
-  progress?: 'ALL' | 'OPEN' | 'NO_STOCK' | 'WAITING' | 'PICKING' | 'DONE';
+  progress?: 'ALL' | 'OPEN' | 'NO_STOCK' | 'WAITING' | 'PICKING' | 'DONE' | 'NOT_RECEIVED' | 'IN_TRANSIT' | 'PARTIAL' | 'RECEIVED';
+  /** 참이면 진행 상태별 건수를 함께 센다 — 목록을 단추 없이 쓰는 화면(PDA)은 세지 않는다. */
+  withProgressCounts?: unknown;
   dueFrom?: string;
   dueTo?: string;
   q?: string;
@@ -72,19 +74,30 @@ export class PickingQueryService {
     return this.prisma;
   }
 
-  async list(query: PickingOrderQuery, terminal?: TerminalListScope): Promise<PagedResponse<PickingOrderView>> {
+  async list(query: PickingOrderQuery, terminal?: TerminalListScope): Promise<PagedResponse<PickingOrderView> & { progressCounts?: PickingProgressCounts }> {
     const page = pageRequest({ page: number(query.page), size: number(query.size) });
     const where = pickingOrderWhere(query, terminal);
+    const counting = query.withProgressCounts === true || query.withProgressCounts === 'true';
+    const waiting: WaitingReceipts = counting || needsReceipts(query) ? await waitingReceipts(this.prisma) : new Map();
 
     const [rows, total] = needsRequestOrder(query) || receivingWarehouseId(query) !== undefined
-      ? await this.byRequest(where, query, page)
+      ? await this.byRequest(where, query, waiting, page)
       : await Promise.all([this.urgentFirst(where, page), this.prisma.picking_order.count({ where })]);
     const meta = await orderMeta(this.prisma, rows, await demandWorkOrders(this.prisma, requestIdsOf(rows)));
-    return pagedResponse(rows.map((row) => pickingOrderView(row, meta(row))), total, page);
+    const body = pagedResponse(rows.map((row) => pickingOrderView(row, meta(row))), total, page);
+    return counting ? { ...body, progressCounts: await this.progressCounts(query, waiting, terminal) } : body;
   }
 
-  private async byRequest(where: Prisma.picking_orderWhereInput, query: PickingOrderQuery, page: { skip: number; take: number }): Promise<[PickingOrderRow[], number]> {
-    const ids = await orderedPickingIds(this.prisma, where, query, receivingWarehouseId(query));
+  private async progressCounts(query: PickingOrderQuery, waiting: WaitingReceipts, terminal?: TerminalListScope): Promise<PickingProgressCounts> {
+    const all: PickingOrderQuery = { ...query, progress: 'NOT_RECEIVED', sort: undefined };
+    const rows = await orderedPickings(this.prisma, pickingOrderWhere(all, terminal), all, waiting, receivingWarehouseId(all));
+    return progressCountsOf(this.prisma, rows);
+  }
+
+  private async byRequest(
+    where: Prisma.picking_orderWhereInput, query: PickingOrderQuery, waiting: WaitingReceipts, page: { skip: number; take: number },
+  ): Promise<[PickingOrderRow[], number]> {
+    const ids = (await orderedPickings(this.prisma, where, query, waiting, receivingWarehouseId(query))).map((row) => row.picking_order_id);
     const shown = ids.slice(page.skip, page.skip + page.take);
     const rows = await this.prisma.picking_order.findMany({ where: { picking_order_id: { in: shown } } });
     const byId = new Map(rows.map((row) => [row.picking_order_id, row]));
@@ -397,7 +410,7 @@ export function pickingOrderWhere(query: PickingOrderQuery, terminal?: TerminalL
       terminal === undefined ? {} : { warehouse: { plant_id: terminal.plantId } },
       // 단말에 창고가 있으면 그 창고의 피킹만(research R-5). 자기 창고로 «올» 요청을 물으면 보낼 창고로 좁히지 않는다.
       own === null || receiving === own ? {} : { warehouse_id: own },
-      // 받을 창고는 요청에 있어 `orderedPickingIds` 가 거른다 — 여기서는 같은 창고 안의 지시서(라인 출고)만 뺀다.
+      // 받을 창고는 요청에 있어 `orderedPickings` 가 거른다 — 여기서는 같은 창고 안의 지시서(라인 출고)만 뺀다.
       receiving === undefined ? {} : { source_document_type_code: 'MATERIAL_ISSUE_REQUEST', warehouse_id: { not: receiving } },
       progressWhere(query.progress),
     ],
