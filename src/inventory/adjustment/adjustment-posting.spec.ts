@@ -386,6 +386,17 @@ describe('postAdjustment — 실사에서 처음 발견된 LOT(#536)', () => {
     });
   });
 
+  it('LOT 없는 줄은 LOT 을 싣지 않고 자사 소유 보류로 넣는다', async () => {
+    const { tx, posting, recorded } = fake({ balances: [] });
+
+    await postAdjustment(tx, posting, input([{ ...found(), lotId: null }]), 1);
+
+    expect(recorded.posted[0].lines[0]).toMatchObject({
+      qty: 5, ownershipTypeCode: 'OWNED', to: { qualityStatusCode: 'INSPECTION_PENDING', inventoryStatusCode: 'ON_HOLD' },
+    });
+    expect(recorded.posted[0].lines[0]).not.toHaveProperty('lotId');
+  });
+
   it('그 자리에 다른 상태의 재고가 있거나 실사 줄이 아니면 지금처럼 거절한다', async () => {
     const other = fake({ balances: [balance({ inventory_status_code: 'BLOCKED' })], lots: [lot] });
     const direct = fake({ balances: [], lots: [lot] });

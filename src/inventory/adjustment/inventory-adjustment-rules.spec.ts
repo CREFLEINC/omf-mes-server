@@ -319,12 +319,18 @@ describe('resolveLineDimensions — 잔액 행이 라인의 두 상태 칸을 �
         .resolves.toEqual([{ qualityStatusCode: 'DEFECTIVE', inventoryStatusCode: 'ON_HOLD' }]);
     });
 
-    it('실사와 이어지지 않은 직접 조정 · LOT 없는 줄 · 입하 전 LOT 은 그대로 거절한다', async () => {
+    it('LOT 없는 실사 줄의 증(+)은 보류로 넣는다', async () => {
+      await expect(resolveLineDimensions(withLot([]), [found({ lotId: null })], orgs, 'lines')).resolves.toEqual([
+        { qualityStatusCode: 'INSPECTION_PENDING', inventoryStatusCode: 'ON_HOLD' },
+      ]);
+    });
+
+    it('실사와 이어지지 않은 직접 조정 · 입하 전 LOT 은 그대로 거절한다', async () => {
       const refused = async (prisma: PrismaService, target: InventoryAdjustmentLineCreate) =>
         resolveLineDimensions(prisma, [target], orgs, 'lines').then(() => null, (error: ContractException) => error.errors[0]);
 
       expect(await refused(withLot([]), line({ adjustmentQty: 5 }))).toMatchObject({ code: 'INVALID' });
-      expect(await refused(withLot([]), found({ lotId: null }))).toMatchObject({ code: 'INVALID' });
+      expect(await refused(withLot([]), line({ adjustmentQty: 5, lotId: null }))).toMatchObject({ code: 'INVALID' });
       expect(await refused(withLot([], { lifecycle_status_code: 'WAITING' }), found())).toMatchObject({
         code: 'INVALID', message: '아직 입하되지 않은 LOT입니다. (LOT M1)',
       });

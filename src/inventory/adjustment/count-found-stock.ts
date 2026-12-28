@@ -18,6 +18,9 @@ export interface FoundStockStatus {
   inventoryStatusCode: string;
 }
 
+/** LOT 없이 실사에서 발견된 재고 — 품질을 알 수 없어 보류로 넣는다(omf-all-around#536 · 사용자 결정 2026-12-28). */
+export const NO_LOT_STATUS: FoundStockStatus = { qualityStatusCode: 'INSPECTION_PENDING', inventoryStatusCode: 'ON_HOLD' };
+
 const NOT_IN_USE = new Set(['WAITING', 'VOIDED']);
 export const NO_STATUS_MESSAGE = '이 위치에 그 품목의 재고가 없어 어느 상태로 넣을지 정할 수 없습니다.';
 

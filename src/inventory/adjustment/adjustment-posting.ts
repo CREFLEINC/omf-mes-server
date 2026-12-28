@@ -5,7 +5,7 @@ import { ContractException, ERROR_CODE, ErrorItem, field } from '../../common/er
 import { InventoryPostingService } from '../../core/inventory-posting';
 import { InventoryWriteActor } from '../inventory-write-actor';
 import { BalanceLockKey, withoutEmptyBalances, withoutInTransit } from '../../core/inventory-posting/balance-lock';
-import { FOUND_LOT_SELECT, FoundStockStatus, foundStockStatus } from './count-found-stock';
+import { FOUND_LOT_SELECT, FoundStockStatus, NO_LOT_STATUS, foundStockStatus } from './count-found-stock';
 import {
   LOCATION_ORG_SELECT,
   LocationOrg,
@@ -44,7 +44,7 @@ export interface AdjustmentLineWriteInput {
   /** 등록·치환이 잔액 행에서 읽어 «저장한» 값이다 — 여기서 다시 도출하지 않는다(§3-3). */
   qualityStatusCode: string;
   inventoryStatusCode: string;
-  /** 실사 차이에서 온 줄 — 그 위치에 재고가 없던 LOT 의 증가분을 받는다(omf-all-around#536). */
+  /** 실사 차이에서 온 줄 — 그 위치에 재고가 없던 LOT · 품목의 증가분을 받는다(omf-all-around#536). */
   isCountLine?: boolean;
 }
 
@@ -119,11 +119,14 @@ export async function postAdjustment(
 
   const errors: ErrorItem[] = [];
   const picked = new Map<string, LockedRow>();
-  // 실사에서 처음 발견된 LOT(omf-all-around#536) — 되읽을 잔액 행이 없다. 결재를 기다리는 동안 판정이 바뀌었을 수 있어 상태를 다시 정한다.
+  // 실사에서 처음 발견된 재고(omf-all-around#536) — 되읽을 잔액 행이 없다. 결재를 기다리는 동안 판정이 바뀌었을 수 있어 상태를 다시 정한다.
   const isFound = (id: string, net: Prisma.Decimal, index: number): boolean =>
-    lines[index].isCountLine === true && lines[index].lotId !== null && net.greaterThan(ZERO)
+    lines[index].isCountLine === true && net.greaterThan(ZERO)
     && withoutInTransit(found.get(id) ?? []).length === 0;
-  const foundLotIds = [...demanded].flatMap(([id, { net, index }]) => (isFound(id, net, index) ? [lines[index].lotId as bigint] : []));
+  const foundLotIds = [...demanded].flatMap(([id, { net, index }]) => {
+    const { lotId } = lines[index];
+    return lotId !== null && isFound(id, net, index) ? [lotId] : [];
+  });
   const foundLots = new Map((foundLotIds.length === 0 ? []
     : await tx.lot.findMany({ where: { lot_id: { in: foundLotIds } }, select: FOUND_LOT_SELECT })).map((lot) => [lot.lot_id, lot]));
   const foundStatus = new Map<string, FoundStockStatus>();
@@ -133,7 +136,8 @@ export async function postAdjustment(
     const rows = withoutEmptyBalances((found.get(id) ?? []).filter((row) => row.inventory_status_code === lines[index].inventoryStatusCode));
     const at = `lines[${index}].locationId`;
     if (isFound(id, net, index)) {
-      const status = foundStockStatus(foundLots.get(lines[index].lotId as bigint));
+      const { lotId } = lines[index];
+      const status = lotId === null ? NO_LOT_STATUS : foundStockStatus(foundLots.get(lotId));
       if (typeof status === 'string') errors.push(field(at, ERROR_CODE.INVALID, status));
       else foundStatus.set(id, status);
     } else if (rows.length === 0) {
