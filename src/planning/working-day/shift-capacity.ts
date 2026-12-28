@@ -51,6 +51,21 @@ export function dayAvailableSeconds(
   return seconds(partial === null ? spans : clip(spans, partialSpan(planDate, timezone, partial)));
 }
 
+/**
+ * 라인이 일하는 구간 — 날마다 교대에서 휴식을 뺀 것을 시각 순으로 이어 붙인다. 부분 가동일은 가동 시각과 겹친 만큼, 쉬는 날(`closed`)은 없다.
+ * 교대가 없는 공장은 근무일 하루가 통째로 가동 시간이다(`dayAvailableSeconds` 와 같다).
+ */
+export function workingSpans(
+  days: readonly { date: string; closed: boolean; partial: PartialHours }[], timezone: string, shifts: readonly CapacityShift[], dayStart: string,
+): Span[] {
+  return union(days.flatMap(({ date, closed, partial }) => {
+    if (closed) return [];
+    const day = dayWindow(date, dayStart, timezone);
+    const spans = shifts.length === 0 ? [[day.plannedStartAt.getTime(), day.plannedEndAt.getTime()] as const] : shifts.flatMap((shift) => workSpans(date, timezone, shift));
+    return partial === null ? spans : clip(spans, partialSpan(date, timezone, partial));
+  }));
+}
+
 function union(spans: readonly Span[]): Span[] {
   const merged: [number, number][] = [];
   for (const [start, end] of [...spans].sort((left, right) => left[0] - right[0])) {
