@@ -4,11 +4,11 @@ import { Prisma } from '@prisma/client';
 import { ERROR_CODE } from '../../common/errors';
 import { INBOUND_RECEIPT_LINE_SOURCE } from '../../core/lot';
 import { PrismaService } from '../../prisma/prisma.service';
-import { INBOUND_LOT_FINALIZED, finalizedLotNosOf } from '../inbound-lot/inbound-lot-finalizable';
+import { INBOUND_LOT_FINALIZED, finalizedLotsOf } from '../inbound-lot/inbound-lot-finalizable';
 import { DOCUMENT_TYPES, LogisticsDocumentType } from './document-type-registry';
 import { COUNTED_CONSUMPTION } from '../../core/lot/counted-consumption';
-import { MATERIAL_USE_MESSAGES, NO_MATERIAL_USE, issueMaterialUse } from './issue-material-use';
-import { LIVE_LEDGER, movedAfterReceipt } from './receipt-stock-moves';
+import { MATERIAL_USE_MESSAGES, NO_MATERIAL_USE, issueMaterialUses } from './issue-material-use';
+import { ledgersAfterReceipts, ledgersOfLots } from './receipt-stock-moves';
 
 export type Tx = Prisma.TransactionClient | PrismaService;
 
@@ -183,7 +183,7 @@ export class CancelEligibilityService {
     //    「후속」 열은 취소 게이트가 아니라 진행현황 열이고 계약이 9종 required 로 뒀다(R-6 ⓐ).
     const found = await this.countSuccessors(tx, typeCode, documentId, opts?.withSuccessorRows === true);
     const use = typeCode === 'GOODS_ISSUE' && statusCode !== undefined && ISSUED_STATUSES.includes(statusCode)
-      ? await issueMaterialUse(tx, documentId)
+      ? (await issueMaterialUses(tx, [documentId])).get(documentId) ?? NO_MATERIAL_USE
       : NO_MATERIAL_USE;
     found.count += use.consumptions.length;
     if (opts?.withSuccessorRows === true) {
@@ -191,7 +191,7 @@ export class CancelEligibilityService {
     }
     const materialUse = use.locked ?? (use.consumptions.length > 0 ? 'CONSUMED' : undefined);
     const finalizedLotNos = mapping.cancelable && LOT_SOURCE_TYPES.includes(typeCode)
-      ? await finalizedLotNosOf(tx, await this.lotIds(tx, typeCode, documentId))
+      ? (await finalizedLotsOf(tx, await this.lotIds(tx, typeCode, documentId))).map((lot) => lot.lot_no)
       : [];
 
     const hit: Record<CancelBlockedReason, boolean> = {
@@ -279,13 +279,12 @@ export class CancelEligibilityService {
     const lotIds = await this.lotIds(tx, typeCode, documentId);
     if (lotIds.length === 0) return [];
     const receipt = typeCode === 'GOODS_RECEIPT';
-    const ledgerWhere = receipt
-      ? await movedAfterReceipt(tx, documentId)
-      : { ...LIVE_LEDGER, inventory_transaction_line: { some: { lot_id: { in: lotIds } } } };
-    if (ledgerWhere === null) return [];
+    const db = tx as Prisma.TransactionClient;
+    const [moved] = receipt ? await ledgersAfterReceipts(db, [documentId]) : await ledgersOfLots(db, new Map([[documentId, lotIds]]));
+    const movedIds = moved?.transaction_ids ?? [];
     const usedLots = { lot_id: { in: lotIds } };
-    const ledgers = await branch(withRows, () => tx.inventory_transaction.count({ where: ledgerWhere }),
-      () => tx.inventory_transaction.findMany({ where: ledgerWhere, select: { inventory_transaction_id: true, transaction_no: true, inventory_transaction_line: { where: usedLots, select: { qty: true } } } }),
+    const ledgers = await branch(withRows, async () => movedIds.length,
+      () => tx.inventory_transaction.findMany({ where: { inventory_transaction_id: { in: movedIds } }, select: { inventory_transaction_id: true, transaction_no: true, inventory_transaction_line: { where: usedLots, select: { qty: true } } } }),
       (r) => row('INVENTORY_TRANSACTION', r.inventory_transaction_id, r.transaction_no, r.inventory_transaction_line.map((l) => l.qty)));
     // 창고에 넣은 LOT 은 출고를 거쳐야 투입된다 — 움직인 원장이 없으면 투입은 재공에 남은 몫을 쓴 것이다.
     if (receipt && ledgers.count === 0) return [ledgers];
