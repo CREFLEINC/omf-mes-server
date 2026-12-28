@@ -13,6 +13,7 @@ const plan = (overrides: Partial<PlanToExpand> = {}): PlanToExpand => ({
   window: { plannedStartAt: new Date('2026-11-20T00:00:00.000Z'), plannedEndAt: new Date('2026-11-21T00:00:00.000Z') },
   line: { productionLineId: null, defaultFgLocationId: null, defaultScrapLocationId: null },
   fg: { kind: 'NO_STORAGE_CODE' },
+  staysInProcess: false,
   resources: new Map(),
   itemLine: null,
   equipmentLines: new Map(),

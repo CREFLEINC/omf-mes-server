@@ -194,6 +194,31 @@ describe('ERP W/O 작업지시 목록 칩 판정 (e2e)', () => {
     }
   });
 
+  it('재공창고가 있는 공장의 반제품은 완제품 위치가 비어도 까닭이 아니다 — releasePlan 도 막지 않는다. 연동이 세운 계획은 그대로다 (사용자 결정 2026-12-29)', async () => {
+    const reasonsOf = async (key: string) =>
+      ((await list({ q: `${PREFIX}-${key}` }).expect(200)).body as { items: Row[] }).items.map((row) => row.worklistReasons?.map((reason) => reason.code));
+    const { business_unit_id: unitId } = await prisma.plant.findUniqueOrThrow({ where: { plant_id: ids.plant } });
+    const inProcess = await prisma.warehouse.create({ data: {
+      plant_id: ids.plant, business_unit_id: unitId as bigint, warehouse_code: `${PREFIX}-IPW`, warehouse_name: PREFIX, warehouse_type_code: 'IN_PROCESS', management_level_code: 'WAREHOUSE',
+    } });
+    try {
+      // 완제품이면 재공창고가 있어도 위치가 있어야 한다.
+      expect(await reasonsOf('MIXED')).toEqual([['WORK_ORDER_LINE_MISSING', 'WORK_ORDER_LOCATION_MISSING']]);
+
+      await prisma.item.update({ where: { item_id: ids.item }, data: { item_type_code: 'SEMI_FINISHED' } });
+      expect(await reasonsOf('MIXED')).toEqual([['WORK_ORDER_LINE_MISSING']]);
+      expect(await reasonsOf('AUTONOFG')).toEqual([['WORK_ORDER_LOCATION_MISSING']]);
+      const plan = await releasePlan(prisma, app.get(NumberingService), Number(ids.mixedNoLocation), 1, { confirmations: undefined, automatic: true });
+      expect(plan.row.default_fg_location_id).toBeNull();
+
+      await prisma.warehouse.update({ where: { warehouse_id: inProcess.warehouse_id }, data: { is_active: false } });
+      expect(await reasonsOf('MIXED')).toEqual([['WORK_ORDER_LINE_MISSING', 'WORK_ORDER_LOCATION_MISSING']]);
+    } finally {
+      await prisma.warehouse.update({ where: { warehouse_id: inProcess.warehouse_id }, data: { is_active: false } });
+      await prisma.item.update({ where: { item_id: ids.item }, data: { item_type_code: 'FINISHED_GOOD' } });
+    }
+  });
+
   it('worklistState 로 거르면 그 판정만 오고, size=1 의 total 이 칩 건수다', async () => {
     const totals: Record<string, number> = {};
     for (const state of ['BEFORE_PLAN', 'ACTION_REQUIRED', 'RELEASE_PENDING', 'RELEASED', 'CANCELLED']) {
@@ -335,7 +360,7 @@ describe('ERP W/O 작업지시 목록 칩 판정 (e2e)', () => {
     const mixed = await order('MIXED', { planned: 10 });
     await workOrder(mixed.planId);
     ids.mixedLineless = await workOrder(mixed.planId, { line: null });
-    await workOrder(mixed.planId, { locations: false });
+    ids.mixedNoLocation = await workOrder(mixed.planId, { locations: false });
     const otherPlantLine = await order('OTHERPLANT', { planned: 10 });
     await workOrder(otherPlantLine.planId, { line: foreignLine });
     const done = await order('DONE', { planned: 10, plannedStart: '2026-10-01' });
@@ -369,7 +394,7 @@ describe('ERP W/O 작업지시 목록 칩 판정 (e2e)', () => {
     await prisma.bom.deleteMany({ where: { bom_code: { startsWith: PREFIX } } });
     await prisma.routing_operation.deleteMany({ where: { routing: { routing_code: { startsWith: PREFIX } } } });
     await prisma.routing.deleteMany({ where: { routing_code: { startsWith: PREFIX } } });
-    await prisma.location.deleteMany({ where: { location_code: { startsWith: PREFIX } } });
+    await prisma.location.deleteMany({ where: { warehouse: { warehouse_code: { startsWith: PREFIX } } } });
     await prisma.warehouse.deleteMany({ where: { warehouse_code: { startsWith: PREFIX } } });
     await prisma.item_resource_map.deleteMany({ where: { item: { item_code: { startsWith: PREFIX } } } });
     await prisma.equipment.deleteMany({ where: { equipment_code: { startsWith: PREFIX } } });
