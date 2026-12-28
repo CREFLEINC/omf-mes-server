@@ -10,6 +10,7 @@ import request from 'supertest';
 
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
+import { InTransitService } from '../src/inventory/in-transit/in-transit.service';
 import { localDate } from '../src/planning/production-plan/plan-window';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { beforeAlwaysOn } from './support/legacy-in-transit-issue';
@@ -144,6 +145,51 @@ describe('받을 창고에서 보는 출고 요청 (e2e)', () => {
         where: { in_transit_resolution_id: resolution.in_transit_resolution_id }, data: { status_code: 'DONE', resolved_at: new Date(), inventory_transaction_line_id },
       });
       expect((await stateOf(returned.pickingOrderId))[0]).toBe('RECEIVED');
+    });
+  });
+
+  describe('상세 품목의 보낸 수량과 받은 수량', () => {
+    const itemOf = async (key: string, pickingOrderId: number) => {
+      const { body } = await read(key, `${ORDERS}/${pickingOrderId}`).expect(200);
+      const validate = contractValidator('logistics-01자재창고.json', 'GET /logistics/picking-orders/{pickingOrderId}');
+      expect(validate(body) ? [] : validate.errors).toEqual([]);
+      const { issuedQty, receivedQty, inTransitQty, inTransitLots } = body.items[0];
+      return { issuedQty, receivedQty, inTransitQty, inTransitLots };
+    };
+    const lotsOf = async (goodsIssueId: number, qty: number) => {
+      const line = await prisma.goods_issue_line.findFirstOrThrow({ where: { goods_issue_id: goodsIssueId }, include: { lot: true } });
+      return [{ lotId: Number(line.lot_id), lotNo: line.lot.lot_no, qty }];
+    };
+
+    it('⭐ 나눠 보낸 출고를 더하고, 안 받은 양은 이동 중 재고 조회와 같다. 두 창고가 같은 수량을 본다', async () => {
+      const { requestId, pickingOrderId } = await ask('Y', 10);
+      expect(await itemOf('popProd', pickingOrderId)).toEqual({ issuedQty: 0, receivedQty: 0, inTransitQty: 0, inTransitLots: [] });
+
+      const first = await ship(requestId, 6);
+      await receive(first, 6);
+      const second = await ship(requestId, 4);
+      const receipt = await receive(second, 1);
+      const item = await itemOf('popProd', pickingOrderId);
+      expect(item).toEqual({ issuedQty: 10, receivedQty: 7, inTransitQty: 3, inTransitLots: await lotsOf(second, 3) });
+      expect(await itemOf('popMat', pickingOrderId)).toEqual(item);
+      const { goods_issue_no } = await prisma.goods_issue.findUniqueOrThrow({ where: { goods_issue_id: second } });
+      const moving = await app.get(InTransitService).list({ plantId: Number(plantId), documentNo: goods_issue_no });
+      expect((moving.items as { inTransitQty: number }[]).map((row) => row.inTransitQty)).toEqual([3]);
+
+      await cancelReceipt(receipt);
+      expect(await itemOf('popProd', pickingOrderId)).toMatchObject({ receivedQty: 6, inTransitQty: 4 });
+    });
+
+    it('재생재로 보낸 양은 요청한 신재 품목에 든다', async () => {
+      const { requestId, pickingOrderId } = await ask('X', 10);
+      const sent = await ship(requestId, 10);
+      await prisma.goods_issue_line.updateMany({ where: { goods_issue_id: sent }, data: { item_id: fx.items.Z } });
+      expect(await itemOf('popProd', pickingOrderId)).toMatchObject({ issuedQty: 10, inTransitQty: 10 });
+    });
+
+    it('같은 창고 안의 라인 출고는 받을 것이 없어 null 이다', async () => {
+      const order = await prisma.picking_order.findFirstOrThrow({ where: { picking_order_no: `${PREFIX}-PK-IN` } });
+      expect(await itemOf('popProd', Number(order.picking_order_id))).toEqual({ issuedQty: null, receivedQty: null, inTransitQty: null, inTransitLots: [] });
     });
   });
 
