@@ -23,7 +23,7 @@ import { MaterialIssueRequestQuery, MaterialIssueRequestQueryService } from './m
 import { MaterialIssueRequestDetail, MaterialIssueRequestView } from './material-issue-request-view';
 import { PlannedCreateResult } from './manual-request-planned';
 import { MaterialIssueRequestCreate, MaterialIssueRequestService } from './material-issue-request.service';
-import { FreeStockQuery, FreeStockRow, FreeStockService } from './free-stock.service';
+import { FreeStockQuery, FreeStockRow, FreeStockService, ReturnPendingRow } from './free-stock.service';
 import { PlannedStockQuery, PlannedStockService } from './planned-stock.service';
 import { MaterialIssueShortageLine, MaterialIssueShortageService } from './shortage.service';
 
@@ -72,7 +72,7 @@ export class MaterialIssueRequestController {
   @Get('free-stock')
   @Contract('GET /logistics/material-issue-requests/free-stock')
   @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
-  freeStockRows(@Query() query: FreeStockQuery): Promise<{ items: FreeStockRow[] }> {
+  freeStockRows(@Query() query: FreeStockQuery): Promise<{ items: FreeStockRow[]; returnPending: ReturnPendingRow[] }> {
     return this.freeStock.query(query);
   }
 

@@ -3,8 +3,10 @@ import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE, field } from '../../common/errors';
 import { PagedResponse, pageRequest, pagedResponse } from '../../common/pagination';
+import { pairKey } from '../../core/material-issue/planned-stock';
 import { localDate, zonedToUtc } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
+import { returnPendingStock } from '../../production/material-return/return-pending-stock';
 import { replenishmentStatusWhere } from '../material-issue-request/replenishment-view';
 import { issueRemaining, issuesRemaining, partiallyReceivedIssueIds } from '../shopfloor-receipt/issue-remaining';
 import { ShopfloorReceiptDetail } from '../shopfloor-receipt/shopfloor-receipt-view';
@@ -35,6 +37,8 @@ export interface IncomingQty {
   notIssuedQty: number;
   onTheWayQty: number;
   incomingQty: number;
+  /** 반납 입고 대기 — 들어올 양(`incomingQty`)에 더하지 않는다. */
+  returnPendingQty: number;
 }
 
 /** 계약 `ReplenishmentArrivalReceive` — 줄은 `POST /shopfloor-receipts` 의 줄과 같은 모양. 도착 위치·W/O 는 서버가 채운다. */
@@ -172,7 +176,7 @@ export class ReplenishmentArrivalService {
     const forItems = Prisma.sql`EXISTS (SELECT 1 FROM logistics.goods_issue_line gil WHERE gil.goods_issue_id = gi.goods_issue_id AND gil.item_id = ANY(${ids}::bigint[]))`;
     const arriving = (partialIds: bigint[] | undefined): Prisma.Sql =>
       Prisma.sql`SELECT gi.goods_issue_id ${ARRIVAL_FROM} WHERE ${this.where(BigInt(query.plantId), query, 'UTC', partialIds)} AND ${forItems}`;
-    const [lines, issues] = await Promise.all([
+    const [lines, issues, returnPending] = await Promise.all([
       this.prisma.material_issue_request_line.findMany({
         where: {
           item_id: { in: ids },
@@ -184,6 +188,7 @@ export class ReplenishmentArrivalService {
         select: { item_id: true, requested_qty: true, issued_qty: true },
       }),
       this.prisma.$queryRaw<{ goods_issue_id: bigint }[]>`${arriving(undefined)} UNION ${arriving(partial)}`,
+      this.returnPending(query, ids),
     ]);
     const notIssued = new Map<number, Prisma.Decimal>();
     for (const line of lines) add(notIssued, line.item_id, Prisma.Decimal.max(line.requested_qty.minus(line.issued_qty), 0));
@@ -194,9 +199,20 @@ export class ReplenishmentArrivalService {
     return {
       items: itemIds.map((itemId) => {
         const [waiting, moving] = [notIssued.get(itemId) ?? ZERO, onTheWay.get(itemId) ?? ZERO];
-        return { itemId, notIssuedQty: waiting.toNumber(), onTheWayQty: moving.toNumber(), incomingQty: waiting.plus(moving).toNumber() };
+        return {
+          itemId, notIssuedQty: waiting.toNumber(), onTheWayQty: moving.toNumber(), incomingQty: waiting.plus(moving).toNumber(),
+          returnPendingQty: (returnPending.get(pairKey(BigInt(query.productionWarehouseId), BigInt(itemId))) ?? ZERO).toNumber(),
+        };
       }),
     };
+  }
+
+  /** 다른 공장으로 물으면 비운다 — 들어올 양과 같다. */
+  private async returnPending(query: IncomingQuery, itemIds: bigint[]): Promise<Map<string, Prisma.Decimal>> {
+    const warehouse = await this.prisma.warehouse.findFirst({
+      where: { warehouse_id: BigInt(query.productionWarehouseId), plant_id: BigInt(query.plantId) }, select: { warehouse_id: true },
+    });
+    return warehouse === null ? new Map() : returnPendingStock(this.prisma, [warehouse.warehouse_id], itemIds);
   }
 
   /** 웹 개별 수령 — 보충 출고만(아니면 400), 이미 수령이면 409 `ALREADY_RECEIVED`. */
