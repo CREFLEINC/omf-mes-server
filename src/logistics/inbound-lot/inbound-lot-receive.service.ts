@@ -16,6 +16,7 @@ import { localDate } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
 import { assertDay, assertInstant, isDuplicateLotNo } from '../../trace/lot/lot-rules';
 import { LogisticsWriteActor } from '../logistics-write-actor';
+import { boxView, type BoxView } from '../material-lot-batch/material-lot-view';
 import { RegisteredLotSummary, recordInboundLotEvent } from './inbound-lot-event';
 import { InboundLotCloseService, IqcRequestNoNeeded } from './inbound-lot-close';
 import { OpenInboundLot, createInboundLotWithin, lockOpenInboundLot } from './inbound-lot-open';
@@ -23,6 +24,7 @@ import { openPoKeyOf, openPoQtyByKey } from './inbound-lot-open-po';
 import {
   InboundLotReceiveEntry, ResolvedReceiveLot, assertReceiveEntries, resolveReceiveLots,
 } from './inbound-lot-receive-lots';
+import { labelSnapshot } from './received-qty';
 
 /** 계약 `InboundLotReceive`. */
 export interface InboundLotReceive {
@@ -46,7 +48,7 @@ export interface InboundLotReceivedView {
   /** 계약 `InboundLot.openPoQty` 와 같은 값(omf-all-around#494 S-3). */
   openPoQty: number;
   lotCount: number;
-  lots: { lotId: number; lotNo: string; lotQty: number; statusCode: string; fromSupplierLabel: boolean }[];
+  lots: ({ lotId: number; lotNo: string; lotQty: number; statusCode: string; fromSupplierLabel: boolean } & BoxView)[];
 }
 
 export interface InboundLotReceiveResult {
@@ -212,6 +214,9 @@ export class InboundLotReceiveService {
       open ??= await lockOpenInboundLot(tx, lotKey);
     }
     const line = await this.attach(tx, ctx, open, created, qty);
+    for (const lot of group) {
+      if (lot.kind === 'waiting' && lot.changed !== null) await tx.lot.update({ where: { lot_id: lot.lotId }, data: lot.changed });
+    }
     const createdLotIds = await this.createLabelLots(tx, ctx, open, item.base_uom_id, group);
     await registerMaterialLotsWithin(tx, { lifecycle: this.lifecycle, quality: this.quality, holds: this.holds }, {
       inboundLotId: open.inboundLotId, inboundReceiptLineId: open.inboundReceiptLineId,
@@ -222,6 +227,7 @@ export class InboundLotReceiveService {
     await this.recordEvents(tx, ctx, open, created, line.inbound_receipt.inbound_receipt_no, group.map((lot): RegisteredLotSummary => ({
       lotId: String(lotIdOf(lot)), lotNo: lot.lotNo, lotQty: lot.qty.toString(),
       batchId: lot.kind === 'waiting' ? String(lot.batchId) : null, fromSupplierLabel: lot.kind === 'label',
+      ...(lot.changed === null ? {} : { label: labelSnapshot(lot.label) }),
     })));
     const statusCode = line.inspection_required ? INITIAL_LOT_STATUS : NORMAL;
     const openPoKey = { ...lotKey, uomId: item.base_uom_id };
@@ -235,6 +241,7 @@ export class InboundLotReceiveService {
       lotCount: await tx.lot.count({ where: { inbound_lot_id: open.inboundLotId } }),
       lots: group.map((lot) => ({
         lotId: Number(lotIdOf(lot)), lotNo: lot.lotNo, lotQty: Number(lot.qty), statusCode, fromSupplierLabel: lot.kind === 'label',
+        ...boxView(lot.changed ?? lot.label),
       })),
     };
   }
@@ -268,7 +275,7 @@ export class InboundLotReceiveService {
       const row = await tx.lot.create({
         data: {
           lot_no: lot.lotNo, item_id: lot.itemId, lot_type_code: MATERIAL_LOT_TYPE, plant_id: ctx.plantId,
-          initial_qty: lot.qty, uom_id: uomId, source_type_code: INBOUND_RECEIPT_LINE_SOURCE,
+          ...(lot.changed ?? lot.label), uom_id: uomId, source_type_code: INBOUND_RECEIPT_LINE_SOURCE,
           source_id: open.inboundReceiptLineId, inbound_lot_id: open.inboundLotId,
           status_code: INITIAL_LOT_STATUS, lifecycle_status_code: ACTIVE, created_by: by,
         },
