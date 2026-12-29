@@ -6061,7 +6061,7 @@
         ]
        }
       },
-      "description": "표시 상태로 거른다 — 여럿은 쉼표로 이어 보낸다. WAITING 대기 · RELEASED 배포(집은 것·출고 없음) · IN_PROGRESS 진행 중 · DONE 완료(전기완료 또는 W/O 취소·마감으로 닫힘) · CANCELLED 취소 근거: 피처 003 계획 기반 출고 요청 · omf-all-around#66",
+      "description": "표시 상태로 거른다 — 여럿은 쉼표로 이어 보낸다. WAITING 대기 · RELEASED 배포(집은 것·출고 없음) · IN_PROGRESS 진행 중 · DONE 완료(전기완료 또는 W/O 취소·마감으로 닫힘 또는 나머지가 이관으로 다 채워짐 omf-all-around#541) · CANCELLED 취소 근거: 피처 003 계획 기반 출고 요청 · omf-all-around#66",
       "style": "form",
       "explode": false
      },
@@ -31925,7 +31925,7 @@
        "DONE",
        "CANCELLED"
       ],
-      "description": "화면 표시 상태(파생 · 저장하지 않음). closedAt 이 있으면 DONE — closeReasonCode 를 함께 보인다. 요청 줄이 모두 0 인 배포 요청은 피킹이 없어 RELEASED 다. 근거: 피처 003 계획 기반 출고 요청 · omf-all-around#66"
+      "description": "화면 표시 상태(파생 · 저장하지 않음). closedAt 이 있으면 DONE — closeReasonCode 를 함께 보인다. 일부 출고한 뒤 나머지가 실제 이관으로 다 채워진 요청도 마감 전에 DONE 이다(이관을 취소하면 IN_PROGRESS · omf-all-around#541). 요청 줄이 모두 0 인 배포 요청은 피킹이 없어 RELEASED 다. 근거: 피처 003 계획 기반 출고 요청 · omf-all-around#66"
      },
      "sourceWarehouseName": {
       "type": [

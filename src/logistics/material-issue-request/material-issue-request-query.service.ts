@@ -16,6 +16,7 @@ import {
   derive,
   displayStatusWhere,
   lineShortages,
+  transferFilledRequests,
 } from './material-issue-request-derived';
 import {
   MaterialIssueRequestDetail,
@@ -165,7 +166,7 @@ export class MaterialIssueRequestQueryService {
       });
     }
     const statuses = displayStatuses(query.displayStatus);
-    if (statuses.length > 0) and.push(displayStatusWhere(statuses));
+    if (statuses.length > 0) and.push(displayStatusWhere(statuses, await transferFilledRequests(this.prisma)));
     if (query.q !== undefined) {
       // 요청번호 또는 W/O 번호 — W-02-11 조건 칸이 「W/O 번호」다(omf-all-around#232 1).
       and.push({
