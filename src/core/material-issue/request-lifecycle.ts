@@ -324,17 +324,18 @@ export async function settleWorkOrderRequests(
  * W/O 취소·마감 — 그 W/O 배포 때 자재창고에 낸 보충 요청(`demand_work_order_id`)을 정리한다. 아직 집지 않은 요청은 취소한다(사용자 결정 2026-12-21 · D7).
  * 집기 시작했거나 나간 요청은 취소면 그대로 두고, 마감이면 집지 않은 나머지만 닫는다(사용자 결정 2026-12-26). 집은 양은 되돌리지 않는다 —
  * 그대로 생산창고로 와 차감 창고 재고가 되어 다른 W/O 가 쓴다.
+ * 취소한 요청의 품목을 돌려준다 — 봉지·대차로 올린 양이 다른 W/O 를 덮고 있었을 수 있어, 부르는 쪽이 그 부족분을 다시 요청한다(#538).
  */
 export async function settleDemandRequests(
   tx: Prisma.TransactionClient,
   documentState: DocumentStateService,
   input: { workOrderId: bigint; reason: 'WO_CANCELLED' | 'WO_CLOSED'; appUserId: number | null },
-): Promise<void> {
+): Promise<bigint[]> {
   const open = await tx.material_issue_request.findMany({
     where: { demand_work_order_id: input.workOrderId, status_code: { in: ['WAITING', 'REGISTERED'] }, closed_at: null },
-    select: { material_issue_request_id: true },
+    select: { material_issue_request_id: true, material_issue_request_line: { select: { item_id: true } } },
   });
-  if (open.length === 0) return;
+  if (open.length === 0) return [];
   await lockOpenPickings(tx, open.map((row) => row.material_issue_request_id));
   // 피킹·러너와 같은 행을 다룬다 — 잠근 뒤 상태를 다시 읽는다.
   const requests = await tx.$queryRaw<{ id: bigint; status_code: string }[]>`
@@ -344,6 +345,7 @@ export async function settleDemandRequests(
      ORDER BY material_issue_request_id FOR UPDATE`;
   const now = new Date();
   const actor = input.appUserId === null ? null : BigInt(input.appUserId);
+  const cancelled = new Set<bigint>();
   for (const request of requests) {
     const progress = await requestProgress(tx, request.id);
     if (progress.started && input.reason === 'WO_CANCELLED') continue;
@@ -353,6 +355,7 @@ export async function settleDemandRequests(
       if (!progress.inFlight) await finishPickings(tx, documentState, request.id, input.appUserId);
     } else {
       await closePickings(tx, documentState, request.id, input.appUserId);
+      cancelled.add(request.id);
     }
     await tx.material_issue_request.update({
       where: { material_issue_request_id: request.id },
@@ -367,4 +370,5 @@ export async function settleDemandRequests(
       requestId: request.id, action: progress.started ? 'CLOSED' : 'CANCELLED', actorId: input.appUserId, detail: { reason: input.reason }, at: now,
     });
   }
+  return [...new Set(open.filter((row) => cancelled.has(row.material_issue_request_id)).flatMap((row) => row.material_issue_request_line.map((line) => line.item_id)))];
 }
