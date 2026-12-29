@@ -67,6 +67,8 @@ export interface ReleasePlan {
   /** 슬롯 N 개의 계획 수량 — 합이 지시수량과 정확히 같다. */
   /** 원래 LOT 을 쓰는 재작업 W/O — 생산 LOT 도 PQC 의뢰도 만들지 않는다. */
   keepsSourceLot: boolean;
+  /** LOT 하나에 담는 수량. `keepsSourceLot` 이면 LOT 을 만들지 않아 null 이다. */
+  lotSize: number | null;
   /** 선발행 LOT 마다의 수량. `keepsSourceLot` 이면 비어 있다. */
   qtys: Prisma.Decimal[];
   businessDate: string;
@@ -184,6 +186,7 @@ export async function releasePlan(
     fillsLine: found.production_line_id === null && row.production_line_id !== null,
     plan,
     keepsSourceLot,
+    lotSize: keepsSourceLot ? null : lotSize,
     qtys,
     inProcessLocationId,
     businessDate,

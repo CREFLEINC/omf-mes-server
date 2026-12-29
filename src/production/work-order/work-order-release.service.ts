@@ -166,6 +166,7 @@ export class WorkOrderReleaseService {
         wip_reconcile: true,
         // 재공창고가 있는 공장의 마지막 공정 W/O 는 실적이 재공에 재고를 잡는다 — 다시 배포하면 그때의 공장 설정을 따른다.
         in_process_location_id: plan.inProcessLocationId,
+        lot_size: plan.lotSize,
         version_no: { increment: 1 },
         updated_by: appUserId,
         operation_settings_snapshot: operationSettings(plan.row.routing_operation),

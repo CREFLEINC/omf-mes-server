@@ -36,6 +36,7 @@ function workOrderRow(overrides: Partial<WorkOrderRow> = {}): WorkOrderRow {
     consumption_reconcile: true,
     wip_reconcile: true,
     in_process_location_id: null,
+    lot_size: null,
     remarks: null,
     created_at: new Date('2026-09-01T00:00:00.000Z'),
     created_by: null,

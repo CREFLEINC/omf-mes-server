@@ -176,7 +176,9 @@ describe('W/O 배포 — 자재 출고요청 단위 환산·확인 (e2e)', () =>
   it('단위가 같은 자재뿐인 W/O 는 지금 본문({ lotSize }) 그대로 배포된다', async () => {
     const workOrderId = await workOrder(ids.operationBolt);
     expect((await requirements(workOrderId)).map((row) => row.confirmationRequired)).toEqual([false]);
-    await release(workOrderId, {}).expect(200);
+    const { body } = await release(workOrderId, {}).expect(200);
+    // 배포할 때 정한 LOT 크기가 W/O 에 남는다 — LOT 을 더 만들 때 쓴다(사용자 결정 2026-12-29).
+    expect(body.lotSize).toBe(10);
   });
 
   it('출고요청 부족 조회(「BOM 소요량 불러오기」)가 배포 전 조회와 같은 재고 단위 수량을 내고, 추가 출고 요청은 GR 줄을 KG 로 담는다', async () => {

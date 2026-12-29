@@ -64,6 +64,7 @@ export function workOrderView(
     routingOperationId: Number(row.routing_operation_id),
     itemId: Number(row.item_id),
     orderQty: Number(row.order_qty),
+    lotSize: row.lot_size === null ? undefined : Number(row.lot_size),
     uomId: Number(row.uom_id),
     workOrderTypeCode: row.work_order_type_code,
     parentWorkOrderId: id(row.parent_work_order_id),

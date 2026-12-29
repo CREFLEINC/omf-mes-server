@@ -29,10 +29,10 @@ LOT 크기만 W/O 에 저장한다. LOT 은 채우던 것이 없을 때 새로 �
 
 ## ③ W/O 에 LOT 크기 저장 · 바꾸기
 
-DB: `production.work_order.lot_size numeric(20,6) NULL`, 0 보다 크다는 CHECK. 이미 배포한 W/O 는 자기 LOT 가운데 가장 큰 `initial_qty` 로 채운다.
+DB: `production.work_order.lot_size numeric(20,6) NULL`, 0 보다 크다는 CHECK. 이미 배포한 W/O 는 자기 LOT 가운데 가장 큰 `initial_qty` 로 채운다. 마감된 W/O 는 DB 가 수정을 막으므로 비워 둔다.
 
 - `POST /production/work-orders/{workOrderId}:release` — 받은 `lotSize` 를 저장한다.
-- `WorkOrder` 응답에 `lotSize`(없으면 null) — 목록·상세·배포 응답.
+- `WorkOrder` 응답에 `lotSize`(배포 전이거나 이 칸이 생기기 전에 마감됐으면 칸이 없다) — 목록·상세·배포 응답.
 
 `POST /production/work-orders/{workOrderId}/lots:resize`
 
@@ -41,6 +41,7 @@ DB: `production.work_order.lot_size numeric(20,6) NULL`, 0 보다 크다는 CHEC
 - 권한: 실적 등록과 같다(POP 단말 + 사번).
 - 대상: W/O 의 `lotSize` 와, 이 W/O 의 완료·폐번되지 않은 LOT. `currentLotId` 가 이어받은 앞 W/O 의 LOT 이면 그 LOT 도 바꾼다. `currentLotId` 는 채우던 LOT 이 있으면 필수다.
 - 바꾸지 않는 것: 완료한 LOT, 품목 기준정보, 지시수량
+- W/O 의 `versionNo` 가 오른다.
 - 기록: W/O 에 감사 기록 하나, 바뀐 LOT 마다 하나(`LOT_RESIZED` · 앞뒤 크기 · 사번 · 단말 · 시각)
 
 | 거절 | 응답 |
