@@ -1,16 +1,15 @@
-WITH w AS (SELECT work_order_id FROM production.work_order WHERE work_order_no='WO-20261228-0011'),
-iss AS (
-  SELECT gil.lot_id, gil.item_id, sum(gil.issue_qty) AS issued, max(gi.status_code) AS gi_status
-  FROM logistics.goods_issue_line gil JOIN logistics.goods_issue gi ON gi.goods_issue_id = gil.goods_issue_id
-  JOIN logistics.picking_line pl ON pl.picking_line_id = gil.picking_line_id
-  JOIN logistics.material_issue_request_line mirl ON mirl.material_issue_request_line_id = pl.material_issue_request_line_id
-  JOIN logistics.material_issue_request mir ON mir.material_issue_request_id = mirl.material_issue_request_id, w
-  WHERE mir.work_order_id = w.work_order_id GROUP BY 1,2),
-inp AS (
-  SELECT c.lot_id, sum(c.input_qty) AS input FROM production.material_consumption c, w
-  WHERE c.work_order_id = w.work_order_id AND c.status_code='RECORDED' GROUP BY 1)
-SELECT i.item_code, lt.lot_no, lt.lot_type_code, iss.gi_status, iss.issued, coalesce(inp.input,0) AS input
-FROM iss FULL JOIN inp ON inp.lot_id = iss.lot_id
-JOIN trace.lot lt ON lt.lot_id = coalesce(iss.lot_id, inp.lot_id) JOIN mdm.item i ON i.item_id = lt.item_id
-ORDER BY 1,2;
-SELECT kind_code, lot_id, qty, cancelled_at FROM production.work_order_close_adjustment, (SELECT work_order_id FROM production.work_order WHERE work_order_no='WO-20261228-0011') w2 WHERE work_order_close_adjustment.work_order_id = w2.work_order_id;
+\pset pager off
+\echo == 오늘(KST 12-29) 이후 바뀐 피킹 지시서 줄과 LOT 봉지 정보
+SELECT po.picking_order_no, po.status_code AS po_st, po.item_level, pl.picking_line_id, i.item_code, l.lot_no,
+       pl.planned_qty, pl.picked_qty, pl.status_code AS pl_st, u.uom_code,
+       l.package_uom_id, pu.uom_code AS pack_uom, l.package_count, l.qty_per_package, l.initial_qty,
+       (SELECT sum(b.on_hand_qty) FROM inventory.inventory_balance b WHERE b.lot_id = l.lot_id) AS on_hand,
+       pl.updated_at AT TIME ZONE 'Asia/Ho_Chi_Minh' AS upd_local
+FROM logistics.picking_line pl
+JOIN logistics.picking_order po ON po.picking_order_id = pl.picking_order_id
+JOIN mdm.item i ON i.item_id = pl.item_id
+JOIN trace.lot l ON l.lot_id = pl.lot_id
+JOIN mdm.uom u ON u.uom_id = pl.uom_id
+LEFT JOIN mdm.uom pu ON pu.uom_id = l.package_uom_id
+WHERE po.updated_at >= '2026-12-28 17:00:00+00' OR pl.updated_at >= '2026-12-28 17:00:00+00'
+ORDER BY pl.updated_at DESC LIMIT 40;
