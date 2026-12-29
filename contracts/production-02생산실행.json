@@ -2686,6 +2686,113 @@
     }
    }
   },
+  "/planning/part-requirements": {
+   "get": {
+    "tags": [
+     "planning"
+    ],
+    "x-screens": [
+     "W-02-02"
+    ],
+    "summary": "조립 계획마다 사출 부품의 필요량과 늦어도 준비할 시각",
+    "description": "조립 계획마다 사내에서 만드는 부품(BOM 바로 아래 구성품 가운데 이 공장의 확정 기본 Routing 이 있는 품목)이 얼마나, 언제까지 필요한지와 부품이 끊기지 않는 가장 이른 조립 시작을 낸다(사용자 결정 2026-12-29). 읽을 때마다 다시 계산하고 저장하지 않으며 계획을 바꾸지 않는다.\n\n계획의 예상 시각은 GET /planning/line-schedules 와 같다. 부품은 LOT 단위로 조립에 넘어가고, 조립은 남은 수량을 고르게 쓴다. LOT 마다 나오는 시각이 쓰기 시작하는 시각보다 늦지 않아야 끊기지 않는다. 부품은 먼저 시작하는 조립부터 재고, 먼저 나오는 LOT 순으로 나눠 갖는다. 물은 기간 밖의 계획도 부품을 쓰고 만드는 것으로 센다. 재고는 자재창고·생산창고·재공창고의 쓸 수 있는 잔액이다.\n\nLOT 크기는 배포한 W/O 의 값, 품목의 defaultProductionLotSize, 그 품목을 마지막으로 배포한 W/O 의 값 순으로 찾는다. 끝난 계획과 isStale 계획, 사내 생산 부품이 없는 계획은 싣지 않는다.",
+    "parameters": [
+     {
+      "name": "plantId",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "format": "int64",
+       "minimum": 1,
+       "example": 1001
+      },
+      "description": "공장"
+     },
+     {
+      "name": "plannedLineId",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "format": "int64",
+       "minimum": 1,
+       "example": 1001
+      },
+      "description": "조립 라인 — 생략하면 그 공장의 모든 라인"
+     },
+     {
+      "name": "planDateFrom",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "date",
+       "example": "2026-12-30"
+      },
+      "description": "계획일 시작"
+     },
+     {
+      "name": "planDateTo",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "date",
+       "example": "2026-12-30"
+      },
+      "description": "계획일 끝 — 시작 이상, 31일 이하(양 끝 포함)"
+     }
+    ],
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "조립 계획마다 하나 — 라인, 만드는 차례 순",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PartRequirementResponse"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "기간이 거꾸로이거나 31일을 넘는다(RANGE) · 없는 공장 · 그 공장의 라인이 아니다(INVALID)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 게이팅에 막혔다 · 데이터 범위 밖 공장(PERMISSION_DENIED)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/planning/line-schedules": {
    "get": {
     "tags": [
@@ -16397,6 +16504,319 @@
       "type": "string",
       "example": "같은 시간에 다른 라인의 작업지시(WO-20261218-0003)가 이 금형을 씁니다. 금형이나 시간을 바꾸세요.",
       "description": "밀기가 낼 문장과 같다"
+     }
+    }
+   },
+   "PartRequirementResponse": {
+    "type": "object",
+    "required": [
+     "calculatedAt",
+     "items"
+    ],
+    "properties": {
+     "calculatedAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "계산에 쓴 지금 시각"
+     },
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/PartRequirementPlan"
+      }
+     }
+    }
+   },
+   "PartRequirementPlan": {
+    "type": "object",
+    "required": [
+     "productionPlanId",
+     "planNo",
+     "productionLineId",
+     "itemId",
+     "remainingQty",
+     "expectedStartAt",
+     "expectedEndAt",
+     "statusCode",
+     "earliestStartAt",
+     "waitMinutes",
+     "swapPlanIds",
+     "parts"
+    ],
+    "properties": {
+     "productionPlanId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "planNo": {
+      "type": "string",
+      "example": "PP-20261230-0001"
+     },
+     "productionLineId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "itemId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "remainingQty": {
+      "type": "number",
+      "minimum": 0,
+      "example": 1000,
+      "description": "앞으로 만들 수량"
+     },
+     "expectedStartAt": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time",
+      "example": "2026-12-30T01:00:00.000Z",
+      "description": "LineSchedulePlan.expectedStartAt 과 같다"
+     },
+     "expectedEndAt": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time",
+      "example": "2026-12-30T01:00:00.000Z",
+      "description": "LineSchedulePlan.expectedEndAt 과 같다"
+     },
+     "statusCode": {
+      "type": "string",
+      "enum": [
+       "READY",
+       "LATE",
+       "SHORT",
+       "UNKNOWN"
+      ],
+      "description": "READY 끊기지 않음 · LATE 부품이 늦게 나옴 · SHORT 재고와 사출 계획으로도 모자람 · UNKNOWN 계산할 수 없음(까닭은 parts.unknownReasonCode)"
+     },
+     "earliestStartAt": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time",
+      "example": "2026-12-30T01:00:00.000Z",
+      "description": "부품이 끊기지 않는 가장 이른 조립 시작. SHORT·UNKNOWN 이면 null. 이미 시작한 계획은 남은 수량을 끊기지 않고 이을 수 있는 가장 이른 시각"
+     },
+     "waitMinutes": {
+      "type": "integer",
+      "minimum": 0,
+      "example": 120,
+      "description": "earliestStartAt 까지 기다릴 시간(분) — 예상 시작(시작한 계획은 남은 수량을 잇는 때)부터 센다. 기다리지 않거나 모르면 0"
+     },
+     "swapPlanIds": {
+      "type": "array",
+      "items": {
+       "type": "integer",
+       "format": "int64",
+       "example": 1001
+      },
+      "description": "같은 라인에서 이 계획보다 뒤이고 아직 시작하지 않았으며, 이 계획의 예상 시작에 바로 시작해도 부품이 끊기지 않는 계획. 이미 시작한 계획은 빈 배열"
+     },
+     "parts": {
+      "type": "array",
+      "description": "부품마다 한 줄",
+      "items": {
+       "$ref": "#/components/schemas/PartRequirement"
+      }
+     }
+    }
+   },
+   "PartRequirement": {
+    "type": "object",
+    "required": [
+     "itemId",
+     "itemCode",
+     "itemName",
+     "uomCode",
+     "lotSize",
+     "requiredQty",
+     "stockQty",
+     "shortageQty",
+     "neededAt",
+     "earliestStartAt",
+     "latestStarts",
+     "unknownReasonCode",
+     "supplies"
+    ],
+    "properties": {
+     "itemId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "itemCode": {
+      "type": "string",
+      "example": "SM-0001"
+     },
+     "itemName": {
+      "type": "string",
+      "example": "커버"
+     },
+     "uomCode": {
+      "type": "string",
+      "example": "EA"
+     },
+     "lotSize": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "example": 200,
+      "description": "새로 만들 때의 LOT 크기 — 품목 기본값, 없으면 그 품목을 마지막으로 배포한 W/O 의 값. 둘 다 없으면 null"
+     },
+     "requiredQty": {
+      "type": "number",
+      "minimum": 0,
+      "example": 1000,
+      "description": "남은 조립 수량에 필요한 양"
+     },
+     "stockQty": {
+      "type": "number",
+      "minimum": 0,
+      "example": 200,
+      "description": "이 계획 몫의 재고 — 이 계획의 W/O 로 이미 나갔고 아직 안 쓴 양을 포함한다"
+     },
+     "shortageQty": {
+      "type": "number",
+      "minimum": 0,
+      "example": 400,
+      "description": "재고와 사출 계획으로도 모자라는 양"
+     },
+     "neededAt": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time",
+      "example": "2026-12-30T01:00:00.000Z",
+      "description": "재고가 떨어져 새 부품이 필요한 시각. 재고로 충분하거나 조립의 예상 시각을 모르면 null"
+     },
+     "earliestStartAt": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time",
+      "example": "2026-12-30T01:00:00.000Z",
+      "description": "이 부품만 볼 때 끊기지 않는 가장 이른 조립 시작"
+     },
+     "latestStarts": {
+      "type": "array",
+      "description": "모자라는 양을 사출라인 여러 대에서 동시에 만들 때 늦어도 준비를 시작할 시각 — 1대부터 싣고, 한 대를 더해도 늦춰지지 않으면 멈춘다(최대 5대). 라인마다 금형 교체와 퍼징이 다 든다고 본다. 모자라지 않거나 계산할 수 없으면 빈 배열",
+      "items": {
+       "$ref": "#/components/schemas/PartRequirementLatestStart"
+      }
+     },
+     "unknownReasonCode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "enum": [
+       "LOT_SIZE_MISSING",
+       "CYCLE_TIME_MISSING",
+       "SCHEDULE_UNKNOWN",
+       null
+      ],
+      "description": "시각을 내지 못한 까닭 — LOT 크기 없음 · 표준 C/T 없음(조립 또는 사출) · 예상 시각을 모름. 수량은 그대로 낸다"
+     },
+     "supplies": {
+      "type": "array",
+      "description": "이 계획 몫을 만드는 사출 계획 — 먼저 나오는 순",
+      "items": {
+       "$ref": "#/components/schemas/PartRequirementSupply"
+      }
+     }
+    }
+   },
+   "PartRequirementLatestStart": {
+    "type": "object",
+    "required": [
+     "lineCount",
+     "startAt"
+    ],
+    "properties": {
+     "lineCount": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 5,
+      "example": 2
+     },
+     "startAt": {
+      "type": "string",
+      "format": "date-time",
+      "example": "2026-12-30T01:00:00.000Z",
+      "description": "늦어도 준비(금형 교체와 퍼징)를 시작할 시각. 지금보다 앞이면 이미 늦었다"
+     }
+    }
+   },
+   "PartRequirementSupply": {
+    "type": "object",
+    "required": [
+     "productionPlanId",
+     "planNo",
+     "productionLineId",
+     "qty",
+     "firstLotAt",
+     "expectedEndAt",
+     "latestStartAt"
+    ],
+    "properties": {
+     "productionPlanId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "planNo": {
+      "type": "string",
+      "example": "PP-20261230-0002"
+     },
+     "productionLineId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "qty": {
+      "type": "number",
+      "minimum": 0,
+      "example": 600,
+      "description": "이 조립 계획에 주는 양"
+     },
+     "firstLotAt": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time",
+      "example": "2026-12-30T01:00:00.000Z",
+      "description": "첫 LOT 이 나오는 예상 시각"
+     },
+     "expectedEndAt": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time",
+      "example": "2026-12-30T01:00:00.000Z",
+      "description": "사출 계획의 예상 끝"
+     },
+     "latestStartAt": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time",
+      "example": "2026-12-30T01:00:00.000Z",
+      "description": "조립을 끊지 않으려면 늦어도 생산을 시작할 시각. 이미 시작했거나 모르면 null"
      }
     }
    },

@@ -1,9 +1,17 @@
 /** 사출 필요량 표 (e2e) — 시각 계산 규칙은 `part-flow.spec.ts` 가 보고, 여기는 DB 에서 읽는 값과 조립 순서를 본다(사용자 결정 2026-12-29). */
 import { INestApplication } from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
+import Ajv2020 from 'ajv/dist/2020';
+import addFormats from 'ajv-formats';
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import request from 'supertest';
 
 import { AppModule } from '../src/app.module';
+import { configureApp } from '../src/app.setup';
+import { SESSION_COOKIE } from '../src/auth/session-cookie';
 import { PartRequirementService } from '../src/planning/part-requirement/part-requirement.service';
 import { PrismaService } from '../src/prisma/prisma.service';
 
@@ -17,6 +25,7 @@ describe('사출 필요량 표 (e2e)', () => {
   let prisma: PrismaService;
   const id: Record<string, bigint> = {};
   let seq = 0;
+  const cookieOf = (userId: bigint) => `${SESSION_COOKIE}=${app.get(JwtService).sign({ sub: Number(userId), typ: 'session' })}`;
 
   interface Made { itemId: bigint; bomId: bigint; routingId: bigint; operationId: bigint }
   const line = async () => {
@@ -75,6 +84,7 @@ describe('사출 필요량 표 (e2e)', () => {
 
   beforeAll(async () => {
     app = (await Test.createTestingModule({ imports: [AppModule] }).compile()).createNestApplication();
+    configureApp(app, 'api');
     await app.init();
     prisma = app.get(PrismaService);
     const base = await prisma.plant.findFirstOrThrow({ orderBy: { plant_id: 'asc' } });
@@ -98,7 +108,13 @@ describe('사출 필요량 표 (e2e)', () => {
       } })).warehouse_id;
       id[`${name}Location`] = (await prisma.location.findFirstOrThrow({ where: { warehouse_id: id[name] } })).location_id;
     }
-    id.user = (await prisma.app_user.create({ data: { login_id: `${PREFIX}_U`, user_name: 'U', status_code: 'EMPLOYED' } })).app_user_id;
+    const role = await prisma.role.create({ data: { role_code: `${PREFIX}_ROLE`, role_name: PREFIX } });
+    await prisma.role_permission.create({ data: { role_id: role.role_id, permission_code: 'W-02-02' } });
+    for (const name of ['user', 'scoped']) {
+      id[name] = (await prisma.app_user.create({ data: { login_id: `${PREFIX}_${name}`, user_name: name, status_code: 'EMPLOYED' } })).app_user_id;
+      await prisma.user_role.create({ data: { app_user_id: id[name], role_id: role.role_id } });
+    }
+    await prisma.user_data_scope.create({ data: { app_user_id: id.scoped, plant_id: id.other } });
     id.worker = (await prisma.worker.create({ data: { worker_no: `${PREFIX}_W`, worker_name: 'W', business_unit_id: id.unit, plant_id: id.plant, status_code: 'ACTIVE' } })).worker_id;
   }, 120_000);
 
@@ -124,6 +140,10 @@ describe('사출 필요량 표 (e2e)', () => {
       await prisma.location.deleteMany({ where: { warehouse_id: { in: [id.inProcess, id.product] } } });
       await prisma.warehouse.deleteMany({ where: { plant_id: id.plant } });
       await prisma.worker.deleteMany({ where: { worker_no: mine } });
+      await prisma.user_data_scope.deleteMany({ where: { app_user: { login_id: mine } } });
+      await prisma.user_role.deleteMany({ where: { app_user: { login_id: mine } } });
+      await prisma.role_permission.deleteMany({ where: { role: { role_code: mine } } });
+      await prisma.role.deleteMany({ where: { role_code: mine } });
       await prisma.app_user.deleteMany({ where: { login_id: mine } });
       await prisma.plant.deleteMany({ where: { plant_code: mine } });
     } finally {
@@ -219,5 +239,27 @@ describe('사출 필요량 표 (e2e)', () => {
     expect(await see()).toEqual(['LATE', null, 200, '03-01 12:00']);
     await workOrder(part, made, 400, { status_code: 'WAITING', lot_size: 50 });
     expect(await see()).toEqual(['LATE', null, 200, '03-01 09:00']);
+  });
+
+  it('응답이 계약 모양이고, 기간이 거꾸로면 400, 범위 밖 공장은 403 이다', async () => {
+    const [assembly, injection] = [await line(), await line()];
+    const [a, part] = [await item('ASSEMBLY'), await item('INJECTION')];
+    await component(a, part);
+    await plan(assembly, a, '2027-03-01', 600);
+    await plan(injection, part, '2027-03-01', 400);
+    const get = (query: object = {}, user = id.user) => request(app.getHttpServer()).get('/api/planning/part-requirements').set('Cookie', cookieOf(user))
+      .query({ plantId: Number(id.plant), planDateFrom: '2027-03-01', planDateTo: '2027-03-31', ...query });
+    const ajv = new Ajv2020({ strict: false, allErrors: true });
+    addFormats(ajv);
+    for (const f of ['int64', 'int32', 'double', 'float']) ajv.addFormat(f, true);
+    const contract = JSON.parse(readFileSync(join(__dirname, '../contracts/production-02생산실행.json'), 'utf8')) as object;
+    ajv.addSchema(contract, 'https://omf-mes.invalid/contract');
+    const valid = ajv.compile({ $ref: 'https://omf-mes.invalid/contract#/components/schemas/PartRequirementResponse' });
+    const { body } = await get().expect(200);
+    expect(valid(body)).toBe(true);
+    const parts = (body.items as { parts: { supplies: unknown[]; latestStarts: unknown[] }[] }[]).flatMap((row) => row.parts);
+    expect(parts.some((row) => row.supplies.length > 0 && row.latestStarts.length > 0)).toBe(true);
+    expect((await get({ planDateTo: '2027-02-28' }).expect(400)).body.errors[0]).toMatchObject({ field: 'planDateTo', code: 'RANGE' });
+    expect((await get({}, id.scoped).expect(403)).body.errors[0].code).toBe('PERMISSION_DENIED');
   });
 });
