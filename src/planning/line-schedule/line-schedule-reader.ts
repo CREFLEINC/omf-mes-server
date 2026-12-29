@@ -35,6 +35,7 @@ interface PlanRow {
   line_sequence_no: number | null;
   setup_minutes: number | null;
   planned_qty: Prisma.Decimal;
+  bom_id: bigint;
   routing_id: bigint;
   item_id: bigint;
   shift_start: Date;
@@ -48,6 +49,7 @@ interface PlanRow {
 
 export interface LinePlan extends SchedulePlan {
   row: PlanRow;
+  producedQty: number;
   remainingQty: number;
   /** 물은 기간의 계획인가 — 아니면 라인을 쓰는 것만 세고 응답에는 싣지 않는다. */
   asked: boolean;
@@ -68,7 +70,7 @@ async function readPlans(client: Prisma.TransactionClient, plantId: bigint, line
   const works = Prisma.sql`production.work_order w WHERE w.production_plan_id = p.production_plan_id AND w.status_code <> 'CANCELLED' AND w.work_order_type_code <> 'REWORK'`;
   return client.$queryRaw<PlanRow[]>`
     SELECT p.production_plan_id, p.plan_no, p.plan_date::text AS plan_date, p.planned_line_id, p.planned_shift_id, p.line_sequence_no, p.setup_minutes,
-           p.planned_qty, p.routing_id, o.item_id, s.start_time AS shift_start, s.end_time AS shift_end,
+           p.planned_qty, p.bom_id, p.routing_id, o.item_id, s.start_time AS shift_start, s.end_time AS shift_end,
            wo.works_finished, wo.completed_at, ws.started_at, ws.ended_at, ws.running
       FROM planning.production_plan p
       JOIN planning.production_order o ON o.production_order_id = p.production_order_id
@@ -139,7 +141,7 @@ export async function readLines(
     return {
       row, itemId: row.item_id, moldId, moldChangeSeconds, purgeSeconds, setupMinutes: row.setup_minutes,
       windowStart: window.plannedStartAt.getTime(), windowEnd: window.plannedEndAt.getTime(),
-      fullMs: workMs(row.planned_qty), remainingMs: workMs(openQty), remainingQty: openQty.toNumber(),
+      fullMs: workMs(row.planned_qty), remainingMs: workMs(openQty), producedQty: producedQty.toNumber(), remainingQty: openQty.toNumber(),
       started, startedAt: row.started_at?.getTime() ?? null,
       running: row.running === true,
       finished,
