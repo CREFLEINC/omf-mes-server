@@ -29160,6 +29160,26 @@
       "format": "int64",
       "description": "정밀도 단위",
       "x-internal-note": "⚠ 이 칸은 계측기 마스터(W-05-11)가 소유한다 — 설비·설비그룹 마스터(W-05-12)는 «보이지도 고치지도 않는다»(그 화면 §4-B 필드 목록에 없다). ⛔ 다만 전체 교체 PUT 이라 «빼면 지워진다» — 상세에서 받은 값을 그대로 되돌려 보낸다. lastCalibrationDate·calibrationDueDate 가 이미 같은 규칙이다(공유계약 B-13). 근거: omf-mes#188"
+     },
+     "tonnage": {
+      "x-source-column": "tonnage",
+      "type": [
+       "integer",
+       "null"
+      ],
+      "minimum": 1,
+      "description": "사출기 형체력(톤). 사출기가 아니거나 모르면 null 이다. 사용자 결정 2026-12-29",
+      "example": 120
+     },
+     "modelName": {
+      "x-source-column": "model_name",
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 100,
+      "description": "제조사 모델명. 없으면 null 이다. 사용자 결정 2026-12-29",
+      "example": "VE1200III/300"
      }
     },
     "x-internal-note": "검교정 주기·정밀도는 물리 모델에 없다 — 둘 다 개념모델 §4 가 명시한 계측기 속성이고 결정 06 의 「차기 검교정 예정일」이 성립하려면 주기가 반드시 필요하다. 계약이 먼저 선다. 작업 통지 = omf-mes#67. 조건부 필수(calibrationRequired 가 참이면 주기 필요)를 물리 제약이 막지 않아 서버가 진다 — 공유계약 A-9 등급 2."
@@ -30374,6 +30394,26 @@
       "format": "int64",
       "description": "정밀도 단위",
       "x-internal-note": "⚠ 이 칸은 계측기 마스터(W-05-11)가 소유한다 — 설비·설비그룹 마스터(W-05-12)는 «보이지도 고치지도 않는다»(그 화면 §4-B 필드 목록에 없다). ⛔ 다만 전체 교체 PUT 이라 «빼면 지워진다» — 상세에서 받은 값을 그대로 되돌려 보낸다. lastCalibrationDate·calibrationDueDate 가 이미 같은 규칙이다(공유계약 B-13). 근거: omf-mes#188"
+     },
+     "tonnage": {
+      "x-source-column": "tonnage",
+      "type": [
+       "integer",
+       "null"
+      ],
+      "minimum": 1,
+      "description": "사출기 형체력(톤, 선택). 사출기(equipmentTypeCode 가 INJECTION_MOLDING)에만 넣는다 — 다른 유형에 값을 보내면 400(tonnage · INVALID)이다. 사용자 결정 2026-12-29",
+      "example": 120
+     },
+     "modelName": {
+      "x-source-column": "model_name",
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 100,
+      "description": "제조사 모델명(선택 · 사용자 결정 2026-12-29). 생략하거나 null · 빈 글이면 비운다. 설비 유형을 가리지 않는다.",
+      "example": "VE1200III/300"
      }
     }
    },
@@ -30476,6 +30516,26 @@
       "format": "int64",
       "description": "정밀도 단위",
       "x-internal-note": "⚠ 이 칸은 계측기 마스터(W-05-11)가 소유한다 — 설비·설비그룹 마스터(W-05-12)는 «보이지도 고치지도 않는다»(그 화면 §4-B 필드 목록에 없다). ⛔ 다만 전체 교체 PUT 이라 «빼면 지워진다» — 상세에서 받은 값을 그대로 되돌려 보낸다. lastCalibrationDate·calibrationDueDate 가 이미 같은 규칙이다(공유계약 B-13). 근거: omf-mes#188"
+     },
+     "tonnage": {
+      "x-source-column": "tonnage",
+      "type": [
+       "integer",
+       "null"
+      ],
+      "minimum": 1,
+      "description": "사출기 형체력(톤, 선택). 생략하면 그대로 두고, null 이면 지운다. 사출기(equipmentTypeCode 가 INJECTION_MOLDING)에만 넣는다 — 다른 유형에 값을 보내면 400(tonnage · INVALID)이다. 사출기를 다른 유형으로 바꾸면 서버가 지운다. 사용자 결정 2026-12-29",
+      "example": 120
+     },
+     "modelName": {
+      "x-source-column": "model_name",
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 100,
+      "description": "제조사 모델명(선택 · 사용자 결정 2026-12-29). 생략하면 그대로 두고, null · 빈 글이면 지운다. 설비 유형을 가리지 않는다.",
+      "example": "VE1200III/300"
      }
     }
    },

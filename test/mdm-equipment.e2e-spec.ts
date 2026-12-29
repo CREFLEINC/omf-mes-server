@@ -349,6 +349,35 @@ describe('설비 마스터 (e2e)', () => {
     expect(cleared.body.nameVi).toBeNull();
   });
 
+  it('톤수·모델명 — 사출기에 넣으면 목록에 나오고, 수정에서 생략하면 그대로 두고 비우면 지운다 (사용자 결정 2026-12-29)', async () => {
+    const { id, etag } = await create(`${PREFIX}-TON`, { tonnage: 120, modelName: ' VE1200III/300 ' });
+    const listed = await request(app.getHttpServer())
+      .get(`/api/mdm/equipments?q=${PREFIX}-TON`).set('Cookie', cookie).expect(200);
+    expect(listed.body.items).toEqual([expect.objectContaining({ equipmentId: id, tonnage: 120, modelName: 'VE1200III/300' })]);
+
+    const kept = await put(id, etag, updateBody(`${PREFIX}-TON`, { equipmentName: '이름만' })).expect(200);
+    expect(kept.body).toMatchObject({ equipmentName: '이름만', tonnage: 120, modelName: 'VE1200III/300' });
+    const cleared = await put(id, kept.headers.etag, updateBody(`${PREFIX}-TON`, { tonnage: null, modelName: ' ' })).expect(200);
+    expect(cleared.body).toMatchObject({ tonnage: null, modelName: null });
+  });
+
+  it('⛔ 톤수는 사출기에만 — 다른 유형은 등록·수정 모두 400 이고, 사출기를 다른 유형으로 바꾸면 톤수만 지운다', async () => {
+    const wrongType = { equipmentTypeCode: 'PRESS', tonnage: 5 };
+    const rejection = [expect.objectContaining({ field: 'tonnage', code: 'INVALID' })];
+    const created = await request(app.getHttpServer())
+      .post('/api/mdm/equipments').set('Cookie', cookie).set('Idempotency-Key', key())
+      .send(body(`${PREFIX}-TONX`, wrongType))
+      .expect(400);
+    expect(created.body.errors).toEqual(rejection);
+
+    const { id, etag } = await create(`${PREFIX}-T2`, { tonnage: 60, modelName: 'FE60S' });
+    const updated = await put(id, etag, updateBody(`${PREFIX}-T2`, wrongType)).expect(400);
+    expect(updated.body.errors).toEqual(rejection);
+
+    const changed = await put(id, etag, updateBody(`${PREFIX}-T2`, { equipmentTypeCode: 'PRESS' })).expect(200);
+    expect(changed.body).toMatchObject({ equipmentTypeCode: 'PRESS', tonnage: null, modelName: 'FE60S' });
+  });
+
   it('⭐ 참조가 붙으면 코드가 잠긴다', async () => {
     const { id } = await create(`${PREFIX}-REF`);
     await prisma.terminal.create({
@@ -438,6 +467,12 @@ describe('설비 마스터 (e2e)', () => {
   });
 
   // ── 도우미 ──────────────────────────────────────────────────────────────
+
+  function put(id: number, etag: string, payload: object): request.Test {
+    return request(app.getHttpServer())
+      .put(`/api/mdm/equipments/${id}`).set('Cookie', cookie).set('Idempotency-Key', key()).set('If-Match', etag)
+      .send(payload);
+  }
 
   function updateBody(equipmentCode: string, extra: Record<string, unknown> = {}): object {
     return {
