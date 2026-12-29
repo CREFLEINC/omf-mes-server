@@ -2175,6 +2175,8 @@ model equipment {
   calibration_cycle_interval           Int?
   precision_value                      Decimal?                               @db.Decimal(20, 6)
   precision_uom_id                     BigInt?
+  tonnage                              Int?
+  model_name                           String?                                @db.VarChar(100)
   breakdown                            breakdown[]
   collection_channel                   collection_channel[]
   collection_channel_observation       collection_channel_observation[]
