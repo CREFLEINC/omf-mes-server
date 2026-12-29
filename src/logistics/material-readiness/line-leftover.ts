@@ -1,11 +1,12 @@
 import { Prisma } from '@prisma/client';
 
 import { AUTO_ISSUE_REMARK } from '../../production/material-consumption/bag-auto-issue';
-import { blockedLotReasons, remainingQty } from '../../production/work-order/close-adjustment/close-adjustment-rules';
+import { blockedLotReasons, usableQty } from '../../production/work-order/close-adjustment/close-adjustment-rules';
 import { loadIssuedLotsMany } from '../../production/work-order/issued-lots';
 
 const ZERO = new Prisma.Decimal(0);
 const RUNNING = ['RELEASED', 'IN_PROGRESS', 'SUSPENDED'];
+const ENDED = ['COMPLETED', 'CLOSED'];
 
 /** W/O 의 라인과 그 라인에서의 차례 — 계획 시작 순, 같으면 W/O id 순(이관 예정과 같다). */
 export interface LineTurn {
@@ -32,14 +33,14 @@ export async function lineTurns(db: Prisma.TransactionClient, workOrderIds: read
 /**
  * 그 라인의 W/O 마다 다 쓰고 라인에 남길 양(사용자 결정 2026-12-28) = 라인에 가진 양(받은 이관 포함 · 반납 · 폐기 · 퍼지 · 보낸 이관 제외) − 요청량.
  * 보류 · 불량 · 검사 대기 LOT 은 뒤 W/O 가 쓸 수 없어 가진 양에서 뺀다. 투입 스캔이 만든 요청은 봉지 양이라 필요량으로 세지 않는다.
- * 완료한 W/O 는 남은 자재를 아직 넘기지 않은 것(살아 있는 이관 예정)만 본다 — 정리를 마친 뒤에는 실제 이관이 말한다.
+ * 완료·마감한 W/O 는 남은 자재를 아직 넘기지 않은 것(살아 있는 이관 예정)만 본다 — 정리를 마친 뒤에는 실제 이관이 말한다.
  */
 export async function lineLeftovers(db: Prisma.TransactionClient, lineIds: readonly bigint[], itemIds: readonly bigint[]): Promise<Leftover[]> {
   if (lineIds.length === 0 || itemIds.length === 0) return [];
   const rows = await db.work_order.findMany({
     where: {
       production_line_id: { in: [...new Set(lineIds)] }, work_order_final_close: { is: null },
-      OR: [{ status_code: { in: RUNNING } }, { status_code: 'COMPLETED', work_order_transfer_plan_from: { some: { status_code: 'PLANNED' } } }],
+      OR: [{ status_code: { in: RUNNING } }, { status_code: { in: ENDED }, work_order_transfer_plan_from: { some: { status_code: 'PLANNED' } } }],
     },
     select: { work_order_id: true },
   });
@@ -65,7 +66,7 @@ export async function lineLeftovers(db: Prisma.TransactionClient, lineIds: reado
     if (blocked.has(lot.lotId)) continue;
     const key = `${lot.workOrderId}:${lot.itemId}`;
     const turn = turns.get(lot.workOrderId) as LineTurn;
-    left.set(key, { ...turn, itemId: lot.itemId, qty: (left.get(key)?.qty ?? ZERO).plus(remainingQty(lot.tally)) });
+    left.set(key, { ...turn, itemId: lot.itemId, qty: (left.get(key)?.qty ?? ZERO).plus(usableQty(lot.tally)) });
   }
   for (const line of requested) {
     const row = left.get(`${line.material_issue_request.work_order_id}:${line.item_id}`);

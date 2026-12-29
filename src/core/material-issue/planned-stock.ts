@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 
 import { LOT_JUDGED_QUALITIES } from '../picking/picking-generation';
+import { preInputDefects } from './pre-input-defect';
 import { RegrindCover, regrindCover, takeRegrind } from './regrind-cover';
 import { type StockShare, itemLevelShares } from './stock-cover';
 
@@ -56,7 +57,7 @@ export function openQty(requested: Prisma.Decimal, picked: Prisma.Decimal): Pris
 /** (W/O, 품목, 단위) 열쇠 — 넘김 수량은 LOT 재고 단위라 요청 줄 단위와 같을 때만 견준다(배포가 요청 줄을 재고 단위로 만든다). */
 export const transferKey = (workOrderId: bigint, itemId: bigint, uomId: bigint | null): string => `${workOrderId}:${itemId}:${uomId}`;
 
-type TransferDb = Pick<Prisma.TransactionClient, 'work_order_close_adjustment' | 'material_issue_request_line' | 'work_order_transfer_plan'>;
+type TransferDb = Pick<Prisma.TransactionClient, 'defect_record' | 'work_order_close_adjustment' | 'material_issue_request_line' | 'work_order_transfer_plan'>;
 
 /** W/O 가 품목마다 넘겨받은 양(취소 안 된 넘김 합) — 열쇠는 `transferKey`. */
 export async function receivedTransferQty(db: Pick<TransferDb, 'work_order_close_adjustment'>, workOrderIds: readonly bigint[]): Promise<Map<string, Prisma.Decimal>> {
@@ -74,8 +75,9 @@ export async function receivedTransferQty(db: Pick<TransferDb, 'work_order_close
 /**
  * 받은 넘김 가운데 아직 그 W/O 에 있는 몫 — 다른 W/O 의 투입 스캔이 그 봉지를 가져가면(자동 교환) 맞바꿔 받지 못한 만큼 뺀다.
  * 빼지 않으면 라인에 없는 자재가 출고 요청을 채운 것으로 남아 창고가 그만큼 덜 내보낸다.
+ * 받은 LOT 의 투입 전 불량도 쓸 수 없어 뺀다(omf-all-around#540) — 나중에 반납 · 폐기해도 모자란 것은 같아 등록한 불량 전부다.
  */
-export async function keptTransferQty(db: Pick<TransferDb, 'work_order_close_adjustment'>, workOrderIds: readonly bigint[]): Promise<Map<string, Prisma.Decimal>> {
+export async function keptTransferQty(db: Pick<TransferDb, 'defect_record' | 'work_order_close_adjustment'>, workOrderIds: readonly bigint[]): Promise<Map<string, Prisma.Decimal>> {
   const received = await receivedTransferQty(db, workOrderIds);
   if (received.size === 0) return received;
   const ids = [...new Set(workOrderIds)];
@@ -83,13 +85,19 @@ export async function keptTransferQty(db: Pick<TransferDb, 'work_order_close_adj
     where: { kind_code: TRANSFER, cancelled_at: null, OR: [{ to_work_order_id: { in: ids } }, { work_order_id: { in: ids }, auto_consumption_id: { not: null } }] },
     select: { work_order_id: true, to_work_order_id: true, item_id: true, uom_id: true, lot_id: true, qty: true, auto_consumption_id: true },
   });
+  const defects = await preInputDefects(db, ids);
   const sum = (rows: typeof moves) => rows.reduce((total, row) => total.plus(row.qty ?? ZERO), ZERO);
   for (const [key, qty] of received) {
     const into = moves.filter((row) => row.to_work_order_id !== null && transferKey(row.to_work_order_id, row.item_id, row.uom_id) === key);
     const taken = moves.filter((row) => row.auto_consumption_id !== null && transferKey(row.work_order_id, row.item_id, row.uom_id) === key);
     const handed = new Set(into.filter((row) => row.auto_consumption_id === null).map((row) => row.lot_id));
     const unpaid = sum(taken).minus(sum(into.filter((row) => row.auto_consumption_id !== null)));
-    const lost = Prisma.Decimal.min(sum(taken.filter((row) => handed.has(row.lot_id))), unpaid);
+    const swapped = Prisma.Decimal.max(Prisma.Decimal.min(sum(taken.filter((row) => handed.has(row.lot_id))), unpaid), ZERO);
+    const bad = [...handed].reduce((total, lotId) => total.plus(Prisma.Decimal.min(
+      sum(into.filter((row) => row.lot_id === lotId && row.auto_consumption_id === null)),
+      defects.filter((row) => row.lotId === lotId && transferKey(row.workOrderId, row.itemId, row.uomId) === key).reduce((all, row) => all.plus(row.qty), ZERO),
+    )), ZERO);
+    const lost = swapped.plus(bad);
     if (lost.gt(0)) received.set(key, Prisma.Decimal.max(qty.minus(lost), ZERO));
   }
   return received;

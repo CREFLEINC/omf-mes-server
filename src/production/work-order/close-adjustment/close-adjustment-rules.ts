@@ -39,6 +39,8 @@ export interface LotTally {
   transferredOut: Prisma.Decimal;
   /** POP 퍼지(사용자 결정 2026-12-11) — 사출기에서 빼내 버린 양. 폐기처럼 남은 양에서 빠진다. 없으면 0. */
   purged?: Prisma.Decimal;
+  /** 투입 전에 찾은 불량 가운데 아직 라인에 남은 양(omf-all-around#540) — 가진 양에는 들지만 쓸 수 없다. 없으면 0. */
+  openDefect?: Prisma.Decimal;
 }
 
 export const ZERO = new Prisma.Decimal(0);
@@ -71,6 +73,14 @@ export function heldQty(lot: LotTally): Prisma.Decimal {
 /** 남은 양 = 가진 양 − 반영 반납 − 폐기 − 퍼지(0 아래는 0). 채움은 넣지 않는다 — 채움은 쓴 것이다. */
 export function remainingQty(lot: LotTally): Prisma.Decimal {
   return nonNegative(heldQty(lot).minus(reflectedReturn(lot)).minus(lot.scrapped).minus(lot.purged ?? ZERO));
+}
+
+/**
+ * 쓸 수 있는 양 = 남은 양 − 투입 전에 찾아 아직 라인에 둔 불량(omf-all-around#540). 투입 · 이관 · 부족 계산이 본다.
+ * 반납 · 폐기 · 최종 마감 대조는 `remainingQty` 다 — 불량도 라인에 있는 동안은 처리해야 할 실물이다.
+ */
+export function usableQty(lot: LotTally): Prisma.Decimal {
+  return nonNegative(remainingQty(lot).minus(lot.openDefect ?? ZERO));
 }
 
 /**

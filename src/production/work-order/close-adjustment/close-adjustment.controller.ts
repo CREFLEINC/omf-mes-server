@@ -10,13 +10,14 @@ import { loadFinalCloseFacts } from '../final-close-load';
 import { InboundGroupRow, inboundGroups } from '../../material-consumption/inbound-fifo';
 import { assertTerminalMaterialReturnScope, materialReturnActorOf } from '../../terminal-access/terminal-material-return-scope';
 import { assertTerminalWorkOrderReadScope } from '../../terminal-access/terminal-work-order-read-scope';
-import { IssuedLotRow, issuedLotRow } from '../issued-lots';
+import { IssuedLotRow, usableLotRow } from '../issued-lots';
 import { WorkOrderItemRequirement, itemRequirements } from '../item-requirements';
 import { PendingIssueView, pendingIssuesOf } from '../pending-issues';
 import { productionReturnByLot } from './close-adjustment-lot-return';
 import { CloseAdjustmentView } from './close-adjustment-view';
 import { CloseAdjustmentBatch } from './close-adjustment-batch';
-import { CloseAdjustmentActor, CloseAdjustmentCreate, CloseAdjustmentService } from './close-adjustment.service';
+import { CloseAdjustmentActor } from './close-adjustment-actor';
+import { CloseAdjustmentCreate, CloseAdjustmentService } from './close-adjustment.service';
 import { leftoverByLot, surplusOf, transferPlanByLot } from './leftover';
 import { blockedLotReasons } from './close-adjustment-rules';
 import { TransferPlanSettleService, TransferPlanSettledRow } from './transfer-plan-settle.service';
@@ -65,7 +66,7 @@ export class CloseAdjustmentController {
         const plan = plans.get(lot.lotId);
         const reason = blocked.get(lot.lotId);
         return {
-          ...issuedLotRow(lot, issuedLots, leftover.get(lot.lotId)), ...(plan === undefined ? {} : { transferPlan: plan }), ...returns.get(lot.lotId),
+          ...usableLotRow(lot, issuedLots, leftover.get(lot.lotId)), ...(plan === undefined ? {} : { transferPlan: plan }), ...returns.get(lot.lotId),
           ...(reason === undefined ? {} : { transferBlockedReason: reason }),
         };
       }),

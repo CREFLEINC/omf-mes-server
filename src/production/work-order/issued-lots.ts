@@ -2,10 +2,11 @@ import { NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { WIP_LOT_TYPE } from '../../core/lot';
+import { openPreInputDefects } from '../../core/material-issue/pre-input-defect';
 import { WorkOrderIssueLine, byWorkOrder, workOrderIs, workOrderIssueLinesMany } from '../../core/material-issue/work-order-issues';
 import { localDate } from '../../planning/production-plan/plan-window';
 import {
-  ADJUSTMENT_KIND, InputState, LotTally, inputRequired, inputStateOf, reflectedReturn, remainingQty,
+  ADJUSTMENT_KIND, InputState, LotTally, inputRequired, inputStateOf, reflectedReturn, remainingQty, usableQty,
 } from './close-adjustment/close-adjustment-rules';
 import { Convert, converter } from './final-close-sources';
 import { inProcessInputLinesMany } from './in-process-inputs';
@@ -74,7 +75,7 @@ export async function loadIssuedLotsMany(db: Db, workOrderIds: readonly bigint[]
     },
   });
   if (orders.length === 0) return new Map();
-  const [issues, inProcess, returns, adjustments, received, purges] = await Promise.all([
+  const [issues, inProcess, returns, adjustments, received, purges, openDefect] = await Promise.all([
     workOrderIssueLinesMany(db, ids),
     inProcessInputLinesMany(db, ids),
     db.$queryRaw<ReturnRow[]>`
@@ -88,6 +89,7 @@ export async function loadIssuedLotsMany(db: Db, workOrderIds: readonly bigint[]
     receivedTransfersMany(db, ids),
     db.material_purge.groupBy({ by: ['work_order_id', 'lot_id'], where: { work_order_id: { in: ids }, cancelled_at: null }, _sum: { purge_qty: true } })
       .then((rows) => byWorkOrder(rows, (row) => row)),
+    openPreInputDefects(db, ids),
   ]);
   const sources = orders.map((order) => {
     const id = order.work_order_id;
@@ -114,7 +116,7 @@ export async function loadIssuedLotsMany(db: Db, workOrderIds: readonly bigint[]
       const lastScannedAt = lastScanned.get(lotId) ?? null;
       return [{
         lotId, lotNo: row.lot_no, itemId: row.item.item_id, itemCode: row.item.item_code, itemName: row.item.item_name, lotTypeCode: row.lot_type_code,
-        uomId: row.uom.uom_id, uomCode: row.uom.uom_code, tally: { ...tally, scanned: lastScannedAt !== null }, lastIssuedAt: lastIssued.get(lotId) ?? null, lastScannedAt,
+        uomId: row.uom.uom_id, uomCode: row.uom.uom_code, tally: { ...tally, openDefect: openDefect(order.work_order_id, lotId), scanned: lastScannedAt !== null }, lastIssuedAt: lastIssued.get(lotId) ?? null, lastScannedAt,
       }];
     });
     // 나중에 나간 LOT 이 위(US2-1) — 채움으로만 들어온 LOT 은 맨 아래.
@@ -236,6 +238,11 @@ export interface IssuedLotRow {
   returnDestinationDefault?: 'IN_PROCESS' | 'WAREHOUSE';
   /** 이관할 수 없는 까닭 — 보류(HELD) 또는 LOT 판정(DEFECTIVE·INSPECTION_PENDING·SCRAPPED). 정상 LOT 은 키가 없다. */
   transferBlockedReason?: string;
+}
+
+/** W/O 자재 화면(issued-lots)의 LOT 줄 — 남은 양은 쓸 수 있는 양이다(투입 전 불량을 뺀다 · omf-all-around#540). 최종 마감 미리보기는 실물 그대로 `issuedLotRow` 를 쓴다. */
+export function usableLotRow(lot: IssuedLot, facts: Pick<IssuedLotFacts, 'inputScan' | 'reconcileTarget'>, leftover?: Prisma.Decimal): IssuedLotRow {
+  return { ...issuedLotRow(lot, facts, leftover), remainingQty: usableQty(lot.tally).toNumber() };
 }
 
 /** `leftover` 는 issued-lots 만 싣는다(`leftover.ts`) — 최종 마감 미리보기의 LOT 줄에는 없다. */

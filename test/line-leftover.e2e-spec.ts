@@ -105,6 +105,20 @@ describe('라인에 남을 양 (e2e)', () => {
     expect((await readiness(s, [second, third])).map(([, leftover]) => leftover)).toEqual([0, 0]);
   });
 
+  it('앞 W/O 를 마감해도 남은 자재를 넘기기 전(살아 있는 이관 예정)이면 남을 양을 세고, 정리하면 세지 않는다(#537)', async () => {
+    const s = await scene();
+    const first = await release(s.lineId, 0);
+    await takeBag(s, first);
+    const second = await release(s.lineId, 1);
+    expect(await prisma.work_order_transfer_plan.count({ where: { from_work_order_id: first, status_code: 'PLANNED' } })).toBe(1);
+
+    await prisma.work_order.update({ where: { work_order_id: first }, data: { status_code: 'CLOSED' } });
+    expect((await readiness(s, [second])).map(([, leftover]) => leftover)).toEqual([20]);
+
+    await prisma.work_order_transfer_plan.updateMany({ where: { from_work_order_id: first }, data: { status_code: 'SETTLED', settle_reason_code: 'STEP_DONE', settled_at: new Date() } });
+    expect((await readiness(s, [second])).map(([, leftover]) => leftover)).toEqual([0]);
+  });
+
   it('라인에 남을 양으로 다 덮이는 W/O 를 배포할 때 다른 라인의 부족을 대신 요청하지 않는다', async () => {
     const s = await scene();
     const first = await release(s.lineId, 0);

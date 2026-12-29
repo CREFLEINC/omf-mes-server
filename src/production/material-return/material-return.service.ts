@@ -9,6 +9,7 @@ import { PUTAWAY_STAGING, idempotencyContextOf } from '../../common/master';
 import { InventoryPostingService } from '../../core/inventory-posting';
 import { lockBalancesByItemLot } from '../../core/inventory-posting/balance-lock';
 import type { PostingLine } from '../../core/inventory-posting';
+import type { SettledPlan } from '../../core/material-issue/carryover-settle';
 import { arrivalLocationId, isProductionWarehouse } from '../../core/material-issue/production-warehouse';
 import { NumberingService } from '../../core/numbering';
 import { RECEIPT_STATUS_OF_LOT } from '../../logistics/goods-receipt/receipt-gate';
@@ -16,6 +17,7 @@ import { VERDICT_MESSAGES, designationAddable, loadVerdictLocation, verdictOf } 
 import { unprintedSplitLotIds } from '../../logistics/split-material-lot/split-material-lot-query.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { MaterialReturnActor } from '../terminal-access/terminal-material-return-scope';
+import { TransferPlanSettleService } from '../work-order/close-adjustment/transfer-plan-settle.service';
 import { FinalCloseProbe } from './final-close';
 import { MATERIAL_RETURN_LINE_INCLUDE, MaterialReturnView, materialReturnView } from './material-return-view';
 import { MATERIAL_RETURN_DOCUMENT, RETURN_MESSAGES, RETURN_RECEIVED } from './material-return.constants';
@@ -78,6 +80,7 @@ export class MaterialReturnService {
     private readonly numbering: NumberingService,
     private readonly idempotency: IdempotencyService,
     private readonly finalClose: FinalCloseProbe,
+    private readonly plans: TransferPlanSettleService,
   ) {}
 
   async receive(request: Request, body: MaterialReturnReceive, actor: MaterialReturnActor, plantId: bigint | null): Promise<MaterialReturnView> {
@@ -94,7 +97,14 @@ export class MaterialReturnService {
     for (let attempt = 0; ; attempt += 1) {
       const no = await this.numbering.next(MATERIAL_RETURN_DOCUMENT, plant, body.businessDate);
       try {
-        return (await this.idempotency.run(context, (tx) => this.write(tx, body, actor, plantId, no, putawayNos))).body;
+        let settled: SettledPlan[] = [];
+        const view = (await this.idempotency.run(context, async (tx) => {
+          const received = await this.write(tx, body, actor, plantId, no, putawayNos);
+          settled = await this.plans.usedUpAfterClose(tx, received.workOrderIds, { appUserId: actor.appUserId ?? null, workerId: actor.workerId ?? null });
+          return received.view;
+        })).body;
+        await this.plans.repickReceivers(settled, actor.appUserId ?? null);
+        return view;
       } catch (error) {
         if (!isDuplicateNo(error) || attempt >= NUMBER_RETRY) throw restricted(error);
       }
@@ -104,7 +114,7 @@ export class MaterialReturnService {
   private async write(
     tx: Prisma.TransactionClient, body: MaterialReturnReceive, actor: MaterialReturnActor, plantId: bigint | null, no: string,
     putawayNos: readonly string[],
-  ): Promise<MaterialReturnView> {
+  ): Promise<{ view: MaterialReturnView; workOrderIds: bigint[] }> {
     const lotIds = [...new Set(body.lines.map((line) => BigInt(line.lotId)))].sort((a, b) => (a < b ? -1 : 1));
     // 같은 LOT 동시 반납은 이 자물쇠로 줄을 서고, 뒤의 것은 아래 재계산의 반납 가능 양에 걸린다.
     await tx.$queryRaw`SELECT lot_id FROM trace.lot WHERE lot_id = ANY(${lotIds}::bigint[]) ORDER BY lot_id FOR NO KEY UPDATE`;
@@ -170,7 +180,8 @@ export class MaterialReturnService {
       await recordTerminalWorkerAudit(tx, { actor: actor.terminalAudit, targetTypeCode: MATERIAL_RETURN_DOCUMENT, targetId: header.material_return_id, eventTypeCode: 'CREATE' });
     }
     const row = await tx.material_return.findUniqueOrThrow({ where: { material_return_id: header.material_return_id }, include: MATERIAL_RETURN_LINE_INCLUDE });
-    return materialReturnView(row, await unprintedSplitLotIds(tx, lotIds));
+    const workOrderIds = lines.flatMap((line) => line.parts.flatMap((part) => (part.workOrderId === null ? [] : [part.workOrderId])));
+    return { view: materialReturnView(row, await unprintedSplitLotIds(tx, lotIds)), workOrderIds };
   }
 
   /** 줄마다 반납 판정·귀속·받는 위치. 막히면 400(줄 자리)·409(미지정 위치 확인)를 한 번에 낸다. */

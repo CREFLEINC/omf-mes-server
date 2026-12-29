@@ -2,7 +2,7 @@ import { Prisma } from '@prisma/client';
 
 import { PRODUCTION_WAREHOUSE } from '../../core/material-issue/production-warehouse';
 import { PICKABLE_BALANCE } from '../../core/picking';
-import { remainingQty } from '../work-order/close-adjustment/close-adjustment-rules';
+import { usableQty } from '../work-order/close-adjustment/close-adjustment-rules';
 import { IssuedLotFacts, loadIssuedLots } from '../work-order/issued-lots';
 import { isUnusedBag } from './bag-takeover';
 import { MATERIAL_LOT_TYPE } from './input-judgment';
@@ -69,7 +69,7 @@ export async function inboundGroups(db: Db, issued: IssuedLotFacts, itemIds: rea
   });
   const qtyOf = new Map<bigint, Prisma.Decimal>();
   const add = (lotId: bigint, qty: Prisma.Decimal) => qtyOf.set(lotId, (qtyOf.get(lotId) ?? new Prisma.Decimal(0)).plus(qty));
-  for (const lot of issued.lots) if (items.includes(lot.itemId) && isUnusedBag(lot)) add(lot.lotId, remainingQty(lot.tally));
+  for (const lot of issued.lots) if (items.includes(lot.itemId) && isUnusedBag(lot)) add(lot.lotId, usableQty(lot.tally));
   if (plan !== null) {
     const stock = await db.inventory_balance.findMany({
       where: {

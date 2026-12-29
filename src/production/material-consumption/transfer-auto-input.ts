@@ -7,7 +7,7 @@ import { NumberingService } from '../../core/numbering';
 import { localDate } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
 import { WORKER_ROLE } from '../work-session/crew';
-import { ADJUSTMENT_KIND, remainingQty } from '../work-order/close-adjustment/close-adjustment-rules';
+import { ADJUSTMENT_KIND, usableQty } from '../work-order/close-adjustment/close-adjustment-rules';
 import { ConflictException, ERROR_CODE } from '../../common/errors';
 import { loadIssuedLots } from '../work-order/issued-lots';
 import { INPUT_LOT_SELECT, INPUT_WORK_ORDER_SELECT, inputLotError, judgeInputItem } from './input-judgment';
@@ -68,7 +68,7 @@ export async function pendingTransfers(db: Db, workOrderId: bigint): Promise<Tra
     pending.set(row.lot_id, { lotId: row.lot_id, itemId: row.item_id, qty: row.qty.plus(pending.get(row.lot_id)?.qty ?? 0), uomId: row.uom_id });
   }
   if (pending.size === 0) return [];
-  const left = new Map((await loadIssuedLots(db, workOrderId)).lots.map((lot) => [lot.lotId, remainingQty(lot.tally)]));
+  const left = new Map((await loadIssuedLots(db, workOrderId)).lots.map((lot) => [lot.lotId, usableQty(lot.tally)]));
   return [...pending.values()].map((row) => ({ ...row, qty: Prisma.Decimal.min(row.qty, left.get(row.lotId) ?? 0) })).filter((row) => row.qty.greaterThan(0));
 }
 

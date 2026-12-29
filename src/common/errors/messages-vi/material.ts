@@ -134,8 +134,8 @@ export const MATERIAL_VI: Readonly<Record<string, string>> = {
   '남은 양보다 많이 이관할 수 없습니다 (가능 {0})': 'Không thể chuyển nhiều hơn lượng còn lại (tối đa {0})',
   '불량·보류·검사 대기 중인 LOT 은 다른 W/O 로 이관할 수 없습니다. 반납하거나 폐기하세요.':
     'LOT bị lỗi, đang tạm giữ hoặc đang chờ kiểm tra thì không thể chuyển sang W/O khác. Hãy trả lại hoặc hủy vật tư.',
-  '받은 작업지시가 이 LOT 을 이미 투입·반납·폐기했거나 다시 이관해 취소할 수 없습니다':
-    'Lệnh sản xuất nhận đã đưa vào, trả, hủy vật tư hoặc chuyển tiếp LOT này nên không thể hủy lượt chuyển',
+  '받은 작업지시가 이 LOT 을 이미 투입·반납·폐기·불량 등록했거나 다시 이관해 취소할 수 없습니다':
+    'Lệnh sản xuất nhận đã đưa vào, trả, hủy, đăng ký lỗi vật tư hoặc chuyển tiếp LOT này nên không thể hủy lượt chuyển',
   // 생산 창고 자동 보충 켜고 끄기(W-02-12) — 자동 보충 bổ sung tự động · 실행 시각 giờ bổ sung tự động
   '오늘 자동 보충 시각({0})이 이미 지났습니다. 지금 한 번 실행하고 내일부터 켤지, 내일부터 켤지 고르세요.':
     'Đã qua giờ bổ sung tự động hôm nay ({0}). Hãy chọn chạy một lần ngay rồi bật từ ngày mai, hoặc bật từ ngày mai.',

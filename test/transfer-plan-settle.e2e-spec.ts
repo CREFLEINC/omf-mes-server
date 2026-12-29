@@ -177,10 +177,104 @@ describe('W/O 자재 이관 예정 확정 (e2e)', () => {
 
   it('B 작업 시작 — A 가 [마침] 없이 마감됐으면 예정을 닫고 모자란 양을 집는다', async () => {
     const { a, b } = await chain();
+    await issue(a);
     await setStatus(a, 'IN_PROGRESS');
     await action(a, 'close', final, UNDER).then((response) => expect(response.status).toBe(200));
+    expect(await plan(b)).toMatchObject({ status: 'PLANNED', reason: null });
     await start(b);
     expect(await plan(b)).toMatchObject({ status: 'SETTLED', reason: 'RECEIVER_STARTED' });
+    expect(await bags(b)).toEqual([[50]]);
+  });
+
+  /** A 가 진행 중일 때 B 를 시작하고(예정 유지) A 가 받은 봉지 50 에서 실적으로 20 을 쓰고 `scrapped` 를 폐기한 뒤 마감한다. */
+  async function closeAfterStart(scrapped: number) {
+    const { a, b } = await chain();
+    const lotId = await issue(a);
+    await fx.result(a, 1);
+    await start(b);
+    expect(await plan(b)).toMatchObject({ status: 'PLANNED', reason: null });
+    await adjust(a, { kind: 'SCRAP', lotId: Number(lotId), qty: scrapped, reason: '공정 중 오염' });
+    expect(await plan(b)).toMatchObject({ status: 'PLANNED', reason: null });
+    await action(a, 'close', final, {}).then((response) => expect(response.status).toBe(200));
+    return { a, b, lotId };
+  }
+  const adjust = async (workOrderId: bigint, body: Record<string, unknown>) =>
+    (await fx.http().post(`/api/production/work-orders/${workOrderId}/close-adjustments`).set('Cookie', final).set('Idempotency-Key', randomUUID())
+      .send(body).expect(201)).body as { adjustmentId: number };
+
+  it('A 마감 — B 가 이미 시작했어도 A 에 남은 자재가 없으면 예정을 닫고 B 가 모자란 양을 집는다(#537)', async () => {
+    const { b } = await closeAfterStart(30);
+    expect(await plan(b)).toMatchObject({ status: 'SETTLED', reason: 'STEP_DONE' });
+    expect(await bags(b)).toEqual([[50]]);
+  });
+
+  it('A 마감 — 자재가 남았으면 예정을 그대로 두고 [마침] 이 닫는다(#537)', async () => {
+    const { a, b } = await closeAfterStart(20);
+    expect(await plan(b)).toMatchObject({ status: 'PLANNED', reason: null });
+    expect(await bags(b)).toEqual([]);
+    await settle(a, final).expect(200);
+    expect(await plan(b)).toMatchObject({ status: 'SETTLED', reason: 'STEP_DONE' });
+    expect(await bags(b)).toEqual([[50]]);
+  });
+
+  it.each(['SCRAP', 'FIELD_RETURN'])('A 마감 뒤 [마침] 없이 남은 자재를 다 없애면(%s) 그때 예정을 닫는다 · 일부만 없애면 그대로다(#537)', async (kind) => {
+    const { a, b, lotId } = await closeAfterStart(20);
+    const reason = kind === 'SCRAP' ? { reason: '공정 중 오염' } : {};
+    await adjust(a, { kind, lotId: Number(lotId), qty: 4, ...reason });
+    expect(await plan(b)).toMatchObject({ status: 'PLANNED', reason: null });
+    expect(await bags(b)).toEqual([]);
+    await adjust(a, { kind, lotId: Number(lotId), qty: 6, ...reason });
+    expect(await plan(b)).toMatchObject({ status: 'SETTLED', reason: 'STEP_DONE' });
+    expect(await bags(b)).toEqual([[50]]);
+  });
+
+  it('A 마감 뒤 반납 처리 없이 창고가 바로 반납 입고해도 예정을 닫는다(#537)', async () => {
+    const { b, lotId } = await closeAfterStart(20);
+    const returner = await fx.account('MR', ['P-01-03', 'M-01-15']);
+    const response = await fx.http().post('/api/production/material-returns').set('Cookie', returner).set('Idempotency-Key', randomUUID())
+      .send({ businessDate: fx.today, occurredAt: new Date().toISOString(), lines: [{ lotId: Number(lotId), returnQty: 10 }] });
+    expect([response.status, response.body.errors]).toEqual([201, undefined]);
+    expect(await plan(b)).toMatchObject({ status: 'SETTLED', reason: 'STEP_DONE' });
+    expect(await bags(b)).toHaveLength(1);
+  });
+
+  it('A 마감 뒤 일부는 B 로 넘기고 나머지를 폐기하면 예정을 닫고 모자란 양만 집는다(#537)', async () => {
+    const { a, b, lotId } = await closeAfterStart(20);
+    await adjust(a, { kind: 'TRANSFER', lotId: Number(lotId), qty: 4, toWorkOrderId: Number(b) });
+    expect(await plan(b)).toMatchObject({ status: 'PLANNED', reason: null });
+    await adjust(a, { kind: 'SCRAP', lotId: Number(lotId), qty: 6, reason: '공정 중 오염' });
+    expect(await plan(b)).toMatchObject({ status: 'SETTLED', reason: 'STEP_DONE' });
+    expect(await bags(b)).toEqual([[50]]);
+  });
+
+  it('A 마감 뒤 폐기로 닫힌 예정 — 폐기를 취소하고 B 로 넘기면 B 의 피킹이 취소돼 두 번 나가지 않는다(#537)', async () => {
+    const { a, b, lotId } = await closeAfterStart(1);
+    const { adjustmentId } = await adjust(a, { kind: 'SCRAP', lotId: Number(lotId), qty: 29, reason: '공정 중 오염' });
+    expect(await bags(b)).toEqual([[50]]);
+    await fx.http().post(`/api/production/work-orders/${a}/close-adjustments/${adjustmentId}:cancel`).set('Cookie', final).set('Idempotency-Key', randomUUID()).send().expect(200);
+    expect(await bags(b)).toEqual([[50]]);
+    await adjust(a, { kind: 'TRANSFER', lotId: Number(lotId), qty: 29, toWorkOrderId: Number(b) });
+    expect(await bags(b)).toEqual([]);
+  });
+
+  it('A 마감 뒤 마지막 두 봉지를 두 사람이 함께 폐기해도 예정이 닫힌다(#537)', async () => {
+    const s = await fx.scene();
+    for (const [index, qty] of [15, 15, 50].entries()) await fx.lot(s.l1, 'X', qty, `2026-10-0${index + 1}T00:00:00Z`);
+    const a = await release(s, day(0, 1));
+    const b = await release(s, day(0, 13));
+    const [request] = await fx.requests(a);
+    const [order] = await fx.pickings(request.material_issue_request_id);
+    const id = Number(order.picking_order_id);
+    const guided = (await fx.preview(id).expect(200)).body.lots as { lotId: number; lotNo: string }[];
+    expect(guided).toHaveLength(2);
+    for (const lot of guided) await fx.pickLot(id, lot.lotNo).expect(200);
+    await fx.complete(id, { token: (await fx.preview(id).expect(200)).body.token }).expect(200);
+    await fx.result(a, 1);
+    await start(b);
+    await action(a, 'close', final, {}).then((response) => expect(response.status).toBe(200));
+    expect(await plan(b)).toMatchObject({ status: 'PLANNED', reason: null });
+    await Promise.all(guided.map((lot) => adjust(a, { kind: 'SCRAP', lotId: lot.lotId, qty: 5, reason: '공정 중 오염' })));
+    expect(await plan(b)).toMatchObject({ status: 'SETTLED', reason: 'STEP_DONE' });
     expect(await bags(b)).toEqual([[50]]);
   });
 
