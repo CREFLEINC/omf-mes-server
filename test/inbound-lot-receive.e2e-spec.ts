@@ -93,6 +93,14 @@ describe('피처 005 S4 — PDA 입하 받기·해제·공급사 LOT (e2e)', () 
     plantId: Number(ids.plant), supplierId: Number(supplier), itemId: Number(item), lotQty, lotCount,
   });
 
+  it('받은 수량과 박스 수는 구현 전까지 거절한다 — 라벨 수량 전체로 받지 않는다', async () => {
+    const { lots } = await issueMaterialLots(fx, batch(ids.supplierS, ids.itemA, 1));
+    const refused = await mobilePost(RECEIVE).send(receiveBody(fx, [], { lots: [{ lotId: lots[0].lotId, receivedQty: 900 }] })).expect(400);
+    expect(refused.body.errors).toEqual([expect.objectContaining({ field: 'lots.0.receivedQty', code: 'INVALID' })]);
+    const lot = await prisma.lot.findUniqueOrThrow({ where: { lot_id: BigInt(lots[0].lotId) } });
+    expect(lot).toMatchObject({ lifecycle_status_code: 'WAITING', inbound_lot_id: null });
+  });
+
   it('US2-1 첫 스캔이 새 입하 LOT(RECEIVING)을 열고 다음 둘은 붙는다 — 줄 3,000·검사 대기·보류·P/O 배정 없음·IQC 요청 없음', async () => {
     const { lots } = await issueMaterialLots(fx, batch(ids.supplierS, ids.itemA, 3));
     const first = await mobilePost(RECEIVE).send(receiveBody(fx, [{ lotId: lots[0].lotId }])).expect(201);

@@ -7430,6 +7430,11 @@
       "description": "발행 회차. 1 이 최초이고 2 이상이 재발행이다. 서버가 매긴다.",
       "example": 2
      },
+     "copies": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "이 발행으로 찍은 장수"
+     },
      "reissueReasonCode": {
       "type": [
        "string",
@@ -7704,6 +7709,12 @@
          ],
          "format": "int64",
          "example": 90101
+        },
+        "copies": {
+         "type": "integer",
+         "minimum": 1,
+         "maximum": 500,
+         "description": "같은 라벨을 찍을 장수. 안 보내면 1. 몇 장이든 발행 한 번(회차 하나)이고, 처음 발행이면 사유가 필요 없다. 나중에 더 찍으면 재발행이라 사유가 필요하다. 서버는 그림 한 장을 주고 인쇄기에 장수를 넘기는 것은 화면이 한다. MATERIAL_LOT_LABEL 만 2 이상을 받고 나머지는 400. 근거: 사용자 결정 2026-12-29 · omf-mes-client#3200"
         }
        }
       }
