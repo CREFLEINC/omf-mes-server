@@ -75,10 +75,9 @@ export function forwardEndRows(graph: { nodes: readonly { nodeKey: string; kind:
     const shipments = shipmentsOf(lot.nodeKey);
     const stock = stockOf(lot.nodeKey);
     if (leaving.some((edge) => edge.kind === 'SPLIT' || edge.kind === 'REFILL') && shipments.length === 0 && stock.length === 0) continue;
-    const producedQty = (into.get(lot.nodeKey) ?? []).filter((edge) => edge.kind === 'PRODUCED').reduce((sum, edge) => sum + (edge.qty ?? 0), 0) || lot.qty;
     const fate = fateOf(lot.lot, shipments.length > 0, stock.length > 0);
     endRows.push({
-      lot: lot.lot, item: lot.item, producedQty, uomCode: lot.uomCode, fate,
+      lot: lot.lot, item: lot.item, producedQty: lot.qty, uomCode: lot.uomCode, fate,
       wipRemainingQty: fate === 'WIP_PENDING' ? (lot.lot.wipRemainingQty ?? null) : null,
       shipments, stock, viaWorkOrders: [...new Set(viaWorkOrders(lot.nodeKey))].sort(),
     });

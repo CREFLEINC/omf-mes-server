@@ -1,5 +1,7 @@
 import { Prisma } from '@prisma/client';
 
+import { WORK_ORDER_LOT_SOURCE } from './lot-source';
+
 /**
  * 생산 실적 → LOT 배분의 «현재» 규칙. 정정은 원본을 고치지 않고 정정본을 덧붙이며 정정본의 배분 행(0 포함)을 새로 쓴다.
  * 그래서 한 정정 체인에서 센 배분은 «배분 행을 가진 가장 늦은 실적»의 것뿐이다 — 보통은 잎(아무도 정정하지 않은 실적)이고,
@@ -26,6 +28,11 @@ export function liveAllocationSqlText(alias: string): string {
 export function liveAllocatedSumSqlText(lotRef: string): string {
   return `(SELECT SUM(la.allocated_qty) FROM production.production_result_lot_allocation la
             WHERE la.lot_id = ${lotRef} AND ${liveAllocationSqlText('la')})`;
+}
+
+/** 생산 LOT 의 만든 수량 — 현재 배분 합, 배분 행이 없으면 처음 수량(라벨 수량과 같은 규칙). 나눈 LOT·자재 LOT 은 처음 수량이다. `lot` 은 LOT 별칭이다. */
+export function madeQtySqlText(lot: string): string {
+  return `CASE WHEN ${lot}.source_type_code = '${WORK_ORDER_LOT_SOURCE}' THEN COALESCE(${liveAllocatedSumSqlText(`${lot}.lot_id`)}, ${lot}.initial_qty) ELSE ${lot}.initial_qty END`;
 }
 
 /** LOT 별 현재 배분 합. 배분 행이 없는 LOT 은 키가 없다(0 행만 있는 LOT 은 0 이다). */

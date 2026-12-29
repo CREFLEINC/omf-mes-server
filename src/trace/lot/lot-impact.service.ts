@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 
-import { CONSUMED_RELATION, WORK_ORDER_LOT_SOURCE, lotWithSplitDescendants, tracedWorkOrders } from '../../core/lot';
+import { CONSUMED_RELATION, WORK_ORDER_LOT_SOURCE, lotWithSplitDescendants, relationWorkOrderOf, tracedWorkOrders } from '../../core/lot';
 import { PrismaService } from '../../prisma/prisma.service';
 import { estimateBasis, linkBasisOf } from '../flow/flow-sql';
 import { workOrderTraceStates } from './final-close-state';
@@ -60,13 +60,22 @@ export class LotImpactService {
     const byRelation = ids.filter((id) => states.get(id) === 'FINAL' || (states.get(id) === 'LEGACY' && traced.has(id)));
     const related = byRelation.length === 0 ? [] : await this.prisma.lot_relation.findMany({
       where: { source_lot_id: { in: family }, relation_type_code: CONSUMED_RELATION },
-      distinct: ['source_lot_id', 'target_lot_id'],
       orderBy: [{ target_lot_id: 'asc' }, { source_lot_id: 'asc' }],
-      select: { source_lot_id: true, target_lot_id: true, lot_lot_relation_source_lot_idTolot: { select: { lot_no: true } } },
+      select: {
+        source_lot_id: true, target_lot_id: true, source_event_type_code: true, source_event_id: true,
+        lot_lot_relation_source_lot_idTolot: { select: { lot_no: true } }, lot_lot_relation_target_lot_idTolot: { select: { source_id: true } },
+      },
     });
     const sourcesOf = new Map<bigint, { lotId: number; lotNo: string }[]>();
+    // LOT 을 만든 W/O 가 아니라 이 자재를 쓴 W/O — 앞 W/O 의 LOT 을 이어 채운 W/O 의 자재도 그 LOT 에 닿는다. 두 W/O 가 다 썼으면 먼저 것이다.
+    const usedBy = new Map<bigint, bigint>();
     for (const row of related) {
+      const workOrderId = relationWorkOrderOf(row, row.lot_lot_relation_target_lot_idTolot.source_id);
+      if (!byRelation.includes(workOrderId)) continue;
+      const known = usedBy.get(row.target_lot_id);
+      if (known === undefined || workOrderId < known) usedBy.set(row.target_lot_id, workOrderId);
       const sources = sourcesOf.get(row.target_lot_id) ?? [];
+      if (sources.some((source) => source.lotId === Number(row.source_lot_id))) continue;
       sources.push({ lotId: Number(row.source_lot_id), lotNo: row.lot_lot_relation_source_lot_idTolot.lot_no });
       sourcesOf.set(row.target_lot_id, sources);
     }
@@ -75,13 +84,14 @@ export class LotImpactService {
         source_type_code: WORK_ORDER_LOT_SOURCE,
         OR: [
           { source_id: { in: legacy } },
-          { source_id: { in: byRelation }, lot_id: { in: [...sourcesOf.keys()] } },
+          { lot_id: { in: [...sourcesOf.keys()] } },
         ],
       },
-      orderBy: [{ source_id: 'asc' }, { lot_id: 'asc' }],
       select: { lot_id: true, lot_no: true, item_id: true, status_code: true, source_id: true },
     });
 
+    const workOrderOf = (row: { lot_id: bigint; source_id: bigint }) => Number(usedBy.get(row.lot_id) ?? row.source_id);
+    lots.sort((a, b) => workOrderOf(a) - workOrderOf(b) || Number(a.lot_id - b.lot_id));
     return {
       basis: estimateBasis(true, ids.map((id) => linkBasisOf(states.get(id) ?? 'OPEN', traced.has(id)))) ?? GENEALOGY_BASIS,
       workOrders,
@@ -90,8 +100,8 @@ export class LotImpactService {
         lotNo: row.lot_no,
         itemId: Number(row.item_id),
         statusCode: row.status_code,
-        workOrderId: Number(row.source_id),
-        workOrderNo: noOf.get(Number(row.source_id)) ?? '',
+        workOrderId: workOrderOf(row),
+        workOrderNo: noOf.get(workOrderOf(row)) ?? '',
         sourceLots: sourcesOf.get(row.lot_id) ?? [],
       })),
     };

@@ -1,4 +1,4 @@
-import { GraphStep, OQC_REMOVAL_SPLIT_SOURCE, SPLIT_RELATION, StepEdge, liveAllocatedSumSqlText } from '../../core/lot';
+import { GraphStep, OQC_REMOVAL_SPLIT_SOURCE, SPLIT_RELATION, StepEdge, lotWorkOrdersSqlText, relationWorkOrderSqlText } from '../../core/lot';
 import { PrismaService } from '../../prisma/prisma.service';
 import { FINAL_CLOSE_BASIS, TraceBasis } from '../lot/lot-genealogy-query.service';
 import { LIVE_CONSUMPTION, SHIPMENT_CANCELLED, forwardLinksSql } from '../flow/flow-sql';
@@ -47,9 +47,10 @@ export function forwardExpand(prisma: PrismaService): (frontier: string[]) => Pr
           GROUP BY mc.lot_id, mc.work_order_id ORDER BY MIN(mc.occurred_at), mc.work_order_id`, lots,
       ),
       prisma.$queryRawUnsafe<{ target_lot_id: bigint; work_order_id: bigint; basis: TraceBasis; qty: unknown }[]>(
-        `SELECT DISTINCT k.target_lot_id, k.work_order_id, k.basis,
-                ${liveAllocatedSumSqlText('k.target_lot_id')} AS qty
-           FROM (${forwardLinksSql('SELECT unnest($1::bigint[])')}) k ORDER BY k.work_order_id, k.target_lot_id`, lots,
+        `WITH k AS (SELECT DISTINCT target_lot_id, work_order_id, basis FROM (${forwardLinksSql('SELECT unnest($1::bigint[])')}) x)
+         SELECT k.target_lot_id, k.work_order_id, k.basis, m.qty
+           FROM k LEFT JOIN LATERAL (${lotWorkOrdersSqlText('k.target_lot_id')}) m ON m.work_order_id = k.work_order_id
+          ORDER BY k.work_order_id, k.target_lot_id`, lots,
       ),
       prisma.$queryRawUnsafe<{ source_lot_id: bigint; target_lot_id: bigint; qty: unknown }[]>(
         `SELECT r.source_lot_id, r.target_lot_id, r.relation_qty AS qty FROM trace.lot_relation r JOIN trace.lot t ON t.lot_id = r.target_lot_id
@@ -73,12 +74,12 @@ export function forwardExpand(prisma: PrismaService): (frontier: string[]) => Pr
       stockRows(prisma, lots),
       // 최종 마감 매칭(피처 017) — 이 LOT 이 그 W/O 생산 LOT 들에 덜어 준 자재 양. 매칭 줄만 자재 양이 있다.
       prisma.$queryRawUnsafe<{ lot_id: bigint; work_order_id: bigint; qty: unknown; uom_code: string | null; method: string | null }[]>(
-        `SELECT r.source_lot_id AS lot_id, t.source_id AS work_order_id, SUM(r.material_qty) AS qty, MAX(u.uom_code) AS uom_code,
+        `SELECT r.source_lot_id AS lot_id, ${relationWorkOrderSqlText('r', 't')} AS work_order_id, SUM(r.material_qty) AS qty, MAX(u.uom_code) AS uom_code,
                 MAX(r.allocation_method_code) AS method
            FROM trace.lot_relation r JOIN trace.lot t ON t.lot_id = r.target_lot_id LEFT JOIN mdm.uom u ON u.uom_id = r.material_uom_id
           WHERE r.source_lot_id = ANY($1::bigint[]) AND r.relation_type_code = 'CONSUMED' AND r.material_qty IS NOT NULL
             AND t.source_type_code = 'WORK_ORDER'
-          GROUP BY r.source_lot_id, t.source_id`, lots,
+          GROUP BY 1, 2`, lots,
       ),
       refillLinks(prisma, 'SOURCE', lots),
       defectPoolLinks(prisma, 'SOURCE', lots),

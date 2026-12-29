@@ -35477,7 +35477,8 @@
         },
         "workOrderId": {
          "type": "integer",
-         "format": "int64"
+         "format": "int64",
+         "description": "이 자재를 써서 그 LOT 을 채운 W/O — 앞 W/O 가 만든 LOT 을 이어 채웠으면 LOT 을 만든 W/O 와 다르다. 두 W/O 가 모두 이 자재를 썼으면 먼저 만든 W/O 다"
         },
         "workOrderNo": {
          "type": "string"
@@ -35573,7 +35574,7 @@
        "NOT_FINALIZED"
       ],
       "x-no-code-key": "서버 상수",
-      "description": "관련 W/O 가 모두 최종 마감 전이라 투입 자재를 보이지 않는다(빈 목록 · 「최종 마감 전」 · 피처 020 FR-023). 아니면 키가 없다"
+      "description": "LOT 을 채운 W/O 중 최종 마감 전인 것이 있어 투입 자재가 다 나오지 않았다(「최종 마감 전」 · 피처 020 FR-023). 두 W/O 가 채운 LOT 은 한쪽만 최종 마감됐어도 싣고, 그때 items 는 최종 마감된 W/O 몫만이다(사용자 결정 2026-12-29). 모두 최종 마감됐으면 키가 없다"
      },
      "items": {
       "type": "array",
@@ -41366,7 +41367,7 @@
      },
      "qty": {
       "type": "number",
-      "description": "LOT 처음 수량"
+      "description": "LOT 수량 — 생산 LOT 은 지금까지 담은 양품(정정 반영), 실적이 없으면 처음 수량이다. 자재 LOT·나눈 LOT 은 처음 수량이다"
      },
      "uomCode": {
       "type": "string"
@@ -41528,7 +41529,8 @@
       "$ref": "#/components/schemas/TraceTreeItem"
      },
      "qty": {
-      "type": "number"
+      "type": "number",
+      "description": "LOT 수량 — 생산 LOT 은 지금까지 담은 양품(정정 반영), 실적이 없으면 처음 수량이다. 자재 LOT·나눈 LOT 은 처음 수량이다. 재고 항목은 그 자리의 재고다"
      },
      "uomCode": {
       "type": "string"
@@ -41837,7 +41839,7 @@
        "number",
        "null"
       ],
-      "description": "투입량·배분량·분할량·실적 배분 합"
+      "description": "투입량·배분량·분할량·그 W/O 가 담은 양품. 한 LOT 을 두 W/O 가 채웠으면 PRODUCED·PRODUCED_BY 줄이 W/O 마다 하나씩이다(사용자 결정 2026-12-29)"
      },
      "basis": {
       "type": "string",
@@ -41965,7 +41967,7 @@
      },
      "producedQty": {
       "type": "number",
-      "description": "실적 배분 합(분리·분할 자식은 그 LOT 수량)"
+      "description": "LOT 수량 — 두 W/O 가 채운 LOT 은 둘을 합친 수량이다(분리·분할 자식은 그 LOT 수량)"
      },
      "uomCode": {
       "type": "string"

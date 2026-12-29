@@ -1,6 +1,7 @@
 import { PageRequest } from '../../common/pagination';
 import { CONSUMED_RELATION } from '../../core/lot/lot-genealogy';
 import { WORK_ORDER_LOT_SOURCE } from '../../core/lot/lot-source';
+import { WORK_ORDER_FINAL_CLOSE_EVENT, relationWorkOrderSqlText } from '../../core/lot/lot-work-orders';
 import { PrismaService } from '../../prisma/prisma.service';
 import { finalizedSql, legacySql } from '../lot/final-close-state';
 import { FINAL_CLOSE_BASIS, GENEALOGY_BASIS, TraceBasis, WORK_ORDER_BASIS } from '../lot/lot-genealogy-query.service';
@@ -41,7 +42,8 @@ export function linkBasisOf(state: 'FINAL' | 'LEGACY' | 'OPEN', traced: boolean)
 /** 계보가 한 줄이라도 있는 W/O 인가 — `tracedWorkOrders` 와 같은 판정. `workOrder` 는 W/O id 를 내는 SQL 식이다. */
 export function tracedSql(workOrder: string): string {
   return `EXISTS (SELECT 1 FROM trace.lot_relation tr JOIN trace.lot tt ON tt.lot_id = tr.target_lot_id
-                   WHERE tr.relation_type_code = ${CONSUMED} AND tt.source_type_code = ${WO} AND tt.source_id = ${workOrder})`;
+                   WHERE tr.relation_type_code = ${CONSUMED} AND tr.source_event_type_code <> '${WORK_ORDER_FINAL_CLOSE_EVENT}'
+                     AND tt.source_type_code = ${WO} AND tt.source_id = ${workOrder})`;
 }
 
 const HAS_PRODUCTION = (lot: string) =>
@@ -59,14 +61,15 @@ export function traceBasisSql(workOrder: string): string {
  * 최종 마감 전 W/O 로는 잇지 않는다(FR-005). 최종 마감 매칭 줄은 자재 양·단위·방식을 함께 낸다(배포 전 줄은 NULL).
  */
 export function forwardLinksSql(sources: string): string {
+  const usedBy = relationWorkOrderSqlText('r', 't');
   return `
-    SELECT r.source_lot_id, r.target_lot_id, t.source_id AS work_order_id,
-           CASE WHEN t.source_type_code = ${WO} AND NOT ${legacySql('t.source_id')} THEN '${FINAL_CLOSE_BASIS}' ELSE '${GENEALOGY_BASIS}' END AS basis,
+    SELECT r.source_lot_id, r.target_lot_id, ${usedBy} AS work_order_id,
+           CASE WHEN t.source_type_code = ${WO} AND NOT ${legacySql(usedBy)} THEN '${FINAL_CLOSE_BASIS}' ELSE '${GENEALOGY_BASIS}' END AS basis,
            r.material_qty, r.material_uom_id, CASE WHEN r.material_qty IS NULL THEN NULL ELSE r.allocation_method_code END AS allocation_method_code
       FROM trace.lot_relation r
       JOIN trace.lot t ON t.lot_id = r.target_lot_id
      WHERE r.relation_type_code = ${CONSUMED} AND r.source_lot_id IN (${sources})
-       AND (t.source_type_code <> ${WO} OR ${finalizedSql('t.source_id')})
+       AND (t.source_type_code <> ${WO} OR ${finalizedSql(usedBy)})
     UNION
     SELECT DISTINCT mc.lot_id, pl.lot_id, mc.work_order_id, '${WORK_ORDER_BASIS}', NULL::numeric, NULL::bigint, NULL::varchar
       FROM production.material_consumption mc
