@@ -409,6 +409,11 @@ describe('POP 생산 실적 불량 유형 (e2e)', () => {
       order_qty: 100, uom_id: uom.uom_id, status_code: 'RELEASED', production_line_id: line.production_line_id,
       released_at: new Date(OCCURRED_AT),
     } })).work_order_id;
+    // 양품은 W/O 의 하나뿐인 LOT 에 담긴다 — LOT 이 없으면 실적을 받지 않는다.
+    await prisma.lot.create({ data: {
+      lot_no: `${PREFIX}-LOT`, item_id: item.item_id, lot_type_code: 'PRODUCTION', plant_id: plant.plant_id, initial_qty: 100, uom_id: uom.uom_id,
+      source_type_code: 'WORK_ORDER', source_id: ids.workOrder, status_code: 'INSPECTION_PENDING', lifecycle_status_code: 'WAITING', work_order_lot_seq: 1,
+    } });
     ids.mold = (await prisma.mold.create({ data: {
       plant_id: plant.plant_id, mold_code: `${PREFIX}-MOLD`, mold_name: '실적불량금형', status_code: 'ACTIVE', tool_type_code: 'MOLD',
     } })).mold_id;
@@ -445,7 +450,11 @@ describe('POP 생산 실적 불량 유형 (e2e)', () => {
       `DELETE FROM quality.defect_record WHERE work_order_id IN (${workOrders})`,
       `DELETE FROM app.approval_request WHERE target_type_code = 'PRODUCTION_RESULT'
         AND target_id IN (SELECT production_result_id FROM production.production_result WHERE work_order_id IN (${workOrders}))`,
+      `DELETE FROM production.production_result_lot_allocation WHERE lot_id IN (SELECT lot_id FROM trace.lot WHERE lot_no LIKE '${PREFIX}%')`,
       `DELETE FROM production.production_result WHERE work_order_id IN (${workOrders})`,
+      `DELETE FROM trace.lot_lifecycle_history WHERE lot_id IN (SELECT lot_id FROM trace.lot WHERE lot_no LIKE '${PREFIX}%')`,
+      `DELETE FROM trace.lot_status_event WHERE lot_id IN (SELECT lot_id FROM trace.lot WHERE lot_no LIKE '${PREFIX}%')`,
+      `DELETE FROM trace.lot WHERE lot_no LIKE '${PREFIX}%'`,
       `DELETE FROM production.work_session WHERE work_order_id IN (${workOrders})`,
       `DELETE FROM production.work_order WHERE work_order_no LIKE '${PREFIX}%'`,
       `DELETE FROM mdm.mold WHERE mold_code LIKE '${PREFIX}%'`,

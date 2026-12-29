@@ -12,6 +12,7 @@ import { configureApp } from '../src/app.setup';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { FinalCloseFixture } from './support/final-close-fixture';
 import { contractValidator } from './support/wip-lot-fixture';
+import { preIssueLots } from './support/pre-issued-lots';
 
 const PREFIX = 'COR21';
 const CONTRACT = 'production-02생산실행.json';
@@ -74,6 +75,7 @@ describe('ERP W/O 수량을 만든 양으로 센다 (e2e)', () => {
       production_line_id: fx.wip.ids.line, default_wip_location_id: place, default_fg_location_id: place, default_scrap_location_id: place,
     } });
     await post(`/production/work-orders/${workOrderId}:release`, { lotSize: 1000 }, await fx.version(workOrderId)).expect(200);
+    await preIssueLots(app, workOrderId);
     await fx.wip.backdateRelease(workOrderId);
   }
   /** 배포한 W/O 에 양품 `good` 을 올린다 — 실적 id 를 낸다. */

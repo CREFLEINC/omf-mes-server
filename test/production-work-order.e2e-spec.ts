@@ -7,7 +7,7 @@
  *
  * ⛔ 계약이 403 을 선언한 것은 `validation` 하나뿐이라 그 자리만 권한 가드가 본다 — 나머지
  *   넷은 로그인 세션만으로 통과한다. 그래서 사용자가 둘이다(권한 있음·없음).
- * 확정·배포 `:release` + 생산LOT 선발행 + 자재 출고요청 자동 발행(I-6 PR ⑤b)을 잇는다.
+ * 확정·배포 `:release` + 자재 출고요청 자동 발행(I-6 PR ⑤b)을 잇는다.
  *
  * ⭐ 마스터 픽스처는 **직접 INSERT** 한다 — 시드가 얇아(품목·공정·라우팅·BOM·작업자·근무조
  *   0행) 이 스위트가 다 심는다.
@@ -30,6 +30,7 @@ import { lockEquipmentOccupancy } from '../src/production/work-order/equipment-o
 import { WorkOrderResourcePlanService } from '../src/production/work-order/work-order-resource-plan.service';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { expectOnceAfterFailure } from './support/resend-after-failure';
+import { preIssueLots } from './support/pre-issued-lots';
 
 const LOGIN_ID = 'e2e-wo-probe';
 const NOPERM_ID = 'e2e-wo-noperm';
@@ -1268,7 +1269,7 @@ describe('W/O 상세·4M 계획 배정 조회 (e2e)', () => {
         include: { material_issue_request_line: { orderBy: { line_no: 'asc' } } },
       });
 
-    it('배포 — 슬롯 N 개가 `WAITING` 으로 생기고 상태가 `RELEASED` 다', async () => {
+    it('배포 — LOT 을 만들지 않고 LOT 크기만 적으며 상태가 `RELEASED` 다 (사용자 결정 2026-12-29)', async () => {
       const workOrderId = await planned();
 
       const response = await request(app.getHttpServer())
@@ -1287,6 +1288,15 @@ describe('W/O 상세·4M 계획 배정 조회 (e2e)', () => {
       expect(response.body.operationSettingsSnapshot).toEqual({});
       expect(validator('POST /production/work-orders/{workOrderId}:release')(response.body)).toBe(true);
 
+      expect(response.body.lotSize).toBe(30);
+      expect(await slots(workOrderId)).toEqual([]);
+    });
+
+    it('배포 — 재작업 W/O 는 LOT 을 미리 만든다: 재작업 실적 화면이 있는 LOT 에서 고른다', async () => {
+      const workOrderId = await planned({ work_order_type_code: 'REWORK' });
+
+      await call(workOrderId, 30).expect(200);
+
       const lots = await slots(workOrderId);
       // 100 ÷ 30 → 4슬롯이고 마지막만 나머지다. 합이 지시수량과 정확히 같다.
       expect(lots.map((lot) => lot.initial_qty.toNumber())).toEqual([30, 30, 30, 10]);
@@ -1302,8 +1312,8 @@ describe('W/O 상세·4M 계획 배정 조회 (e2e)', () => {
       expect(held).toBe(0);
     });
 
-    it('배포 — 라인이 있으면 공장은 여전히 계획 한 축으로 풀린다', async () => {
-      const workOrderId = await planned();
+    it('배포 — 재작업 LOT 의 공장은 계획의 공장이다', async () => {
+      const workOrderId = await planned({ work_order_type_code: 'REWORK' });
 
       await call(workOrderId, 100).expect(200);
 
@@ -1313,7 +1323,6 @@ describe('W/O 상세·4M 계획 배정 조회 (e2e)', () => {
       const lots = await slots(workOrderId);
       expect(lots).toHaveLength(1);
       expect(lots[0].plant_id).toBe(ids.plant);
-      expect((await requests(workOrderId))[0].destination_location_id).toBeNull();
     });
 
     /**
@@ -1345,7 +1354,6 @@ describe('W/O 상세·4M 계획 배정 조회 (e2e)', () => {
 
         const row = await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: BigInt(workOrderId) } });
         expect([row.released_at === null, Number(row.production_line_id)]).toEqual([false, Number(ids.productionLine)]);
-        expect(await slots(workOrderId)).toHaveLength(1);
       } finally {
         await prisma.item_production_line.delete({ where: { item_production_line_id: link.item_production_line_id } });
       }
@@ -1426,13 +1434,12 @@ describe('W/O 상세·4M 계획 배정 조회 (e2e)', () => {
       expect(lines.map((line) => line.bom_component_id === null)).toEqual([false, false]);
     });
 
-    it('배포 — 긴급 W/O 는 슬롯은 생기고 출고요청은 0건이다', async () => {
+    it('배포 — 긴급 W/O 는 LOT 도 출고요청도 0건이다', async () => {
       const workOrderId = await planned({ work_order_type_code: 'EMERGENCY' });
 
       await call(workOrderId, 40).expect(200);
 
-      // 긴급 경로에서도 선발행은 «일어난다» — 현장이 정상 경로 화면을 재사용한다(계약).
-      expect((await slots(workOrderId)).map((lot) => lot.initial_qty.toNumber())).toEqual([40, 40, 20]);
+      expect(await slots(workOrderId)).toEqual([]);
       expect(await requests(workOrderId)).toEqual([]);
     });
 
@@ -1454,7 +1461,7 @@ describe('W/O 상세·4M 계획 배정 조회 (e2e)', () => {
     });
 
     it('배포 — 같은 멱등키 재전송이 슬롯을 두 벌 만들지 않는다', async () => {
-      const workOrderId = await planned();
+      const workOrderId = await planned({ work_order_type_code: 'REWORK' });
       const key = randomUUID();
 
       const first = await call(workOrderId, 100, '1', key).expect(200);
@@ -1462,7 +1469,6 @@ describe('W/O 상세·4M 계획 배정 조회 (e2e)', () => {
 
       expect(again.body).toEqual(first.body);
       expect(await slots(workOrderId)).toHaveLength(1);
-      expect(await requests(workOrderId)).toHaveLength(1);
     });
 
     it('배포 — 배포된 W/O 를 다시 배포하면 400 이다', async () => {
@@ -1472,7 +1478,7 @@ describe('W/O 상세·4M 계획 배정 조회 (e2e)', () => {
       // 전이표의 `from` 밖이다 — 409 가 아니라 400 이고 재로드해도 안 풀린다(§1-6).
       const again = await call(workOrderId, 100, '2').expect(400);
       expect(again.body.errors[0]).toMatchObject({ code: 'STATE_LOCKED' });
-      expect(await slots(workOrderId)).toHaveLength(1);
+      expect(await requests(workOrderId)).toHaveLength(1);
     });
 
     it('배포 — 실패하면 슬롯·요청이 하나도 안 남는다', async () => {
@@ -1510,7 +1516,7 @@ describe('W/O 상세·4M 계획 배정 조회 (e2e)', () => {
       return workOrderId;
     }
 
-    /** 배포까지만 — 관리웹 취소는 작업 시작 뒤를 막는다(사용자 결정 2026-12-17). */
+    /** 배포까지만 — 관리웹 취소는 작업 시작 뒤를 막는다(사용자 결정 2026-12-17). LOT 폐번을 보려고 대기 LOT 을 채워 둔다. */
     async function released(lotSize = 100): Promise<number> {
       const row = await prisma.work_order.create({
         data: {
@@ -1536,6 +1542,7 @@ describe('W/O 상세·4M 계획 배정 조회 (e2e)', () => {
         .set('If-Match', '1')
         .send({ lotSize })
         .expect(200);
+      await preIssueLots(app, BigInt(workOrderId));
       return workOrderId;
     }
 
@@ -1637,8 +1644,7 @@ describe('W/O 상세·4M 계획 배정 조회 (e2e)', () => {
       expect(detail.body).toMatchObject({ statusCode: 'RELEASED' });
       // 마감 전이라 아웃박스가 비었다 — 계약 ⌜마감 전에는 비어 있다⌝ 라 키 자체가 없다.
       expect(Object.keys(detail.body)).not.toContain('erpMessageQueued');
-      expect(detail.body.preIssuedLots).toEqual({ slotCount: 3, withResultCount: 0, withoutResultCount: 3 });
-      expect((await slots(workOrderId)).map((lot) => lot.lifecycle_status_code)).toEqual(['WAITING', 'WAITING', 'WAITING']);
+      expect(detail.body.preIssuedLots).toEqual({ slotCount: 0, withResultCount: 0, withoutResultCount: 0 });
       expect(await prisma.material_issue_request.count({ where: { work_order_id: BigInt(workOrderId) } })).toBe(1);
     });
 

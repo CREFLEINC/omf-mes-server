@@ -85,9 +85,8 @@ describe('재작업 W/O — 원래 LOT 유지 (e2e)', () => {
     expect(await pqcRequests(workOrderId)).toBe(0);
     expect(await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: workOrderId } }))
       .toMatchObject({ status_code: 'RELEASED', in_process_location_id: null, consumption_reconcile: false });
-    // 같은 품목의 양산 W/O 는 그대로 LOT 과 PQC 의뢰를 만들고 자재를 요청한다.
+    // 같은 품목의 양산 W/O 는 그대로 PQC 의뢰를 만들고 자재를 요청한다.
     const normal = await fx.releasedWorkOrder('x_10', 25);
-    expect(normal.lots).toHaveLength(1);
     expect(await issueRequests(normal.workOrderId)).toBe(1);
     expect(await pqcRequests(normal.workOrderId)).toBe(1);
   });

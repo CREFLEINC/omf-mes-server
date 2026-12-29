@@ -430,7 +430,7 @@ export class ProductionResultService {
 
   /**
    * LOT 을 고르지 않은 양품은 생산 LOT 이 하나면 그 LOT 에 모두 담는다(사용자 결정 2026-12-20) — 아무 LOT 에도 담지 않으면 마감이 그 LOT 을
-   * 폐번해 양품을 입고할 길이 없다. 여럿이면 고르게 하고, 생산 LOT 이 없는 W/O 는 그대로 받는다. 일부만 담은 배분은 고치지 않는다.
+   * 폐번해 양품을 입고할 길이 없다. 여럿이면 고르게 하고, 하나도 없으면 받지 않는다(사용자 결정 2026-12-29). 일부만 담은 배분은 고치지 않는다.
    */
   private async allocationsOf(tx: Tx, prepared: PreparedResult): Promise<readonly ResultLotAllocation[]> {
     const { body, allocations, quantities } = prepared;
@@ -446,8 +446,9 @@ export class ProductionResultService {
       },
       select: { lot_id: true }, take: 2,
     });
+    if (lots.length === 0) throw one(field('lotAllocations', ERROR_CODE.REQUIRED, '양품을 담을 LOT 이 없습니다. 현재 LOT 을 다시 불러온 뒤 저장해 주세요.'));
     if (lots.length > 1) throw one(field('lotAllocations', ERROR_CODE.REQUIRED, '양품을 담을 생산 LOT 을 골라 주세요.'));
-    return lots.map((lot) => ({ lotId: Number(lot.lot_id), allocatedQty: quantities.good_qty }));
+    return [{ lotId: Number(lots[0].lot_id), allocatedQty: quantities.good_qty }];
   }
 
   /** FK 존재 검증 — 없으면 400 `INVALID` 다. `P2003` 으로 흘리면 어느 칸인지 못 짚는다. */

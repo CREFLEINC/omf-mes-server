@@ -11,6 +11,7 @@ import { configureApp } from '../src/app.setup';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { FinalCloseFixture } from './support/final-close-fixture';
 import { InProcessPlace, ensureInProcessWarehouse, inProcessWorkOrder } from './support/in-process-fixture';
+import { preIssueLots } from './support/pre-issued-lots';
 
 const AT = (hour: number) => `2026-11-25T${String(hour).padStart(2, '0')}:00:00.000Z`;
 
@@ -60,6 +61,7 @@ describe('재공 재고 — 반제품 완성에서 완제품 최종 마감까지
       default_wip_location_id: fx.wip.ids.location, default_fg_location_id: fx.wip.ids.location, default_scrap_location_id: fx.wip.ids.location,
     } });
     const released = await fx.wip.release(row.work_order_id, 10).expect(200);
+    await preIssueLots(app, row.work_order_id);
     await fx.wip.backdateRelease(row.work_order_id);
     return { workOrderId: row.work_order_id, body: released.body };
   }

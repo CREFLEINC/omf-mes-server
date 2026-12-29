@@ -394,20 +394,29 @@ describe('W/O 확정·배포 (I-6 PR ⑤b)', () => {
     expect(harness.inspectionRequests).toEqual([]);
   });
 
-  it('US1-2·FR-001 — 마지막 공정 W/O 의 선발행 슬롯은 PRODUCTION 이다', async () => {
-    const harness = stub({ operationSeq: 30, lastSeq: 30 });
+  it('US1-2·FR-001 — 마지막 공정 재작업 W/O 의 선발행 슬롯은 PRODUCTION 이다', async () => {
+    const harness = stub({ typeCode: 'REWORK', operationSeq: 30, lastSeq: 30 });
 
     await release(harness);
 
     expect(harness.lots.map((lot) => lot.lot_type_code)).toEqual(['PRODUCTION', 'PRODUCTION']);
   });
 
-  it('US1-1·FR-001 — 마지막이 아닌 공정 W/O 의 선발행 슬롯은 WIP(반제품)다', async () => {
-    const harness = stub({ operationSeq: 10, lastSeq: 30 });
+  it('US1-1·FR-001 — 마지막이 아닌 공정 재작업 W/O 의 선발행 슬롯은 WIP(반제품)다', async () => {
+    const harness = stub({ typeCode: 'REWORK', operationSeq: 10, lastSeq: 30 });
 
     await release(harness);
 
     expect(harness.lots.map((lot) => lot.lot_type_code)).toEqual(['WIP', 'WIP']);
+  });
+
+  it('배포 — 생산 LOT 을 만들지 않고 LOT 크기만 적는다', async () => {
+    const harness = stub({});
+
+    await release(harness);
+
+    expect(harness.lots).toEqual([]);
+    expect(harness.updated[0]).toMatchObject({ status_code: 'RELEASED', lot_size: 50 });
   });
 
   it('배포 — 스크랩 위치가 없어도 배포한다', async () => {
@@ -429,8 +438,6 @@ describe('W/O 확정·배포 (I-6 PR ⑤b)', () => {
 
     await release(harness);
 
-    // 슬롯은 «생긴다» — 긴급 경로에서도 선발행은 일어난다(계약).
-    expect(harness.lots).toHaveLength(2);
     expect(harness.updated[0]).toMatchObject({ status_code: 'RELEASED' });
     // ⑨를 통째로 건너뛰므로 BOM 을 읽지도, 번호를 뽑지도 않는다.
     expect(harness.componentWheres).toEqual([]);
@@ -574,7 +581,9 @@ describe('W/O 확정·배포 (I-6 PR ⑤b)', () => {
       await release(harness);
 
       expect(harness.periods).toEqual(['2026-12-13', '2026-12-13']);
-      expect(harness.lots.map((lot) => String(lot.lot_no).slice(7, 15))).toEqual(['20261213', '20261213']);
+      const rework = stub({ typeCode: 'REWORK' });
+      await release(rework);
+      expect(rework.lots.map((lot) => String(lot.lot_no).slice(7, 15))).toEqual(['20261213', '20261213']);
     } finally {
       jest.useRealTimers();
     }

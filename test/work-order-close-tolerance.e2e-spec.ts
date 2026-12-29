@@ -11,6 +11,7 @@ import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { FinalCloseFixture } from './support/final-close-fixture';
+import { preIssueLots } from './support/pre-issued-lots';
 
 const PREFIX = 'CTL24';
 const AT = '2026-12-01T01:00:00.000Z';
@@ -68,6 +69,7 @@ describe('W/O 마감 허용 범위 % (e2e)', () => {
         production_line_id: fx.wip.ids.line, default_wip_location_id: place, default_fg_location_id: place, default_scrap_location_id: place,
       } });
       await post(`/production/work-orders/${workOrderId}:release`, { lotSize: 1000 }, await fx.version(workOrderId)).expect(200);
+      await preIssueLots(app, workOrderId);
       await fx.wip.backdateRelease(workOrderId);
       works.push(workOrderId);
     }

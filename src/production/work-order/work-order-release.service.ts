@@ -173,25 +173,7 @@ export class WorkOrderReleaseService {
       },
     });
 
-    const plantId = Number(plan.plan.production_order.plant_id);
-    const lotNos = await nextMesLotNos(tx, plantId, plan.businessDate, plan.qtys.length);
-    // 마지막이 아닌 공정의 산출은 반제품이다 — 다음 공정에 투입된다(피처 016 R-1). 이미 발행된 슬롯은 바꾸지 않는다.
-    const last = await isLastOperation(tx, plan.row.routing_operation);
-    await this.lots.preIssueWithin(
-      tx,
-      {
-        workOrderId: BigInt(workOrderId),
-        plantId,
-        itemId: Number(plan.row.item_id),
-        uomId: Number(plan.row.uom_id),
-        bomId: Number(plan.plan.bom_id),
-        bomVersion: plan.plan.bom.bom_version,
-        lotTypeCode: last ? PRODUCTION_LOT_TYPE : WIP_LOT_TYPE,
-        lotNos,
-        qtys: plan.qtys,
-      },
-      appUserId,
-    );
+    if (plan.qtys.length > 0) await this.preIssueLots(tx, workOrderId, plan, appUserId);
 
     if (pqc !== null) {
       await writePqcRequest(
@@ -220,6 +202,26 @@ export class WorkOrderReleaseService {
     // 자동 흐름의 W/O 는 사람이 인계받지 않는다 — 추적 시스템이 목록에서 가져간다(사용자 2026-11-16).
     if (!plan.plan.created_automatically) await this.workOrderNotices.released(tx, BigInt(workOrderId));
     return waiting;
+  }
+
+  private async preIssueLots(tx: Tx, workOrderId: number, plan: ReleasePlan, appUserId: number | null): Promise<void> {
+    const plantId = Number(plan.plan.production_order.plant_id);
+    await this.lots.preIssueWithin(
+      tx,
+      {
+        workOrderId: BigInt(workOrderId),
+        plantId,
+        itemId: Number(plan.row.item_id),
+        uomId: Number(plan.row.uom_id),
+        bomId: Number(plan.plan.bom_id),
+        bomVersion: plan.plan.bom.bom_version,
+        // 마지막이 아닌 공정의 산출은 반제품이다 — 다음 공정에 투입된다(피처 016 R-1).
+        lotTypeCode: (await isLastOperation(tx, plan.row.routing_operation)) ? PRODUCTION_LOT_TYPE : WIP_LOT_TYPE,
+        lotNos: await nextMesLotNos(tx, plantId, plan.businessDate, plan.qtys.length),
+        qtys: plan.qtys,
+      },
+      appUserId,
+    );
   }
 
   private async issueRequest(

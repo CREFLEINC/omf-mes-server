@@ -64,12 +64,14 @@ export interface ReleasePlan {
   fillsLine: boolean;
   /** 공장·BOM 스냅샷의 단일 출처(R-7) — 400 을 먼저 걸러 non-null 로 좁혀 둔다. */
   plan: NonNullable<ReleaseRow['production_plan']>;
-  /** 슬롯 N 개의 계획 수량 — 합이 지시수량과 정확히 같다. */
   /** 원래 LOT 을 쓰는 재작업 W/O — 생산 LOT 도 PQC 의뢰도 만들지 않는다. */
   keepsSourceLot: boolean;
   /** LOT 하나에 담는 수량. `keepsSourceLot` 이면 LOT 을 만들지 않아 null 이다. */
   lotSize: number | null;
-  /** 선발행 LOT 마다의 수량. `keepsSourceLot` 이면 비어 있다. */
+  /**
+   * 배포할 때 만들 LOT 마다의 수량. 보통은 비어 있다 — 생산 LOT 은 실적을 저장할 때 하나씩 만든다(사용자 결정 2026-12-29).
+   * 추적 시스템 연동 W/O(실적이 LOT 하나를 찾아 담는다)와 재작업 W/O(실적 화면이 있는 LOT 에서 고른다)만 미리 만든다.
+   */
   qtys: Prisma.Decimal[];
   businessDate: string;
   /** 공장 현지 오늘 — 품목 환산의 유효일이자 배포 때 넣은 환산의 시작일. */
@@ -160,7 +162,7 @@ export async function releasePlan(
   // 채번보다 «앞»이다 — `lotSize ≤ 0` 이면 여기서 400 이 나고 번호를 안 뽑는다.
   const slots = slotQtys(row.order_qty, new Prisma.Decimal(lotSize));
   const keepsSourceLot = await keepsReworkSourceLot(prisma, BigInt(workOrderId));
-  const qtys = keepsSourceLot ? [] : slots;
+  const qtys = !keepsSourceLot && (tracking || row.work_order_type_code === REWORK_TYPE) ? slots : [];
   const components = await bomComponents(prisma, row, plan.bom_id);
   const plantId = plan.production_order.plant_id;
   const plantToday = localDate(new Date(), plan.production_order.plant.timezone_code);
