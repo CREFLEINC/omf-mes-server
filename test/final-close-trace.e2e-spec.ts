@@ -134,7 +134,8 @@ describe('피처 017 최종 마감 — 추적 (e2e)', () => {
     const inputs = (lotId: bigint) => fx.http().get(`/api/trace/lots/${lotId}/input-materials`).set('Cookie', fx.cookie);
     const affected = (lotId: bigint) => fx.http().get(`/api/trace/lots/${lotId}/affected-production-lots`).set('Cookie', fx.cookie);
     const blocked = await inputs(s.p1).expect(200);
-    expect(blocked.body).toEqual({ basis: 'FINAL_CLOSE_ESTIMATE', items: [], traceBlockedCode: 'NOT_FINALIZED' });
+    const pendingWorkOrders = [expect.objectContaining({ workOrderId: Number(s.workOrderId) })];
+    expect(blocked.body).toEqual({ basis: 'FINAL_CLOSE_ESTIMATE', items: [], traceBlockedCode: 'NOT_FINALIZED', pendingWorkOrders });
     conformsTo('/trace/lots/{lotId}/input-materials', 'get', blocked.body);
     expect((await affected(s.a1.lotId).expect(200)).body.items).toEqual([]);
     expect((await fx.finalize(s.workOrderId)).status).toBe(200);
@@ -155,13 +156,14 @@ describe('피처 017 최종 마감 — 추적 (e2e)', () => {
     await prisma.serial_number.create({ data: { serial_no: serialNo, item_id: fx.wip.ids.itemX, lot_id: s.p2, status_code: 'REGISTERED', produced_at: new Date(AT(4)) } });
     const inputs = () => fx.http().get(`/api/trace/serial-numbers/${serialNo}/input-materials`).set('Cookie', fx.cookie).expect(200);
     const used = (lotId: bigint) => fx.http().get(`/api/trace/lots/${lotId}/used-serials`).set('Cookie', fx.cookie).expect(200);
-    expect((await inputs()).body).toEqual({ basis: 'FINAL_CLOSE_ESTIMATE', items: [], traceBlockedCode: 'NOT_FINALIZED' });
+    const pendingWorkOrders = [expect.objectContaining({ workOrderId: Number(s.workOrderId) })];
+    expect((await inputs()).body).toEqual({ basis: 'FINAL_CLOSE_ESTIMATE', items: [], traceBlockedCode: 'NOT_FINALIZED', pendingWorkOrders });
     expect((await used(s.a2.lotId)).body).toMatchObject({ basis: 'FINAL_CLOSE_ESTIMATE', items: [], traceBlockedCode: 'NOT_FINALIZED' });
 
     expect((await fx.finalize(s.workOrderId)).status).toBe(200);
     // 매칭 P1 ← A-LOT1 100 · P2 ← A-LOT2 100 — 시리얼(P2)은 A-LOT2, A-LOT1 로 찾으면 시리얼이 없다.
     const after = await inputs();
-    expect(after.body).toEqual({ basis: 'FINAL_CLOSE_ESTIMATE', items: [expect.objectContaining({ lotId: Number(s.a2.lotId) })] });
+    expect(after.body).toEqual({ basis: 'FINAL_CLOSE_ESTIMATE', items: [expect.objectContaining({ lotId: Number(s.a2.lotId) })], pendingWorkOrders: [] });
     const hit = await used(s.a2.lotId);
     expect(hit.body).toMatchObject({ basis: 'FINAL_CLOSE_ESTIMATE', page: { total: 1 }, items: [expect.objectContaining({ serialNo, lotId: Number(s.p2) })] });
     expect(hit.body).not.toHaveProperty('traceBlockedCode');

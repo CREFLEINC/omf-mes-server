@@ -27,6 +27,11 @@ export const WORK_ORDER_BASIS = 'WORK_ORDER_ESTIMATE';
 export const FINAL_CLOSE_BASIS = 'FINAL_CLOSE_ESTIMATE';
 export type TraceBasis = typeof GENEALOGY_BASIS | typeof WORK_ORDER_BASIS | typeof FINAL_CLOSE_BASIS;
 
+export interface InputWorkOrderView {
+  workOrderId: number;
+  workOrderNo: string;
+}
+
 export interface InputMaterialView {
   lotId: number;
   lotNo: string;
@@ -34,11 +39,15 @@ export interface InputMaterialView {
   itemCode: string;
   itemName: string;
   fourMChange?: { changeTypeCode?: string; remarks?: string };
+  /** 이 자재 LOT 을 쓴 W/O — 두 W/O 가 채운 LOT 은 둘일 수 있다. */
+  workOrders: InputWorkOrderView[];
 }
 
 export interface InputMaterials {
   basis: TraceBasis;
   items: InputMaterialView[];
+  /** 최종 마감 전이라 자재가 아직 안 나온 W/O(client#3172) — 없으면 빈 배열. */
+  pendingWorkOrders: (InputWorkOrderView & { statusCode: string })[];
   /** 관련 W/O 가 모두 최종 마감 전이라 투입 자재를 볼 수 없다(피처 020 FR-023) — 아니면 키가 없다. */
   traceBlockedCode?: typeof NOT_FINALIZED;
 }
@@ -49,6 +58,12 @@ export interface UsedSerialView {
   lotId: number;
   lotNo: string;
   producedAt?: string;
+}
+
+/** 자재 LOT 하나를 W/O 하나가 썼다. */
+interface InputUse {
+  lotId: bigint;
+  workOrderId: bigint;
 }
 
 export type UsedSerials = PagedResponse<UsedSerialView> & { basis: TraceBasis; traceBlockedCode?: typeof NOT_FINALIZED };
@@ -68,7 +83,7 @@ export class LotGenealogyQueryService {
       select: { lot_id: true, source_type_code: true, source_id: true },
     });
     if (lot === null) throw new NotFoundException('없는 LOT 입니다.');
-    if (lot.source_type_code !== WORK_ORDER_LOT_SOURCE) return { basis: GENEALOGY_BASIS, items: [] };
+    if (lot.source_type_code !== WORK_ORDER_LOT_SOURCE) return { basis: GENEALOGY_BASIS, items: [], pendingWorkOrders: [] };
     return this.inputsOf(lot.lot_id, lot.source_id);
   }
 
@@ -85,21 +100,29 @@ export class LotGenealogyQueryService {
         select: { source_lot_id: true, source_event_type_code: true, source_event_id: true },
       }),
     ]);
-    const lotIds: bigint[] = [];
+    const uses: InputUse[] = [];
+    const pending: bigint[] = [];
     const bases: TraceBasis[] = [];
     for (const id of workOrderIds) {
       const state = states.get(id) ?? 'OPEN';
-      if (state === 'OPEN') continue;
+      if (state === 'OPEN') {
+        pending.push(id);
+        continue;
+      }
       const basis = state === 'FINAL' ? FINAL_CLOSE_BASIS : traced.has(id) ? GENEALOGY_BASIS : WORK_ORDER_BASIS;
       bases.push(basis);
-      lotIds.push(...(basis === WORK_ORDER_BASIS ? await this.inputLotIds(id)
-        : relations.filter((row) => relationWorkOrderOf(row, madeBy) === id).map((row) => row.source_lot_id)));
+      const lotIds = basis === WORK_ORDER_BASIS ? await this.inputLotIds(id)
+        : relations.filter((row) => relationWorkOrderOf(row, madeBy) === id).map((row) => row.source_lot_id);
+      uses.push(...lotIds.map((usedLotId) => ({ lotId: usedLotId, workOrderId: id })));
     }
     return {
       // 섞였으면 덜 정확한 근거다(`estimateBasis` 와 같은 순서).
       basis: [WORK_ORDER_BASIS, GENEALOGY_BASIS].find((one): one is TraceBasis => bases.includes(one as TraceBasis)) ?? FINAL_CLOSE_BASIS,
-      items: await this.materials(lotIds),
-      ...(bases.length < workOrderIds.length ? { traceBlockedCode: NOT_FINALIZED } : {}),
+      items: await this.materials(uses),
+      pendingWorkOrders: pending.length === 0 ? [] : (await this.prisma.work_order.findMany({
+        where: { work_order_id: { in: pending } }, select: { work_order_id: true, work_order_no: true, status_code: true }, orderBy: { work_order_id: 'asc' },
+      })).map((row) => ({ workOrderId: Number(row.work_order_id), workOrderNo: row.work_order_no, statusCode: row.status_code })),
+      ...(pending.length > 0 ? { traceBlockedCode: NOT_FINALIZED } : {}),
     };
   }
 
@@ -109,7 +132,7 @@ export class LotGenealogyQueryService {
       select: { produced_at: true, created_at: true, lot_id: true, lot: { select: { source_type_code: true, source_id: true } } },
     });
     if (serial === null) throw new NotFoundException('없는 시리얼입니다.');
-    if (serial.lot.source_type_code !== WORK_ORDER_LOT_SOURCE) return { basis: GENEALOGY_BASIS, items: [] };
+    if (serial.lot.source_type_code !== WORK_ORDER_LOT_SOURCE) return { basis: GENEALOGY_BASIS, items: [], pendingWorkOrders: [] };
     const workOrderId = serial.lot.source_id;
     // 피처 020 FR-023 — 시리얼이 속한 생산 LOT 의 투입 자재다. 배포 전 마감(LEGACY)이고 계보가 있는 W/O 만 투입 시각 창(017 결정 3)으로 좁힌다 —
     // 두 W/O 가 채운 LOT 은 시리얼이 어느 W/O 것인지 몰라 LOT 전체로 낸다.
@@ -118,7 +141,9 @@ export class LotGenealogyQueryService {
       return this.inputsOf(serial.lot_id, workOrderId);
     }
     const windows = await this.windowsOf(workOrderId);
-    return { basis: GENEALOGY_BASIS, items: await this.materials(lotsAt(windows, madeAt(serial)).map((w) => w.lotId)) };
+    return {
+      basis: GENEALOGY_BASIS, items: await this.materials(lotsAt(windows, madeAt(serial)).map((w) => ({ lotId: w.lotId, workOrderId }))), pendingWorkOrders: [],
+    };
   }
 
   /**
@@ -210,10 +235,13 @@ export class LotGenealogyQueryService {
     return rows.map((row) => row.lot_id);
   }
 
-  private async materials(lotIds: readonly bigint[]): Promise<InputMaterialView[]> {
-    if (lotIds.length === 0) return [];
+  private async materials(uses: readonly InputUse[]): Promise<InputMaterialView[]> {
+    if (uses.length === 0) return [];
+    const workOrders = await this.prisma.work_order.findMany({
+      where: { work_order_id: { in: [...new Set(uses.map((use) => use.workOrderId))] } }, select: { work_order_id: true, work_order_no: true }, orderBy: { work_order_id: 'asc' },
+    });
     const rows = await this.prisma.lot.findMany({
-      where: { lot_id: { in: [...new Set(lotIds)] } },
+      where: { lot_id: { in: [...new Set(uses.map((use) => use.lotId))] } },
       select: {
         lot_id: true,
         lot_no: true,
@@ -232,6 +260,9 @@ export class LotGenealogyQueryService {
         itemCode: row.item.item_code,
         itemName: row.item.item_name,
         ...(fourMChange === undefined ? {} : { fourMChange }),
+        workOrders: workOrders
+          .filter((workOrder) => uses.some((use) => use.lotId === row.lot_id && use.workOrderId === workOrder.work_order_id))
+          .map((workOrder) => ({ workOrderId: Number(workOrder.work_order_id), workOrderNo: workOrder.work_order_no })),
       };
     });
   }

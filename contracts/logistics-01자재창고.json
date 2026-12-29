@@ -35515,7 +35515,8 @@
      "lotNo",
      "itemId",
      "itemCode",
-     "itemName"
+     "itemName",
+     "workOrders"
     ],
     "description": "투입 자재 LOT 한 줄(서버 선행 · 장부 P-107 · omf-all-around#166).",
     "properties": {
@@ -35536,6 +35537,26 @@
      "itemName": {
       "type": "string"
      },
+     "workOrders": {
+      "type": "array",
+      "description": "이 자재 LOT 을 쓴 W/O — 두 W/O 가 채운 LOT 에서 같은 자재를 둘 다 썼으면 둘이다. 근거: 사용자 결정 2026-12-29",
+      "items": {
+       "type": "object",
+       "required": [
+        "workOrderId",
+        "workOrderNo"
+       ],
+       "properties": {
+        "workOrderId": {
+         "type": "integer",
+         "format": "int64"
+        },
+        "workOrderNo": {
+         "type": "string"
+        }
+       }
+      }
+     },
      "fourMChange": {
       "type": "object",
       "description": "4M 변경품이면 싣는다(장부 P-86 · #63). 아니면 칸이 없다. 변경 종류는 선택 — 없으면 키가 없다(#133 · 장부 P-105).",
@@ -35555,7 +35576,8 @@
     "type": "object",
     "required": [
      "basis",
-     "items"
+     "items",
+     "pendingWorkOrders"
     ],
     "description": "생산 LOT·시리얼의 투입 자재(서버 선행 · 장부 P-107 · omf-all-around#166).",
     "properties": {
@@ -35567,6 +35589,31 @@
        "FINAL_CLOSE_ESTIMATE"
       ],
       "description": "어떻게 셌는가 — LOT_GENEALOGY_ESTIMATE = 투입 시각 기준 계보(같은 W/O·같은 자재에서 다음 LOT 투입 전까지 · 추정) · WORK_ORDER_ESTIMATE = 계보가 없는 W/O(#166 배포 전 실적)가 섞여 그 W/O 의 생산 LOT 전부를 냈다. 근거: omf-all-around#166 (서버 선행 · 장부 P-107) FINAL_CLOSE_ESTIMATE = 최종 마감 일괄 매칭(투입 스캔·출고·앞 공정 반제품 순서로 덜어 냄, 추정 · 피처 017). 최종 마감 전 W/O 로는 잇지 않는다."
+     },
+     "pendingWorkOrders": {
+      "type": "array",
+      "description": "이 LOT 을 채웠지만 최종 마감 전이라 자재가 아직 안 나온 W/O. 모두 최종 마감됐거나 생산 LOT 이 아니면 빈 배열. 근거: 사용자 결정 2026-12-29",
+      "items": {
+       "type": "object",
+       "required": [
+        "workOrderId",
+        "workOrderNo",
+        "statusCode"
+       ],
+       "properties": {
+        "workOrderId": {
+         "type": "integer",
+         "format": "int64"
+        },
+        "workOrderNo": {
+         "type": "string"
+        },
+        "statusCode": {
+         "type": "string",
+         "description": "W/O 상태. 값 목록은 GET /mdm/code-values?codeGroupCode=WORK_ORDER_STATUS"
+        }
+       }
+      }
      },
      "traceBlockedCode": {
       "type": "string",

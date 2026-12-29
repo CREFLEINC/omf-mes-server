@@ -61,6 +61,8 @@ function harness(options: Options) {
         ),
       ),
     },
+    work_order: { findMany: jest.fn((args: { where: { work_order_id: { in: bigint[] } } }) =>
+      Promise.resolve(args.where.work_order_id.in.map((id) => ({ work_order_id: id, work_order_no: `WO-${id}`, status_code: 'CLOSED' })))) },
     work_order_final_close: { findMany: jest.fn((args: { where: { work_order_id: { in: bigint[] } } }) =>
       Promise.resolve(options.method === null ? [] : args.where.work_order_id.in.map((work_order_id) => ({ work_order_id, method_code: options.method ?? 'LEGACY' })))) },
     material_consumption: {
@@ -77,7 +79,7 @@ function harness(options: Options) {
 describe('LotGenealogyQueryService', () => {
   it('Q4·FR-005 생산 LOT — 최종 마감 전 W/O 는 투입 자재를 내지 않고(NOT_FINALIZED · 피처 020 계약 §7), Q6 최종 마감 W/O 는 매칭 줄을 FINAL_CLOSE_ESTIMATE 로 낸다', async () => {
     await expect(harness({ method: null, traced: true, relations: [77n] }).ofProductionLot(5))
-      .resolves.toEqual({ basis: 'FINAL_CLOSE_ESTIMATE', items: [], traceBlockedCode: 'NOT_FINALIZED' });
+      .resolves.toEqual({ basis: 'FINAL_CLOSE_ESTIMATE', items: [], traceBlockedCode: 'NOT_FINALIZED', pendingWorkOrders: [{ workOrderId: 70, workOrderNo: 'WO-70', statusCode: 'CLOSED' }] });
     const final = await harness({ method: 'MANUAL', relations: [77n] }).ofProductionLot(5);
     expect(final.basis).toBe('FINAL_CLOSE_ESTIMATE');
     expect(final).not.toHaveProperty('traceBlockedCode');
@@ -89,7 +91,8 @@ describe('LotGenealogyQueryService', () => {
 
     await expect(service.ofProductionLot(5)).resolves.toEqual({
       basis: 'LOT_GENEALOGY_ESTIMATE',
-      items: [{ lotId: 78, lotNo: 'ML-78', itemId: 41, itemCode: 'F537', itemName: 'PCB ASSY', fourMChange: { changeTypeCode: 'MATERIAL' } }],
+      items: [{ lotId: 78, lotNo: 'ML-78', itemId: 41, itemCode: 'F537', itemName: 'PCB ASSY', fourMChange: { changeTypeCode: 'MATERIAL' }, workOrders: [{ workOrderId: 70, workOrderNo: 'WO-70' }] }],
+      pendingWorkOrders: [],
     });
   });
 
@@ -106,6 +109,7 @@ describe('LotGenealogyQueryService', () => {
     await expect(harness({ lot: { source_type_code: 'INBOUND_RECEIPT_LINE', source_id: 1n } }).ofProductionLot(5)).resolves.toEqual({
       basis: 'LOT_GENEALOGY_ESTIMATE',
       items: [],
+      pendingWorkOrders: [],
     });
     await expect(harness({ lot: null }).ofProductionLot(5)).rejects.toBeInstanceOf(NotFoundException);
   });
