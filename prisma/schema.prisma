@@ -3768,6 +3768,7 @@ model work_order {
   consumption_reconcile                                                             Boolean                          @default(false)
   wip_reconcile                                                                     Boolean                          @default(false)
   in_process_location_id                                                            BigInt?
+  lot_size                                                                          Decimal?                         @db.Decimal(20, 6)
   remarks                                                                           String?
   created_at                                                                        DateTime                         @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
   created_by                                                                        BigInt?
