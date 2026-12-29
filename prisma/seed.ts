@@ -1330,6 +1330,7 @@ const SEED: CodeGroupSeed[] = [
       { code: 'RETURN_RELEASED', codeName: '반품으로 P/O 배정 줄임', order: 110 },
       { code: 'RETURN_RESTORED', codeName: '반품 취소로 P/O 배정 되돌림', order: 120 },
       { code: 'REPLACEMENT_EDITED', codeName: '교환품 표시 수정', order: 130 },
+      { code: 'UNALLOCATED_CONFIRMED', codeName: 'P/O 없는 수량 확인', order: 140 },
     ],
   },
   {
