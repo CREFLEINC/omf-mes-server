@@ -5,14 +5,14 @@ import type { Request } from 'express';
 import { recordTerminalWorkerAudit } from '../../../audit/terminal-worker-audit';
 import { IdempotencyConflictCode, IdempotencyService } from '../../../common/idempotency';
 import { idempotencyContextOf } from '../../../common/master';
-import { SettleReason, SettledPlan, settleCarryover } from '../../../core/material-issue/carryover-settle';
+import { SettleReason, SettledPlan, lockSenderPlans, settleCarryover } from '../../../core/material-issue/carryover-settle';
 import { MaterialIssueRepicker } from '../../../core/material-issue/repick';
 import { NumberingService } from '../../../core/numbering';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { loadFinalCloseFacts } from '../final-close-load';
+import { CloseAdjustmentActor, assertKindAllowed } from './close-adjustment-actor';
 import { ADJUSTMENT_KIND } from './close-adjustment-rules';
 import { repickWorkOrderRequests } from './close-adjustment-transfer';
-import { CloseAdjustmentActor, assertKindAllowed } from './close-adjustment.service';
 import { isUsedUp } from './leftover';
 
 const TRANSFER_PLAN_DOCUMENT = 'WORK_ORDER_TRANSFER_PLAN';
@@ -82,9 +82,24 @@ export class TransferPlanSettleService {
   async usedUpWithin(tx: Prisma.TransactionClient, workOrderId: bigint, actor: { appUserId: number | null; workerId: bigint | null }): Promise<SettledPlan[]> {
     const plans = await tx.work_order_transfer_plan.findMany({ where: { from_work_order_id: workOrderId, status_code: 'PLANNED' }, select: { item_id: true } });
     if (plans.length === 0) return [];
+    // 같은 품목의 마지막 두 봉지를 두 단말이 함께 처리해도 뒤의 것이 앞의 것을 보고 닫는다 — 남은 양을 읽기 «전»에 줄을 세운다.
+    await lockSenderPlans(tx, workOrderId);
     const facts = await loadFinalCloseFacts(tx, workOrderId);
     const itemIds = plans.map((plan) => plan.item_id).filter((itemId) => isUsedUp(facts, itemId));
     return itemIds.length === 0 ? [] : settleCarryover(tx, { from: workOrderId, itemIds }, 'STEP_DONE', actor);
+  }
+
+  /**
+   * 마감한 «뒤»의 폐기·반납·이관으로 남은 것이 없어진 품목의 나가는 예정을 닫는다(#537) — 「나중에」로 미뤘거나 관리웹에서 마감하면
+   * [마침] 이 오지 않는다. 마감 전이면 닫지 않는다(마감이 닫는다). W/O 를 `FOR SHARE` 로 잡은 트랜잭션에서 기록을 넣은 뒤 부른다.
+   */
+  async usedUpAfterClose(tx: Prisma.TransactionClient, workOrderIds: readonly bigint[], actor: { appUserId: number | null; workerId: bigint | null }): Promise<SettledPlan[]> {
+    const closed = await tx.work_order.findMany({
+      where: { work_order_id: { in: [...workOrderIds] }, status_code: 'CLOSED' }, select: { work_order_id: true }, orderBy: { work_order_id: 'asc' },
+    });
+    const settled: SettledPlan[] = [];
+    for (const { work_order_id: id } of closed) settled.push(...await this.usedUpWithin(tx, id, actor));
+    return settled;
   }
 
   /** 커밋 «뒤»에 부른다 — 채번이 트랜잭션 밖이다. 받는 쪽이 닫힌(RECEIVER_CLOSED) 확정은 넘기지 않는다. */

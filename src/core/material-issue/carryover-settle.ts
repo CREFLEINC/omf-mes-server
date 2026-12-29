@@ -16,6 +16,11 @@ export interface SettledPlan {
   transferredQty: Prisma.Decimal;
 }
 
+/** 보내는 W/O 의 이관 예정 자물쇠 — 예정 잡기·닫기가 한 줄로 선다. 같은 트랜잭션에서 다시 잡아도 된다. */
+export async function lockSenderPlans(tx: Prisma.TransactionClient, fromWorkOrderId: bigint): Promise<void> {
+  await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`wotp:${fromWorkOrderId}`}, 0))::text`;
+}
+
 /**
  * 살아 있는 이관 예정을 닫는다(C안 · 사용자 결정 2026-12-10) — 닫은 뒤로는 받는 W/O 의 충당에 실제 이관만 남는다.
  * `from` 이면 그 W/O 에서 나가는 예정(`itemIds` 를 주면 그 품목만), `to` 면 그 W/O 로 들어오는 예정이다. 이 호출이 닫은 것만 돌려준다 — 이미 닫힌 예정은
@@ -36,7 +41,7 @@ export async function settleCarryover(
     ? Prisma.sql`AND NOT EXISTS (SELECT 1 FROM production.work_order s WHERE s.work_order_id = from_work_order_id AND s.status_code IN ('IN_PROGRESS', 'SUSPENDED'))`
     : Prisma.empty;
   // 같은 보내는 W/O 의 예정 잡기(`planCarryover`)와 줄을 세운다 — 닫는 사이에 새 예정이 살아 있는 채로 남지 않게.
-  if ('from' in scope) await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`wotp:${scope.from}`}, 0))::text`;
+  if ('from' in scope) await lockSenderPlans(tx, scope.from);
   const rows = await tx.$queryRaw<{ id: bigint; from_id: bigint; to_id: bigint; item_id: bigint; uom_id: bigint; planned_qty: Prisma.Decimal }[]>`
     UPDATE production.work_order_transfer_plan
        SET status_code = 'SETTLED', settled_at = clock_timestamp(), settle_reason_code = ${reason},
