@@ -57,19 +57,31 @@ export function setupMinutesOf(plan: SchedulePlan, previous: Previous | null): n
   return (plan.purgeSeconds + (sameMold ? 0 : plan.moldChangeSeconds)) / 60;
 }
 
+/** 끝이 `at` 뒤인 첫 구간의 자리 — 나눠 맡기기가 한 번에 수십만 번 물어 처음부터 훑지 않는다. */
+function spanIndexAfter(spans: readonly Span[], at: number): number {
+  let low = 0;
+  let high = spans.length;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if (spans[middle][1] > at) high = middle;
+    else low = middle + 1;
+  }
+  return low;
+}
+
 /** `at` 이후 처음 일하는 순간 — 가동 구간이 더 없으면 null. `spans` 는 시각 순이고 겹치지 않는다. */
 export function nextWorkAt(spans: readonly Span[], at: number): number | null {
-  const span = spans.find(([, end]) => end > at);
-  return span === undefined ? null : Math.max(span[0], at);
+  const index = spanIndexAfter(spans, at);
+  return index === spans.length ? null : Math.max(spans[index][0], at);
 }
 
 /** `at` 부터 가동 시간 `workMs` 를 다 쓴 순간 — 휴식·휴일은 건너뛴다. 가동 구간이 모자라면 null. */
 export function finishAt(spans: readonly Span[], at: number, workMs: number): number | null {
   if (workMs <= 0) return at;
   let left = workMs;
-  for (const [start, end] of spans) {
+  for (let index = spanIndexAfter(spans, at); index < spans.length; index += 1) {
+    const [start, end] = spans[index];
     const from = Math.max(start, at);
-    if (from >= end) continue;
     if (left <= end - from) return from + left;
     left -= end - from;
   }
