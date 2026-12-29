@@ -85,9 +85,9 @@ export async function inboundLotAutoFinalizeViews(
   }));
 }
 
-/** 사람이 볼 것 — 막혔거나(BLOCKED) 오류(ERROR)인 입하 LOT. 목록 조건 `needsCheck` 와 메뉴 배지가 같이 쓴다. */
+/** 사람이 처리할 것 — 막혔거나(BLOCKED) 오류(ERROR)이거나 자동으로 처리하지 않는(OFF) 입하 LOT(사용자 결정 2026-12-29). 목록 조건 `needsCheck` 와 메뉴 배지가 같이 쓴다. */
 export function needsCheckIds(db: Prisma.TransactionClient, finalizable: readonly bigint[]): Promise<bigint[]> {
-  return idsInAutoFinalizeStates(db, finalizable, ['BLOCKED', 'ERROR']);
+  return idsInAutoFinalizeStates(db, finalizable, ['OFF', 'BLOCKED', 'ERROR']);
 }
 
 export async function idsInAutoFinalizeStates(

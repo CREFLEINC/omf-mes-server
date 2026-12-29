@@ -16402,7 +16402,7 @@
      "schema": {
       "type": "boolean"
      },
-     "description": "true 면 사람이 볼 입하 LOT 만 — 행 autoFinalize.stateCode 가 BLOCKED 또는 ERROR 인 것. false 면 나머지. 보내지 않으면 거르지 않는다. 건수는 page.total 이고 메뉴 배지 inboundNeedsCheck 와 같다. 근거: 사용자 결정 2026-12-29"
+     "description": "true 면 사람이 처리할 입하 LOT 만 — 행 autoFinalize.stateCode 가 OFF(자동으로 처리하지 않아 사람이 최종 마감한다) · BLOCKED · ERROR 인 것. false 면 나머지. 보내지 않으면 거르지 않는다. 건수는 page.total 이고 메뉴 배지 inboundNeedsCheck 와 같다. 근거: 사용자 결정 2026-12-29"
     },
     {
      "name": "autoFinalizeStateCode",

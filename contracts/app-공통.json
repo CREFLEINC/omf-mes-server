@@ -12157,7 +12157,7 @@
      },
      "inboundNeedsCheck": {
       "type": "integer",
-      "description": "GET /logistics/inbound-lots?plantId=&erpSendModeCode=ON_FINALIZE&needsCheck=true — 자동 최종 마감이 막혔거나 오류인 입하 LOT",
+      "description": "GET /logistics/inbound-lots?plantId=&erpSendModeCode=ON_FINALIZE&needsCheck=true — 사람이 처리할 입하 LOT(자동 최종 마감이 막혔거나 오류이거나, 자동으로 처리하지 않는 것)",
       "example": 1
      },
      "approvalMyTurn": {

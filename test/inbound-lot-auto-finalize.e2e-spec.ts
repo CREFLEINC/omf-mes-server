@@ -211,15 +211,17 @@ describe('입하 LOT 자동 최종 마감 러너 (e2e)', () => {
     expect((await listed('&needsCheck=false')).has(Number(customs.id))).toBe(true);
   });
 
-  it('자동 처리를 안 하는 공장과 시작일 전에 끝난 입하 LOT 은 OFF 이고 확인할 것에 들지 않는다', async () => {
+  it('자동 처리를 안 하는 공장과 시작일 전에 끝난 입하 LOT 은 OFF 이고, 사람이 마감해야 하니 확인할 것과 배지에 든다', async () => {
     const id = await finishedLot(false);
     expect((await listed('')).get(Number(id))?.autoFinalize).toMatchObject({ stateCode: 'OFF' });
+    expect([...(await listed('&needsCheck=true')).keys()]).toEqual([Number(id)]);
     await policy(1, addDays(DAY, 1));
     const view = (await listed('')).get(Number(id))?.autoFinalize;
     expect(view).not.toHaveProperty('dueOn');
     expect([...(await listed('&autoFinalizeStateCode=OFF')).keys()]).toEqual([Number(id)]);
     expect((await listed('&autoFinalizeStateCode=BLOCKED')).size).toBe(0);
-    expect((await listed('&needsCheck=true')).size).toBe(0);
+    expect([...(await listed('&needsCheck=true')).keys()]).toEqual([Number(id)]);
+    expect((await get(`/api/app/pending-counts?inboundFinalizePlantId=${String(ids.plant)}`).expect(200)).body).toMatchObject({ inboundNeedsCheck: 1 });
   });
 
   it('P/O 없는 수량 확인 — 화면 수량이 지금과 다르면 409, 같으면 기록하고 다음 회차에 최종 마감한다', async () => {
