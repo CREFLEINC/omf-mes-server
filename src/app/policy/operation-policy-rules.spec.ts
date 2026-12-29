@@ -94,6 +94,14 @@ describe('운영 정책 규칙', () => {
       expect(() => assertValues('SHOT_CONVERSION_RATIO', { valueNumeric: 0.5 })).not.toThrow();
     });
 
+    it('자동 마감 일수가 정수가 아니면 W/O 는 「자재 사용 자동 확정」, 입하 LOT 은 「자동 최종 마감」으로 말한다', () => {
+      const messageOf = (code: 'WORK_ORDER_AUTO_FINALIZE_DAYS' | 'INBOUND_LOT_AUTO_FINALIZE_DAYS') =>
+        caught(() => assertValues(code, { valueNumeric: 1.5 })).errors[0].message;
+
+      expect(messageOf('WORK_ORDER_AUTO_FINALIZE_DAYS')).toBe('자재 사용 자동 확정 일수는 0 이상의 정수입니다(0 = 끔).');
+      expect(messageOf('INBOUND_LOT_AUTO_FINALIZE_DAYS')).toBe('자동 최종 마감 일수는 0 이상의 정수입니다(0 = 끔).');
+    });
+
     it('마감 허용 범위는 0~50% 만 받고 공장마다 정한다', () => {
       const code = 'WORK_ORDER_CLOSE_TOLERANCE_PCT';
       for (const valueNumeric of [0, 2.5, 50]) expect(() => assertValues(code, { valueNumeric })).not.toThrow();

@@ -14,9 +14,9 @@ import { contractValidator } from './support/wip-lot-fixture';
 
 const CONTRACT = 'production-02생산실행.json';
 const AT = (hour: number, minute = 0) => `2026-11-30T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:00.000Z`;
-const MISMATCH = '자재 수량이 실적과 맞지 않습니다 — 남는 자재는 반납하거나 사용 후 폐기로, 모자란 자재는 채움으로 맞춘 뒤 최종 마감하세요.';
+const MISMATCH = '자재 수량이 실적과 맞지 않습니다. 남는 자재는 반납하거나 사용 후 폐기로, 모자란 자재는 채움으로 맞춘 뒤 자재 사용을 확정해 주세요.';
 const UNCONFIRMED = (lotNos: string) => `투입 확인 안 된 자재 LOT 이 있습니다 — 쓰지 않았으면 반납·폐기하고, 썼으면 투입 확인하세요. (${lotNos})`;
-const NOT_RECEIVED = (lotNos: string) => `창고가 아직 받지 않은 반납이 있습니다 — 창고에서 반납을 받거나 현장 반납을 취소한 뒤 최종 마감하세요. (${lotNos})`;
+const NOT_RECEIVED = (lotNos: string) => `창고가 아직 받지 않은 반납이 있습니다. 창고에서 반납을 받거나 현장 반납을 취소한 뒤 자재 사용을 확정해 주세요. (${lotNos})`;
 
 describe('피처 020 최종 마감 소모 대조 (e2e)', () => {
   let app: INestApplication;
@@ -150,11 +150,15 @@ describe('피처 020 최종 마감 소모 대조 (e2e)', () => {
     ]);
   });
 
-  it('두 사유 함께 — 남음 20 과 투입 확인 안 된 LOT 을 한 응답에 싣는다', async () => {
+  it('두 사유 함께 — 남음 20 과 투입 확인 안 된 LOT 을 한 응답에 싣고, 베트남어도 이유마다 옮긴다', async () => {
     const wo = await closedWorkOrder([{ qty: 120 }, { qty: 100, scan: false }]);
     const blocked = await fx.finalize(wo.workOrderId);
     expect(blocked.body.meta.reasons.map((reason: { code: string }) => reason.code)).toEqual(['CONSUMPTION_MISMATCH', 'INPUT_UNCONFIRMED']);
     expect(blocked.body.message).toBe(`${MISMATCH} ${UNCONFIRMED(wo.lots[1].lotNo)}`);
+    // 이어 붙인 문구도 이유마다 베트남어로 나간다 — 통째로는 번역표에 없어 한국어가 섞인다.
+    const vi = await fx.finalize(wo.workOrderId, {}, fx.cookie, 'vi');
+    expect(vi.body.message).toBe('Số lượng vật tư không khớp với kết quả. Vật tư thừa hãy trả lại hoặc hủy sau khi dùng, vật tư thiếu hãy bù bằng «Bổ sung», '
+      + `rồi chốt vật tư đã dùng. Có LOT vật tư chưa xác nhận nạp. Nếu chưa dùng thì hãy trả lại hoặc hủy vật tư, nếu đã dùng thì hãy «Xác nhận nạp». (${wo.lots[1].lotNo})`);
   });
 
   it('Q17 BOM 단위를 재고 단위로 바꿀 수 없으면 409 CONSUMPTION_MISMATCH UOM_UNCONVERTIBLE · 미리보기 기대 null', async () => {

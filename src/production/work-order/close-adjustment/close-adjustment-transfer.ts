@@ -32,7 +32,7 @@ export const TRANSFER_MESSAGES = {
   STATUS: '배포된 작업지시로만 이관할 수 있습니다(배포 · 진행 · 중단)',
   TRACKING: '추적 시스템 연동 작업지시는 자재를 이관하거나 받을 수 없습니다',
   NOT_IN_BOM: '받는 작업지시의 자재 명세에 없는 품목입니다',
-  TARGET_FINALIZED: '받는 작업지시가 최종 마감돼 이관할 수 없습니다',
+  TARGET_FINALIZED: '받는 W/O의 자재 사용이 확정돼 이관할 수 없습니다',
   ALREADY: '이 LOT 은 이미 다른 작업지시로 이관했습니다. 취소한 뒤 다시 이관하세요',
   exceeded: (available: string) => `남은 양보다 많이 이관할 수 없습니다 (가능 ${available})`,
   IN_USE: '받은 작업지시가 이 LOT 을 이미 투입·반납·폐기·불량 등록했거나 다시 이관해 취소할 수 없습니다',

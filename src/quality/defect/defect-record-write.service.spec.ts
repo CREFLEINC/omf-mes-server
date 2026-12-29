@@ -246,7 +246,7 @@ describe('자재 불량(MATERIAL)', () => {
     const { service, created } = harness({ finalized: true });
     const error = await service.create(material(), { appUserId: 9 }).catch((e: unknown) => e);
     expect(firstError(error)).toEqual({
-      scope: 'field', field: 'workOrderId', code: 'STATE_LOCKED', message: '최종 마감된 작업지시라 불량을 등록할 수 없습니다',
+      scope: 'field', field: 'workOrderId', code: 'STATE_LOCKED', message: '자재 사용이 확정된 W/O라 불량을 등록할 수 없습니다',
     });
     expect(created).toEqual([]);
   });

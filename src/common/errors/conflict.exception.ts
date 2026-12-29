@@ -88,8 +88,9 @@ export class ConflictException extends HttpException {
   /**
    * `conflictCause` 는 공유계약 G-1 에서 「다시 불러오면 풀리는 충돌」이다 — 다시 불러도 풀리지 않는 업무 거부
    * (`MOLD_DOUBLE_BOOKED`)는 `null` 을 넘겨 칸을 뺀다. 화면이 그 칸을 보고 「최신 불러오기」를 안내한다.
+   * `sentences` 는 `message` 를 이룬 문장들 — 여러 문장을 이은 문구는 통째로는 번역표에 없어 문장마다 옮긴다. 응답에는 싣지 않는다.
    */
-  constructor(conflictCause: ConflictCause | null, message: string, extra: ConflictExtra = {}) {
+  constructor(conflictCause: ConflictCause | null, message: string, extra: ConflictExtra = {}, readonly sentences: readonly string[] = [message]) {
     const body: ConflictResponse = { ...(conflictCause === null ? {} : { conflictCause }), message, ...extra };
     super(body, HttpStatus.CONFLICT);
     this.conflict = body;

@@ -253,8 +253,8 @@ export class FinalCloseFixture {
   }
 
   /** 최종 마감 `:finalize`(관리웹 계정 · If-Match = 지금 버전). 미달이면 `body` 로 처분·사유를 준다. */
-  async finalize(workOrderId: bigint, body: Record<string, unknown> = {}, cookie: string[] = this.cookie): Promise<request.Response> {
-    return this.http().post(`/api/production/work-orders/${workOrderId}:finalize`).set('Cookie', cookie)
+  async finalize(workOrderId: bigint, body: Record<string, unknown> = {}, cookie: string[] = this.cookie, language = 'ko'): Promise<request.Response> {
+    return this.http().post(`/api/production/work-orders/${workOrderId}:finalize`).set('Cookie', cookie).set('Accept-Language', language)
       .set('Idempotency-Key', randomUUID()).set('If-Match', String(await this.version(workOrderId))).send(body);
   }
 

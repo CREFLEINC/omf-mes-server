@@ -240,7 +240,8 @@ export function assertValues(code: PolicyCode, input: PolicyValues): void {
     });
   }
   if ((code === 'WORK_ORDER_AUTO_FINALIZE_DAYS' || code === 'INBOUND_LOT_AUTO_FINALIZE_DAYS') && filled.numeric !== null && !(Number.isInteger(filled.numeric) && filled.numeric >= 0)) {
-    errors.push({ scope: 'field', field: 'valueNumeric', code: ERROR_CODE.RANGE, message: '자동 최종 마감 일수는 0 이상의 정수입니다(0 = 끔).' });
+    errors.push({ scope: 'field', field: 'valueNumeric', code: ERROR_CODE.RANGE, message: code === 'WORK_ORDER_AUTO_FINALIZE_DAYS'
+      ? '자재 사용 자동 확정 일수는 0 이상의 정수입니다(0 = 끔).' : '자동 최종 마감 일수는 0 이상의 정수입니다(0 = 끔).' });
   }
   if (code === 'WORK_ORDER_CLOSE_TOLERANCE_PCT' && filled.numeric !== null && !(filled.numeric >= 0 && filled.numeric <= CLOSE_TOLERANCE_PCT_MAX)) {
     errors.push({ scope: 'field', field: 'valueNumeric', code: ERROR_CODE.RANGE, message: `마감 허용 범위는 0~${CLOSE_TOLERANCE_PCT_MAX}% 입니다.` });

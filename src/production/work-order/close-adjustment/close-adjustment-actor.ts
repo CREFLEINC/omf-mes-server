@@ -17,6 +17,6 @@ export function assertKindAllowed(kind: AdjustmentKind, actor: CloseAdjustmentAc
   if (kind === ADJUSTMENT_KIND.FIELD_RETURN || kind === ADJUSTMENT_KIND.PRODUCTION_LOT_RETURN) return;
   if ((kind === ADJUSTMENT_KIND.TRANSFER || kind === ADJUSTMENT_KIND.SCRAP) && actor.terminalAudit !== undefined) return;
   if (actor.terminalAudit === undefined && (actor.permissions ?? []).includes(FINAL_PERMISSION)) return;
-  const message = actor.terminalAudit === undefined ? '최종 마감 권한(W-02-05-FINAL)이 없습니다.' : ADJUSTMENT_MESSAGES.TERMINAL_KIND;
+  const message = actor.terminalAudit === undefined ? '자재 사용 확정 권한(W-02-05-FINAL)이 없습니다.' : ADJUSTMENT_MESSAGES.TERMINAL_KIND;
   throw new ContractException(HttpStatus.FORBIDDEN, [{ scope: 'screen', code: ERROR_CODE.PERMISSION_DENIED, message }]);
 }

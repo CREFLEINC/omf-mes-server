@@ -144,7 +144,7 @@ describe('취소된 W/O 자재 정산 (e2e)', () => {
     const tracking = await cancelledWithMaterial(10);
     const refused = async (workOrderId: bigint) => {
       const response = await fx.finalize(workOrderId);
-      expect([response.status, response.body.errors]).toEqual([400, [{ scope: 'screen', code: 'STATE_LOCKED', message: '취소된 작업지시에 정산할 자재가 없습니다' }]]);
+      expect([response.status, response.body.errors]).toEqual([400, [{ scope: 'screen', code: 'STATE_LOCKED', message: '취소된 W/O에 사용을 확정할 자재가 없습니다' }]]);
       expect(await finalRow(workOrderId)).toBeNull();
     };
     await refused(empty);

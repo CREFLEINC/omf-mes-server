@@ -63,18 +63,18 @@ describe('피처 017 최종 마감 잠금 (e2e)', () => {
     };
 
     const input = await fx.consume(wo.workOrderId, wo.lot, 10, AT(5)).expect(400);
-    expect(input.body.errors).toEqual(LOCKED('최종 마감된 작업지시라 투입할 수 없습니다'));
+    expect(input.body.errors).toEqual(LOCKED('자재 사용이 확정된 W/O라 투입할 수 없습니다'));
     const other = await fx.issuedLot(wo.workOrderId, 5, AT(4));
     const change = await fx.http().post('/api/production/material-consumptions').set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID())
       .set('X-Worker-No', fx.wip.workerNo).send({
         workOrderId: Number(wo.workOrderId), itemId: Number(other.itemId), lotId: Number(other.lotId), inputQty: 5, uomId: Number(fx.uom),
         occurredAt: AT(5, 10), replacedConsumptionId: wo.consumptionId, changeReasonCode: 'NORMAL',
       }).expect(400);
-    expect(change.body.errors).toEqual(LOCKED('최종 마감된 작업지시라 투입할 수 없습니다'));
+    expect(change.body.errors).toEqual(LOCKED('자재 사용이 확정된 W/O라 투입할 수 없습니다'));
     const result = await fx.result(wo.workOrderId, wo.slots[1].lot_id, 5, AT(5, 20)).expect(400);
-    expect(result.body.errors).toEqual(LOCKED('최종 마감된 작업지시라 실적을 등록할 수 없습니다'));
-    expect((await correct(wo.resultId).expect(400)).body.errors).toEqual(LOCKED('최종 마감된 작업지시라 실적을 정정할 수 없습니다'));
-    expect((await defect(wo.lot.lotId).expect(400)).body.errors).toEqual(LOCKED('최종 마감된 작업지시라 불량을 등록할 수 없습니다'));
+    expect(result.body.errors).toEqual(LOCKED('자재 사용이 확정된 W/O라 실적을 등록할 수 없습니다'));
+    expect((await correct(wo.resultId).expect(400)).body.errors).toEqual(LOCKED('자재 사용이 확정된 W/O라 실적을 정정할 수 없습니다'));
+    expect((await defect(wo.lot.lotId).expect(400)).body.errors).toEqual(LOCKED('자재 사용이 확정된 W/O라 불량을 등록할 수 없습니다'));
 
     expect({
       consumptions: await prisma.material_consumption.count({ where: { work_order_id: wo.workOrderId } }),
@@ -138,10 +138,10 @@ describe('피처 017 최종 마감 잠금 (e2e)', () => {
   it('Q7·US3-1·US3-2 `:finalize` 로 만든 최종 마감 — 투입·실적·실적 정정 400 STATE_LOCKED 각 문구', async () => {
     const wo = await closedWorkOrder();
     expect((await fx.finalize(wo.workOrderId)).status).toBe(200);
-    expect((await fx.consume(wo.workOrderId, wo.lot, 10, AT(5)).expect(400)).body.errors).toEqual(LOCKED('최종 마감된 작업지시라 투입할 수 없습니다'));
-    expect((await fx.result(wo.workOrderId, wo.slots[1].lot_id, 5, AT(5, 20)).expect(400)).body.errors).toEqual(LOCKED('최종 마감된 작업지시라 실적을 등록할 수 없습니다'));
-    expect((await correct(wo.resultId).expect(400)).body.errors).toEqual(LOCKED('최종 마감된 작업지시라 실적을 정정할 수 없습니다'));
-    expect((await defect(wo.lot.lotId).expect(400)).body.errors).toEqual(LOCKED('최종 마감된 작업지시라 불량을 등록할 수 없습니다'));
+    expect((await fx.consume(wo.workOrderId, wo.lot, 10, AT(5)).expect(400)).body.errors).toEqual(LOCKED('자재 사용이 확정된 W/O라 투입할 수 없습니다'));
+    expect((await fx.result(wo.workOrderId, wo.slots[1].lot_id, 5, AT(5, 20)).expect(400)).body.errors).toEqual(LOCKED('자재 사용이 확정된 W/O라 실적을 등록할 수 없습니다'));
+    expect((await correct(wo.resultId).expect(400)).body.errors).toEqual(LOCKED('자재 사용이 확정된 W/O라 실적을 정정할 수 없습니다'));
+    expect((await defect(wo.lot.lotId).expect(400)).body.errors).toEqual(LOCKED('자재 사용이 확정된 W/O라 불량을 등록할 수 없습니다'));
   });
 
   it('Q9·US3-4·FR-013 최종 마감 뒤 그 W/O 로 나간 LOT 반납 → 재고 들어옴·귀속 없음(W/O null)·매칭 그대로', async () => {

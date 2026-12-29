@@ -43,9 +43,9 @@ export class WorkOrderFinalizeService {
       assertVersion(locked, version);
       await assertNotYetFinalized(tx, BigInt(workOrderId));
       if (locked.status_code === 'CANCELLED') {
-        if ((await unsettledCancelled(tx, [BigInt(workOrderId)])).length === 0) throw stateLocked('취소된 작업지시에 정산할 자재가 없습니다');
+        if ((await unsettledCancelled(tx, [BigInt(workOrderId)])).length === 0) throw stateLocked('취소된 W/O에 사용을 확정할 자재가 없습니다');
       } else if (locked.status_code !== 'CLOSED') {
-        if (!CLOSABLE.includes(locked.status_code)) throw stateLocked('최종 마감할 수 없는 작업지시 상태입니다');
+        if (!CLOSABLE.includes(locked.status_code)) throw stateLocked('자재 사용을 확정할 수 없는 W/O 상태입니다');
         await this.closes.closeForFinalize(tx, workOrderId, version, body, appUserId);
       }
       return this.finalizeWithin(tx, BigInt(workOrderId), 'MANUAL', appUserId);
@@ -108,16 +108,16 @@ export class WorkOrderFinalizeService {
 
 export const BLOCKED_MESSAGES = {
   ISSUE_CANCEL_PENDING: (lotNos: readonly string[]) =>
-    `취소 대기 중인 출고가 있습니다 — 출고 취소를 끝내거나 취소 요청을 거둔 뒤 최종 마감하세요. (${lotNos.join(', ')})`,
-  CONSUMPTION_MISMATCH: '자재 수량이 실적과 맞지 않습니다 — 남는 자재는 반납하거나 사용 후 폐기로, 모자란 자재는 채움으로 맞춘 뒤 최종 마감하세요.',
+    `취소 대기 중인 출고가 있습니다. 출고 취소를 끝내거나 취소 요청을 거둔 뒤 자재 사용을 확정해 주세요. (${lotNos.join(', ')})`,
+  CONSUMPTION_MISMATCH: '자재 수량이 실적과 맞지 않습니다. 남는 자재는 반납하거나 사용 후 폐기로, 모자란 자재는 채움으로 맞춘 뒤 자재 사용을 확정해 주세요.',
   INPUT_UNCONFIRMED: (lotNos: readonly string[]) =>
     `투입 확인 안 된 자재 LOT 이 있습니다 — 쓰지 않았으면 반납·폐기하고, 썼으면 투입 확인하세요. (${lotNos.join(', ')})`,
   RETURN_NOT_RECEIVED: (lotNos: readonly string[]) =>
-    `창고가 아직 받지 않은 반납이 있습니다 — 창고에서 반납을 받거나 현장 반납을 취소한 뒤 최종 마감하세요. (${lotNos.join(', ')})`,
+    `창고가 아직 받지 않은 반납이 있습니다. 창고에서 반납을 받거나 현장 반납을 취소한 뒤 자재 사용을 확정해 주세요. (${lotNos.join(', ')})`,
   // 피처 018 FR-005 — 단위를 바꿀 수 없는 반제품 투입이 있으면 그 사실을 붙인다.
   WIP_INPUT_SHORTAGE: (shortage: string, unconvertible: boolean) => (unconvertible
-    ? '반제품 투입 단위를 작업지시 단위로 바꿀 수 없습니다 — 단위 환산을 등록하거나 반제품 투입 확인으로 메운 뒤 최종 마감하세요.'
-    : `반제품 투입이 실적보다 ${shortage} 부족합니다 — 반제품 투입 확인으로 메운 뒤 최종 마감하세요.`),
+    ? '반제품 투입 단위를 W/O 단위로 바꿀 수 없습니다. 단위 환산을 등록하거나 반제품 투입 확인으로 메운 뒤 자재 사용을 확정해 주세요.'
+    : `반제품 투입이 실적보다 ${shortage} 부족합니다. 반제품 투입 확인으로 메운 뒤 자재 사용을 확정해 주세요.`),
 } as const;
 
 /** 409 FINAL_CLOSE_BLOCKED 의 사유 한 줄 — 수량은 재고(반제품은 W/O) 단위 숫자다. */
@@ -149,14 +149,14 @@ function messageOf(blocker: ReconcileBlocker): string {
 
 /** 409 FINAL_CLOSE_BLOCKED — 사유를 모두 싣는다(020 contracts §2 · 018 §5). */
 export function finalCloseBlocked(blockers: readonly ReconcileBlocker[]): ConflictException {
-  const message = blockers.map(messageOf).join(' ');
-  return new ConflictException('user', message, { code: 'FINAL_CLOSE_BLOCKED', meta: { reasons: blockers.map(reasonOf) } });
+  const messages = blockers.map(messageOf);
+  return new ConflictException('user', messages.join(' '), { code: 'FINAL_CLOSE_BLOCKED', meta: { reasons: blockers.map(reasonOf) } }, messages);
 }
 
 const stateLocked = (message: string) => new ContractException(HttpStatus.BAD_REQUEST, [{ scope: 'screen', code: ERROR_CODE.STATE_LOCKED, message }]);
 
 async function assertNotYetFinalized(tx: Tx, workOrderId: bigint): Promise<void> {
   const row = await tx.work_order_final_close.findUnique({ where: { work_order_id: workOrderId }, select: { work_order_id: true } });
-  if (row !== null) throw new ConflictException('user', '이미 최종 마감된 작업지시입니다', { code: 'ALREADY_FINALIZED' });
+  if (row !== null) throw new ConflictException('user', '이미 자재 사용이 확정된 W/O입니다', { code: 'ALREADY_FINALIZED' });
 }
 

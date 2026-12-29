@@ -81,7 +81,7 @@ describe('관리자 반제품 투입 확인 (피처 018 S3, e2e)', () => {
     expect(await remaining(s2.lotId)).toBe(25);
   });
 
-  it('Q14·US2-7 — 최종 마감된 W/O 는 관리자 확인·POP 투입 둘 다 400 STATE_LOCKED 「최종 마감된 작업지시라 투입할 수 없습니다」', async () => {
+  it('Q14·US2-7 — 최종 마감된 W/O 는 관리자 확인·POP 투입 둘 다 400 STATE_LOCKED 「자재 사용이 확정된 W/O라 투입할 수 없습니다」', async () => {
     const { workOrderId, s2 } = await shortWorkOrder();
     await fx.markFinalized(workOrderId);
 
@@ -89,7 +89,7 @@ describe('관리자 반제품 투입 확인 (피처 018 S3, e2e)', () => {
     const pop = await scan(workOrderId, s2, 5).expect(400);
 
     for (const body of [admin.body, pop.body]) {
-      expect(body.errors[0]).toMatchObject({ field: 'workOrderId', code: 'STATE_LOCKED', message: '최종 마감된 작업지시라 투입할 수 없습니다' });
+      expect(body.errors[0]).toMatchObject({ field: 'workOrderId', code: 'STATE_LOCKED', message: '자재 사용이 확정된 W/O라 투입할 수 없습니다' });
     }
   });
 

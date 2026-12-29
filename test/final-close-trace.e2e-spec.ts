@@ -81,7 +81,7 @@ describe('피처 017 최종 마감 — 추적 (e2e)', () => {
     await book.xlsx.load(exported.body as ArrayBuffer);
     const notes: unknown[] = [];
     book.getWorksheet('LOT 계보')?.eachRow((row) => notes.push((row.values as unknown[]).slice(1)));
-    expect(notes.some((row) => (row as unknown[]).includes('최종 마감 전'))).toBe(true);
+    expect(notes.some((row) => (row as unknown[]).includes('확정 전'))).toBe(true);
   });
 
   it('Q6·SC-002 최종 마감 뒤 — P1 ← A-LOT1 100, P2 ← A-LOT2 100 을 두 추적이 따라간다(간선 materialQty·단위·방식, basis FINAL_CLOSE_ESTIMATE)', async () => {

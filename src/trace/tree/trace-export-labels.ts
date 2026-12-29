@@ -35,13 +35,13 @@ const KO: Labels = {
     WORK_ORDER: 'W/O', PRODUCTION_LOT: '생산 LOT', SEMI_LOT: '반제품 LOT', SHIPMENT: '출하', STOCK: '재고', SERIAL: '시리얼',
     COMPONENT_SERIAL: '부품 시리얼', INBOUND_LOT: '입하 LOT',
   },
-  basis: { RECORDED: '기록', LOT_GENEALOGY_ESTIMATE: '추정(계보)', WORK_ORDER_ESTIMATE: '추정(W/O 단위)', FINAL_CLOSE_ESTIMATE: '추정(최종 마감)' },
+  basis: { RECORDED: '기록', LOT_GENEALOGY_ESTIMATE: '추정(계보)', WORK_ORDER_ESTIMATE: '추정(W/O 단위)', FINAL_CLOSE_ESTIMATE: '추정(자재 사용 확정)' },
   fates: { SHIPPED: '출하', IN_STOCK: '재고', PARTIAL: '일부 출하', CONSUMED_OUT: '소진', VOIDED: '폐기', WIP_PENDING: '다음 공정 투입 전' },
   operation: '공정',
   duplicate: '중복 — 위와 같음',
   cycle: '순환 참조 — 전개 중단',
   partial: '일부',
-  notFinalized: '최종 마감 전',
+  notFinalized: '확정 전',
 };
 
 const VI: Labels = {
@@ -57,13 +57,13 @@ const VI: Labels = {
     WORK_ORDER: 'W/O', PRODUCTION_LOT: 'LOT sản xuất', SEMI_LOT: 'LOT bán thành phẩm', SHIPMENT: 'Xuất hàng', STOCK: 'Tồn kho',
     SERIAL: 'Sê-ri', COMPONENT_SERIAL: 'Sê-ri linh kiện', INBOUND_LOT: 'LOT nhập hàng',
   },
-  basis: { RECORDED: 'Ghi nhận', LOT_GENEALOGY_ESTIMATE: 'Ước tính (phả hệ)', WORK_ORDER_ESTIMATE: 'Ước tính (theo W/O)', FINAL_CLOSE_ESTIMATE: 'Ước tính (chốt cuối)' },
+  basis: { RECORDED: 'Ghi nhận', LOT_GENEALOGY_ESTIMATE: 'Ước tính (phả hệ)', WORK_ORDER_ESTIMATE: 'Ước tính (theo W/O)', FINAL_CLOSE_ESTIMATE: 'Ước tính (chốt vật tư đã dùng)' },
   fates: { SHIPPED: 'Xuất hàng', IN_STOCK: 'Tồn kho', PARTIAL: 'Xuất một phần', CONSUMED_OUT: 'Đã dùng hết', VOIDED: 'Hủy bỏ', WIP_PENDING: 'Chờ đưa vào công đoạn sau' },
   operation: 'Công đoạn',
   duplicate: 'Trùng — giống phía trên',
   cycle: 'Tham chiếu vòng — dừng mở rộng',
   partial: 'Một phần',
-  notFinalized: 'Chưa chốt cuối',
+  notFinalized: 'Chưa chốt',
 };
 
 export const exportLabels = (language: ExportLanguage): Labels => (language === 'vi' ? VI : KO);
