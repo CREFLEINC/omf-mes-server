@@ -111,7 +111,7 @@ export const BLOCKED_MESSAGES = {
     `취소 대기 중인 출고가 있습니다. 출고 취소를 끝내거나 취소 요청을 거둔 뒤 자재 사용을 확정해 주세요. (${lotNos.join(', ')})`,
   CONSUMPTION_MISMATCH: '자재 수량이 실적과 맞지 않습니다. 남는 자재는 반납하거나 사용 후 폐기로, 모자란 자재는 채움으로 맞춘 뒤 자재 사용을 확정해 주세요.',
   INPUT_UNCONFIRMED: (lotNos: readonly string[]) =>
-    `투입 확인 안 된 자재 LOT 이 있습니다 — 쓰지 않았으면 반납·폐기하고, 썼으면 투입 확인하세요. (${lotNos.join(', ')})`,
+    `투입 확인이 안 된 자재 LOT이 있습니다. 사용하지 않았으면 반납하거나 폐기하고, 사용했으면 투입 확인을 해 주세요. (${lotNos.join(', ')})`,
   RETURN_NOT_RECEIVED: (lotNos: readonly string[]) =>
     `창고가 아직 받지 않은 반납이 있습니다. 창고에서 반납을 받거나 현장 반납을 취소한 뒤 자재 사용을 확정해 주세요. (${lotNos.join(', ')})`,
   // 피처 018 FR-005 — 단위를 바꿀 수 없는 반제품 투입이 있으면 그 사실을 붙인다.
