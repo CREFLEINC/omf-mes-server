@@ -22,7 +22,7 @@ import { assertWipInput } from './wip-input';
 export const MATERIAL_LOT_TYPE = 'MATERIAL';
 export const INPUT_SCAN_OFF_MESSAGE = '이 공정은 자재 투입 스캔을 쓰지 않습니다 — 출고된 자재로 매칭합니다';
 /** 018 배포 전 W/O(반제품 대조 대상 아님)의 「자재 투입 스캔」 끔 공정은 반제품도 받지 않는다 — 옛 자동 연결로 잇는다(K-2). */
-export const LEGACY_WIP_SCAN_OFF_MESSAGE = '배포 전 작업지시라 반제품은 최종 마감 때 앞 공정에서 자동으로 잇습니다';
+export const LEGACY_WIP_SCAN_OFF_MESSAGE = '배포 전 W/O라 반제품은 자재 사용을 확정할 때 앞 공정에서 자동으로 잇습니다';
 /** 그 W/O 로 출고되지도 넘겨받지도 않은 자재 LOT 투입 거절 문구(피처 020 FR-021 · contracts §5). POP 이 서버 문구를 그대로 보인다. */
 export const NOT_ISSUED_LOT_MESSAGE = '투입할 수 없는 자재입니다 — 이 작업지시로 출고된 자재 LOT 이 아닙니다.';
 /** 작업 시작 거절과 같은 문구다 — 편성 수정이 배포된 W/O 를 취소해도 목록을 새로 읽기 전의 POP 은 그 W/O 를 보인다(사용자 결정 2026-12-16). */

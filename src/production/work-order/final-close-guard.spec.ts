@@ -25,10 +25,10 @@ async function rejection(action: FinalizedWriteAction): Promise<ContractExceptio
 describe('최종 마감 잠금 판정 (피처 017 T008)', () => {
   it('US3-1·US3-2·FR-012 최종 마감 줄이 있으면 400 STATE_LOCKED·field=workOrderId·동작별 문구', async () => {
     const cases: [FinalizedWriteAction, string][] = [
-      ['INPUT', '최종 마감된 작업지시라 투입할 수 없습니다'],
-      ['RESULT', '최종 마감된 작업지시라 실적을 등록할 수 없습니다'],
-      ['CORRECT', '최종 마감된 작업지시라 실적을 정정할 수 없습니다'],
-      ['DEFECT', '최종 마감된 작업지시라 불량을 등록할 수 없습니다'],
+      ['INPUT', '자재 사용이 확정된 W/O라 투입할 수 없습니다'],
+      ['RESULT', '자재 사용이 확정된 W/O라 실적을 등록할 수 없습니다'],
+      ['CORRECT', '자재 사용이 확정된 W/O라 실적을 정정할 수 없습니다'],
+      ['DEFECT', '자재 사용이 확정된 W/O라 불량을 등록할 수 없습니다'],
     ];
     for (const [action, message] of cases) {
       const error = await rejection(action);

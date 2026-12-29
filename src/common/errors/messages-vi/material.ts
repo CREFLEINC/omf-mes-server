@@ -18,8 +18,8 @@ export const MATERIAL_VI: Readonly<Record<string, string>> = {
     'Không thể đưa LOT này vào. Không còn số lượng bán thành phẩm. LOT đã nhập kho thì phải xuất kho cho lệnh sản xuất này mới đưa vào được.',
   '재공에 남은 수량({0})보다 많이 투입할 수 없습니다.': 'Không thể đưa vào nhiều hơn số lượng bán thành phẩm còn lại ({0}).',
   '이 공정은 자재 투입 스캔을 쓰지 않습니다 — 출고된 자재로 매칭합니다': 'Công đoạn này không dùng «Quét nạp vật tư». Vật tư được nối theo vật tư đã xuất kho',
-  '배포 전 작업지시라 반제품은 최종 마감 때 앞 공정에서 자동으로 잇습니다':
-    'Lệnh sản xuất này có từ trước bản cập nhật nên bán thành phẩm được tự động nối từ công đoạn trước khi chốt cuối',
+  '배포 전 W/O라 반제품은 자재 사용을 확정할 때 앞 공정에서 자동으로 잇습니다':
+    'W/O này có từ trước bản cập nhật nên khi chốt vật tư đã dùng, bán thành phẩm được tự động nối từ công đoạn trước',
   '자재 명세를 풀 계획이 없습니다(문의 040).': 'Không có kế hoạch sản xuất để xác định BOM (mục 040).',
   'LOT 의 단위로 투입하세요.': 'Hãy đưa vào theo đơn vị của LOT.',
   '자재 명세에 없는 품목입니다.': 'Mặt hàng này không có trong BOM.',
@@ -48,7 +48,7 @@ export const MATERIAL_VI: Readonly<Record<string, string>> = {
   '투입 취소는 취소 기능으로 하세요.': 'Muốn hủy đưa vào, hãy dùng chức năng hủy.',
   '취소 기록은 취소할 수 없습니다.': 'Không thể hủy một ghi nhận hủy.',
   '이미 취소된 투입입니다.': 'Lượt đưa vào này đã bị hủy rồi.',
-  '최종 마감된 작업지시의 출고는 취소할 수 없습니다.': 'Lệnh sản xuất đã chốt cuối nên không thể hủy xuất kho.',
+  '자재 사용이 확정된 W/O의 출고는 취소할 수 없습니다.': 'W/O đã chốt vật tư đã dùng nên không thể hủy xuất kho.',
   '투입을 스캔하지 않는 공정은 실적이 있으면 출고를 취소할 수 없습니다. 남은 자재는 반납으로 돌리세요.':
     'Công đoạn không dùng «Quét nạp vật tư» nên khi đã có kết quả thì không thể hủy xuất kho. Vật tư còn lại hãy xử lý bằng trả vật tư.',
   '투입 확인이나 채움이 있어 출고를 취소할 수 없습니다. 그 기록을 먼저 취소하세요.':
@@ -117,7 +117,7 @@ export const MATERIAL_VI: Readonly<Record<string, string>> = {
   '재공에 남은 수량({0})이 되돌린 양보다 적어 취소할 수 없습니다 — 재공을 떠난 재고를 재공으로 옮긴 뒤 취소해 주세요':
     'Số lượng bán thành phẩm còn lại ({0}) ít hơn lượng đã trả lại nên không thể hủy. Hãy chuyển phần đã rời tồn kho bán thành phẩm về lại rồi hủy',
   '도착 창고가 바뀌었습니다. 다시 시도해 주세요.': 'Kho đến đã thay đổi. Hãy thử lại.',
-  '최종 마감 권한(W-02-05-FINAL)이 없습니다.': 'Không có quyền chốt cuối (W-02-05-FINAL).',
+  '자재 사용 확정 권한(W-02-05-FINAL)이 없습니다.': 'Không có quyền chốt vật tư đã dùng (W-02-05-FINAL).',
 
   // W/O 자재 넘김
   '이관 받을 작업지시를 선택하세요': 'Hãy chọn lệnh sản xuất nhận vật tư',
@@ -129,7 +129,7 @@ export const MATERIAL_VI: Readonly<Record<string, string>> = {
   '배포된 작업지시로만 이관할 수 있습니다(배포 · 진행 · 중단)': 'Chỉ chuyển được sang lệnh sản xuất đã phát hành (đã phát hành, đang làm, tạm dừng)',
   '추적 시스템 연동 작업지시는 자재를 이관하거나 받을 수 없습니다': 'Lệnh sản xuất liên kết hệ thống truy xuất không thể chuyển hoặc nhận vật tư',
   '받는 작업지시의 자재 명세에 없는 품목입니다': 'Mặt hàng này không có trong BOM của lệnh sản xuất nhận',
-  '받는 작업지시가 최종 마감돼 이관할 수 없습니다': 'Lệnh sản xuất nhận đã chốt cuối nên không thể chuyển',
+  '받는 W/O의 자재 사용이 확정돼 이관할 수 없습니다': 'W/O nhận đã chốt vật tư đã dùng nên không thể chuyển',
   '이 LOT 은 이미 다른 작업지시로 이관했습니다. 취소한 뒤 다시 이관하세요': 'LOT này đã được chuyển sang lệnh sản xuất khác. Hãy hủy lượt chuyển đó rồi chuyển lại',
   '남은 양보다 많이 이관할 수 없습니다 (가능 {0})': 'Không thể chuyển nhiều hơn lượng còn lại (tối đa {0})',
   '불량·보류·검사 대기 중인 LOT 은 다른 W/O 로 이관할 수 없습니다. 반납하거나 폐기하세요.':
@@ -143,8 +143,8 @@ export const MATERIAL_VI: Readonly<Record<string, string>> = {
   '끌 때는 시작(start)을 보내지 않습니다.': 'Khi tắt thì không gửi cách bắt đầu (start).',
 
   // 퍼지(사용자 결정 2026-12-11) — 퍼지 xả nhựa
-  '최종 마감된 작업지시라 퍼지를 기록할 수 없습니다.': 'Lệnh sản xuất đã chốt cuối nên không thể ghi xả nhựa.',
-  '최종 마감된 작업지시라 퍼지를 취소할 수 없습니다.': 'Lệnh sản xuất đã chốt cuối nên không thể hủy xả nhựa.',
+  '자재 사용이 확정된 W/O라 퍼지를 기록할 수 없습니다.': 'W/O đã chốt vật tư đã dùng nên không thể ghi xả nhựa.',
+  '자재 사용이 확정된 W/O라 퍼지를 취소할 수 없습니다.': 'W/O đã chốt vật tư đã dùng nên không thể hủy xả nhựa.',
   '이 W/O 의 작업 세션이 아닙니다.': 'Không phải phiên làm việc của W/O này.',
   'LOT 단위로 적어야 합니다.': 'Hãy nhập theo đơn vị của LOT.',
   '이 W/O 에 남은 양보다 많이 퍼지할 수 없습니다 (가능 {0})': 'Không thể xả nhựa nhiều hơn lượng còn lại của W/O này (tối đa {0})',

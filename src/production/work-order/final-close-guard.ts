@@ -7,15 +7,15 @@ import { ERROR_CODE, field, one } from '../../common/errors';
 export type FinalizedWriteAction = 'INPUT' | 'RESULT' | 'CORRECT' | 'DEFECT' | 'ADJUST' | 'FIELD_RETURN' | 'CANCEL_INPUT' | 'PURGE' | 'CANCEL_PURGE';
 
 export const FINALIZED_MESSAGES: Readonly<Record<FinalizedWriteAction, string>> = {
-  INPUT: '최종 마감된 작업지시라 투입할 수 없습니다',
-  RESULT: '최종 마감된 작업지시라 실적을 등록할 수 없습니다',
-  CORRECT: '최종 마감된 작업지시라 실적을 정정할 수 없습니다',
-  DEFECT: '최종 마감된 작업지시라 불량을 등록할 수 없습니다',
-  ADJUST: '최종 마감된 작업지시라 처리할 수 없습니다.',
-  FIELD_RETURN: '최종 마감된 작업지시라 반납 처리할 수 없습니다.',
-  CANCEL_INPUT: '최종 마감된 작업지시라 투입을 취소할 수 없습니다',
-  PURGE: '최종 마감된 작업지시라 퍼지를 기록할 수 없습니다.',
-  CANCEL_PURGE: '최종 마감된 작업지시라 퍼지를 취소할 수 없습니다.',
+  INPUT: '자재 사용이 확정된 W/O라 투입할 수 없습니다',
+  RESULT: '자재 사용이 확정된 W/O라 실적을 등록할 수 없습니다',
+  CORRECT: '자재 사용이 확정된 W/O라 실적을 정정할 수 없습니다',
+  DEFECT: '자재 사용이 확정된 W/O라 불량을 등록할 수 없습니다',
+  ADJUST: '자재 사용이 확정된 W/O라 처리할 수 없습니다.',
+  FIELD_RETURN: '자재 사용이 확정된 W/O라 반납 처리할 수 없습니다.',
+  CANCEL_INPUT: '자재 사용이 확정된 W/O라 투입을 취소할 수 없습니다',
+  PURGE: '자재 사용이 확정된 W/O라 퍼지를 기록할 수 없습니다.',
+  CANCEL_PURGE: '자재 사용이 확정된 W/O라 퍼지를 취소할 수 없습니다.',
 };
 
 type Db = Pick<Prisma.TransactionClient, '$queryRaw'>;

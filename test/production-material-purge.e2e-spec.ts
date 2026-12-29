@@ -137,7 +137,7 @@ describe('POP 퍼지 기록 (e2e)', () => {
     await fx.markFinalized(workOrderId);
     const locked = await fx.http().post('/api/production/purges').set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).set('X-Worker-No', fx.wip.workerNo)
       .send(body(workOrderId, lot.lotId, 1)).expect(400);
-    expect(locked.body.errors).toEqual([expect.objectContaining({ field: 'workOrderId', code: 'STATE_LOCKED', message: '최종 마감된 작업지시라 퍼지를 기록할 수 없습니다.' })]);
+    expect(locked.body.errors).toEqual([expect.objectContaining({ field: 'workOrderId', code: 'STATE_LOCKED', message: '자재 사용이 확정된 W/O라 퍼지를 기록할 수 없습니다.' })]);
     const cancelLocked = await fx.http().post(`/api/production/purges/${created.body.purgeId}:cancel`).set('Cookie', fx.cookie)
       .set('Idempotency-Key', randomUUID()).set('X-Worker-No', fx.wip.workerNo).send().expect(400);
     expect(cancelLocked.body.errors).toEqual([expect.objectContaining({ field: 'workOrderId', code: 'STATE_LOCKED' })]);

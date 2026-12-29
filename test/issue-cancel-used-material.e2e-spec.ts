@@ -25,7 +25,7 @@ const CONSUMED = { response: { errors: [{ code: 'SUCCESSOR_EXISTS', message: '�
 const MOVED = { response: { errors: [{ code: 'STATE_LOCKED', message: '반납·폐기·이관한 자재가 있어 출고를 취소할 수 없습니다. 남은 자재는 반납으로 돌리세요.' }] } };
 const PRODUCED = { response: { errors: [{ code: 'STATE_LOCKED', message: '투입을 스캔하지 않는 공정은 실적이 있으면 출고를 취소할 수 없습니다. 남은 자재는 반납으로 돌리세요.' }] } };
 const CONFIRMED = { response: { errors: [{ code: 'STATE_LOCKED', message: '투입 확인이나 채움이 있어 출고를 취소할 수 없습니다. 그 기록을 먼저 취소하세요.' }] } };
-const FINALIZED = { response: { errors: [{ code: 'STATE_LOCKED', message: '최종 마감된 작업지시의 출고는 취소할 수 없습니다.' }] } };
+const FINALIZED = { response: { errors: [{ code: 'STATE_LOCKED', message: '자재 사용이 확정된 W/O의 출고는 취소할 수 없습니다.' }] } };
 
 describe('이미 쓴 자재의 출고 취소 (e2e)', () => {
   let app: INestApplication;
@@ -188,7 +188,7 @@ describe('이미 쓴 자재의 출고 취소 (e2e)', () => {
     const blocked = await fx.finalize(workOrderId);
     expect(contractValidator(CONTRACT, 'POST /production/work-orders/{workOrderId}:finalize', 409)(blocked.body)).toBe(true);
     expect([blocked.status, blocked.body.message, blocked.body.meta]).toEqual([
-      409, `취소 대기 중인 출고가 있습니다 — 출고 취소를 끝내거나 취소 요청을 거둔 뒤 최종 마감하세요. (${lot.lotNo})`,
+      409, `취소 대기 중인 출고가 있습니다. 출고 취소를 끝내거나 취소 요청을 거둔 뒤 자재 사용을 확정해 주세요. (${lot.lotNo})`,
       { reasons: [{ code: 'ISSUE_CANCEL_PENDING', lotNos: [lot.lotNo] }] },
     ]);
     const preview = await fx.preview(workOrderId).expect(200);

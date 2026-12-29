@@ -53,7 +53,7 @@ describe('피처 017 최종 마감 매칭 (e2e)', () => {
         initial_qty: 100, uom_id: fx.uom, source_type_code: 'WORK_ORDER', source_id: 0, status_code: 'NORMAL', lifecycle_status_code: 'ACTIVE',
       } });
       const wipInput = await fx.consume(abc20.workOrderId, { lotId: wip.lot_id, itemId: wip.item_id }, 5, AT(1, 10)).expect(400);
-      expect(wipInput.body.errors[0].message).toBe('배포 전 작업지시라 반제품은 최종 마감 때 앞 공정에서 자동으로 잇습니다');
+      expect(wipInput.body.errors[0].message).toBe('배포 전 W/O라 반제품은 자재 사용을 확정할 때 앞 공정에서 자동으로 잇습니다');
     });
   });
 

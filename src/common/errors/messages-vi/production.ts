@@ -1,6 +1,6 @@
 /**
  * 생산 실행의 거절 문구 — 작업 시작(세션) · 실적 · 작업 전 확인 · 작업지시 중단/재개/마감.
- * 낱말은 화면 용어집을 따른다(`common.ts` 머리말) — 작업 세션 phiên làm việc · 중단 tạm dừng · 재개 tiếp tục · 마감 đóng · 최종 마감 chốt cuối ·
+ * 낱말은 화면 용어집을 따른다(`common.ts` 머리말) — 작업 세션 phiên làm việc · 중단 tạm dừng · 재개 tiếp tục · 마감 đóng · 자재 사용 확정 chốt vật tư đã dùng ·
  * 편성 lập · 확정 chốt · 배포 phát hành · 선발행 phát trước · 투입 đưa vào · 주/부작업자 công nhân chính/phụ. 재공은 bán thành phẩm 으로 적는다.
  */
 export const PRODUCTION_VI: Readonly<Record<string, string>> = {
@@ -77,13 +77,31 @@ export const PRODUCTION_VI: Readonly<Record<string, string>> = {
   '정상·초과 마감입니다{0}. 잔량 처분을 비우고 다시 마감하세요.': 'Lần đóng này bình thường hoặc vượt{0}. Hãy để trống xử lý lượng còn lại rồi đóng lại.',
   '미달·초과 마감은 사유가 필요합니다{0}. 미달·초과 사유를 골라 다시 마감하세요.': 'Đóng thiếu hoặc vượt thì cần lý do{0}. Hãy chọn lý do thiếu hoặc vượt rồi đóng lại.',
   '정상 마감에는 사유를 넣지 않습니다{0}. 사유를 비우고 다시 마감하세요.': 'Đóng bình thường thì không nhập lý do{0}. Hãy để trống lý do rồi đóng lại.',
-  '최종 마감된 작업지시라 투입할 수 없습니다': 'Lệnh sản xuất đã chốt cuối nên không thể đưa vật tư vào',
-  '최종 마감된 작업지시라 실적을 등록할 수 없습니다': 'Lệnh sản xuất đã chốt cuối nên không thể đăng ký kết quả',
-  '최종 마감된 작업지시라 실적을 정정할 수 없습니다': 'Lệnh sản xuất đã chốt cuối nên không thể sửa kết quả',
-  '최종 마감된 작업지시라 불량을 등록할 수 없습니다': 'Lệnh sản xuất đã chốt cuối nên không thể đăng ký lỗi',
-  '최종 마감된 작업지시라 처리할 수 없습니다.': 'Lệnh sản xuất đã chốt cuối nên không thể xử lý.',
-  '최종 마감된 작업지시라 반납 처리할 수 없습니다.': 'Lệnh sản xuất đã chốt cuối nên không thể xử lý trả vật tư.',
-  '최종 마감된 작업지시라 투입을 취소할 수 없습니다': 'Lệnh sản xuất đã chốt cuối nên không thể hủy đưa vào',
+  '자재 사용이 확정된 W/O라 투입할 수 없습니다': 'W/O đã chốt vật tư đã dùng nên không thể đưa vật tư vào',
+  '자재 사용이 확정된 W/O라 실적을 등록할 수 없습니다': 'W/O đã chốt vật tư đã dùng nên không thể đăng ký kết quả',
+  '자재 사용이 확정된 W/O라 실적을 정정할 수 없습니다': 'W/O đã chốt vật tư đã dùng nên không thể sửa kết quả',
+  '자재 사용이 확정된 W/O라 불량을 등록할 수 없습니다': 'W/O đã chốt vật tư đã dùng nên không thể đăng ký lỗi',
+  '자재 사용이 확정된 W/O라 처리할 수 없습니다.': 'W/O đã chốt vật tư đã dùng nên không thể xử lý.',
+  '자재 사용이 확정된 W/O라 반납 처리할 수 없습니다.': 'W/O đã chốt vật tư đã dùng nên không thể xử lý trả vật tư.',
+  '자재 사용이 확정된 W/O라 투입을 취소할 수 없습니다': 'W/O đã chốt vật tư đã dùng nên không thể hủy đưa vào',
+
+  // 자재 사용 확정(W/O 마감 화면 · 여러 이유가 한 번에 나온다)
+  '취소된 W/O에 사용을 확정할 자재가 없습니다': 'W/O đã hủy này không có vật tư nào cần chốt',
+  '자재 사용을 확정할 수 없는 W/O 상태입니다': 'Trạng thái W/O này không thể chốt vật tư đã dùng',
+  '이미 자재 사용이 확정된 W/O입니다': 'W/O này đã chốt vật tư đã dùng rồi',
+  '취소 대기 중인 출고가 있습니다. 출고 취소를 끝내거나 취소 요청을 거둔 뒤 자재 사용을 확정해 주세요. ({0})':
+    'Có phiếu xuất kho đang chờ hủy. Hãy hoàn tất việc hủy xuất kho hoặc rút yêu cầu hủy rồi chốt vật tư đã dùng. ({0})',
+  '자재 수량이 실적과 맞지 않습니다. 남는 자재는 반납하거나 사용 후 폐기로, 모자란 자재는 채움으로 맞춘 뒤 자재 사용을 확정해 주세요.':
+    'Số lượng vật tư không khớp với kết quả. Vật tư thừa hãy trả lại hoặc hủy sau khi dùng, vật tư thiếu hãy bù bằng «Bổ sung», rồi chốt vật tư đã dùng.',
+  '투입 확인 안 된 자재 LOT 이 있습니다 — 쓰지 않았으면 반납·폐기하고, 썼으면 투입 확인하세요. ({0})':
+    'Có LOT vật tư chưa xác nhận nạp. Nếu chưa dùng thì hãy trả lại hoặc hủy vật tư, nếu đã dùng thì hãy «Xác nhận nạp». ({0})',
+  '창고가 아직 받지 않은 반납이 있습니다. 창고에서 반납을 받거나 현장 반납을 취소한 뒤 자재 사용을 확정해 주세요. ({0})':
+    'Có vật tư trả lại mà kho chưa nhận. Hãy để kho nhận vật tư trả hoặc hủy trả tại xưởng rồi chốt vật tư đã dùng. ({0})',
+  '반제품 투입 단위를 W/O 단위로 바꿀 수 없습니다. 단위 환산을 등록하거나 반제품 투입 확인으로 메운 뒤 자재 사용을 확정해 주세요.':
+    'Không thể đổi đơn vị bán thành phẩm đã đưa vào sang đơn vị của W/O. Hãy đăng ký quy đổi đơn vị hoặc bù bằng xác nhận nạp bán thành phẩm rồi chốt vật tư đã dùng.',
+  '반제품 투입이 실적보다 {0} 부족합니다. 반제품 투입 확인으로 메운 뒤 자재 사용을 확정해 주세요.':
+    'Bán thành phẩm đưa vào ít hơn kết quả {0}. Hãy bù bằng xác nhận nạp bán thành phẩm rồi chốt vật tư đã dùng.',
+  '자재 사용 자동 확정 일수는 0 이상의 정수입니다(0 = 끔).': 'Số ngày tự động chốt vật tư đã dùng phải là số nguyên từ 0 trở lên (0 = tắt).',
 
   // 실적 등록
   '0보다 작을 수 없습니다.': 'Không được nhỏ hơn 0.',

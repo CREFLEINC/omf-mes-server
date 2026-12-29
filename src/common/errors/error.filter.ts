@@ -43,7 +43,7 @@ export class ErrorResponseFilter implements ExceptionFilter {
     if (refused instanceof ConflictException) {
       if (refused !== exception) this.logger.warn('교착으로 되돌린 요청', (exception as Error).stack);
       const { conflict } = refused;
-      response.status(refused.getStatus()).json({ ...conflict, message: translateMessage(conflict.message, locale) });
+      response.status(refused.getStatus()).json({ ...conflict, message: refused.sentences.map((sentence) => translateMessage(sentence, locale)).join(' ') });
       return;
     }
 

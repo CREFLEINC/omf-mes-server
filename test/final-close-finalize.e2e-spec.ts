@@ -68,14 +68,14 @@ describe('피처 017 최종 마감 — 관리웹 (e2e)', () => {
     expect(await prisma.integration_message.count({ where: { target_type_code: 'WORK_ORDER', target_id: closed.workOrderId, interface_code: 'IF-WO-CLOSE-SEND' } })).toBe(1);
   });
 
-  it('contracts §1 이미 최종 마감 409 ALREADY_FINALIZED · 배포 전(편성) W/O 400 STATE_LOCKED 「최종 마감할 수 없는 작업지시 상태입니다」', async () => {
+  it('contracts §1 이미 최종 마감 409 ALREADY_FINALIZED · 배포 전(편성) W/O 400 STATE_LOCKED 「자재 사용을 확정할 수 없는 W/O 상태입니다」', async () => {
     const wo = await inProgress();
     expect((await fx.finalize(wo.workOrderId, FinalCloseFixture.UNDER)).status).toBe(200);
     const again = await fx.finalize(wo.workOrderId);
-    expect([again.status, again.body.code, again.body.message]).toEqual([409, 'ALREADY_FINALIZED', '이미 최종 마감된 작업지시입니다']);
+    expect([again.status, again.body.code, again.body.message]).toEqual([409, 'ALREADY_FINALIZED', '이미 자재 사용이 확정된 W/O입니다']);
     const planned = await fx.wip.plannedWorkOrder('x_10', 100);
     const rejected = await fx.finalize(planned, FinalCloseFixture.UNDER);
-    expect([rejected.status, rejected.body.errors]).toEqual([400, [expect.objectContaining({ code: 'STATE_LOCKED', message: '최종 마감할 수 없는 작업지시 상태입니다' })]]);
+    expect([rejected.status, rejected.body.errors]).toEqual([400, [expect.objectContaining({ code: 'STATE_LOCKED', message: '자재 사용을 확정할 수 없는 W/O 상태입니다' })]]);
   });
 
   it('Q12·US4-2 열린 작업 세션 409 OPEN_SESSION_EXISTS — 아무것도 바뀌지 않는다', async () => {

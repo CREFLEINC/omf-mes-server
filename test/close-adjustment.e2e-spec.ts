@@ -180,12 +180,12 @@ describe('피처 020 소모 조정·출고 LOT (e2e)', () => {
     await fx.markFinalized(workOrderId);
     const locked = (message: string) => [expect.objectContaining({ field: 'workOrderId', code: 'STATE_LOCKED', message })];
     expect((await adjust(workOrderId, { kind: 'FIELD_RETURN', lotId: Number(a.lotId), qty: 5 }).expect(400)).body.errors)
-      .toEqual(locked('최종 마감된 작업지시라 반납 처리할 수 없습니다.'));
+      .toEqual(locked('자재 사용이 확정된 W/O라 반납 처리할 수 없습니다.'));
     expect((await adjust(workOrderId, { kind: 'SCRAP', lotId: Number(a.lotId), qty: 5, reason: '오염' }).expect(400)).body.errors)
-      .toEqual(locked('최종 마감된 작업지시라 처리할 수 없습니다.'));
+      .toEqual(locked('자재 사용이 확정된 W/O라 처리할 수 없습니다.'));
     expect((await adjust(workOrderId, { kind: 'INPUT_CONFIRM', lotId: Number(a.lotId), reason: '스캔 누락' }).expect(400)).body.errors)
-      .toEqual(locked('최종 마감된 작업지시라 처리할 수 없습니다.'));
-    expect((await cancel(workOrderId, before.body.adjustmentId).expect(400)).body.errors).toEqual(locked('최종 마감된 작업지시라 반납 처리할 수 없습니다.'));
+      .toEqual(locked('자재 사용이 확정된 W/O라 처리할 수 없습니다.'));
+    expect((await cancel(workOrderId, before.body.adjustmentId).expect(400)).body.errors).toEqual(locked('자재 사용이 확정된 W/O라 반납 처리할 수 없습니다.'));
     const received = await fx.returnLot(a.lotId, 5).expect(201);
     expect(received.body.lines[0]).toMatchObject({ attributionCode: 'NONE_FINALIZED', workOrderId: null });
   });

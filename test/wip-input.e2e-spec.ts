@@ -302,7 +302,7 @@ describe('반제품 투입 필수 — 자재 투입 스캔 끔·투입 길 (피�
     const response = await input(workOrderId, s1, 10).expect(400);
 
     expect(response.body.errors).toEqual([expect.objectContaining({
-      field: 'workOrderId', code: 'STATE_LOCKED', message: '배포 전 작업지시라 반제품은 최종 마감 때 앞 공정에서 자동으로 잇습니다',
+      field: 'workOrderId', code: 'STATE_LOCKED', message: '배포 전 W/O라 반제품은 자재 사용을 확정할 때 앞 공정에서 자동으로 잇습니다',
     })]);
   });
 

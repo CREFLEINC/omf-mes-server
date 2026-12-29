@@ -18,7 +18,7 @@ export interface IssueMaterialUse {
 export const NO_MATERIAL_USE: IssueMaterialUse = { consumptions: [] };
 
 export const MATERIAL_USE_MESSAGES = {
-  FINALIZED: '최종 마감된 작업지시의 출고는 취소할 수 없습니다.',
+  FINALIZED: '자재 사용이 확정된 W/O의 출고는 취소할 수 없습니다.',
   PRODUCED: '투입을 스캔하지 않는 공정은 실적이 있으면 출고를 취소할 수 없습니다. 남은 자재는 반납으로 돌리세요.',
   MOVED: '반납·폐기·이관한 자재가 있어 출고를 취소할 수 없습니다. 남은 자재는 반납으로 돌리세요.',
   CONFIRMED: '투입 확인이나 채움이 있어 출고를 취소할 수 없습니다. 그 기록을 먼저 취소하세요.',

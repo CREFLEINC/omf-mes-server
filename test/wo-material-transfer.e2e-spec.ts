@@ -175,7 +175,7 @@ describe('W/O 자재 넘김 (e2e)', () => {
     // 받는 W/O 가 최종 마감됐다.
     const done = await openWorkOrder(10);
     await fx.markFinalized(done.workOrderId);
-    expect(await rejected(done.workOrderId)).toEqual(['toWorkOrderId', 'STATE_LOCKED', '받는 작업지시가 최종 마감돼 이관할 수 없습니다']);
+    expect(await rejected(done.workOrderId)).toEqual(['toWorkOrderId', 'STATE_LOCKED', '받는 W/O의 자재 사용이 확정돼 이관할 수 없습니다']);
     // 이 W/O 가 가진 LOT 이 아니다.
     const foreign = await adjust(a.workOrderId, { ...body(b.workOrderId), lotId: Number(b.lot.lotId) }).expect(400);
     expect(fieldError(foreign.body)).toEqual(['lotId', 'INVALID']);
