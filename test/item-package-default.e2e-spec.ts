@@ -99,13 +99,17 @@ describe('피처 014 S1 — 품목 패키징 기본값 (e2e)', () => {
     await put({ cartLoadQty: null }, 200, made.item_id);
   });
 
-  it('박스마다 번호 매기기를 켜고, 안 보내면 그대로 두고, 반제품에는 켤 수 없다', async () => {
+  it('박스마다 번호 매기기를 켜고, 안 보내면 그대로 두고, 반제품에는 켤 수 있고 완제품에는 켤 수 없다', async () => {
     expect((await put({ boxNumbered: true }, 200)).body.boxNumbered).toBe(true);
     expect((await put({}, 200)).body.boxNumbered).toBe(true);
     expect((await put({ boxNumbered: false }, 200)).body.boxNumbered).toBe(false);
-    const made = await prisma.item.create({
-      data: { item_code: `${PREFIX}-BOXNO`, item_name: '만드는 품목', item_type_code: 'SEMI_FINISHED', base_uom_id: ea, lot_controlled: true },
-    });
+    const [semi, made] = await Promise.all(['SEMI_FINISHED', 'FINISHED'].map((type) => prisma.item.create({
+      data: { item_code: `${PREFIX}-BOXNO-${type}`, item_name: '만드는 품목', item_type_code: type, base_uom_id: ea, lot_controlled: true },
+    })));
+    expect((await put({ boxNumbered: true }, 200, semi.item_id)).body.boxNumbered).toBe(true);
+    // 대차 적재 수량은 반제품에 여전히 넣을 수 없다 — 함께 보내도 그 칸만 거절한다.
+    const cart = await put({ boxNumbered: true, cartLoadQty: 24 }, 400, semi.item_id);
+    expect(cart.body.errors).toEqual([expect.objectContaining({ field: 'cartLoadQty', code: 'INVALID' })]);
     const refused = await put({ boxNumbered: true }, 400, made.item_id);
     expect(refused.body.errors).toEqual([expect.objectContaining({ field: 'boxNumbered', code: 'INVALID' })]);
     await put({ boxNumbered: false }, 200, made.item_id);

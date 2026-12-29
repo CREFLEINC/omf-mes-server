@@ -148,9 +148,12 @@ describe('재고 직접 등록 엑셀 묶음 — 검사 · 등록 (e2e)', () => 
       line({ ...material, itemCode: `${PREFIX}-RAW-BOX`, quantity: 10 }),
       line({ ...material, itemCode: `${PREFIX}-RAW-BOX`, quantity: 8 }),
       line({ ...material, quantity: 10 }),
+      // 반제품도 자재 LOT 으로 들어오면 품목의 칸을 따르고, 생산 LOT 으로 고르면 나누지 않는다.
+      line({ ...material, itemCode: `${PREFIX}-SEMI-BOX`, lotTypeCode: 'MATERIAL', quantity: 10 }),
+      line({ ...material, itemCode: `${PREFIX}-SEMI-BOX`, lotTypeCode: 'PRODUCTION', quantity: 10 }),
     ] }).expect(200);
     const lines = response.body.lines as LineResult[];
-    expect(lines.map((l) => l.lotCount)).toEqual([1, 1, 3, 2, 1]);
+    expect(lines.map((l) => l.lotCount)).toEqual([1, 1, 3, 2, 1, 3, 1]);
     expect(lines.every((l) => l.errors.length === 0)).toBe(true);
   });
 
@@ -512,8 +515,11 @@ describe('재고 직접 등록 엑셀 묶음 — 검사 · 등록 (e2e)', () => 
       item_code: code, item_name: name, item_type_code: type, base_uom_id: uom.uom_id, lot_controlled: true, negative_stock_allowed: false,
     } });
     await item(`${PREFIX}-RAW`, '묶음검사원자재', 'RAW_MATERIAL');
-    for (const [code, name, boxNumbered] of [['RAW-LOT', '묶음검사박스원자재', false], ['RAW-BOX', '묶음검사박스번호원자재', true]] as const) await prisma.item.create({ data: {
-      item_code: `${PREFIX}-${code}`, item_name: name, box_numbered: boxNumbered, item_type_code: 'RAW_MATERIAL', base_uom_id: uom.uom_id, lot_controlled: true,
+    for (const [code, name, boxNumbered, type] of [
+      ['RAW-LOT', '묶음검사박스원자재', false, 'RAW_MATERIAL'], ['RAW-BOX', '묶음검사박스번호원자재', true, 'RAW_MATERIAL'],
+      ['SEMI-BOX', '묶음검사박스번호반제품', true, 'SEMI_FINISHED'],
+    ] as const) await prisma.item.create({ data: {
+      item_code: `${PREFIX}-${code}`, item_name: name, box_numbered: boxNumbered, item_type_code: type, base_uom_id: uom.uom_id, lot_controlled: true,
       negative_stock_allowed: false, default_lot_storage_uom_id: uom.uom_id, default_production_lot_size: 4, default_package_uom_id: uom.uom_id, default_package_count: 2,
     } });
     await item(`${PREFIX}-SEMI`, '묶음검사반제품', 'SEMI_FINISHED');
