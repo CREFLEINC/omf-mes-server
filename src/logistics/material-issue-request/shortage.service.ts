@@ -6,6 +6,8 @@ import { BOM_COMPONENT_SELECT, MaterialIssueLine, UomConversionSource, loadStock
 import { ISSUED_OUT_SQL } from '../../core/material-issue/issued-out';
 import { localDate } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
+import { usableQty } from '../../production/work-order/close-adjustment/close-adjustment-rules';
+import { loadIssuedLotsMany } from '../../production/work-order/issued-lots';
 
 /** 계약 `MaterialIssueShortageLine` — 매퍼가 정본이다(`work-order-view.ts` 관행). */
 export type MaterialIssueShortageLine = ReturnType<typeof shortageLines>[number];
@@ -28,7 +30,8 @@ const PLAN_SELECT = {
  *   ⛔ `material_issue_request_line.issued_qty` 는 **여기서 안 쓴다**. 그 칸은 이제 출고 전기가
  *   올리지만(P-16 · 046 해소) 축이 다르다 — 이 화면은 «W/O 앞으로» 나간 합이라 요청 라인과
  *   짝이 없는 출고(피킹 라인을 안 실은 건)도 세야 한다. 두 값이 같은지는 e2e 가 지킨다.
- * ⓒ 부족 = `max(소요 − 기출고, 0)`(계약 ⌜음수면 0 으로 낸다⌝).
+ * ⓒ 부족 = `max(소요 − 기출고 − 출고 뒤 변화, 0)`(계약 ⌜음수면 0 으로 낸다⌝). 출고 뒤 변화는 받은 이관은 더하고 폐기 · 반납 · 퍼지 · 보낸 이관 ·
+ *   투입 전 불량은 뺀 양이다(omf-all-around#542) — 기출고 칸은 나간 양 그대로다.
  * ⛔ `skipsMaterialIssue` 판정은 안 건다 — 그 둘은 배포의 «자동
  *   발행» 조건이고, 이 화면은 긴급 W/O 도 검색해 요청을 만든다.
  */
@@ -61,13 +64,25 @@ export class MaterialIssueShortageService {
     const required = materialRequirements(components, row.order_qty, plan.bom.base_qty);
     const table = await loadStockUomTable(this.prisma, required.map((line) => line.item_id), localDate(new Date(), plan.production_order.plant.timezone_code));
     const lines = stockUomLines(table, required).map(({ line, conversion }) => ({ ...line, conversionSource: conversion.source }));
-    const issued = await this.issuedByItem(workOrderId);
+    const [issued, changed] = await Promise.all([this.issuedByItem(workOrderId), this.changedByItem(workOrderId)]);
     // 재생재는 신재 줄을 대신해 나갔다(사용자 결정 2026-12-16) — 신재 기출고에 더한다. 상한은 피킹이 이미 지켰다.
     for (const [regrind, virgin] of await regrindOf(this.prisma, required.map((line) => line.item_id))) {
-      const qty = issued.get(String(regrind));
-      if (qty !== undefined) issued.set(String(virgin), (issued.get(String(virgin)) ?? new Prisma.Decimal(0)).plus(qty));
+      for (const byItem of [issued, changed]) {
+        const qty = byItem.get(String(regrind));
+        if (qty !== undefined) byItem.set(String(virgin), (byItem.get(String(virgin)) ?? new Prisma.Decimal(0)).plus(qty));
+      }
     }
-    return { items: shortageLines(lines, issued) };
+    return { items: shortageLines(lines, issued, changed) };
+  }
+
+  /** 품목별 출고 뒤 변화 — LOT 마다 「쓸 수 있는 양 − 출고」. 최종 마감 · 이관과 같은 셈이다. */
+  private async changedByItem(workOrderId: number): Promise<Map<string, Prisma.Decimal>> {
+    const facts = (await loadIssuedLotsMany(this.prisma, [BigInt(workOrderId)])).get(BigInt(workOrderId));
+    const changed = new Map<string, Prisma.Decimal>();
+    for (const { itemId, tally } of facts?.lots ?? []) {
+      changed.set(String(itemId), (changed.get(String(itemId)) ?? new Prisma.Decimal(0)).plus(usableQty(tally)).minus(tally.issued));
+    }
+    return changed;
   }
 
   /** 품목별 기출고 합 — FK 가 없는 다형 조인이라 Prisma `where` 로 못 쓴다. */
@@ -105,7 +120,7 @@ export type ShortageInput = MaterialIssueLine & { conversionSource?: UomConversi
  * 같은 품목이라도 환산이 없어(NONE) BOM 단위로 남은 줄은 따로 낸다 — 단위가 다른 수량은 더할 수 없다. 기출고는 재고 단위라
  * 재고 단위 행에만 견준다.
  */
-export function shortageLines(required: ShortageInput[], issued: Map<string, Prisma.Decimal>) {
+export function shortageLines(required: ShortageInput[], issued: Map<string, Prisma.Decimal>, changed: ReadonlyMap<string, Prisma.Decimal> = new Map()) {
   const merged = new Map<string, MergedItem>();
   for (const line of required) {
     const key = `${line.item_id}:${line.uom_id}`;
@@ -126,7 +141,7 @@ export function shortageLines(required: ShortageInput[], issued: Map<string, Pri
   }
   return [...merged.values()].map(({ qty, ...item }) => {
     const issuedQty = item.conversionSource === 'NONE' ? new Prisma.Decimal(0) : (issued.get(String(item.itemId)) ?? new Prisma.Decimal(0));
-    const shortage = qty.minus(issuedQty);
+    const shortage = qty.minus(issuedQty).minus(item.conversionSource === 'NONE' ? 0 : (changed.get(String(item.itemId)) ?? 0));
     return {
       ...item,
       requiredQty: qty.toNumber(),
