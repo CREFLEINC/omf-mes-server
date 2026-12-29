@@ -174,6 +174,7 @@ describe('피처 017 최종 마감 매칭 (e2e)', () => {
 
     it('Q3·US2-2 경계 LOT — A-LOT1 150, P1 100·P2 50 → A-LOT1 이 P1 100·P2 50 둘 다', async () => {
       const { workOrderId, slots } = await fx.released('x_10', 75, 2);
+      await prisma.lot.update({ where: { lot_id: slots[0].lot_id }, data: { initial_qty: 100 } });
       const lot1 = await fx.materialLot('A');
       await fx.consume(workOrderId, lot1, 150, AT(1)).expect(201);
       await fx.result(workOrderId, slots[0].lot_id, 100, AT(2)).expect(201);
@@ -189,6 +190,7 @@ describe('피처 017 최종 마감 매칭 (e2e)', () => {
   describe('US6 투입 스캔을 쓰지 않는 공정의 매칭', () => {
     it('Q18·US6-1·SC-006 품목 Q — B 출고 두 번(시각 순)·반납·실적 → 출고 순서 매칭(쓴 양 = 출고 − 반납), 다른 W/O 출고는 재료가 아니다(W/O 요청 경로만 — 보충은 W/O 가 없다)', async () => {
       const { workOrderId, slots } = await fx.released('q_10', 75, 2);
+      await prisma.lot.update({ where: { lot_id: slots[0].lot_id }, data: { initial_qty: 100 } });
       const [b1, b2, b3] = [await fx.materialLot('B'), await fx.materialLot('B'), await fx.materialLot('B')];
       await fx.issue(b2.lotId, 60, workOrderId, AT(2));
       await fx.issue(b1.lotId, 100, workOrderId, AT(1));
@@ -223,6 +225,7 @@ describe('피처 017 최종 마감 매칭 (e2e)', () => {
       await fx.result(op10.workOrderId, op10.slots[0].lot_id, 100, AT(1)).expect(201);
       await fx.result(op10.workOrderId, op10.slots[1].lot_id, 100, AT(2)).expect(201);
       const op20 = await fx.released('abc1_20', 75, 2);
+      await prisma.lot.update({ where: { lot_id: op20.slots[0].lot_id }, data: { initial_qty: 90 } });
       // 018 배포 전 W/O(wip_reconcile=false) — 옛 자동 연결 규칙 그대로다(018 FR-007·SC-008). 배포 뒤 W/O 는 반제품 투입으로만 잇는다(test/wip-reconcile).
       await prisma.work_order.update({ where: { work_order_id: op20.workOrderId }, data: { wip_reconcile: false } });
       await prisma.work_order_dependency.create({ data: { predecessor_work_order_id: op10.workOrderId, successor_work_order_id: op20.workOrderId } });

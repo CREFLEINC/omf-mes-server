@@ -85,8 +85,8 @@ function stub(options: StubOptions = {}) {
     lot_hold: { findMany: () => Promise.resolve((options.heldLotIds ?? []).map((lot_id) => ({ lot_id }))) },
     $queryRaw: (strings: TemplateStringsArray) => {
       const sql = strings.join('');
-      // 마감 허용 범위 % 정책이 없는 공장이고, 담는 LOT 에 OQC 판정이 없다.
-      if (['close_tolerance_pct', 'FROM trace.lot', 'AS base(lot_id)'].some((part) => sql.includes(part))) return Promise.resolve([]);
+      // 마감 허용 범위 % 정책이 없는 공장이고, 담는 LOT 에 OQC 판정도 담긴 양품도 없다.
+      if (['close_tolerance_pct', 'FROM trace.lot', 'AS base(lot_id)', 'SUM(a.allocated_qty)'].some((part) => sql.includes(part))) return Promise.resolve([]);
       order.push('lock');
       return Promise.resolve([
         {
@@ -103,7 +103,7 @@ function stub(options: StubOptions = {}) {
       findMany: ({ where }: { where: Row }) => {
         lotWheres.push(where);
         // LOT 을 고르지 않은 양품은 W/O 의 하나뿐인 LOT 에 담긴다 — 따로 정하지 않은 시험은 그 LOT 이 있는 W/O 다.
-        return Promise.resolve(options.slots ?? [{ lot_id: 8001n, lifecycle_status_code: 'ACTIVE' }]);
+        return Promise.resolve((options.slots ?? [{ lot_id: 8001n, lifecycle_status_code: 'ACTIVE' }]).map((slot) => ({ initial_qty: new Prisma.Decimal(100), ...slot })));
       },
     },
     production_result: {
