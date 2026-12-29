@@ -140,16 +140,17 @@ describe('재고 직접 등록 엑셀 묶음 — 검사 · 등록 (e2e)', () => 
     expect(otherWarehouse.errors).toEqual([expect.objectContaining({ field: 'locationCode', code: 'INVALID' })]);
   });
 
-  it('자재창고 자재 줄은 품목 기준 LOT 크기로 나뉜다 — 나머지는 작은 LOT 하나, 기준 크기가 없는 품목 · 다른 창고 유형은 LOT 하나', async () => {
+  it('자재창고 자재 줄은 박스 수와 상관없이 LOT 하나이고, 박스마다 번호를 매기는 품목만 박스마다 LOT 이다', async () => {
     const material = { warehouseCode: `${PREFIX}-MWH`, locationCode: `${PREFIX}-MLEAF` };
     const response = await validate({ lines: [
       line({ ...material, itemCode: `${PREFIX}-RAW-LOT`, quantity: 10 }),
-      line({ ...material, itemCode: `${PREFIX}-RAW-LOT`, quantity: 8 }),
+      line({ ...material, itemCode: `${PREFIX}-RAW-LOT`, quantity: 4000 }),
+      line({ ...material, itemCode: `${PREFIX}-RAW-BOX`, quantity: 10 }),
+      line({ ...material, itemCode: `${PREFIX}-RAW-BOX`, quantity: 8 }),
       line({ ...material, quantity: 10 }),
-      line({ itemCode: `${PREFIX}-RAW-LOT`, quantity: 10 }),
     ] }).expect(200);
     const lines = response.body.lines as LineResult[];
-    expect(lines.map((l) => l.lotCount)).toEqual([3, 2, 1, 1]);
+    expect(lines.map((l) => l.lotCount)).toEqual([1, 1, 3, 2, 1]);
     expect(lines.every((l) => l.errors.length === 0)).toBe(true);
   });
 
@@ -362,6 +363,29 @@ describe('재고 직접 등록 엑셀 묶음 — 검사 · 등록 (e2e)', () => 
     expect(await prisma.inspection_request.count({ where: { lot_id: { in: [...bags, ...single].map((lot) => lot.lot_id) } } })).toBe(5);
   });
 
+  it('⭐ 묶음 승인 — 자재창고 LOT 에 박스 수와 소포장을 적는다. 소포장으로 안 나누어떨어지면 포장만 비운다', async () => {
+    const material = { warehouseCode: `${PREFIX}-MWH`, locationCode: `${PREFIX}-MLEAF` };
+    const created = await register({ lines: [
+      line({ ...material, itemCode: `${PREFIX}-RAW-LOT`, quantity: 10 }),
+      line({ ...material, itemCode: `${PREFIX}-RAW-LOT`, quantity: 9 }),
+      line({ ...material, itemCode: `${PREFIX}-RAW-BOX`, quantity: 10 }),
+    ] }).expect(201);
+    await decide(created.body.approvalRequestId, 'approve');
+
+    const rows = await batchRows(created.body.stockDirectRegistrationBatchId);
+    const lots = await Promise.all(rows.map((row) => prisma.lot.findMany({
+      where: { source_type_code: APPROVAL_TYPE, source_id: row.stock_direct_registration_id }, orderBy: { lot_id: 'asc' },
+    })));
+    // [LOT 수량, 박스 수, 박스당, 소포장 수, 소포장당]
+    expect(lots.map((made) => made.map((lot) => [
+      lot.initial_qty.toNumber(), lot.box_count, lot.qty_per_box?.toNumber(), lot.package_count, lot.qty_per_package?.toNumber(),
+    ]))).toEqual([
+      [[10, 3, 4, 5, 2]],
+      [[9, 3, 4, null, undefined]],
+      [[4, 1, 4, 2, 2], [4, 1, 4, 2, 2], [2, 1, 4, 1, 2]],
+    ]);
+  });
+
   it('결재 중 품목·창고·위치를 못 쓰게 되면 그 등록번호를 붙여 승인째 되돌린다', async () => {
     const created = await register({ lines: [line(), line({ locationCode: `${PREFIX}-SPARE` })] }).expect(201);
     const batchId: number = created.body.stockDirectRegistrationBatchId;
@@ -488,8 +512,8 @@ describe('재고 직접 등록 엑셀 묶음 — 검사 · 등록 (e2e)', () => 
       item_code: code, item_name: name, item_type_code: type, base_uom_id: uom.uom_id, lot_controlled: true, negative_stock_allowed: false,
     } });
     await item(`${PREFIX}-RAW`, '묶음검사원자재', 'RAW_MATERIAL');
-    await prisma.item.create({ data: {
-      item_code: `${PREFIX}-RAW-LOT`, item_name: '묶음검사LOT크기원자재', item_type_code: 'RAW_MATERIAL', base_uom_id: uom.uom_id, lot_controlled: true,
+    for (const [code, name, boxNumbered] of [['RAW-LOT', '묶음검사박스원자재', false], ['RAW-BOX', '묶음검사박스번호원자재', true]] as const) await prisma.item.create({ data: {
+      item_code: `${PREFIX}-${code}`, item_name: name, box_numbered: boxNumbered, item_type_code: 'RAW_MATERIAL', base_uom_id: uom.uom_id, lot_controlled: true,
       negative_stock_allowed: false, default_lot_storage_uom_id: uom.uom_id, default_production_lot_size: 4, default_package_uom_id: uom.uom_id, default_package_count: 2,
     } });
     await item(`${PREFIX}-SEMI`, '묶음검사반제품', 'SEMI_FINISHED');
