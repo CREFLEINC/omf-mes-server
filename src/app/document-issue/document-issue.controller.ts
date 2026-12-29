@@ -4,7 +4,7 @@ import type { Request, Response } from 'express';
 
 import { TerminalAccess } from '../../auth/terminal-access';
 import { currentTerminal } from '../../auth/terminal-context';
-import { Contract, refuseNotImplementedFields } from '../../common/contract';
+import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
 import { PagedResponse } from '../../common/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -43,7 +43,6 @@ export class DocumentIssueController {
   @TerminalAccess(['POP'], assertTerminalAppWriteScope)
   @HttpCode(HttpStatus.CREATED)
   async create(@Req() request: Request, @Body() body: DocumentIssueCreateInput): Promise<DocumentIssueBatchResponse> {
-    body.targets.forEach((target, index) => refuseNotImplementedFields(target, ['copies'], `targets[${String(index)}].`));
     const context = await documentIssueWriteContext(request, this.jwt, this.prisma);
     return runDocumentIssueWriteWithRetry(async () => {
       const outcome = await this.idempotency.run(context, (tx) => this.writes.issueWithin(tx, body, context));

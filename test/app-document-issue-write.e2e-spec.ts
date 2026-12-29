@@ -162,6 +162,14 @@ describe("발행·재발행 (I-27 C3d e2e)", () => {
     });
   });
 
+  it("위치 라벨은 여러 장을 받지 않는다", async () => {
+    const response = await request(app.getHttpServer()).post(PATH).set("Cookie", cookie).set("Idempotency-Key", newKey()).send({
+      documentTypeCode: "LOCATION_LABEL",
+      targets: [{ targetTypeCode: "LOCATION", targetId: Number(locationIds[0]), copies: 2 }],
+    }).expect(400);
+    expect(response.body.errors).toEqual([expect.objectContaining({ field: "targets[0].copies", code: "INVALID" })]);
+  });
+
   it("동일 키·동일 요청은 저장된 201을 재생하고 로그를 늘리지 않는다", async () => {
     const key = newKey();
     const options = { remarks: `${PREFIX}_REPLAY`, key };

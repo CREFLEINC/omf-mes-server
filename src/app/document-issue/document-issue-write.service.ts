@@ -102,6 +102,7 @@ export class DocumentIssueWriteService {
         target_id: target.targetId,
         lot_id: lotId,
         issue_seq: sequence.next,
+        copies: target.copies ?? 1,
         // 수량 변경 라벨(omf-all-around#408)은 1회차에도 사유를 남긴다 — 다음 목록이 「이 화면이 낸 라벨」을 알아야 예전 수량을 다시 센다.
         reissue_reason_code: sequence.current === 0 && options.systemReissueReason !== 'STOCK_ADJUSTMENT' ? null : reason,
         issued_by: context.appUserId === undefined ? null : BigInt(context.appUserId),

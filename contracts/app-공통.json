@@ -1436,6 +1436,16 @@
        }
       }
      },
+     "400": {
+      "description": "검증 실패 — MATERIAL_LOT_LABEL 이 아닌데 copies 가 2 이상(INVALID)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
      "401": {
       "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
       "content": {

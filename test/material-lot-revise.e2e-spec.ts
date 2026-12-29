@@ -154,6 +154,32 @@ describe('피처 014 S4 — 출력 전 자재 관리 LOT 수정 (e2e)', () => {
     expect(first.body).toMatchObject({ lotQty: 25, creationModeCode: 'MANUAL', lotNo: `${PREFIX}-A|25|${YYMMDD}|${PREFIX}-S|0001` });
   });
 
+  it('박스 수 — 고칠 때 함께 적고, 안 보내면 박스당 수량으로 다시 세고, 나눈 조각도 저마다 센다. 라벨은 여러 장이어도 발행 1번', async () => {
+    const [made] = (await webPost(BATCHES).send({
+      plantId: Number(ids.plant), supplierId: Number(ids.supplier), itemId: Number(ids.item), lotQty: 3000, package: null, lotCount: 1,
+      businessDate: TODAY, occurredAt: new Date().toISOString(),
+    }).expect(201)).body.lots as Row[];
+    const revise = (body: object) => webPost(revisePath(made.lotId)).send({ package: null, ...body });
+    expect((await revise({ qty: 1000, boxCount: 3, qtyPerBox: 400 }).expect(200)).body).toMatchObject({ lotQty: 1000, boxCount: 3, qtyPerBox: 400 });
+    for (const [body, name] of [[{ qty: 1300, boxCount: 3, qtyPerBox: 400 }, 'boxCount'], [{ qty: 1000, boxCount: 3 }, 'qtyPerBox']] as const) {
+      expect((await revise(body).expect(400)).body.errors).toEqual([expect.objectContaining({ field: name, code: 'INVALID' })]);
+    }
+    expect((await revise({ qty: 700 }).expect(200)).body).toMatchObject({ lotQty: 700, boxCount: 2, qtyPerBox: 400 });
+    const audit = await prisma.audit_event.findFirst({
+      where: { target_type_code: 'LOT', target_id: BigInt(made.lotId), event_type_code: 'MATERIAL_LOT_REVISED' }, orderBy: { occurred_at: 'desc' },
+    });
+    expect([audit?.before_value, audit?.after_value]).toEqual([expect.objectContaining({ boxCount: 3 }), expect.objectContaining({ boxCount: 2, qtyPerBox: 400 })]);
+
+    const pieces = (await webPost(`${LOTS}/${String(made.lotId)}:divide`).send({ lotQty: 500 }).expect(200)).body.items as (Row & { boxCount: number })[];
+    expect(pieces.map((piece) => [piece.lotQty, piece.boxCount])).toEqual([[500, 2], [200, 1]]);
+
+    const print = (extra: object) => webPost('/api/app/document-issues')
+      .send({ documentTypeCode: 'MATERIAL_LOT_LABEL', targets: [{ targetTypeCode: 'LOT', targetId: made.lotId, copies: 40 }], ...extra });
+    expect((await print({}).expect(201)).body).toMatchObject({ issuedCount: 1, items: [{ issueSeq: 1, copies: 40, reissueReasonCode: null }] });
+    expect(await prisma.document_issue_log.findMany({ where: { lot_id: BigInt(made.lotId) }, select: { copies: true } })).toEqual([{ copies: 40 }]);
+    await print({}).expect(422);
+  });
+
   it('FR-016 T027 권한 — P-01-01·W-01-14 없으면 403, POP 은 작업자 번호가 없거나 다른 공장이면 401', async () => {
     const lotId = lots[0].lotId;
     await request(app.getHttpServer()).post(revisePath(lotId)).set('Cookie', narrowCookie).set('Idempotency-Key', randomUUID())

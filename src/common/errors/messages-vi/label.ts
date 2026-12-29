@@ -4,6 +4,7 @@
  */
 export const LABEL_VI: Readonly<Record<string, string>> = {
   // 발행 · 재발행
+  '여러 장은 자재 LOT 라벨만 찍을 수 있습니다.': 'Chỉ nhãn LOT vật tư mới in được nhiều tờ.',
   '자재 LOT 라벨을 발행할 수 없는 상태입니다.': 'Ở trạng thái này không phát hành được nhãn LOT vật tư.',
   '폐기된 LOT은 라벨을 발행할 수 없습니다.': 'Không phát hành được nhãn cho LOT đã hủy.',
   '실적이 반영된 생산 LOT만 발행할 수 있습니다.': 'Chỉ phát hành được cho LOT sản xuất đã có kết quả.',

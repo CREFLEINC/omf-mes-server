@@ -22,6 +22,9 @@ const MATERIAL_LOT_LABEL = 'MATERIAL_LOT_LABEL';
 export interface MaterialLotRevision {
   qty: number;
   package: MaterialPackageInput | null;
+  /** 둘 다 없으면 LOT 의 박스당 수량으로 다시 센다. */
+  boxCount?: number;
+  qtyPerBox?: number;
   /** 새 번호의 날짜 자리 — 수량이 바뀔 때만 쓴다. */
   businessDate: string;
 }
@@ -31,6 +34,17 @@ export interface MaterialLotRevised {
   oldLotNo: string;
   lotNo: string;
   renumbered: boolean;
+  box: LotBox;
+}
+
+export interface LotBox {
+  box_count: number | null;
+  qty_per_box: Prisma.Decimal | null;
+}
+
+/** 수량이 바뀐 LOT 의 박스 수 — 덜 찬 박스도 하나로 센다. 박스당 수량을 모르면 비운다. */
+export function boxOf(qty: Prisma.Decimal, qtyPerBox: Prisma.Decimal | null): LotBox {
+  return { box_count: qtyPerBox === null ? null : qty.dividedBy(qtyPerBox).ceil().toNumber(), qty_per_box: qtyPerBox };
 }
 
 interface LockedLot {
@@ -45,6 +59,7 @@ interface LockedLot {
   initial_qty: Prisma.Decimal;
   package_uom_id: bigint | null;
   qty_per_package: Prisma.Decimal | null;
+  qty_per_box: Prisma.Decimal | null;
 }
 
 /** 잠근 「입하 전 대기 · 미출력」 자재 관리 LOT 과 그 묶음의 공급사. */
@@ -57,7 +72,7 @@ export async function lockUnprintedMaterialLotWithin(tx: Tx, lotId: bigint, verb
   const supplierId = await lockPlanOfLotWithin(tx, lotId);
   const [lot] = await tx.$queryRaw<LockedLot[]>`
     SELECT lot_id, lot_no, plant_id, item_id, lot_type_code, lifecycle_status_code, source_type_code, source_id, initial_qty,
-           package_uom_id, qty_per_package
+           package_uom_id, qty_per_package, qty_per_box
       FROM trace.lot WHERE lot_id = ${lotId} FOR UPDATE`;
   if (lot === undefined) throw new NotFoundException('없는 LOT 입니다.');
   if (lot.lot_type_code !== 'MATERIAL' || lot.lifecycle_status_code !== PREISSUED_LIFECYCLE
@@ -85,6 +100,9 @@ export async function reviseMaterialLotWithin(tx: Tx, lotId: bigint, revision: M
       supplierId: Number(lot.supplierId), businessDate: revision.businessDate,
     }, 1, 'qty');
   }
+  const box = revision.boxCount === undefined || revision.qtyPerBox === undefined
+    ? boxOf(new Prisma.Decimal(revision.qty), lot.qty_per_box)
+    : { box_count: revision.boxCount, qty_per_box: new Prisma.Decimal(revision.qtyPerBox) };
   await tx.lot.update({
     where: { lot_id: lotId },
     data: {
@@ -93,11 +111,12 @@ export async function reviseMaterialLotWithin(tx: Tx, lotId: bigint, revision: M
       package_uom_id: pack === null ? null : pack.uomId,
       package_count: pack === null ? null : pack.count,
       qty_per_package: pack === null ? null : pack.qtyPerPackage,
+      ...box,
       updated_at: new Date(),
       version_no: { increment: 1 },
     },
   });
-  return { lotId, oldLotNo: lot.lot_no, lotNo, renumbered };
+  return { lotId, oldLotNo: lot.lot_no, lotNo, renumbered, box };
 }
 
 /**
@@ -127,6 +146,12 @@ function assertRevisionShape(revision: MaterialLotRevision): void {
     if (errors.length === 0 && !packageMatches(revision.qty, pack)) {
       errors.push(field('package', ERROR_CODE.INVALID, '수량이 「패키징 수 × 패키징당 수량」과 같아야 합니다.'));
     }
+  }
+  const { boxCount, qtyPerBox } = revision;
+  if ((boxCount === undefined) !== (qtyPerBox === undefined)) {
+    errors.push(field(boxCount === undefined ? 'boxCount' : 'qtyPerBox', ERROR_CODE.INVALID, '박스 수와 박스당 수량을 함께 넣으세요.'));
+  } else if (boxCount !== undefined && qtyPerBox !== undefined && new Prisma.Decimal(qtyPerBox).times(boxCount).lessThan(revision.qty)) {
+    errors.push(field('boxCount', ERROR_CODE.INVALID, '수량이 박스 수 × 박스당 수량보다 많습니다. 박스 수를 확인하세요.'));
   }
   if (errors.length > 0) throw new ContractException(HttpStatus.BAD_REQUEST, errors);
 }

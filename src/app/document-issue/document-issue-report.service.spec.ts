@@ -15,6 +15,7 @@ function row(overrides: Partial<DocumentIssueRow> = {}): DocumentIssueRow {
     target_id: 201n,
     lot_id: null,
     issue_seq: 1,
+    copies: 1,
     reissue_reason_code: null,
     issued_by: 301n,
     issued_at: new Date('2026-09-09T01:02:03Z'),

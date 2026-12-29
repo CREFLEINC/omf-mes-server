@@ -38,6 +38,7 @@ export interface DocumentIssueCreateTargetInput {
   targetTypeCode: DocumentTargetType;
   targetId: number;
   lotId?: number | null;
+  copies?: number;
 }
 
 export interface DocumentIssueCreateInput {
@@ -53,6 +54,7 @@ export interface PreparedDocumentIssueTarget {
   targetTypeCode: DocumentTargetType;
   targetId: bigint;
   requestedLotId: bigint | null;
+  copies?: number;
 }
 
 export type DocumentIssueTargetFacts =
@@ -99,6 +101,9 @@ export function prepareDocumentIssueTargets(
       assertSafeId(target.lotId, `targets[${index}].lotId`);
     assertSupportedPair(input.documentTypeCode, target.targetTypeCode, index);
 
+    if ((target.copies ?? 1) > 1 && input.documentTypeCode !== "MATERIAL_LOT_LABEL")
+      fail(HttpStatus.BAD_REQUEST, `targets[${index}].copies`, ERROR_CODE.INVALID, "여러 장은 자재 LOT 라벨만 찍을 수 있습니다.");
+
     const key = `${target.targetTypeCode}:${target.targetId}`;
     if (seen.has(key))
       fail(
@@ -117,6 +122,7 @@ export function prepareDocumentIssueTargets(
         target.lotId === undefined || target.lotId === null
           ? null
           : BigInt(target.lotId),
+      copies: target.copies,
     };
   });
 }

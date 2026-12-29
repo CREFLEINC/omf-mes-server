@@ -52,6 +52,7 @@ export interface DocumentIssueView {
   itemName: string | null;
   itemSpec: string | null;
   issueSeq: number;
+  copies: number;
   reissueReasonCode: string | null;
   reissueReasonName: string | null;
   issuedBy: number | null;
@@ -129,6 +130,7 @@ export function documentIssueView(
     itemName: row.lot?.item.item_name ?? null,
     itemSpec: row.lot?.item.erp_spec ?? null,
     issueSeq: positiveInt(row.issue_seq, 'issueSeq'),
+    copies: positiveInt(row.copies, 'copies'),
     reissueReasonCode: reasonCode,
     reissueReasonName: reasonName,
     issuedBy: nullableInt(row.issued_by, 'issuedBy'),

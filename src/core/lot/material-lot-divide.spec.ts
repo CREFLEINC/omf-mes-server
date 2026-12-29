@@ -21,7 +21,7 @@ describe('divideMaterialLotWithin', () => {
     const client = {
       $queryRaw: jest.fn().mockResolvedValue([{
         lot_id: 10n, lot_no: LOT_NO, plant_id: 3n, item_id: 7n, lot_type_code: 'MATERIAL', lifecycle_status_code: 'WAITING',
-        source_type_code: 'MATERIAL_LOT_BATCH', source_id: 90n, initial_qty: new Prisma.Decimal(1000), package_uom_id: null, qty_per_package: null, ...lot,
+        source_type_code: 'MATERIAL_LOT_BATCH', source_id: 90n, initial_qty: new Prisma.Decimal(1000), package_uom_id: null, qty_per_package: null, qty_per_box: null, ...lot,
       }]),
       document_issue_log: { count: jest.fn().mockResolvedValue(options.printed ?? 0) },
       material_lot_batch: {

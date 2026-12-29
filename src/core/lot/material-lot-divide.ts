@@ -7,7 +7,7 @@ import {
 } from './lot-registry-batch';
 import { nextMaterialLotNos, type Tx } from './lot-registry.service';
 import { packagingOf } from './material-lot-po-plan';
-import { lockUnprintedMaterialLotWithin } from './material-lot-revise';
+import { boxOf, lockUnprintedMaterialLotWithin } from './material-lot-revise';
 
 /**
  * 대기 자재 관리 LOT 나누기(사용자 2026-12-02) — 품목 LOT 기본값이 없어 P/O 라인 전체로 만든 LOT 하나를, 사람이 넣은 포장 단위
@@ -65,6 +65,7 @@ export async function divideMaterialLotWithin(
     data: {
       lot_no: lotNo, initial_qty: unit,
       package_uom_id: pack?.uomId ?? null, package_count: pack?.count ?? null, qty_per_package: pack?.qtyPerPackage ?? null,
+      ...boxOf(unit, lot.qty_per_box),
       updated_at: new Date(), version_no: { increment: 1 },
     },
   });
@@ -75,6 +76,7 @@ export async function divideMaterialLotWithin(
       plantId: combo.plantId, supplierId: combo.supplierId, itemId: combo.itemId, lotQty: qty.toNumber(), package: packOf(qty),
       supplierLotNo: supplierLot?.external_identifier ?? null, lotCount: count, businessDate: division.businessDate,
     }, actor, batch.creation_mode_code as MaterialLotCreationMode);
+    if (lot.qty_per_box !== null) await tx.lot.updateMany({ where: { lot_id: { in: created.lotIds } }, data: boxOf(qty, lot.qty_per_box) });
     if (plan !== null) {
       await tx.material_lot_po_plan.createMany({
         data: created.lotIds.map((id) => ({ lot_id: id, purchase_order_line_id: plan.purchase_order_line_id })),

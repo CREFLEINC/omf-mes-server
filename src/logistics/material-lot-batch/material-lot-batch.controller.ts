@@ -4,7 +4,7 @@ import type { Request } from 'express';
 import { currentSession } from '../../auth/session-resolver.service';
 import { TerminalAccess } from '../../auth/terminal-access';
 import { currentTerminal } from '../../auth/terminal-context';
-import { Contract, refuseNotImplementedFields } from '../../common/contract';
+import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
 import { runCreateIdempotent, runIdempotent } from '../../common/master';
 import { PagedResponse } from '../../common/pagination';
@@ -123,7 +123,6 @@ export class MaterialLotBatchController {
   @Contract('POST /logistics/material-lots/{lotId}:revise')
   @TerminalAccess(['POP'], assertTerminalMaterialLotScope)
   revise(@Req() request: Request, @Param('lotId', ParseIntPipe) lotId: number, @Body() body: MaterialLotRevise) {
-    refuseNotImplementedFields(body, ['boxCount', 'qtyPerBox']);
     const actor = materialLotWriteActorOf(request, 'POST /logistics/material-lots/{lotId}:revise');
     return runIdempotent(this.idempotency, request, HttpStatus.OK, () => this.revisions.revise(lotId, body, actor));
   }

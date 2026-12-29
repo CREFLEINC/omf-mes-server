@@ -8,11 +8,14 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { isDuplicateLotNo } from '../../trace/lot/lot-rules';
 import type { MaterialLotWriteActor } from '../terminal-access/terminal-material-lot-scope';
 import { MaterialLotTabService, type MaterialLotTabRowView } from './material-lot-tab.service';
+import { boxView } from './material-lot-view';
 
 /** 계약 `MaterialLotRevise`. `package: null` = 패키징 없음. */
 export interface MaterialLotRevise {
   qty: number;
   package: MaterialPackageInput | null;
+  boxCount?: number;
+  qtyPerBox?: number;
 }
 
 const NUMBER_RETRY = 3;
@@ -34,16 +37,16 @@ export class MaterialLotReviseService {
       try {
         await this.prisma.$transaction(async (tx) => {
           const before = await tx.lot.findUniqueOrThrow({
-            where: { lot_id: lotId }, select: { initial_qty: true, package_count: true, qty_per_package: true, package_uom_id: true },
+            where: { lot_id: lotId }, select: { initial_qty: true, package_count: true, qty_per_package: true, package_uom_id: true, box_count: true, qty_per_box: true },
           });
-          const revised = await reviseMaterialLotWithin(tx, BigInt(lotId), { qty: body.qty, package: body.package, businessDate });
+          const revised = await reviseMaterialLotWithin(tx, BigInt(lotId), { ...body, businessDate });
           await tx.audit_event.create({ data: {
             occurred_at: new Date(), target_type_code: 'LOT', target_id: BigInt(lotId), event_type_code: AUDIT_EVENT,
             performed_by: actor.appUserId === undefined ? null : BigInt(actor.appUserId),
             terminal_id: actor.terminalAudit?.terminalId ?? null, correlation_id: actor.terminalAudit?.correlationId ?? null,
             before_value: { lotNo: revised.oldLotNo, qty: Number(before.initial_qty), package: before.package_uom_id === null ? null : {
-              uomId: Number(before.package_uom_id), count: before.package_count, qtyPerPackage: Number(before.qty_per_package) } },
-            after_value: { lotNo: revised.lotNo, qty: body.qty, package: body.package, workerNo: actor.terminalAudit?.workerNo ?? null } as Prisma.InputJsonValue,
+              uomId: Number(before.package_uom_id), count: before.package_count, qtyPerPackage: Number(before.qty_per_package) }, ...boxView(before) },
+            after_value: { lotNo: revised.lotNo, qty: body.qty, package: body.package, ...boxView(revised.box), workerNo: actor.terminalAudit?.workerNo ?? null } as Prisma.InputJsonValue,
           } });
           if (actor.terminalAudit !== undefined) {
             await recordTerminalWorkerAudit(tx, { actor: actor.terminalAudit, targetTypeCode: 'LOT', targetId: BigInt(lotId), eventTypeCode: AUDIT_EVENT });

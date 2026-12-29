@@ -9,5 +9,4 @@ export { ContractModule } from './contract.module';
 export { ContractValidationGuard } from './contract-validation.guard';
 export { ContractValidator } from './contract-validator';
 export type { RequestParts } from './contract-validator';
-export { refuseNotImplementedFields } from './not-implemented-fields';
 export { toErrorItems } from './validation-error.mapper';

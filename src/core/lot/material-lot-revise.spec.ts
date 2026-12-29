@@ -12,7 +12,7 @@ describe('reviseMaterialLotWithin', () => {
     const client = {
       $queryRaw: jest.fn().mockResolvedValue([{
         lot_id: 10n, lot_no: LOT_NO, plant_id: 3n, item_id: 7n, lot_type_code: 'MATERIAL', lifecycle_status_code: 'WAITING',
-        source_type_code: 'MATERIAL_LOT_BATCH', source_id: 90n, initial_qty: new Prisma.Decimal(100), ...lot,
+        source_type_code: 'MATERIAL_LOT_BATCH', source_id: 90n, initial_qty: new Prisma.Decimal(100), qty_per_box: null, ...lot,
       }]),
       document_issue_log: { count: jest.fn().mockResolvedValue(printed) },
       material_lot_batch: { findUnique: jest.fn().mockResolvedValue({ supplier_id: 5n }) },
@@ -40,7 +40,7 @@ describe('reviseMaterialLotWithin', () => {
   it('US3-1 Q6 100 → 80·패키징 8×10: 같은 LOT, 수량 자리 80 의 다음 일련으로 번호를 다시 받는다', async () => {
     const { client, updates } = tx({}, 0, ['A|80|261123|S|0001']);
     await expect(reviseMaterialLotWithin(client, 10n, revision())).resolves.toEqual({
-      lotId: 10n, oldLotNo: LOT_NO, lotNo: 'A|80|261123|S|0002', renumbered: true,
+      lotId: 10n, oldLotNo: LOT_NO, lotNo: 'A|80|261123|S|0002', renumbered: true, box: { box_count: null, qty_per_box: null },
     });
     expect(updates[0]).toMatchObject({
       lot_no: 'A|80|261123|S|0002', initial_qty: 80, package_uom_id: 31, package_count: 8, qty_per_package: 10,
