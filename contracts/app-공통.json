@@ -9601,9 +9601,45 @@
            "example": "08-11"
           },
           "value": {
-           "type": "number",
+           "type": [
+            "number",
+            "null"
+           ],
            "format": "double",
+           "description": "그날 총생산(재작업 W/O 실적 제외). 실적 기록이 없는 날은 null, 기록은 있는데 합이 0 이면 0",
            "example": 2850.0
+          },
+          "byItemGroup": {
+           "type": "array",
+           "description": "그날 총생산을 제품군(ERP 품목군)으로 나눈 것 — 합하면 value 와 같다. 총생산 많은 순, 미분류는 맨 끝. 총생산 0 인 제품군은 싣지 않고, 실적이 없는 날은 빈 배열이다",
+           "items": {
+            "type": "object",
+            "required": [
+             "itemGroupCode",
+             "itemGroupName",
+             "totalQty"
+            ],
+            "properties": {
+             "itemGroupCode": {
+              "type": [
+               "string",
+               "null"
+              ],
+              "description": "ERP 품목군 코드 — null 이면 미분류(품목군 없는 품목)"
+             },
+             "itemGroupName": {
+              "type": [
+               "string",
+               "null"
+              ]
+             },
+             "totalQty": {
+              "type": "number",
+              "format": "double",
+              "description": "production.byItemGroup[].totalQty 와 같은 기준(재작업 W/O 실적 제외)"
+             }
+            }
+           }
           }
          }
         }

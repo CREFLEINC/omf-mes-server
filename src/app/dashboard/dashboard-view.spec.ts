@@ -13,7 +13,7 @@ import {
 
 const day = (value: Partial<DailyProduction> & { day: string }): [string, DailyProduction] => [
   value.day,
-  { totalQty: 0, goodQty: 0, ngQty: 0, holdQty: 0, reworkGoodQty: 0, ...value },
+  { totalQty: 0, goodQty: 0, ngQty: 0, holdQty: 0, reworkGoodQty: 0, itemGroups: [], ...value },
 ];
 
 const one = (date: string) => ({ from: date, to: date });
@@ -87,10 +87,10 @@ describe('dashboard view', () => {
       'now',
     );
     expect(trend.points).toHaveLength(9);
-    expect(trend.points[0]).toEqual({ label: '10-08', value: null });
-    expect(trend.points[6]).toEqual({ label: '10-14', value: 30 });
-    expect(trend.points[7]).toEqual({ label: '10-15', value: 0 });
-    expect(trend.points.at(-1)).toEqual({ label: '10-16', value: null });
+    expect(trend.points[0]).toEqual({ label: '10-08', value: null, byItemGroup: [] });
+    expect(trend.points[6]).toEqual({ label: '10-14', value: 30, byItemGroup: [] });
+    expect(trend.points[7]).toEqual({ label: '10-15', value: 0, byItemGroup: [] });
+    expect(trend.points.at(-1)).toEqual({ label: '10-16', value: null, byItemGroup: [] });
     expect(trend).toMatchObject({ seriesName: '일일 생산실적', unit: 'EA', targetValue: null });
   });
 
@@ -109,9 +109,32 @@ describe('dashboard view', () => {
     expect(yieldRate.value).toBe(90);
     expect(productionSection(byDay, range)).toMatchObject({ totalQty: 400, ngQty: 40, defectRate: 10 });
     expect(productionTrend(byDay, chartDays(range), 'now').points).toEqual([
-      { label: '10-14', value: 300 },
-      { label: '10-15', value: null },
-      { label: '10-16', value: 100 },
+      { label: '10-14', value: 300, byItemGroup: [] },
+      { label: '10-15', value: null, byItemGroup: [] },
+      { label: '10-16', value: 100, byItemGroup: [] },
+    ]);
+  });
+
+  it('추이의 제품군별 수량 — 공장 사이 같은 품목군을 합치고, 재작업 합격분만 있는 제품군은 뺀다', () => {
+    const group = (code: string | null, totalQty: number) => ({
+      code, name: code === null ? null : `${code} 이름`, totalQty, goodQty: totalQty + 5, ngQty: 0,
+    });
+    const byDay = new Map([
+      day({
+        day: '2026-10-16',
+        totalQty: 100,
+        itemGroups: [group(null, 60), group('ADT', 10), group('OA', 0), group('ADT', 30)],
+      }),
+    ]);
+    expect(productionTrend(byDay, ['2026-10-16'], 'now').points).toEqual([
+      {
+        label: '10-16',
+        value: 100,
+        byItemGroup: [
+          { itemGroupCode: 'ADT', itemGroupName: 'ADT 이름', totalQty: 40 },
+          { itemGroupCode: null, itemGroupName: null, totalQty: 60 },
+        ],
+      },
     ]);
   });
 

@@ -33,12 +33,19 @@ export interface DashboardCard {
 
 export type AvailabilityNotYetReason = 'NO_SESSION' | 'CALENDAR_UNRESOLVED' | 'NO_PLANNED_TIME';
 
+export interface DashboardTrendPoint {
+  label: string;
+  /** 실적 기록이 없는 날은 null, 기록은 있는데 합이 0 이면 0(장부 P-60). */
+  value: number | null;
+  /** 그날 총생산을 제품군으로 나눈 것 — 합하면 `value` 다. 총생산 0 인 제품군(재작업 합격분만)은 뺀다. */
+  byItemGroup: Pick<ItemGroupProduction, 'itemGroupCode' | 'itemGroupName' | 'totalQty'>[];
+}
+
 export interface DashboardTrend {
   seriesName: string;
   unit: string;
   targetValue: number | null;
-  /** 실적 기록이 없는 날은 null, 기록은 있는데 합이 0 이면 0(장부 P-60 — 계약은 number 만). */
-  points: { label: string; value: number | null }[];
+  points: DashboardTrendPoint[];
   asOf: string;
 }
 
@@ -72,7 +79,10 @@ export interface DailyProduction {
   readonly ngQty: number;
   readonly holdQty: number;
   readonly reworkGoodQty: number;
+  readonly itemGroups: readonly ItemGroupRow[];
 }
+
+type ProductionTotals = Omit<DailyProduction, 'itemGroups'>;
 
 export const TREND_DAYS = 9;
 
@@ -149,6 +159,9 @@ export function productionTrend(
       label: day.slice(5),
       // 재작업 W/O 실적만 있는 날도 «기록 있음»이다 — 총생산에서 빠져 0 이다.
       value: byDay.get(day)?.totalQty ?? null,
+      byItemGroup: itemGroupProduction(byDay.get(day)?.itemGroups ?? [])
+        .filter((group) => group.totalQty !== 0)
+        .map(({ itemGroupCode, itemGroupName, totalQty }) => ({ itemGroupCode, itemGroupName, totalQty })),
     })),
     asOf,
   };
@@ -276,8 +289,8 @@ export function itemGroupProduction(rows: readonly ItemGroupRow[]): ItemGroupPro
 }
 
 /** 기간 안 일자 합 — 실적이 하루도 없으면 undefined. */
-function sumDays(byDay: ReadonlyMap<string, DailyProduction>, range: DashboardRange): DailyProduction | undefined {
-  const rows = datesBetween(range).flatMap((day) => byDay.get(day) ?? []);
+function sumDays(byDay: ReadonlyMap<string, DailyProduction>, range: DashboardRange): ProductionTotals | undefined {
+  const rows: ProductionTotals[] = datesBetween(range).flatMap((day) => byDay.get(day) ?? []);
   if (rows.length === 0) return undefined;
   return rows.reduce((sum, row) => ({
     day: range.to,

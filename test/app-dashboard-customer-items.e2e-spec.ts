@@ -26,7 +26,7 @@ type ItemGroup = { itemGroupCode: string | null; itemGroupName: string | null; t
 
 /**
  * 고객 대시보드 자료 중 MES 데이터로 보이는 항목(omf-all-around#251). 다른 대시보드 e2e 와 섞지 않으려고 공장을 따로 세운다.
- * 품목 A(ADT)·B(ESL)·C(품목군 없음). 실적은 모두 09-10 이다.
+ * 품목 A(ADT)·B(ESL)·C(품목군 없음). 실적은 09-10 이고, 추이를 볼 것만 09-05 에 있다.
  */
 describe('통합 대시보드 — 제품군별 생산·불량 · 선별 처분 LOT (omf-all-around#251)', () => {
   let app: INestApplication;
@@ -63,6 +63,7 @@ describe('통합 대시보드 — 제품군별 생산·불량 · 선별 처분 L
     ).body as {
       production: { totalQty: number; goodQty: number; ngQty: number; byItemGroup: ItemGroup[] };
       quality: { iqc: { sortedLotCount: number } };
+      trend: { points: { label: string; value: number | null; byItemGroup: Pick<ItemGroup, 'itemGroupCode' | 'itemGroupName' | 'totalQty'>[] }[] };
     };
 
   it('⭐ 제품군별 생산은 총생산 많은 순이고 미분류는 맨 끝, 합하면 공장 생산 합이다', async () => {
@@ -82,6 +83,29 @@ describe('통합 대시보드 — 제품군별 생산·불량 · 선별 처분 L
       totalQty: production.totalQty,
       goodQty: production.goodQty,
       ngQty: production.ngQty,
+    });
+  });
+
+  it('⭐ 하루 조회의 추이는 앞선 날도 제품군별로 나뉘고, 날마다 합하면 그날 value 다', async () => {
+    const { trend } = await summary();
+    const point = (label: string) => trend.points.find((row) => row.label === label);
+
+    expect(point('09-05')).toEqual({
+      label: '09-05',
+      value: 100,
+      byItemGroup: [
+        { itemGroupCode: 'ESL', itemGroupName: 'ESL 그룹', totalQty: 70 },
+        { itemGroupCode: 'ADT', itemGroupName: 'ADT 그룹', totalQty: 30 },
+      ],
+    });
+    expect(point('09-10')).toEqual({
+      label: '09-10',
+      value: 400,
+      byItemGroup: [
+        { itemGroupCode: 'ADT', itemGroupName: 'ADT 그룹', totalQty: 250 },
+        { itemGroupCode: 'ESL', itemGroupName: 'ESL 그룹', totalQty: 100 },
+        { itemGroupCode: null, itemGroupName: null, totalQty: 50 },
+      ],
     });
   });
 
@@ -277,6 +301,11 @@ describe('통합 대시보드 — 제품군별 생산·불량 · 선별 처분 L
     await addResult(orderB, 1, { good_qty: 95, scrap_qty: 5 });
     await addResult(orderC, 1, { good_qty: 40, rework_qty: 10 });
     await addResult(reworkA, 1, { good_qty: 7 });
+    // 추이용 — 조회일보다 앞선 날(09-05).
+    const earlier = { occurred_at: new Date('2026-09-05T03:00:00Z') };
+    const earlierA = await addOrder('A-EARLIER', itemA, 'NORMAL');
+    await addResult(earlierA, 1, { good_qty: 28, defect_qty: 2 }, undefined, earlier);
+    await addResult(orderB, 2, { good_qty: 70 }, undefined, earlier);
 
     // IQC — LOT 1 은 선별 → 떼어 낸 불량분을 다시 선별(같은 검사 결과를 물려받는다). LOT 2 는 폐기.
     const sorted = await addIqc('1', itemA);
