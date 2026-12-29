@@ -41,6 +41,11 @@ describe('두 W/O 가 채운 생산 LOT 의 추적 (e2e)', () => {
   const affected = (lotId: bigint) => get(`lots/${lotId}/affected-production-lots`, 'lots/{lotId}/affected-production-lots');
   const edges = (body: { edges: Edge[] }, kind: string) => body.edges.filter((edge) => edge.kind === kind).map((edge) => [edge.from, edge.to, edge.materialQty ?? edge.qty]);
 
+  async function workOrderOf(id: bigint): Promise<{ workOrderId: number; workOrderNo: string }> {
+    const row = await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: id }, select: { work_order_no: true } });
+    return { workOrderId: Number(id), workOrderNo: row.work_order_no };
+  }
+
   async function use(workOrderId: bigint, lot: Material, qty: number, hour: number) {
     await fx.issue(lot.lotId, qty, workOrderId, AT(hour));
     await fx.consume(workOrderId, lot, qty, AT(hour)).expect(201);
@@ -83,7 +88,10 @@ describe('두 W/O 가 채운 생산 LOT 의 추적 (e2e)', () => {
     expect(edges(partial, 'CONSUMED')).toEqual([[NIGHT, `L:${b1.lotId}`, 272]]);
     expect(nodeOf(partial, DAY)).toMatchObject({ workOrder: { traceBlockedCode: 'NOT_FINALIZED' } });
     expect(nodeOf(partial, NIGHT)).toMatchObject({ workOrder: { traceBlockedCode: null } });
-    expect(await inputs(s.lot.lot_id)).toMatchObject({ items: [{ lotId: Number(b1.lotId) }], traceBlockedCode: 'NOT_FINALIZED' });
+    const [dayWo, nightWo] = await Promise.all([s.day, s.night].map((id) => workOrderOf(id)));
+    expect(await inputs(s.lot.lot_id)).toMatchObject({
+      items: [{ lotId: Number(b1.lotId), workOrders: [nightWo] }], traceBlockedCode: 'NOT_FINALIZED', pendingWorkOrders: [{ ...dayWo, statusCode: 'CLOSED' }],
+    });
 
     expect((await fx.finalize(s.day)).status).toBe(200);
     const full = await tree('backward-tree', s.lot.lot_id);
@@ -91,6 +99,8 @@ describe('두 W/O 가 채운 생산 LOT 의 추적 (e2e)', () => {
     expect(full.endRows.map((row: { lot: { lotId: number } }) => row.lot.lotId).sort()).toEqual([Number(a.lotId), Number(b1.lotId)].sort());
     const all = await inputs(s.lot.lot_id);
     expect(all.items.map((item: { lotId: number }) => item.lotId).sort()).toEqual([Number(a.lotId), Number(b1.lotId)].sort());
+    expect(new Map(all.items.map((item: { lotId: number; workOrders: unknown }) => [item.lotId, item.workOrders]))).toEqual(new Map([[Number(a.lotId), [dayWo]], [Number(b1.lotId), [nightWo]]]));
+    expect(all.pendingWorkOrders).toEqual([]);
     expect(Object.keys(all)).not.toContain('traceBlockedCode');
     // 야간 자기 LOT 에는 먼저 쓴 b1 이 섞이지 않는다.
     expect((await inputs(s.own.lot_id)).items.map((item: { lotId: number }) => item.lotId)).toEqual([Number(s.b2.lotId)]);
@@ -118,7 +128,7 @@ describe('두 W/O 가 채운 생산 LOT 의 추적 (e2e)', () => {
     expect((await get(`lots/${both.lotId}/used-serials`, 'lots/{lotId}/used-serials')).items).toEqual([expect.objectContaining({ serialNo })]);
     const ofSerial = await fx.http().get(`/api/trace/serial-numbers/${serialNo}/input-materials`).set('Cookie', fx.cookie).expect(200);
     expect(ofSerial.body.items).toEqual([
-      expect.objectContaining({ lotId: Number(both.lotId) }),
+      expect.objectContaining({ lotId: Number(both.lotId), workOrders: await Promise.all([s.day, s.night].map((id) => workOrderOf(id))) }),
     ]);
   });
 });
