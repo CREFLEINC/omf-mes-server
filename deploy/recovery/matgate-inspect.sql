@@ -1,18 +1,28 @@
-\pset pager off
-\echo == 창고 목록
-SELECT warehouse_id, warehouse_code, warehouse_name, warehouse_type_code, handled_item_type_codes, is_active FROM mdm.warehouse ORDER BY 1;
-\echo == 품목 유형 분포
-SELECT item_type_code, count(*) FROM mdm.item GROUP BY 1 ORDER BY 1;
-\echo == 품목 소속 정보 채움 정도
-SELECT 'location_item' AS src, count(*) AS rows, count(DISTINCT item_id) AS items FROM mdm.location_item
-UNION ALL SELECT 'putaway_rule(active)', count(*), count(DISTINCT item_id) FROM logistics.putaway_rule WHERE is_active
-UNION ALL SELECT 'item_production_warehouse', count(*), count(DISTINCT item_id) FROM mdm.item_production_warehouse;
-\echo == 창고별 위치 지정 품목 수 · 적치 규칙 품목 수
-SELECT w.warehouse_code, (SELECT count(DISTINCT li.item_id) FROM mdm.location_item li JOIN mdm.location lo ON lo.location_id = li.location_id WHERE lo.warehouse_id = w.warehouse_id) AS loc_items,
-       (SELECT count(DISTINCT pr.item_id) FROM logistics.putaway_rule pr WHERE pr.warehouse_id = w.warehouse_id AND pr.is_active) AS rule_items,
-       (SELECT count(DISTINCT ipw.item_id) FROM mdm.item_production_warehouse ipw WHERE ipw.warehouse_id = w.warehouse_id) AS prod_items
-FROM mdm.warehouse w ORDER BY 1;
-\echo == LOT 상태 분포
-SELECT lot_type_code, status_code, lifecycle_status_code, count(*), count(completed_at) AS completed FROM trace.lot GROUP BY 1,2,3 ORDER BY 1,2,3;
-\echo == 열린 실사
-SELECT inventory_count_id, inventory_count_no, warehouse_id, status_code, blind_count, created_at AT TIME ZONE 'Asia/Ho_Chi_Minh' FROM inventory.inventory_count ORDER BY 1 DESC LIMIT 5;
+SELECT 'production_plan' t, count(*) FROM planning.production_plan
+UNION ALL SELECT 'production_order', count(*) FROM planning.production_order
+UNION ALL SELECT 'work_order', count(*) FROM production.work_order
+UNION ALL SELECT 'work_order by status', 0
+UNION ALL SELECT 'production_result', count(*) FROM production.production_result
+UNION ALL SELECT 'material_consumption', count(*) FROM production.material_consumption
+UNION ALL SELECT 'material_return', count(*) FROM production.material_return
+UNION ALL SELECT 'operation_handover', count(*) FROM production.operation_handover
+UNION ALL SELECT 'material_issue_request', count(*) FROM logistics.material_issue_request
+UNION ALL SELECT 'picking_order', count(*) FROM logistics.picking_order
+UNION ALL SELECT 'goods_issue', count(*) FROM logistics.goods_issue
+UNION ALL SELECT 'stock_transfer', count(*) FROM logistics.stock_transfer
+UNION ALL SELECT 'shopfloor_receipt', count(*) FROM logistics.shopfloor_receipt
+UNION ALL SELECT 'putaway_task', count(*) FROM logistics.putaway_task
+UNION ALL SELECT 'putaway_task open', count(*) FROM logistics.putaway_task WHERE completed_at IS NULL
+UNION ALL SELECT 'goods_receipt', count(*) FROM logistics.goods_receipt
+UNION ALL SELECT 'inbound_receipt', count(*) FROM logistics.inbound_receipt
+UNION ALL SELECT 'shipment', count(*) FROM logistics.shipment
+UNION ALL SELECT 'inventory_transaction', count(*) FROM inventory.inventory_transaction
+UNION ALL SELECT 'inventory_balance', count(*) FROM inventory.inventory_balance
+UNION ALL SELECT 'inventory_count', count(*) FROM inventory.inventory_count
+UNION ALL SELECT 'lot', count(*) FROM trace.lot
+UNION ALL SELECT 'lot MATERIAL', count(*) FROM trace.lot WHERE lot_type_code='MATERIAL'
+UNION ALL SELECT 'lot PRODUCTION', count(*) FROM trace.lot WHERE lot_type_code='PRODUCTION'
+UNION ALL SELECT 'inspection_request', count(*) FROM quality.inspection_request;
+SELECT status_code, count(*) FROM production.work_order GROUP BY 1 ORDER BY 1;
+SELECT min(created_at), max(created_at) FROM production.work_order;
+SELECT lot_type_code, count(*) FROM trace.lot GROUP BY 1;
