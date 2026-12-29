@@ -83,6 +83,8 @@ const ID_RESOLVED = [
   'production/production-result/production-result.service.ts',
   // POP 마감의 주체 작업자(P-108).
   'production/work-order/work-order-close.service.ts',
+  // LOT 크기를 바꾼 작업자가 감사 기록에 남는다(사용자 결정 2026-12-29) — 실적 등록과 같은 갈래.
+  'production/work-order/work-order-lot-resize.service.ts',
   // 작업 시작 취소(omf-all-around#484) — 함께 취소하는 투입의 취소 기록에 작업자를 적는다. 투입 취소와 같은 갈래.
   'production/work-session/work-session-cancel-start.service.ts',
   // 세션 사건(종료 · 중단·재개)을 한 작업자가 사건에 남는다(`performed_worker_id` · 사용자 결정 2026-12-09).
@@ -347,7 +349,8 @@ describe('X-Worker-No 판정 — 한 벌로 모은 자리', () => {
     // 금형 확인 `:confirm-mold`(사용자 결정 2026-12-26) — 판정은 세션 사건과 같은 `resolveWorkerId`: 49 → 50.
     // 품목 단위 피킹 `:pick-item`(사용자 결정 2026-12-26) — 판정은 `:pick` 과 같은 `logisticsWriteActorOf`: 50 → 51.
     // 공정 인계 등록 제거(사용자 결정 2026-12-28): 51 → 50.
-    expect(required).toBe(50);
+    // LOT 크기 바꾸기 `lots:resize`(사용자 승인 2026-12-29) — 판정은 실적 등록과 같은 `resolveWorkerId`: 50 → 51.
+    expect(required).toBe(51);
   });
 });
 

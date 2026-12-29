@@ -235,6 +235,11 @@ export async function assertTerminalProductionScope(
     case 'POST /production/work-orders/{workOrderId}:close':
       await closableWorkOrder(request.params.workOrderId);
       break;
+    case 'POST /production/work-orders/{workOrderId}/lots:resize':
+      // 실적 화면의 단추라 실적과 같은 「실적 입력」으로 본다. 마감 거절은 서비스가 400 으로 낸다.
+      await ownWorkOrder(request.params.workOrderId, 'can_input_result', true);
+      if (given(body.currentLotId)) await ownLot(body.currentLotId);
+      break;
     case 'POST /production/production-results':
       if (given(body.workOrderId)) await ownWorkOrder(body.workOrderId, 'can_input_result', true);
       if (given(body.equipmentId)) await plantEquipment(body.equipmentId);

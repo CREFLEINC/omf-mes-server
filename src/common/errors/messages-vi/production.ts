@@ -53,6 +53,12 @@ export const PRODUCTION_VI: Readonly<Record<string, string>> = {
   '취소된 W/O 는 중단할 수 없습니다. W/O 목록을 새로 고쳐 확인하세요.': 'Không thể tạm dừng W/O đã bị hủy. Hãy làm mới danh sách W/O để kiểm tra.',
   '작업 중인 세션이 없어 W/O 를 중단할 수 없습니다. 작업을 시작한 뒤에 중단하세요.': 'Không có phiên đang làm việc nên không thể tạm dừng W/O. Hãy bắt đầu công việc rồi mới tạm dừng.',
 
+  // LOT 크기 바꾸기
+  '이미 {0}개가 담긴 LOT 이 있어 그보다 작게 바꿀 수 없습니다.': 'Đã có LOT chứa {0} cái nên không thể đổi nhỏ hơn số đó.',
+  'LOT 이 바뀌었습니다. 현재 LOT 을 다시 불러와 주세요.': 'LOT đã thay đổi. Hãy tải lại LOT hiện tại.',
+  '배포 전 W/O 입니다. 배포한 뒤에 바꿔 주세요.': 'W/O chưa phát hành. Hãy đổi sau khi phát hành.',
+  '이 W/O 의 LOT 은 바꿀 수 없습니다.': 'Không thể thay đổi LOT của W/O này.',
+
   // 작업지시 마감
   '진행 중이거나 중단된 W/O 만 마감됩니다 — {0}': 'Chỉ đóng được W/O đang làm hoặc đang tạm dừng. {0}',
   '편성 상태입니다. 배포·작업 시작 전의 W/O 는 마감하지 않고 취소합니다.': 'W/O đang ở trạng thái lập. W/O chưa phát hành hoặc chưa bắt đầu thì hủy chứ không đóng.',

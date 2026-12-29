@@ -236,7 +236,8 @@ describe('계약 커버리지', () => {
     // 전표 LOT 줄 목록 GET /logistics/document-progress/lines(사용자 승인 2026-12-28): 765 → 766.
     // 만드는 순서 바꾸기 POST /planning/production-plans:reorder(사용자 승인 2026-12-29): 766 → 767.
     // 라인 예상 시각 GET /planning/line-schedules(사용자 승인 2026-12-29): 767 → 768.
-    expect(registry.size).toBe(768);
+    // LOT 크기 바꾸기 POST /production/work-orders/{workOrderId}/lots:resize(사용자 승인 2026-12-29): 768 → 769.
+    expect(registry.size).toBe(769);
     expect(implemented).toBeLessThanOrEqual(registry.size);
   });
 });

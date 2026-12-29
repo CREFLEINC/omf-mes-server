@@ -15,6 +15,9 @@ export interface TerminalWorkerAuditInput {
   targetTypeCode: string;
   targetId: bigint;
   eventTypeCode?: string;
+  /** 바뀐 칸의 앞뒤 값 — 무엇이 얼마로 바뀌었는지까지 남길 때만 준다. */
+  before?: Prisma.InputJsonObject;
+  after?: Prisma.InputJsonObject;
 }
 
 /** Call after the business row is written, using the same transaction client. */
@@ -47,7 +50,9 @@ export async function recordTerminalWorkerAudit(
     event_type_code: eventTypeCode,
     terminal_id: actor.terminalId,
     correlation_id: actor.correlationId,
+    ...(input.before === undefined ? {} : { before_value: input.before }),
     after_value: {
+      ...input.after,
       workerId: actor.workerId.toString(),
       workerNo: actor.workerNo,
       plantId: actor.plantId.toString(),
