@@ -74,18 +74,18 @@ describe('자동 최종 마감 상태 — 목록·미리보기 (e2e)', () => {
     const rows = await listed();
     expect(rows.get(Number(running.workOrderId))).not.toHaveProperty('autoFinalize');
     expect(rows.get(Number(blocked.workOrderId))?.autoFinalize).toEqual({
-      stateCode: 'BLOCKED', dueOn: addDays(today(), 3),
+      stateCode: 'BLOCKED', dueOn: addDays(today(), 1),
       reasons: [
         { reasonCode: 'CONSUMPTION_SURPLUS', items: [{ itemId: Number(fx.itemA), ...itemA, qty: 10, uomCode: 'EA' }] },
         { reasonCode: 'INPUT_UNCONFIRMED', lotNos: [blocked.lots[1].lotNo] },
       ],
     });
-    expect(rows.get(Number(matched.workOrderId))?.autoFinalize).toEqual({ stateCode: 'SCHEDULED', dueOn: addDays(today(), 3), reasons: [] });
+    expect(rows.get(Number(matched.workOrderId))?.autoFinalize).toEqual({ stateCode: 'SCHEDULED', dueOn: addDays(today(), 1), reasons: [] });
   });
 
   it('반납을 받으면 이유가 바로 사라진다 — 마지막 시도는 그 시도 때 이유를 그대로 보이고 미리보기에도 있다', async () => {
     const wo = await closedWorkOrder([{ qty: 220 }]);
-    const attemptDay = addDays(today(), 3);
+    const attemptDay = addDays(today(), 1);
     await runner.tick(new Date(`${attemptDay}T05:00:00.000Z`), [fx.wip.ids.plant]);
     const lastAttempt = { attemptedAt: `${attemptDay}T05:00:00.000Z`, resultCode: 'BLOCKED', reasonCodes: ['CONSUMPTION_SURPLUS'] };
     await fx.http().post(`/api/production/work-orders/${wo.workOrderId}/close-adjustments`).set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID())

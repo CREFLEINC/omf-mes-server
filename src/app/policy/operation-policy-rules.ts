@@ -22,7 +22,7 @@ export const POLICY_CODES = [
   'REPLENISHMENT_IN_TRANSIT',
   'AUTO_ROUTING_PROCESS',
   'BACKFLUSH_WAREHOUSE',
-  // 피처 017 — POP 마감일(현지) + n 일이 지난 다음 날 자동 최종 마감. 기본 2, 0 = 끔.
+  // 피처 017 — POP 마감일(현지) + n 일에 자동 최종 마감. 기본 1(다음 날), 0 = 끔.
   'WORK_ORDER_AUTO_FINALIZE_DAYS',
   // W/O 마감에서 정상으로 볼 허용 범위 % — 없으면 0(사용자 결정 2026-12-24).
   'WORK_ORDER_CLOSE_TOLERANCE_PCT',
