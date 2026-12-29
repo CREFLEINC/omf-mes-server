@@ -31,6 +31,7 @@ import { ProductionPlanService } from './production-plan/production-plan.service
 import { PlanReorderController } from './production-plan/plan-reorder.controller';
 import { LineScheduleController } from './line-schedule/line-schedule.controller';
 import { LineScheduleService } from './line-schedule/line-schedule.service';
+import { PartRequirementService } from './part-requirement/part-requirement.service';
 import { PlanPostponeService } from './production-plan/postpone/plan-postpone.service';
 import { RoutingRevisionService } from './routing/routing-revision.service';
 import { RoutingController } from './routing/routing.controller';
@@ -54,6 +55,7 @@ import { WorkingDayController } from './working-day/working-day.controller';
     PlanConfirmService,
     PlanPostponeService,
     LineScheduleService,
+    PartRequirementService,
     ProductionOrderService,
     ProductionOrderAuditService,
     ProductionOrderCreateService,

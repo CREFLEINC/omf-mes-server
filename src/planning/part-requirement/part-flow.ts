@@ -79,7 +79,7 @@ export function lotsOf(supply: PartSupply): PartLot[] {
 }
 
 /** 부품 하나를 조립 계획들이 나눠 갖는다 — `demands` 순서(먼저 시작하는 계획부터)로, 재고를 먼저 쓰고 먼저 나오는 LOT 을 쓴다. */
-export function sharePart(demands: readonly PartDemand[], stockQty: number, lots: readonly PartLot[]): PartShare[] {
+export function sharePart(demands: readonly Pick<PartDemand, 'requiredQty' | 'heldQty'>[], stockQty: number, lots: readonly PartLot[]): PartShare[] {
   let stock = stockQty;
   const queue = [...lots].sort((a, b) => (a.at ?? Infinity) - (b.at ?? Infinity) || 0).map((lot) => ({ lot, left: lot.qty }));
   return demands.map(({ requiredQty, heldQty }) => {
