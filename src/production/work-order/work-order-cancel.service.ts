@@ -59,13 +59,13 @@ export class WorkOrderCancelService {
     private readonly materialRequests: ReleaseMaterialRequest,
   ) {}
 
-  async cancel(workOrderId: number, version: number, body: WorkOrderCancel, appUserId?: number): Promise<void> {
+  /** 돌려준 것은 멱등 트랜잭션까지 끝난 «뒤» `afterCancel` 에 넘긴다 — 재요청이 오래 걸려도 끝난 취소가 오류로 보이지 않게 한다. */
+  async cancel(workOrderId: number, version: number, body: WorkOrderCancel, appUserId?: number): Promise<CancelledWorkOrder> {
     assertNotBlank([['reasonCode', body.reasonCode]]);
     await assertCodeValues(this.prisma, [
       { field: 'reasonCode', value: body.reasonCode, groupCode: CANCEL_REASON_GROUP },
     ]);
-    const cancelled = await this.prisma.$transaction((tx) => this.commit(tx, workOrderId, version, body, appUserId, true));
-    await this.afterCancel([cancelled], appUserId ?? null);
+    return this.prisma.$transaction((tx) => this.commit(tx, workOrderId, version, body, appUserId, true));
   }
 
   /**

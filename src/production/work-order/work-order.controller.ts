@@ -35,7 +35,7 @@ import { WorkOrderMaterialRequirement, releaseMaterialPreview } from './release-
 import { ResourceRecommendations, recommendResources } from './resource-recommendation';
 import { ResultCheck, checkResult } from './result-check';
 import { ValidationReport, validateWorkOrder } from './validation';
-import { WorkOrderCancel, WorkOrderCancelService } from './work-order-cancel.service';
+import { CancelledWorkOrder, WorkOrderCancel, WorkOrderCancelService } from './work-order-cancel.service';
 import { WorkOrderCloseActor, WorkOrderCloseService } from './work-order-close.service';
 import { WorkOrderDailyResultsService } from './work-order-daily-results.service';
 import { WorkOrderWorkLogService } from './work-order-work-log.service';
@@ -321,16 +321,20 @@ export class WorkOrderController {
   @Post(':workOrderId\\:cancel')
   @Contract('POST /production/work-orders/{workOrderId}:cancel')
   @HttpCode(HttpStatus.OK)
-  cancel(
+  async cancel(
     @Req() request: Request,
     @Param('workOrderId', ParseIntPipe) workOrderId: number,
     @Body() body: WorkOrderCancel,
   ): Promise<WorkOrderView> {
     const version = versionOf(request);
-    return runIdempotent(this.idempotency, request, HttpStatus.OK, async () => {
-      await this.cancels.cancel(workOrderId, version, body, currentSession(request)?.userId);
+    const actor = currentSession(request)?.userId;
+    let cancelled: CancelledWorkOrder[] = [];
+    const view = await runIdempotent(this.idempotency, request, HttpStatus.OK, async () => {
+      cancelled = [await this.cancels.cancel(workOrderId, version, body, actor)];
       return (await this.queries.detail(workOrderId, {})).view;
     }, FAMILY_CONFLICT_CODE);
+    await this.cancels.afterCancel(cancelled, actor ?? null);
+    return view;
   }
 
   /** LOT 크기 바꾸기 — 포장 기준이 바뀌면 POP 실적 화면에서 부른다. */

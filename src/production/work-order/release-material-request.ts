@@ -12,6 +12,7 @@ import { ReadinessLine, readinessLines } from '../../logistics/material-readines
 import { requestSources } from '../../core/material-issue/replenishment-source';
 import { localDate } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
+import { lockWorkOrder } from './work-order-write.service';
 
 const ZERO = new Prisma.Decimal(0);
 
@@ -71,7 +72,12 @@ export class ReleaseMaterialRequest {
         const readiness = await readinessLines(this.prisma, { plantId, timezone: plant.timezone_code, days }, { itemIds });
         // 앞 W/O 의 새 요청이 다시 올린 양으로 뒤 W/O 를 덮을 수 있다 — 하나씩 만들고 `requestFor` 가 그때마다 다시 센다.
         for (const workOrderId of new Set(readiness.filter((line) => unrequested(line).gt(0)).map((line) => line.workOrderId))) {
-          await this.requestFor(workOrderId, now, actorId, itemIds);
+          // 하나가 실패해도 나머지 W/O 는 요청한다.
+          try {
+            await this.requestFor(workOrderId, now, actorId, itemIds);
+          } catch (error) {
+            this.logger.warn(`다른 W/O 취소 뒤 W/O ${workOrderId} 의 자재창고 요청을 만들지 못함 — ${error instanceof Error ? error.message : String(error)}`);
+          }
         }
       }
     } catch (error) {
@@ -110,6 +116,8 @@ export class ReleaseMaterialRequest {
     }
     return this.prisma.$transaction(async (tx) => {
       const made: string[] = [];
+      // 이 W/O 도 그사이 취소될 수 있다 — 잠근 뒤 다시 세면 취소된 W/O 는 부족에서 빠져, 취소된 W/O 이름으로 요청이 남지 않는다.
+      if (itemIds !== undefined) await lockWorkOrder(tx, Number(workOrderId));
       for (const group of await this.stillShort(tx, { plantId, timezone, days }, count, numbered)) {
         const sources = sourceGroups(group.lines);
         const result = await this.creator.write(tx, {

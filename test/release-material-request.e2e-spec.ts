@@ -20,6 +20,7 @@ import { readinessLines } from '../src/logistics/material-readiness/readiness-al
 import { PickingQueryService } from '../src/logistics/picking/picking-query.service';
 import { localDate, zonedToUtc } from '../src/planning/production-plan/plan-window';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { NumberingService } from '../src/core/numbering';
 import { WorkOrderCancelService } from '../src/production/work-order/work-order-cancel.service';
 import { WorkOrderCloseService } from '../src/production/work-order/work-order-close.service';
 import { untilLockWaits, whileLocked } from './support/lock-wait';
@@ -344,7 +345,8 @@ describe('W/O 배포 뒤 자재창고 요청 (e2e)', () => {
   describe('W/O 취소로 함께 취소된 다른 W/O 몫 (#538)', () => {
     const cancel = async (workOrderId: bigint) => {
       const { version_no: version } = await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: workOrderId } });
-      await app.get(WorkOrderCancelService).cancel(Number(workOrderId), version, { reasonCode: 'PLAN_CHANGE' });
+      const cancels = app.get(WorkOrderCancelService);
+      await cancels.afterCancel([await cancels.cancel(Number(workOrderId), version, { reasonCode: 'PLAN_CHANGE' })], null);
     };
     const shortLines = async (s: Site) => (await readinessLines(prisma, { plantId: s.plantId, timezone: HANOI, days })).filter((line) => line.shortageQty.gt(0));
     /** X 를 대차 100 개 단위로 요청한다 — 앞 W/O 의 요청이 올라 뒤 W/O 를 덮는다. */
@@ -408,20 +410,45 @@ describe('W/O 배포 뒤 자재창고 요청 (e2e)', () => {
       expect(await demandRequests(second)).toEqual([]);
     }));
 
-    it('새 요청을 못 만들어도 취소는 된다', () => withCart(async () => {
+    it('한 W/O 의 새 요청을 못 만들어도 취소는 되고 다음 W/O 는 요청한다', () => withCart(async () => {
       const s = await site('RD');
       await fx.stock(s.mat, 'X', 1000);
       await fx.stock(s.prod, 'Y', 1000);
       const first = await trackingWorkOrder(s, d1, 10);
       const second = await trackingWorkOrder(s, d2, 15);
+      const third = await trackingWorkOrder(s, d2, 5);
       await materials.requestFor(first);
       const spy = jest.spyOn(materials, 'requestFor').mockRejectedValueOnce(new Error('시험 — 요청 실패'));
 
       await cancel(first);
 
-      expect(spy).toHaveBeenCalledTimes(1);
+      expect(spy).toHaveBeenCalledTimes(2);
       spy.mockRestore();
       expect((await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: first } })).status_code).toBe('CANCELLED');
+      expect(await demandRequests(second)).toEqual([]);
+      expect((await demandRequests(third)).map((row) => row.status_code)).toEqual(['REGISTERED']);
+    }));
+
+    it('새 요청을 만드는 사이 그 W/O 도 취소되면 요청을 남기지 않는다', () => withCart(async () => {
+      const s = await site('RE');
+      await fx.stock(s.mat, 'X', 1000);
+      await fx.stock(s.prod, 'Y', 1000);
+      const first = await trackingWorkOrder(s, d1, 10);
+      const second = await trackingWorkOrder(s, d2, 15);
+      await materials.requestFor(first);
+      const { version_no: version } = await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: second } });
+      const numbering = app.get(NumberingService);
+      const nextMany = numbering.nextMany.bind(numbering);
+      // 부족을 센 뒤, 요청을 쓰기 전에 뒤 W/O 를 취소한다.
+      const spy = jest.spyOn(numbering, 'nextMany').mockImplementationOnce(async (...args) => {
+        await app.get(WorkOrderCancelService).cancel(Number(second), version, { reasonCode: 'PLAN_CHANGE' });
+        return nextMany(...args);
+      });
+
+      await cancel(first);
+
+      expect(spy).toHaveBeenCalled();
+      spy.mockRestore();
       expect(await demandRequests(second)).toEqual([]);
     }));
   });
