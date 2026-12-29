@@ -10,6 +10,7 @@ import {
 import { LogisticsWriteActor } from '../logistics-write-actor';
 import { lastRegistrations, recordInboundLotEvent } from './inbound-lot-event';
 import { InboundLotView, loadInboundLotViews } from './inbound-lot-view';
+import { labelFacts } from './received-qty';
 
 export interface InboundLotUnregister {
   lotIds: number[];
@@ -72,8 +73,11 @@ export class InboundLotLotsService {
     const registered = await lastRegistrations(tx, inboundLot.inbound_lot_id);
     const targets: { lotId: bigint; batchId: bigint }[] = [];
     for (const lot of lots) {
-      const batchId = registered.get(String(lot.lot_id))?.batchId;
-      targets.push({ lotId: lot.lot_id, batchId: batchId == null ? await this.labelBatch(tx, inboundLot, lot, actor) : BigInt(batchId) });
+      const registration = registered.get(String(lot.lot_id));
+      const label = registration?.label === undefined ? null : labelFacts(registration.label);
+      if (label !== null) await tx.lot.update({ where: { lot_id: lot.lot_id }, data: label });
+      const batchId = registration?.batchId;
+      targets.push({ lotId: lot.lot_id, batchId: batchId == null ? await this.labelBatch(tx, inboundLot, { ...lot, ...label }, actor) : BigInt(batchId) });
     }
     await unregisterMaterialLotsWithin(tx, { lifecycle: this.lifecycle, quality: this.quality, holds: this.holds },
       { inboundLotId: inboundLot.inbound_lot_id, lots: targets, actor, at });

@@ -93,12 +93,54 @@ describe('피처 005 S4 — PDA 입하 받기·해제·공급사 LOT (e2e)', () 
     plantId: Number(ids.plant), supplierId: Number(supplier), itemId: Number(item), lotQty, lotCount,
   });
 
-  it('받은 수량과 박스 수는 구현 전까지 거절한다 — 라벨 수량 전체로 받지 않는다', async () => {
-    const { lots } = await issueMaterialLots(fx, batch(ids.supplierS, ids.itemA, 1));
-    const refused = await mobilePost(RECEIVE).send(receiveBody(fx, [], { lots: [{ lotId: lots[0].lotId, receivedQty: 900 }] })).expect(400);
-    expect(refused.body.errors).toEqual([expect.objectContaining({ field: 'lots.0.receivedQty', code: 'INVALID' })]);
-    const lot = await prisma.lot.findUniqueOrThrow({ where: { lot_id: BigInt(lots[0].lotId) } });
-    expect(lot).toMatchObject({ lifecycle_status_code: 'WAITING', inbound_lot_id: null });
+  it('적게 받으면 LOT · 소포장 · 박스가 받은 만큼이 되고, 등록을 해제하면 라벨 값으로 돌아간다', async () => {
+    const pack = { uomId: Number(ids.ea), count: 10, qtyPerPackage: 100 };
+    const { lots: [lot, other] } = await issueMaterialLots(fx, { ...batch(ids.supplierW, ids.itemA, 2), package: pack });
+    await prisma.lot.update({ where: { lot_id: BigInt(lot.lotId) }, data: { box_count: 4, qty_per_box: 250 } });
+    const response = await mobilePost(RECEIVE).send(receiveBody(fx, [{ lotId: lot.lotId, receivedQty: 600 }])).expect(201);
+    expectShape(schemaOf('/logistics/inbound-lots:receive', 'post', 201), response.body);
+    const received = (response.body as { inboundLots: ReceivedInboundLot[] }).inboundLots[0];
+    expect(received).toMatchObject({ receivedQty: 600, lots: [{ lotNo: lot.lotNo, lotQty: 600, boxCount: 3, qtyPerBox: 250 }] });
+    await receiveScan(fx, { lotId: other.lotId });
+
+    const detail = async (): Promise<{ lots: { lotId: number }[] }> => {
+      const got = await mobileGet(`${LOTS}/${String(received.inboundLotId)}`).expect(200);
+      expectShape(schemaOf('/logistics/inbound-lots/{inboundLotId}', 'get', 200), got.body);
+      return got.body as { lots: { lotId: number }[] };
+    };
+    const { lots } = await detail();
+    expect(lots.find((row) => row.lotId === lot.lotId)).toMatchObject({ lotQty: 600, originalLabelQty: 1000, package: { count: 6, qtyPerPackage: 100 } });
+    expect(lots.find((row) => row.lotId === other.lotId)).toMatchObject({ lotQty: 1000, originalLabelQty: null, boxCount: null });
+
+    const after = await mobilePost(unregisterPath(received.inboundLotId))
+      .send({ lotIds: [lot.lotId], versionNo: await versionOf(received.inboundLotId) }).expect(200);
+    expect(after.body).toMatchObject({ receivedQty: 1000, lotCount: 1 });
+    expect(await qtyOf(lot.lotId)).toEqual([1000, 10, 100, 4, 250]);
+    // 다시 받으면 라벨 수량 전체다.
+    expect(await receiveScan(fx, { lotId: lot.lotId })).toMatchObject({ receivedQty: 2000, lots: [{ lotQty: 1000, boxCount: 4 }] });
+  });
+
+  it('덜 찬 박스가 둘이어도 받고, 박스에 다 못 담는 수량이나 한쪽만 보낸 박스 값은 400', async () => {
+    const { lots: [lot] } = await issueMaterialLots(fx, batch(ids.supplierV, ids.itemA, 1));
+    const send = (extra: Record<string, number>): request.Test => mobilePost(RECEIVE).send(receiveBody(fx, [{ lotId: lot.lotId, ...extra }]));
+    const over = await send({ receivedQty: 601, boxCount: 3, qtyPerBox: 200 }).expect(400);
+    expect(over.body.errors).toEqual([expect.objectContaining({ field: 'lots.0.boxCount', code: 'INVALID' })]);
+    const half = await send({ receivedQty: 500, boxCount: 3 }).expect(400);
+    expect(half.body.errors).toEqual([expect.objectContaining({ field: 'lots.0.qtyPerBox', code: 'INVALID' })]);
+    expect(await prisma.lot.findUniqueOrThrow({ where: { lot_id: BigInt(lot.lotId) } })).toMatchObject({ lifecycle_status_code: 'WAITING' });
+    await send({ receivedQty: 350, boxCount: 3, qtyPerBox: 200 }).expect(201);
+    expect(await qtyOf(lot.lotId)).toEqual([350, null, null, 3, 200]);
+  });
+
+  it('공급사 라벨도 적게 받을 수 있고, 등록을 해제하면 라벨에 적힌 수량으로 돌아간다', async () => {
+    const label = `${PREFIX}-B|10|261112|${PREFIX}-W|0001`;
+    const received = await receiveScan(fx, { lotNo: label, receivedQty: 7, boxCount: 2, qtyPerBox: 5 });
+    expect(received).toMatchObject({ receivedQty: 7, lots: [{ lotNo: label, lotQty: 7, boxCount: 2, qtyPerBox: 5 }] });
+    await mobilePost(unregisterPath(received.inboundLotId))
+      .send({ lotIds: [received.lots[0].lotId], versionNo: await versionOf(received.inboundLotId) }).expect(200);
+    expect(await qtyOf(received.lots[0].lotId)).toEqual([10, null, null, null, null]);
+    const back = await prisma.lot.findUniqueOrThrow({ where: { lot_id: BigInt(received.lots[0].lotId) } });
+    expect(Number((await prisma.material_lot_batch.findUniqueOrThrow({ where: { material_lot_batch_id: back.source_id } })).lot_qty)).toBe(10);
   });
 
   it('US2-1 첫 스캔이 새 입하 LOT(RECEIVING)을 열고 다음 둘은 붙는다 — 줄 3,000·검사 대기·보류·P/O 배정 없음·IQC 요청 없음', async () => {
@@ -108,7 +150,7 @@ describe('피처 005 S4 — PDA 입하 받기·해제·공급사 LOT (e2e)', () 
     const [opened] = (first.body as { inboundLots: ReceivedInboundLot[] }).inboundLots;
     expect(opened).toMatchObject({ created: true, autoClosedInboundLotNo: null, receivedQty: 1000, lotCount: 1 });
     expect(opened.inboundLotNo).toMatch(/^IL-20261112-\d{4}$/);
-    expect(opened.lots).toEqual([{ lotId: lots[0].lotId, lotNo: lots[0].lotNo, lotQty: 1000, statusCode: 'INSPECTION_PENDING', fromSupplierLabel: false }]);
+    expect(opened.lots).toEqual([{ lotId: lots[0].lotId, lotNo: lots[0].lotNo, lotQty: 1000, statusCode: 'INSPECTION_PENDING', fromSupplierLabel: false, boxCount: null, qtyPerBox: null }]);
 
     const next = await receiveScans(fx, [lots[1].lotId, lots[2].lotId]);
     expect(next.map((row) => [row.inboundLotId, row.created, row.lotCount])).toEqual([
@@ -476,6 +518,16 @@ describe('피처 005 S4 — PDA 입하 받기·해제·공급사 LOT (e2e)', () 
     return (await prisma.inbound_lot.findUniqueOrThrow({
       where: { inbound_lot_id: BigInt(inboundLotId) }, include: { inbound_receipt_line: true },
     })).inbound_receipt_line;
+  }
+
+  function mobileGet(path: string): request.Test {
+    return terminalAuth(mobileToken, WORKER_NO)(request(app.getHttpServer()).get(path));
+  }
+
+  /** LOT 의 [수량, 소포장 수, 소포장당, 박스 수, 박스당]. */
+  async function qtyOf(lotId: number): Promise<(number | null)[]> {
+    const lot = await prisma.lot.findUniqueOrThrow({ where: { lot_id: BigInt(lotId) } });
+    return [lot.initial_qty, lot.package_count, lot.qty_per_package, lot.box_count, lot.qty_per_box].map((value) => (value === null ? null : Number(value)));
   }
 
   async function versionOf(inboundLotId: number): Promise<number> {

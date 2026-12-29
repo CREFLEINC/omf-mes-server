@@ -10,6 +10,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { MaterialLotTabService, type MaterialLotTab, type MaterialLotTabRowView } from './material-lot-tab.service';
 import { lineInWarehouseSql, lotInWarehouseSql, terminalWarehouseCode, type TerminalWarehouseCode } from './terminal-warehouse-line';
 import { labelPrinted, labelPrintedAtSql } from './material-lot-view';
+import { ReceiveRejectionCode, readPlanLines, receiveRejectionOf } from './receive-rejection';
 
 export interface MaterialLotPairQuery {
   plantId: number;
@@ -270,10 +271,11 @@ export class MaterialLotPairService {
   async lookup(plantId: number, lotNo: string): Promise<{
     lot: MaterialLotTabRowView; supplier: { supplierId: number; code: string; name: string };
     item: { itemId: number; code: string; name: string; spec: string | null; baseUomCode: string }; tab: MaterialLotTab;
+    receivable: { eligible: boolean; reasonCode: ReceiveRejectionCode | null };
   }> {
     const lot = await this.prisma.lot.findFirst({
       where: { plant_id: plantId, lot_no: lotNo.trim(), lot_type_code: 'MATERIAL' },
-      select: { lot_id: true, item_id: true, source_type_code: true, source_id: true, lifecycle_status_code: true,
+      select: { lot_id: true, item_id: true, lot_type_code: true, source_type_code: true, source_id: true, lifecycle_status_code: true,
         inbound_lot: { select: { supplier_id: true } }, document_issue_log: { where: { document_type_code: LABEL }, select: { print_outcome_code: true }, orderBy: { issue_seq: 'desc' }, take: 1 } },
     });
     const supplierId = lot?.inbound_lot?.supplier_id ?? (lot?.source_type_code === MATERIAL_LOT_BATCH_SOURCE
@@ -283,16 +285,19 @@ export class MaterialLotPairService {
     const tab: MaterialLotTab = lot.inbound_lot !== null ? 'RECEIVED'
       : lot.lifecycle_status_code === 'VOIDED' ? 'VOIDED'
         : labelPrinted(lot.document_issue_log[0]) ? 'PRINTED' : 'UNPRINTED';
-    const [rows, supplier, item] = await Promise.all([
+    const [rows, plans, supplier, item] = await Promise.all([
       this.tabs.lotRow(lot.lot_id),
+      readPlanLines(this.prisma, [lot.lot_id]),
       this.prisma.partner.findUniqueOrThrow({ where: { partner_id: supplierId }, select: { partner_code: true, partner_name: true } }),
       this.prisma.item.findUniqueOrThrow({ where: { item_id: lot.item_id }, select: { item_code: true, item_name: true, erp_spec: true, uom: { select: { uom_code: true } } } }),
     ]);
+    const reasonCode = receiveRejectionOf(lot, plans.get(lot.lot_id));
     return {
       lot: rows,
       supplier: { supplierId: Number(supplierId), code: supplier.partner_code, name: supplier.partner_name },
       item: { itemId: Number(lot.item_id), code: item.item_code, name: item.item_name, spec: item.erp_spec, baseUomCode: item.uom.uom_code },
       tab,
+      receivable: { eligible: reasonCode === null, reasonCode },
     };
   }
 }

@@ -112,7 +112,7 @@ export class MaterialLotBatchController {
 
   @Get('material-lots/lookup')
   @Contract('GET /logistics/material-lots/lookup')
-  @TerminalAccess(['POP'], assertTerminalMaterialLotScope)
+  @TerminalAccess(['POP', 'MOBILE'], assertTerminalMaterialLotScope)
   lookup(@Req() request: Request, @Query() query: { plantId: number; lotNo: string }) {
     return this.pairList.lookup(plantOf(request, query.plantId), query.lotNo);
   }

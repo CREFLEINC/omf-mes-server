@@ -16,8 +16,18 @@ export type MaterialLotChannelCode = 'POP' | 'WEB';
 
 export type LabelPrintOutcome = 'PENDING' | 'SUCCEEDED' | 'FAILED';
 
+export interface BoxView {
+  /** 박스 수를 적지 않은 LOT 은 둘 다 `null`. */
+  boxCount: number | null;
+  qtyPerBox: number | null;
+}
+
+export function boxView(row: { box_count: number | null; qty_per_box: Prisma.Decimal | null }): BoxView {
+  return { boxCount: row.box_count, qtyPerBox: row.qty_per_box === null ? null : Number(row.qty_per_box) };
+}
+
 /** 계약 `MaterialLotSummary` — 발행·대기 목록 화면이 그리는 자재 관리 LOT 한 개. */
-export interface MaterialLotSummaryView {
+export interface MaterialLotSummaryView extends BoxView {
   lotId: number;
   lotNo: string;
   lotQty: number;
@@ -55,7 +65,7 @@ export const labelPrinted = (last: { print_outcome_code: string | null } | undef
 export const MATERIAL_LOT_SUMMARY_SELECT = {
   lot_id: true, lot_no: true, initial_qty: true, lifecycle_status_code: true, status_code: true,
   source_type_code: true, source_id: true, created_at: true, created_by: true,
-  package_uom_id: true, package_count: true, qty_per_package: true, inbound_lot_id: true,
+  package_uom_id: true, package_count: true, qty_per_package: true, box_count: true, qty_per_box: true, inbound_lot_id: true,
   package_uom: { select: { uom_code: true, uom_name: true } },
   inbound_lot: { select: { inbound_lot_no: true } },
   lot_external_identifier: {
@@ -107,6 +117,7 @@ export function materialLotSummaryView(
     labelQty: Number(labelQty ?? row.initial_qty),
     labelQtyChanged,
     package: packageView(row),
+    ...boxView(row),
     supplierLotNo: row.lot_external_identifier[0]?.external_identifier ?? null,
     lifecycleStatusCode: row.lifecycle_status_code ?? 'ACTIVE',
     statusCode: row.status_code,
