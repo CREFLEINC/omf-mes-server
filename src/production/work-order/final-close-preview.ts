@@ -10,6 +10,7 @@ import { attemptView } from './auto-finalize-status';
 import { adjustmentPlan } from './close-adjustment/adjustment-plan';
 import { loadFinalCloseFacts } from './final-close-load';
 import { issuedLotRow } from './issued-lots';
+import { lostMaterialShortages } from './lost-material-shortage';
 import { wipReconcileView } from './wip-reconcile-load';
 
 /** 계약 `WorkOrderFinalClosePreviewMaterial` — 품목 하나의 대조 줄(피처 020 FR-005). 수량은 재고 단위다. */
@@ -59,10 +60,11 @@ export async function finalClosePreview(prisma: PrismaService, workOrderId: numb
     prisma.work_order_auto_finalize_attempt.findUnique({ where: { work_order_id: id } }),
   ]);
   const autoDeducted = new Map(autoRows.map((row) => [row.item_id, row._sum.input_qty]));
+  const lostShortages = await lostMaterialShortages(prisma, facts);
   const days = await autoFinalizeDays(prisma, facts.plantId, localDate(new Date(), facts.timezone));
   // 반제품 대조 대상 W/O 는 반제품을 materials[] 가 아니라 반제품 대조 줄(wipReconcile)로 보인다(피처 018 FR-008a).
   const wipRows = facts.wipReconcile?.target === true ? [] : facts.wipMaterials;
-  const itemIds = [...new Set([...facts.reconcile.rows.map((row) => row.itemId), ...facts.wipMaterials.map((m) => m.itemId)])];
+  const itemIds = [...new Set([...facts.reconcile.rows.map((row) => row.itemId), ...facts.wipMaterials.map((m) => m.itemId), ...lostShortages.keys()])];
   const items = new Map((await prisma.item.findMany({
     where: { item_id: { in: itemIds } }, select: { item_id: true, item_code: true, item_name: true, base_uom_id: true },
   })).map((item) => [item.item_id, item]));
@@ -107,6 +109,7 @@ export async function finalClosePreview(prisma: PrismaService, workOrderId: numb
     returnNotReceivedLotNos: blockerLotNos(facts.reconcile.blockers, 'RETURN_NOT_RECEIVED'),
     productionLots: facts.products.map((p) => ({ lotId: Number(p.lotId), lotNo: facts.productLotNos.get(p.lotId) ?? '', producedQty: num(p.producedQty) })),
     materials,
+    ...(lostShortages.size === 0 ? {} : { lostMaterialShortages: [...lostShortages].map(([itemId, qty]) => ({ ...head(itemId, uomOf(itemId)), shortageQty: num(qty) })) }),
     lots: facts.issuedLots.lots.map((lot) => issuedLotRow(lot, facts.issuedLots)),
     adjustmentPlan: await adjustmentPlan(prisma, facts, finalized !== null),
   };

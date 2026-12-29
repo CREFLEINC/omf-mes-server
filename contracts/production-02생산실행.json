@@ -21181,6 +21181,47 @@
      }
     }
    },
+   "WorkOrderLostMaterialShortage": {
+    "type": "object",
+    "required": [
+     "itemId",
+     "itemCode",
+     "itemName",
+     "uomId",
+     "uomCode",
+     "shortageQty"
+    ],
+    "description": "받은 자재를 잃어 모자란 품목 한 줄. 수량은 재고 단위",
+    "properties": {
+     "itemId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "itemCode": {
+      "type": "string",
+      "example": "040101-00064"
+     },
+     "itemName": {
+      "type": "string",
+      "example": "RESIN PC"
+     },
+     "uomId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "uomCode": {
+      "type": "string",
+      "example": "KG"
+     },
+     "shortageQty": {
+      "type": "number",
+      "description": "모자란 양 — 추가 출고 요청 수량으로 쓴다",
+      "example": 6.231
+     }
+    }
+   },
    "WorkOrderFinalClosePreview": {
     "type": "object",
     "required": [
@@ -21311,6 +21352,13 @@
        "$ref": "#/components/schemas/WorkOrderFinalClosePreviewMaterial"
       },
       "description": "품목마다 대조 줄 — BOM 품목 다음 출고·채움 품목, 반제품은 끝(NOT_RECONCILED)"
+     },
+     "lostMaterialShortages": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/WorkOrderLostMaterialShortage"
+      },
+      "description": "받은 자재를 폐기 · 반납 · 퍼지 · 이관 · 투입 전 불량으로 잃어 모자란 품목(omf-all-around#542). 지시 수량 소요 − 쓸 수 있는 양 − 열린 출고 요청으로 더 나올 양이고 잃은 양을 넘지 않는다. 배포 · 진행 · 보류 W/O 만이고 지시 수량을 다 만들었으면 내지 않는다. 없으면 키가 없다"
      },
      "lots": {
       "type": "array",

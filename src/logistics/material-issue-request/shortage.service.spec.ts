@@ -29,6 +29,7 @@ function stub(components: Component[], issued: { item_id: bigint; issued_qty: st
       findUnique: async () => ({ operation_seq: 10, process_id: 66n, routing: { item_id: 11n } }),
     },
     work_order: {
+      findMany: async () => [],
       findUnique: async () => ({
         order_qty: new Prisma.Decimal(100),
         routing_operation_id: 7n,

@@ -32561,7 +32561,7 @@
      },
      "shortageQty": {
       "type": "number",
-      "description": "부족 = 소요 − 기출고. 음수면 0 으로 낸다",
+      "description": "부족 = 소요 − 기출고 − 출고 뒤 변화. 음수면 0 으로 낸다. 출고 뒤 변화는 받은 이관은 더하고 폐기 · 반납 · 퍼지 · 보낸 이관 · 투입 전 불량은 뺀 양이다(omf-all-around#542) — issuedQty 는 나간 양 그대로라 둘을 빼도 이 값이 아닐 수 있다",
       "example": 80
      },
      "conversionSource": {
