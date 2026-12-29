@@ -10,7 +10,7 @@ import { plantScopeFor } from '../production-order/production-order-scope';
 import { workingSpans } from '../working-day/shift-capacity';
 import { capacityShifts } from '../working-day/working-day-resolve';
 import { shiftsForProcessTypes } from '../../mdm/shift/shift-process-type';
-import { LinePlan, STALE_DAYS, ScheduledLine, readLines } from './line-schedule-reader';
+import { LinePlan, STALE_DAYS, ScheduleRange, ScheduledLine, readLines } from './line-schedule-reader';
 import { ScheduledPlan, Span, plannedLine, scheduleLine } from './schedule';
 
 export interface LineScheduleQuery {
@@ -32,31 +32,13 @@ export class LineScheduleService {
   constructor(private readonly prisma: PrismaService) {}
 
   async read(query: LineScheduleQuery, actorUserId: number, now: Date = new Date()) {
+    const { plant, lineId } = await scheduleScope(this.prisma, query, actorUserId);
     const { planDateFrom: from, planDateTo: to } = query;
-    if (from > to) throw one(field('planDateTo', ERROR_CODE.RANGE, '종료일이 시작일보다 앞입니다.'));
-    if (daysBetween(from, to) > MAX_DAYS) throw one(field('planDateTo', ERROR_CODE.RANGE, `기간은 ${MAX_DAYS}일 이하로 나눠 물으세요.`));
-    const plantId = BigInt(query.plantId);
-    const lineId = query.plannedLineId === undefined ? null : BigInt(query.plannedLineId);
-    const plant = await this.prisma.plant.findUnique({ where: { plant_id: plantId }, select: { timezone_code: true } });
-    if (plant === null) throw one(field('plantId', ERROR_CODE.INVALID, '없는 공장입니다.'));
-    await plantScopeFor(this.prisma, actorUserId, query.plantId);
-    if (lineId !== null && (await this.prisma.production_line.count({ where: { production_line_id: lineId, plant_id: plantId } })) === 0) {
-      throw one(field('plannedLineId', ERROR_CODE.INVALID, '그 공장의 생산 라인이 아닙니다.'));
-    }
-
-    const today = localDate(now, plant.timezone_code);
-    // 야간은 다음 날 끝나므로 하루 더 앞에서부터 센다.
-    const recent = addDays(today, -STALE_DAYS - 1);
-    const countFrom = from < recent ? from : recent;
-    const countTo = to > today ? to : today;
-    const lines = await readLines(this.prisma, { plantId, timezone: plant.timezone_code }, lineId, { from, to, countFrom, countTo }, now);
-    const spansOf = await lineSpans(this.prisma, plantId, plant.timezone_code, lines, addDays(countFrom, -1), addDays(countTo, HORIZON_DAYS));
+    const lines = await loadSchedule(this.prisma, plant, lineId, { from, to, ...countRange(from, to, localDate(now, plant.timezone)) }, now);
     return {
       calculatedAt: now.toISOString(),
-      items: lines.map((line) => {
-        const spans = spansOf(line);
+      items: lines.map(({ line, spans, expected }) => {
         const planned = plannedLine(line.plans, spans, line.previous);
-        const expected = scheduleLine(line.plans, spans, line.previous, now.getTime());
         return {
           productionLineId: Number(line.lineId),
           expectedStopPct: line.stopPct,
@@ -67,10 +49,52 @@ export class LineScheduleService {
   }
 }
 
+export interface SchedulePlant {
+  plantId: bigint;
+  timezone: string;
+}
+
+/** 라인 예상 시각을 묻는 조회의 거절 — 기간·공장·데이터 범위·라인. */
+export async function scheduleScope(prisma: PrismaService, query: LineScheduleQuery, actorUserId: number): Promise<{ plant: SchedulePlant; lineId: bigint | null }> {
+  const { planDateFrom: from, planDateTo: to } = query;
+  if (from > to) throw one(field('planDateTo', ERROR_CODE.RANGE, '종료일이 시작일보다 앞입니다.'));
+  if (daysBetween(from, to) > MAX_DAYS) throw one(field('planDateTo', ERROR_CODE.RANGE, `기간은 ${MAX_DAYS}일 이하로 나눠 물으세요.`));
+  const plantId = BigInt(query.plantId);
+  const lineId = query.plannedLineId === undefined ? null : BigInt(query.plannedLineId);
+  const plant = await prisma.plant.findUnique({ where: { plant_id: plantId }, select: { timezone_code: true } });
+  if (plant === null) throw one(field('plantId', ERROR_CODE.INVALID, '없는 공장입니다.'));
+  await plantScopeFor(prisma, actorUserId, query.plantId);
+  if (lineId !== null && (await prisma.production_line.count({ where: { production_line_id: lineId, plant_id: plantId } })) === 0) {
+    throw one(field('plannedLineId', ERROR_CODE.INVALID, '그 공장의 생산 라인이 아닙니다.'));
+  }
+  return { plant: { plantId, timezone: plant.timezone_code }, lineId };
+}
+
+export function countRange(from: string, to: string, today: string): Pick<ScheduleRange, 'countFrom' | 'countTo'> {
+  // 야간은 다음 날 끝나므로 하루 더 앞에서부터 센다.
+  const recent = addDays(today, -STALE_DAYS - 1);
+  return { countFrom: from < recent ? from : recent, countTo: to > today ? to : today };
+}
+
+/** 라인마다 계획 · 가동 구간 · 예상 시각 — `expected` 는 `line.plans` 와 같은 차례다. */
+export async function loadSchedule(client: Prisma.TransactionClient, plant: SchedulePlant, lineId: bigint | null, range: ScheduleRange, now: Date) {
+  const lines = await readLines(client, plant, lineId, range, now);
+  const spansOf = await lineSpans(client, plant, lines, spanRange(range));
+  return lines.map((line) => {
+    const spans = spansOf(line);
+    return { line, spans, expected: scheduleLine(line.plans, spans, line.previous, now.getTime()) };
+  });
+}
+
+export const spanRange = (range: ScheduleRange): { from: string; to: string } => ({ from: addDays(range.countFrom, -1), to: addDays(range.countTo, HORIZON_DAYS) });
+
+/** 가동 구간을 셀 라인 — `lineId` 가 null 이면 공장 달력을 쓴다. */
+export type SpanLine = Pick<ScheduledLine, 'processTypes'> & { lineId: bigint | null; plans: readonly { row: { plan_date: string } }[] };
+
 /** 라인마다 가동 구간 — 휴일은 쉬되, 사람이 계획을 세운 휴일은 일하는 날로 본다. 달력과 교대가 같은 라인은 한 번만 만든다. */
-async function lineSpans(
-  client: Prisma.TransactionClient, plantId: bigint, timezone: string, lines: readonly ScheduledLine[], from: string, to: string,
-): Promise<(line: ScheduledLine) => Span[]> {
+export async function lineSpans<L extends SpanLine>(
+  client: Prisma.TransactionClient, { plantId, timezone }: SchedulePlant, lines: readonly L[], { from, to }: { from: string; to: string },
+): Promise<(line: L) => Span[]> {
   const [calendars, shiftsByPlant] = await Promise.all([
     resolveWorkingDays(client, lines.map((line) => ({ plantId, lineId: line.lineId, from, to }))),
     capacityShifts(client, [plantId]),
