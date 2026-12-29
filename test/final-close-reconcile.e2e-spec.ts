@@ -15,7 +15,7 @@ import { contractValidator } from './support/wip-lot-fixture';
 const CONTRACT = 'production-02생산실행.json';
 const AT = (hour: number, minute = 0) => `2026-11-30T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:00.000Z`;
 const MISMATCH = '자재 수량이 실적과 맞지 않습니다. 남는 자재는 반납하거나 사용 후 폐기로, 모자란 자재는 채움으로 맞춘 뒤 자재 사용을 확정해 주세요.';
-const UNCONFIRMED = (lotNos: string) => `투입 확인 안 된 자재 LOT 이 있습니다 — 쓰지 않았으면 반납·폐기하고, 썼으면 투입 확인하세요. (${lotNos})`;
+const UNCONFIRMED = (lotNos: string) => `투입 확인이 안 된 자재 LOT이 있습니다. 사용하지 않았으면 반납하거나 폐기하고, 사용했으면 투입 확인을 해 주세요. (${lotNos})`;
 const NOT_RECEIVED = (lotNos: string) => `창고가 아직 받지 않은 반납이 있습니다. 창고에서 반납을 받거나 현장 반납을 취소한 뒤 자재 사용을 확정해 주세요. (${lotNos})`;
 
 describe('피처 020 최종 마감 소모 대조 (e2e)', () => {
@@ -157,7 +157,7 @@ describe('피처 020 최종 마감 소모 대조 (e2e)', () => {
     expect(blocked.body.message).toBe(`${MISMATCH} ${UNCONFIRMED(wo.lots[1].lotNo)}`);
     // 이어 붙인 문구도 이유마다 베트남어로 나간다 — 통째로는 번역표에 없어 한국어가 섞인다.
     const vi = await fx.finalize(wo.workOrderId, {}, fx.cookie, 'vi');
-    expect(vi.body.message).toBe('Số lượng vật tư không khớp với kết quả. Vật tư thừa hãy trả lại hoặc hủy sau khi dùng, vật tư thiếu hãy bù bằng «Bổ sung», '
+    expect(vi.body.message).toBe('Số lượng vật tư không khớp với kết quả. Vật tư thừa hãy trả lại hoặc hủy vật tư sau khi dùng, vật tư thiếu hãy bù bằng «Bổ sung», '
       + `rồi chốt vật tư đã dùng. Có LOT vật tư chưa xác nhận nạp. Nếu chưa dùng thì hãy trả lại hoặc hủy vật tư, nếu đã dùng thì hãy «Xác nhận nạp». (${wo.lots[1].lotNo})`);
   });
 
