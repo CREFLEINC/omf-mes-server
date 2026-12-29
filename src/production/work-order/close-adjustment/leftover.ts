@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client';
 
-import type { FinalCloseReconcile } from '../final-close-load';
+import type { FinalCloseFacts, FinalCloseReconcile } from '../final-close-load';
 import type { IssuedLot, IssuedLotRow } from '../issued-lots';
 import { remainingQty } from './close-adjustment-rules';
 
@@ -38,6 +38,18 @@ export function leftoverByLot(lots: readonly IssuedLot[], surplus: (itemId: bigi
     rest.set(lot.itemId, left.minus(take));
   }
   return result;
+}
+
+/**
+ * 그 품목이 이 W/O 에 하나도 남지 않았나 — POP 「남은 자재」 단계가 보이는 LOT 이 없는 것과 같은 셈이다(#537).
+ * 남는 양을 구할 수 없으면(환산 불가 · LOT 줄이 없는 반제품) 남은 것으로 본다.
+ */
+export function isUsedUp(facts: Pick<FinalCloseFacts, 'issuedLots' | 'reconcile' | 'wipMaterials'>, itemId: bigint): boolean {
+  if (facts.wipMaterials.some((material) => material.itemId === itemId)) return false;
+  const lots = facts.issuedLots.lots.filter((lot) => lot.itemId === itemId);
+  if (lots.length === 0) return true;
+  const left = leftoverByLot(lots, () => surplusOf(facts.reconcile, itemId));
+  return lots.every((lot) => left.get(lot.lotId)?.lte(0) ?? false);
 }
 
 /**

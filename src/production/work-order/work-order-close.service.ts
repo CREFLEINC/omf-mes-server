@@ -69,7 +69,11 @@ export class WorkOrderCloseService {
     ]);
     // 계정이 없는 요청(단말)만 사번으로 작업자를 푼다 — 관리웹 마감은 계정이 남는다.
     const closedWorkerId = actor.appUserId === undefined ? await resolveWorkerId(this.prisma, actor.workerNo) : null;
-    await this.prisma.$transaction((tx) => this.commit(tx, workOrderId, version, body, actor, closedWorkerId, CLOSE_ACTION));
+    const settled = await this.prisma.$transaction(async (tx) => {
+      await this.commit(tx, workOrderId, version, body, actor, closedWorkerId, CLOSE_ACTION);
+      return this.plans.usedUpWithin(tx, BigInt(workOrderId), { appUserId: actor.appUserId ?? null, workerId: closedWorkerId });
+    });
+    await this.plans.repickReceivers(settled, actor.appUserId ?? null);
   }
 
   /**
