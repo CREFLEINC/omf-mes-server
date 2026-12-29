@@ -84,7 +84,7 @@ function stub(options: StubOptions = {}) {
     $queryRaw: (strings: TemplateStringsArray, ...values: unknown[]) => {
       const sql = strings.join('');
       // 마감 허용 범위 % — 정책이 없는 공장이다.
-      if (sql.includes('close_tolerance_pct')) return Promise.resolve([]);
+      if (sql.includes('close_tolerance_pct') || sql.includes('SUM(a.allocated_qty)')) return Promise.resolve([]);
       // 최종 마감 판정(피처 017) — W/O 를 FOR SHARE 로 읽는다. 최종 마감 전 W/O 다.
       if (sql.includes('work_order_final_close')) {
         order.push('final-close-check');

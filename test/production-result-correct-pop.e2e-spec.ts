@@ -255,16 +255,18 @@ describe('POP 실적 수량 정정 (e2e)', () => {
         .send({ businessDate: '2026-11-27', occurredAt: AT(4), ...(completionVarianceReasonCode === undefined ? {} : { completionVarianceReasonCode }) });
     const completedAt = async (lotId: bigint) => (await prisma.lot.findUniqueOrThrow({ where: { lot_id: lotId } })).completed_at;
 
-    it('초과가 되면 완료를 두고 판정만 바뀐다 · 미달이 됐는데 W/O 미달 사유가 없으면 완료가 풀린다', async () => {
+    it('초과면 완료를 두고 판정만 바뀐다 · 미달이 됐는데 W/O 미달 사유가 없으면 완료가 풀린다', async () => {
       const { workOrderId, slots } = await fx.released('q_10', 100, 1);
       const lot = slots[0].lot_id;
       const original = await record(workOrderId, 100, [[lot, 100]]);
       await complete(lot).expect(200);
 
-      const over = await correct(original.body.productionResultId, { goodQty: 120 }).expect(201);
+      // LOT 크기를 넘는 실적을 받던 때에 이미 넘긴 LOT.
+      await prisma.lot.update({ where: { lot_id: lot }, data: { initial_qty: 90 } });
+      const over = await correct(original.body.productionResultId, { goodQty: 95 }).expect(201);
       expect(await completedAt(lot)).not.toBeNull();
       const progress = (await fx.http().get(`/api/trace/lots/${lot}?withProgress=true`).set('Cookie', fx.cookie).expect(200)).body.lot.progress;
-      expect(progress).toMatchObject({ goodQty: 120, completionJudgmentCode: 'OVER' });
+      expect(progress).toMatchObject({ goodQty: 95, completionJudgmentCode: 'OVER' });
 
       await correct(over.body.productionResultId, { goodQty: 80 }).expect(201);
       expect(await completedAt(lot)).toBeNull();
