@@ -2,7 +2,6 @@ import { Prisma } from '@prisma/client';
 
 import { localPeriodSql } from '../../common/period/plant-local-period';
 import { PrismaService } from '../../prisma/prisma.service';
-import { boxesOf } from '../putaway-direct/put-aways';
 
 export type RecordScope = 'WORKER' | 'TERMINAL';
 
@@ -15,7 +14,7 @@ export interface RecordRow {
   /** 반납 입고 줄에서 생긴 지시(피처 019) — 적치 지시 쪽만 싣는다. */
   material_return?: boolean; document_no: string;
   lot_id: bigint; lot_no: string; item_id: bigint; item_code: string; item_name: string;
-  qty: Prisma.Decimal; box_count: number | null; qty_per_box: Prisma.Decimal | null; uom_code: string; quality_status_code: string | null;
+  qty: Prisma.Decimal; uom_code: string; quality_status_code: string | null;
   warehouse_id: bigint; warehouse_code: string; warehouse_name: string; location_id: bigint; location_code: string;
   worker_no: string; worker_name: string; terminal_code: string; receipt_status_code: string | null;
 }
@@ -23,7 +22,7 @@ export interface RecordRow {
 export interface PutawayRecordView {
   recordType: 'DIRECT' | 'TASK'; recordId: number; putawayModeCode: string; sourceCode: 'PURCHASE' | 'PRODUCT' | 'REPLENISHMENT' | 'MATERIAL_RETURN';
   recordedAt: string; documentNo: string; lot: { lotId: number; lotNo: string };
-  item: { itemId: number; itemCode: string; itemName: string }; qty: string; boxCount: number | null; qtyPerBox: number | null; uomCode: string; qualityStatusCode: string | null;
+  item: { itemId: number; itemCode: string; itemName: string }; qty: string; uomCode: string; qualityStatusCode: string | null;
   warehouse: { warehouseId: number; warehouseCode: string; warehouseName: string };
   location: { locationId: number; locationCode: string; path: string };
   worker: { workerNo: string; workerName: string }; terminalCode: string; receiptStatusCode: string | null;
@@ -38,7 +37,7 @@ const ACTOR_COLUMN: Record<RecordScope, { receipt: string; task: string }> = {
 };
 
 const COMMON_COLUMNS = `
-  lo.lot_id, lo.lot_no, lo.box_count, lo.qty_per_box, i.item_id, i.item_code, i.item_name, u.uom_code,
+  lo.lot_id, lo.lot_no, i.item_id, i.item_code, i.item_name, u.uom_code,
   w.warehouse_id, w.warehouse_code, w.warehouse_name, loc.location_id, loc.location_code,
   wk.worker_no, wk.worker_name, tm.terminal_code`;
 
@@ -99,13 +98,12 @@ export function mergeRecords(direct: readonly RecordRow[], task: readonly Record
 }
 
 export function recordView(row: RecordRow, path: string): PutawayRecordView {
-  const qty = new Prisma.Decimal(row.qty);
   return {
     recordType: row.record_type, recordId: Number(row.record_id), putawayModeCode: modeOf(row), sourceCode: sourceOf(row),
     recordedAt: row.recorded_at.toISOString(), documentNo: row.document_no,
     lot: { lotId: Number(row.lot_id), lotNo: row.lot_no },
     item: { itemId: Number(row.item_id), itemCode: row.item_code, itemName: row.item_name },
-    qty: qty.toString(), ...boxesOf(qty, row), uomCode: row.uom_code, qualityStatusCode: row.quality_status_code,
+    qty: new Prisma.Decimal(row.qty).toString(), uomCode: row.uom_code, qualityStatusCode: row.quality_status_code,
     warehouse: { warehouseId: Number(row.warehouse_id), warehouseCode: row.warehouse_code, warehouseName: row.warehouse_name },
     location: { locationId: Number(row.location_id), locationCode: row.location_code, path },
     worker: { workerNo: row.worker_no, workerName: row.worker_name }, terminalCode: row.terminal_code,

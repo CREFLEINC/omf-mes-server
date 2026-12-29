@@ -78,7 +78,6 @@ export const LOGISTICS_VI: Readonly<Record<string, string>> = {
   '입하 마감 전인 LOT 입니다.': 'LOT này chưa chốt nhập hàng.',
   'IQC 판정 전(검사 대기·보류)인 LOT 입니다.': 'LOT này chưa có đánh giá IQC (chờ kiểm tra hoặc tạm giữ).',
   '이미 적치된 LOT 입니다.': 'LOT này đã được cất rồi.',
-  '남은 수량({0})보다 많이 적치할 수 없습니다.': 'Không thể cất nhiều hơn số lượng còn lại ({0}).',
   '적치 지시가 있는 LOT 입니다 — 적치 지시로 완료합니다.': 'LOT này có lệnh cất hàng. Hãy hoàn tất bằng lệnh đó.',
   '처분된 LOT 입니다.': 'LOT này đã có quyết định xử lý.',
   '다른 공장 LOT 입니다.': 'LOT này thuộc nhà máy khác.',
