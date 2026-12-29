@@ -8,12 +8,14 @@ import { PrismaService } from '../../prisma/prisma.service';
  *
  * ⭐ 입고 전(IQC 단계) LOT 은 재고가 없어 선별(SORT)이 LOT 기록만 나눈다 — 원 LOT 의 `initial_qty` 는 그대로(50)이고
  *    떼어 낸 불량분은 자식 LOT(-S1 · 15)이 갖는다. 그래서 입하 수량(50)으로 입고하면 양품(35)보다 많이 잡혔다.
- *    입고 가능 = `initial_qty` − 선별로 떼어 낸 자식 LOT 수량 − 이미 전기된 그 LOT 의 입고 수량
+ *    입고 가능 = `initial_qty` − 선별로 떼어 낸 자식 LOT 수량 − 이미 전기된 그 LOT 의 입고 수량(취소 요청 중 포함)
  *    − 선별 원장 이동으로 그 LOT 에 이미 들어온 수량(입고 «뒤»에 선별한 자식 LOT 은 재고가 이미 있다 · #108 리뷰 C1).
  * ⛔ 입하에서 온 LOT(자기 또는 조상이 입하 라인)에만 쓴다 — 이미 재고가 있는 LOT(제품 LOT)의 선별은 원장 이동이라 그대로다.
  */
 const INBOUND_LOT_SOURCE = 'INBOUND_RECEIPT_LINE';
 const POSTED = 'POSTED';
+/** 취소 요청 중인 입고도 센다 — 재고가 아직 창고에 있어, 빼면 같은 물건을 두 번 적치할 수 있다. */
+const LIVE_RECEIPT_STATUSES = [POSTED, 'CANCEL_REQUESTED'];
 /** 옛 처분 선별(수량 분할 — FR-038 로 삭제)이 원 LOT 재고를 자식 LOT 으로 옮긴 원장 — 그만큼은 이미 재고라 입고 대상이 아니다. */
 const SORT_LEDGER = 'DISPOSITION_DECISION';
 /** 계보를 거슬러 오르는 상한 — 선별의 선별 정도면 충분하다. 순환이 생겨도 멈춘다. */
@@ -74,7 +76,7 @@ export async function receivableQtyOf(db: Db, lotIds: readonly bigint[]): Promis
     }),
     db.goods_receipt_line.groupBy({
       by: ['lot_id'],
-      where: { lot_id: { in: ids }, goods_receipt: { status_code: POSTED } },
+      where: { lot_id: { in: ids }, goods_receipt: { status_code: { in: LIVE_RECEIPT_STATUSES } } },
       _sum: { receipt_qty: true },
     }),
     db.inventory_transaction_line.groupBy({

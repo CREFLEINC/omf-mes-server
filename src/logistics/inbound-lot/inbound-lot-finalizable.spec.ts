@@ -4,7 +4,7 @@ import { ContractException } from '../../common/errors';
 import { InboundLotFinalizeInput, LotFinalizeFacts, assertInboundLotMutable, finalizeStateOf } from './inbound-lot-finalizable';
 
 const lot = (lotNo: string, facts: Partial<LotFinalizeFacts> = {}): LotFinalizeFacts => ({
-  lotNo, statusCode: 'NORMAL', posted: false, cancelPending: false, inDisposition: false, returned: false, pendingOut: false, defectStock: false, ...facts,
+  lotNo, statusCode: 'NORMAL', posted: false, receivedQty: new Prisma.Decimal(0), toReceive: false, cancelPending: false, inDisposition: false, returned: false, pendingOut: false, defectStock: false, ...facts,
 });
 const input = (lots: LotFinalizeFacts[], overrides: Partial<InboundLotFinalizeInput> = {}): InboundLotFinalizeInput => ({
   statusCode: 'RECEIVED', erpSendModeCode: 'ON_FINALIZE', iqcOpen: false, lots, ...overrides,
@@ -38,6 +38,14 @@ describe('finalizeStateOf — 「마감 승인 대기」 판정(R-24)', () => {
     const state = finalizeStateOf(input([lot('ML-1', { posted: true }), lot('ML-2', { posted: true, defectStock: true })]));
     expect(state).toMatchObject({ finalizable: false, blockers: [{ code: 'NOT_RECEIVED', lotNos: ['ML-2'] }] });
     expect(finalizeStateOf(input([lot('ML-1', { posted: true }), lot('ML-2', { posted: true })])).finalizable).toBe(true);
+  });
+
+  it('일부만 적치해 남은 양이 있으면 NOT_RECEIVED 로 막히고, 폐기·반품으로 끝난 LOT 은 남은 양을 보지 않는다', () => {
+    const left = { toReceive: true };
+    expect(finalizeStateOf(input([lot('ML-1', { posted: true }), lot('ML-2', { posted: true, ...left })]))).toMatchObject({
+      finalizable: false, blockers: [{ code: 'NOT_RECEIVED', lotNos: ['ML-2'] }], progress: { received: 1 },
+    });
+    expect(finalizeStateOf(input([lot('ML-1', { statusCode: 'SCRAPPED', ...left }), lot('ML-2', { returned: true, ...left })])).finalizable).toBe(true);
   });
 
   it('US8-2 IQC 기록 중이면 IQC_IN_PROGRESS(검사 대기 LOT) — 그 LOT 은 NOT_RECEIVED 로 세지 않는다', () => {

@@ -19,6 +19,7 @@ import { TOKEN_TYPE } from '../src/auth/session-resolver.service';
 import { PERMISSIONS } from '../src/common/permissions/permissions';
 import { CUSTOMS_LOOKUP, CustomsClearance, CustomsLookup } from '../src/integration/erp/customs-clearance';
 import { localDate } from '../src/planning/production-plan/plan-window';
+import { receivableQtyOf } from '../src/logistics/goods-receipt/lot-receivable';
 import { PrismaService } from '../src/prisma/prisma.service';
 import {
   InboundLotFixture, IssuedMaterialLot, closeInboundLotFixture, idempotencyKey, issueAndReceive, passInboundLotIqc, sessionAuth, terminalAuth,
@@ -350,6 +351,31 @@ describe('피처 005 S12 — W-01-16 배정 수정·최종 마감·불변 (e2e)'
     expect(response.body.blockers).toEqual([{ code: 'NOT_RECEIVED', lotNos }]);
     expect(response.body.errors).toEqual([expect.objectContaining({ scope: 'screen', code: 'NOT_RECEIVED', lotNos })]);
     expect(await inboundLotRow(waiting.inboundLotId)).toMatchObject({ status_code: 'RECEIVED', version_no: version, finalized_at: null });
+  });
+
+  it('LOT 일부만 적치하면 최종 마감이 막히고, 남은 양까지 적치하면 풀린다 — 취소 요청 중인 입고도 받은 양이다', async () => {
+    const { inboundLotId, lots: [lot] } = await passedLot(ids.s14, 1, 10);
+    const detail = async (): Promise<Record<string, unknown>> => {
+      const response = await get(`${LOTS}/${String(inboundLotId)}`).expect(200);
+      expectShape(DETAIL, response.body);
+      return response.body as Record<string, unknown>;
+    };
+    const first = await receiveGoods([{ ...lot, lotQty: 6 }]);
+    expect(await detail()).toMatchObject({
+      finalizable: false, finalizeBlockers: [{ code: 'NOT_RECEIVED', lotNos: [lot.lotNo] }], lotProgress: { received: 0 },
+      lots: [{ goodsReceived: true, goodsReceivedQty: 6 }],
+    });
+    const refused = await post(finalizePath(inboundLotId)).send({ versionNo: await versionOf(inboundLotId), acknowledgeUnallocated: true }).expect(409);
+    expect(refused.body.errors[0]).toMatchObject({ code: 'NOT_RECEIVED' });
+
+    const receiptStatus = (statusCode: string) => prisma.goods_receipt.update({ where: { goods_receipt_id: BigInt(first) }, data: { status_code: statusCode } });
+    const lotId = BigInt(lot.lotId);
+    await receiptStatus('CANCEL_REQUESTED');
+    expect(Number((await receivableQtyOf(prisma, [lotId])).get(lotId))).toBe(4);
+    await receiptStatus('POSTED');
+
+    await receiveGoods([{ ...lot, lotQty: 4 }]);
+    expect(await detail()).toMatchObject({ finalizable: true, finalizeBlockers: [], lotProgress: { received: 1 }, lots: [{ goodsReceivedQty: 10 }] });
   });
 
   it('US8-5 SC-011 최종 마감 뒤 입고 취소 요청·실행, :reopen-receipt, PUT po-allocations, :split-lots, :cancel-confirm 모두 409 INBOUND_LOT_FINALIZED — 출고·이동은 된다', async () => {
