@@ -7,9 +7,9 @@ import { ContractException, ERROR_CODE, ErrorItem, field } from '../../common/er
 import { IdempotencyService } from '../../common/idempotency';
 import { PUTAWAY_STAGING, idempotencyContextOf } from '../../common/master';
 import { InventoryPostingService } from '../../core/inventory-posting';
-import type { SettledPlan } from '../../core/material-issue/carryover-settle';
 import { lockBalancesByItemLot } from '../../core/inventory-posting/balance-lock';
 import type { PostingLine } from '../../core/inventory-posting';
+import type { SettledPlan } from '../../core/material-issue/carryover-settle';
 import { arrivalLocationId, isProductionWarehouse } from '../../core/material-issue/production-warehouse';
 import { NumberingService } from '../../core/numbering';
 import { RECEIPT_STATUS_OF_LOT } from '../../logistics/goods-receipt/receipt-gate';
