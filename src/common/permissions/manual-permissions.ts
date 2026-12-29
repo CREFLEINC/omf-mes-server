@@ -30,10 +30,11 @@ export const MANUAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
   // 공장 근무일 설정(W-CO-15) — 운영 정책 표에서 `WEEKLY_WORKING_DAYS` 하나만 읽고 쓴다. 다른 코드는 서비스가
   // 막는다(`assertWritable`)(omf-all-around#66). 생산 창고 보충(W-02-12 · 피처 004)도 같은 방식으로
   // `REPLENISHMENT_RUN_TIME`(공장 기본 실행 시각) 하나만 읽고 쓴다.
-  'GET /app/operation-policies/effective': ['W-CO-15', 'W-02-12'],
-  'GET /app/operation-policies/{operationPolicyId}': ['W-CO-15', 'W-02-12'],
-  'POST /app/operation-policies': ['W-CO-15', 'W-02-12'],
-  'PUT /app/operation-policies/{operationPolicyId}': ['W-CO-15', 'W-02-12'],
+  // 자동 마감 설정(W-CO-16 · 사용자 결정 2026-12-29)은 자동 최종 마감 일수 둘(W/O · 입하 LOT)만이다.
+  'GET /app/operation-policies/effective': ['W-CO-15', 'W-02-12', 'W-CO-16'],
+  'GET /app/operation-policies/{operationPolicyId}': ['W-CO-15', 'W-02-12', 'W-CO-16'],
+  'POST /app/operation-policies': ['W-CO-15', 'W-02-12', 'W-CO-16'],
+  'PUT /app/operation-policies/{operationPolicyId}': ['W-CO-15', 'W-02-12', 'W-CO-16'],
   // 출고 요청 현황(W-02-11 · 피처 003 · omf-all-around#66) — 이 화면이 요청을 고치고 취소하고 이력을 본다.
   'PUT /logistics/material-issue-requests/{materialIssueRequestId}': ['W-02-11'],
   // 창고 보충 요청(W-02-12 · 피처 004)도 같은 경로로 취소한다 — 어느 화면 몫인지는 서비스가 요청 유형으로 가른다.
