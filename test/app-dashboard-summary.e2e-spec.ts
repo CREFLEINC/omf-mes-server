@@ -21,13 +21,6 @@ function responseValidator(): ValidateFunction {
   const ajv = new Ajv2020({ strict: false, allErrors: true });
   addFormats(ajv);
   for (const format of ['int64', 'int32', 'double', 'float', 'binary', 'password']) ajv.addFormat(format, true);
-  // ⚠ 장부 P-60 보정 — 사본은 추이 값이 number 뿐이다. 실적 기록 없는 날 null 을 여기서만 더 받는다(사본은 고치지 않는다).
-  // 사본이 아직 number 뿐임은 src/common/contract/contract-dashboard-trend.spec.ts 가 지킨다.
-  type Schema = { type?: unknown; properties?: Record<string, Schema>; items?: Schema };
-  const schemas = (contract as { components: { schemas: Record<string, Schema> } }).components.schemas;
-  const value = schemas.DashboardSummary?.properties?.trend?.properties?.points?.items?.properties?.value;
-  if (value === undefined) throw new Error('사본에 trend.points[].value 가 없다 — P-60 보정을 다시 본다');
-  value.type = ['number', 'null'];
   ajv.addSchema(contract, 'https://omf-mes.invalid/contract');
   return ajv.compile({
     $ref: 'https://omf-mes.invalid/contract#/paths/~1app~1dashboard-summary/get/responses/200/content/application~1json/schema',
@@ -80,8 +73,10 @@ describe('통합 대시보드 집계 (omf-all-around#118)', () => {
       plantId?: number;
       cards: Card[];
       alerts: { notificationId: number }[];
-      trend: { points: { label: string; value: number | null }[] };
+      trend: { points: { label: string; value: number | null; byItemGroup: unknown[] }[] };
     };
+  /** 이 묶음의 품목은 품목군이 없다 — 추이의 제품군은 미분류 한 줄이다. */
+  const unclassified = (totalQty: number) => ({ itemGroupCode: null, itemGroupName: null, totalQty });
   const card = (cards: Card[], code: string): Card => cards.find((item) => item.cardCode === code) as Card;
 
   it('기능 권한 없이 로그인만으로 본다 — 로그인 없으면 401(omf-all-around#229)', async () => {
@@ -123,11 +118,12 @@ describe('통합 대시보드 집계 (omf-all-around#118)', () => {
     });
     expect(trend.points).toHaveLength(9);
     // 실적 기록 없는 날 null, 기록은 있는데 합 0 인 날 0(P-60).
-    expect(trend.points[0]).toEqual({ label: '08-24', value: null });
-    expect(trend.points[4]).toEqual({ label: '08-28', value: 0 });
+    expect(trend.points[0]).toEqual({ label: '08-24', value: null, byItemGroup: [] });
+    // 재작업 W/O 실적만 있는 날 — 제품군도 총생산에서 빠져 비어 있다.
+    expect(trend.points[4]).toEqual({ label: '08-28', value: 0, byItemGroup: [] });
     expect(trend.points.slice(-2)).toEqual([
-      { label: '08-31', value: 500 },
-      { label: '09-01', value: 1100 },
+      { label: '08-31', value: 500, byItemGroup: [unclassified(500)] },
+      { label: '09-01', value: 1100, byItemGroup: [unclassified(1100)] },
     ]);
   });
 
@@ -205,8 +201,8 @@ describe('통합 대시보드 집계 (omf-all-around#118)', () => {
     expect(card(body.cards, 'PRODUCTION_QTY')).not.toHaveProperty('deltaRatio');
     expect(body.production.totalQty).toBe(1600);
     expect(body.trend.points).toEqual([
-      { label: '08-31', value: 500 },
-      { label: '09-01', value: 1100 },
+      { label: '08-31', value: 500, byItemGroup: [unclassified(500)] },
+      { label: '09-01', value: 1100, byItemGroup: [unclassified(1100)] },
     ]);
     // 계획 = 08-31 교대 9h + 09-01 8h(계획 정지 1h 제외) = 17h,
     // 실제 = 08-31 교대 안 9h(교대 밖 7h 제외) + 09-01 6h(계획 정지와 겹친 1h 제외) = 15h

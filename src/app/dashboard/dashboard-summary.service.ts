@@ -35,6 +35,8 @@ const ALERT_LIMIT = 5;
 
 interface DailyRow {
   day: string;
+  group_code: string | null;
+  group_name: string | null;
   total_qty: string;
   good_qty: string;
   ng_qty: string;
@@ -135,6 +137,7 @@ export class DashboardSummaryService {
   /**
    * 일자 = 실적 발생 시각의 공장 현지 달력 날짜(자정 기준 — 야간조 경계는 설계 미정).
    * 재작업 W/O 실적은 총생산에 넣지 않고 그 양품만 그날 NG→양품으로 옮긴다(#116 결정).
+   * 제품군까지 나눠 한 번에 읽는다 — 추이의 제품군별 수량이 그날 총생산과 어긋날 수 없다.
    */
   private async dailyProduction(
     tx: Prisma.TransactionClient,
@@ -146,6 +149,7 @@ export class DashboardSummaryService {
       const range = maintenanceDateRange(days.from, days.to, plant.timezone);
       const rows = await tx.$queryRaw<DailyRow[]>(Prisma.sql`
         SELECT to_char((pr.occurred_at AT TIME ZONE ${plant.timezone})::date, 'YYYY-MM-DD') AS day,
+          i.erp_item_group_code AS group_code, MAX(i.erp_item_group_name) AS group_name,
           COALESCE(SUM(pr.good_qty + pr.defect_qty + pr.hold_qty + pr.scrap_qty + pr.rework_qty)
             FILTER (WHERE wo.work_order_type_code <> 'REWORK'), 0)::text AS total_qty,
           COALESCE(SUM(pr.good_qty) FILTER (WHERE wo.work_order_type_code <> 'REWORK'), 0)::text AS good_qty,
@@ -156,19 +160,28 @@ export class DashboardSummaryService {
         FROM production.production_result pr
         JOIN production.work_order wo ON wo.work_order_id = pr.work_order_id
         JOIN mdm.production_line l ON l.production_line_id = wo.production_line_id
+        JOIN mdm.item i ON i.item_id = wo.item_id
         WHERE l.plant_id = ${plant.plantId}
           AND pr.occurred_at >= ${range.gte} AND pr.occurred_at < ${range.lt}
           AND ${LEAF_RESULT}
-        GROUP BY 1`);
+        GROUP BY 1, i.erp_item_group_code`);
       for (const row of rows) {
         const before = byDay.get(row.day);
+        const totalQty = Number(row.total_qty);
+        const goodQty = Number(row.good_qty);
+        const ngQty = Number(row.ng_qty);
+        const reworkGoodQty = Number(row.rework_good_qty);
         byDay.set(row.day, {
           day: row.day,
-          totalQty: (before?.totalQty ?? 0) + Number(row.total_qty),
-          goodQty: (before?.goodQty ?? 0) + Number(row.good_qty),
-          ngQty: (before?.ngQty ?? 0) + Number(row.ng_qty),
+          totalQty: (before?.totalQty ?? 0) + totalQty,
+          goodQty: (before?.goodQty ?? 0) + goodQty,
+          ngQty: (before?.ngQty ?? 0) + ngQty,
           holdQty: (before?.holdQty ?? 0) + Number(row.hold_qty),
-          reworkGoodQty: (before?.reworkGoodQty ?? 0) + Number(row.rework_good_qty),
+          reworkGoodQty: (before?.reworkGoodQty ?? 0) + reworkGoodQty,
+          itemGroups: [
+            ...(before?.itemGroups ?? []),
+            { code: row.group_code, name: row.group_name, totalQty, goodQty: goodQty + reworkGoodQty, ngQty },
+          ],
         });
       }
     }
