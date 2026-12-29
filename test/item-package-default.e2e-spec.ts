@@ -99,6 +99,18 @@ describe('피처 014 S1 — 품목 패키징 기본값 (e2e)', () => {
     await put({ cartLoadQty: null }, 200, made.item_id);
   });
 
+  it('박스마다 번호 매기기를 켜고, 안 보내면 그대로 두고, 반제품에는 켤 수 없다', async () => {
+    expect((await put({ boxNumbered: true }, 200)).body.boxNumbered).toBe(true);
+    expect((await put({}, 200)).body.boxNumbered).toBe(true);
+    expect((await put({ boxNumbered: false }, 200)).body.boxNumbered).toBe(false);
+    const made = await prisma.item.create({
+      data: { item_code: `${PREFIX}-BOXNO`, item_name: '만드는 품목', item_type_code: 'SEMI_FINISHED', base_uom_id: ea, lot_controlled: true },
+    });
+    const refused = await put({ boxNumbered: true }, 400, made.item_id);
+    expect(refused.body.errors).toEqual([expect.objectContaining({ field: 'boxNumbered', code: 'INVALID' })]);
+    await put({ boxNumbered: false }, 200, made.item_id);
+  });
+
   it('US5-2 Q15 하나만 넣으면 400 이고 저장하지 않는다', async () => {
     const before = await prisma.item.findUniqueOrThrow({ where: { item_id: itemId } });
     const onlyUom = await put({ defaultPackageUomId: Number(roll), defaultPackageCount: null }, 400);
