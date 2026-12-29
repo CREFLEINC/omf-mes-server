@@ -15804,8 +15804,8 @@
     "tags": [
      "logistics"
     ],
-    "summary": "자재 관리 LOT 번호 스캔 찾기",
-    "description": "근거: P-01-01 (피처 014 FR-021). 공장 안 자재 관리 LOT 하나를 번호로 찾아 그 공급사·품목과 속한 탭을 알린다. 만들지 않는다. 탭: 입하 LOT 이 있으면 RECEIVED, 폐기 VOIDED, 대기이고 마지막 라벨 발행의 인쇄 결과가 FAILED 가 아니면 PRINTED, 발행 기록이 없거나 FAILED 면 UNPRINTED",
+    "summary": "자재 관리 LOT 번호 스캔 찾기(라벨 화면 · PDA 입하 등록 전 확인)",
+    "description": "근거: P-01-01 (피처 014 FR-021). 공장 안 자재 관리 LOT 하나를 번호로 찾아 그 공급사·품목과 속한 탭을 알린다. 만들지 않는다. 탭: 입하 LOT 이 있으면 RECEIVED, 폐기 VOIDED, 대기이고 마지막 라벨 발행의 인쇄 결과가 FAILED 가 아니면 PRINTED, 발행 기록이 없거나 FAILED 면 UNPRINTED. PDA(M-01-01)는 등록하기 전에 품목 · 라벨 수량 · 박스 수와 등록할 수 있는지(receivable)를 본다. 시스템에 없는 공급사 라벨은 404 다",
     "parameters": [
      {
       "name": "plantId",
@@ -15865,6 +15865,33 @@
             "RECEIVED",
             "VOIDED"
            ]
+          },
+          "receivable": {
+           "type": "object",
+           "description": "이 LOT 을 지금 입하 등록할 수 있는가 — POST /logistics/inbound-lots:receive 와 같은 검사다. 그 사이 바뀔 수 있어 등록 때 다시 본다",
+           "required": [
+            "eligible",
+            "reasonCode"
+           ],
+           "properties": {
+            "eligible": {
+             "type": "boolean"
+            },
+            "reasonCode": {
+             "type": [
+              "string",
+              "null"
+             ],
+             "enum": [
+              "ALREADY_RECEIVED",
+              "VOIDED",
+              "NOT_MATERIAL_LOT",
+              "PURCHASE_ORDER_FULLY_RECEIVED",
+              null
+             ],
+             "description": "등록할 수 없는 이유 — InboundLotReceiveRejection 의 reasonCode 와 같다. 등록할 수 있으면 null"
+            }
+           }
           }
          }
         }
@@ -15882,7 +15909,7 @@
       }
      },
      "401": {
-      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다. 단말은 POP 이고 질의 plantId 가 단말 공장이어야 한다",
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다. 단말은 POP · MOBILE 이고 질의 plantId 가 단말 공장이어야 한다",
       "content": {
        "application/json": {
         "schema": {
@@ -15892,7 +15919,7 @@
       }
      },
      "403": {
-      "description": "권한 없음 — P-01-01 · W-01-14 중 하나가 필요하다",
+      "description": "권한 없음 — P-01-01 · W-01-14 · M-01-01 중 하나가 필요하다",
       "content": {
        "application/json": {
         "schema": {
@@ -15973,7 +16000,7 @@
       }
      },
      "400": {
-      "description": "검증 실패 — qty ≤ 0(RANGE) · qty ≠ count × qtyPerPackage(INVALID) · 없는 패키징 단위(INVALID)",
+      "description": "검증 실패 — qty ≤ 0(RANGE) · qty ≠ count × qtyPerPackage(INVALID) · 없는 패키징 단위(INVALID) · boxCount · qtyPerBox 중 하나만 보냄(INVALID) · qty > boxCount × qtyPerBox(INVALID)",
       "content": {
        "application/json": {
         "schema": {
@@ -16609,7 +16636,7 @@
       }
      },
      "400": {
-      "description": "검증 실패 — INVALID(라벨 형식, 라벨의 품목·공급사 코드가 MES 에 없음, 같은 요청에 같은 LOT 두 번, 없는 LOT, 계정 세션의 라벨에 plantId 없음·LOT 공장이 섞임), RANGE(공급사 LOT 번호 100자 초과)",
+      "description": "검증 실패 — INVALID(라벨 형식, 라벨의 품목·공급사 코드가 MES 에 없음, 같은 요청에 같은 LOT 두 번, 없는 LOT, 계정 세션의 라벨에 plantId 없음·LOT 공장이 섞임, boxCount · qtyPerBox 중 하나만 보냄, 받은 수량이 boxCount × qtyPerBox 를 넘음), RANGE(공급사 LOT 번호 100자 초과)",
       "content": {
        "application/json": {
         "schema": {
@@ -18418,7 +18445,7 @@
      "logistics"
     ],
     "summary": "적치(입고)",
-    "description": "LOT 을 잠근 뒤 적치 대기 조건과 위치 판정을 다시 하고, 입고 1건(라인 1줄 · 수량 = 입고 가능 수량)을 적치 지시 없이 전기한다. 재고는 적치 대기 자리를 거치지 않고 그 위치로 바로 들어간다. DESIGNATED → 모드 DESIGNATED. UNDESIGNATED 는 confirmUndesignated=true 일 때만 모드 UNDESIGNATED 로 기록하고, 같은 트랜잭션에서 그 위치의 보관 품목에 이 품목을 더한다(이미 있으면 그대로 · 시스템 자리 제외 · FR-017a). 그 밖 판정은 400. 코어가 「지정 품목만 받기」로 거절하면(잠금 사이에 옵션이 켜짐) RESTRICTED_LOCATION 으로 돌려준다. 입고 상태: 정상 LOT NORMAL/AVAILABLE, 불량 LOT DEFECTIVE/ON_HOLD. ERP 구매입고 적재 규칙은 웹 입고와 같다(새 흐름 입하 LOT 은 최종 마감 때). 처리자는 단말 작업자 감사(대상 GOODS_RECEIPT·LOCATION_ITEM)로 남는다. 근거: M-01-05 · 근거: 피처 009 적치 지시 없는 구매 입고 적치 · omf-all-around#294 만든 입고 전표에 단말 작업자·단말(putaway_worker_id·putaway_terminal_id)을 남긴다 — 적치 기록(GET /logistics/putaway-records)이 이 둘로 거른다. 세션 호출은 비운다. 근거: M-01-14 · 피처 011 PDA 적치 기록 · omf-all-around#325",
+    "description": "LOT 을 잠근 뒤 적치 대기 조건과 위치 판정을 다시 하고, 입고 1건(라인 1줄 · 수량 = qty, 없으면 남은 양 전부)을 적치 지시 없이 전기한다. 재고는 적치 대기 자리를 거치지 않고 그 위치로 바로 들어간다. DESIGNATED → 모드 DESIGNATED. UNDESIGNATED 는 confirmUndesignated=true 일 때만 모드 UNDESIGNATED 로 기록하고, 같은 트랜잭션에서 그 위치의 보관 품목에 이 품목을 더한다(이미 있으면 그대로 · 시스템 자리 제외 · FR-017a). 그 밖 판정은 400. 코어가 「지정 품목만 받기」로 거절하면(잠금 사이에 옵션이 켜짐) RESTRICTED_LOCATION 으로 돌려준다. 입고 상태: 정상 LOT NORMAL/AVAILABLE, 불량 LOT DEFECTIVE/ON_HOLD. ERP 구매입고 적재 규칙은 웹 입고와 같다(새 흐름 입하 LOT 은 최종 마감 때). 처리자는 단말 작업자 감사(대상 GOODS_RECEIPT·LOCATION_ITEM)로 남는다. 근거: M-01-05 · 근거: 피처 009 적치 지시 없는 구매 입고 적치 · omf-all-around#294 만든 입고 전표에 단말 작업자·단말(putaway_worker_id·putaway_terminal_id)을 남긴다 — 적치 기록(GET /logistics/putaway-records)이 이 둘로 거른다. 세션 호출은 비운다. 근거: M-01-14 · 피처 011 PDA 적치 기록 · omf-all-around#325 일부만 적치하면(qty) 남은 양은 적치 대기에 그대로 있고, 다 적치해야 입하 LOT 을 최종 마감할 수 있다. 근거: 사용자 결정 2026-12-29 · omf-mes-client#3200",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -18454,7 +18481,7 @@
       }
      },
      "400": {
-      "description": "검증 실패 또는 막힌 위치·창고 — code 가 판정 코드(PutawayLocationVerdict: NOT_FOUND · INACTIVE · OTHER_PLANT · STAGING · NOT_LEAF · DEFECT_LOT_NEEDS_DEFECT_WAREHOUSE · NORMAL_LOT_IN_DEFECT_WAREHOUSE · RESTRICTED_LOCATION)",
+      "description": "검증 실패(남은 양을 넘는 qty 는 RANGE) 또는 막힌 위치·창고 — code 가 판정 코드(PutawayLocationVerdict: NOT_FOUND · INACTIVE · OTHER_PLANT · STAGING · NOT_LEAF · DEFECT_LOT_NEEDS_DEFECT_WAREHOUSE · NORMAL_LOT_IN_DEFECT_WAREHOUSE · RESTRICTED_LOCATION)",
       "content": {
        "application/json": {
         "schema": {
@@ -18524,7 +18551,7 @@
      "logistics"
     ],
     "summary": "임시 적치(창고만)",
-    "description": "창고만 골라 그 창고의 「창고 전체」 자리로 입고한다(모드 TEMPORARY · 사유 없음 · 보관 품목 지정은 더하지 않는다). 창고 판정: 없음(NOT_FOUND)·꺼짐(INACTIVE)·다른 공장(OTHER_PLANT)·불량 규칙(DEFECT_LOT_NEEDS_DEFECT_WAREHOUSE·NORMAL_LOT_IN_DEFECT_WAREHOUSE)이면 400. 같은 창고 안 정위치 이동 화면은 별도(omf-all-around#304). 근거: M-01-07 · 근거: 피처 009 적치 지시 없는 구매 입고 적치 · omf-all-around#294 만든 입고 전표에 단말 작업자·단말(putaway_worker_id·putaway_terminal_id)을 남긴다 — 적치 기록(GET /logistics/putaway-records)이 이 둘로 거른다. 세션 호출은 비운다. 근거: M-01-14 · 피처 011 PDA 적치 기록 · omf-all-around#325",
+    "description": "창고만 골라 그 창고의 「창고 전체」 자리로 입고한다(모드 TEMPORARY · 사유 없음 · 보관 품목 지정은 더하지 않는다). 창고 판정: 없음(NOT_FOUND)·꺼짐(INACTIVE)·다른 공장(OTHER_PLANT)·불량 규칙(DEFECT_LOT_NEEDS_DEFECT_WAREHOUSE·NORMAL_LOT_IN_DEFECT_WAREHOUSE)이면 400. 같은 창고 안 정위치 이동 화면은 별도(omf-all-around#304). 근거: M-01-07 · 근거: 피처 009 적치 지시 없는 구매 입고 적치 · omf-all-around#294 만든 입고 전표에 단말 작업자·단말(putaway_worker_id·putaway_terminal_id)을 남긴다 — 적치 기록(GET /logistics/putaway-records)이 이 둘로 거른다. 세션 호출은 비운다. 근거: M-01-14 · 피처 011 PDA 적치 기록 · omf-all-around#325 일부만 적치하면(qty) 남은 양은 적치 대기에 그대로 있고, 다 적치해야 입하 LOT 을 최종 마감할 수 있다. 근거: 사용자 결정 2026-12-29 · omf-mes-client#3200",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -18560,7 +18587,7 @@
       }
      },
      "400": {
-      "description": "검증 실패 또는 막힌 위치·창고 — code 가 판정 코드(PutawayLocationVerdict: NOT_FOUND · INACTIVE · OTHER_PLANT · STAGING · NOT_LEAF · DEFECT_LOT_NEEDS_DEFECT_WAREHOUSE · NORMAL_LOT_IN_DEFECT_WAREHOUSE · RESTRICTED_LOCATION)",
+      "description": "검증 실패(남은 양을 넘는 qty 는 RANGE) 또는 막힌 위치·창고 — code 가 판정 코드(PutawayLocationVerdict: NOT_FOUND · INACTIVE · OTHER_PLANT · STAGING · NOT_LEAF · DEFECT_LOT_NEEDS_DEFECT_WAREHOUSE · NORMAL_LOT_IN_DEFECT_WAREHOUSE · RESTRICTED_LOCATION)",
       "content": {
        "application/json": {
         "schema": {
@@ -37794,6 +37821,53 @@
      }
     }
    },
+   "MaterialLotUnitCode": {
+    "type": "string",
+    "enum": [
+     "LOT",
+     "BOX",
+     "PACKAGE",
+     "SPLIT"
+    ],
+    "description": "자재 LOT 번호가 가리키는 것 — LOT(입하한 품목 하나 · 박스는 개수로 센다) · BOX(박스마다 번호를 매기는 품목의 박스 하나) · PACKAGE(LOT 에서 꺼낸 소포장 하나) · SPLIT(그 밖에 나눈 LOT). 근거: 사용자 결정 2026-12-29 · omf-mes-client#3200"
+   },
+   "MaterialLotPutAway": {
+    "type": "object",
+    "description": "자재 LOT 을 적치한 자리 한 곳 — 살아 있는(취소 아닌) 입고 한 건",
+    "required": [
+     "goodsReceiptId",
+     "warehouseName",
+     "locationCode",
+     "locationPath",
+     "qty",
+     "receiptDatetime"
+    ],
+    "properties": {
+     "goodsReceiptId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "warehouseName": {
+      "type": "string"
+     },
+     "locationCode": {
+      "type": "string"
+     },
+     "locationPath": {
+      "type": "string",
+      "description": "창고 › 구역 › 랙 … (이름)"
+     },
+     "qty": {
+      "type": "number",
+      "description": "그 입고로 적치한 수량. 그 뒤의 이동 · 출고는 반영하지 않는다"
+     },
+     "receiptDatetime": {
+      "type": "string",
+      "format": "date-time",
+      "description": "적치한 시각"
+     }
+    }
+   },
    "MaterialLotSummary": {
     "type": "object",
     "description": "자재 관리 LOT 한 개(발행·대기 목록 화면이 그리는 값 · 피처 005 §1)",
@@ -37843,6 +37917,32 @@
         "type": "null"
        }
       ]
+     },
+     "boxCount": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "minimum": 1,
+      "description": "박스 수. 박스 수를 적지 않은 LOT 은 null. 근거: 사용자 결정 2026-12-29 · omf-mes-client#3200"
+     },
+     "qtyPerBox": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "exclusiveMinimum": 0,
+      "description": "박스당 수량(품목 기본 단위). 덜 찬 박스가 있을 수 있어 boxCount × qtyPerBox 가 lotQty 보다 클 수 있다"
+     },
+     "lotUnitCode": {
+      "$ref": "#/components/schemas/MaterialLotUnitCode"
+     },
+     "parentLotNo": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "나누기 전 LOT 번호 — lotUnitCode 가 PACKAGE · SPLIT 일 때만 찬다"
      },
      "supplierLotNo": {
       "type": [
@@ -38682,6 +38782,43 @@
        }
       ]
      },
+     "boxCount": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "minimum": 1,
+      "description": "박스 수. 박스 수를 적지 않은 LOT 은 null. 근거: 사용자 결정 2026-12-29 · omf-mes-client#3200"
+     },
+     "qtyPerBox": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "exclusiveMinimum": 0,
+      "description": "박스당 수량(품목 기본 단위). 덜 찬 박스가 있을 수 있어 boxCount × qtyPerBox 가 lotQty 보다 클 수 있다"
+     },
+     "originalLabelQty": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "description": "라벨에 찍힌 수량 — 받은 수량(lotQty)이 라벨과 다를 때만 찬다. 같으면 null"
+     },
+     "lotUnitCode": {
+      "$ref": "#/components/schemas/MaterialLotUnitCode"
+     },
+     "parentLotNo": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "나누기 전 LOT 번호 — lotUnitCode 가 PACKAGE · SPLIT 일 때만 찬다"
+     },
+     "goodsReceivedQty": {
+      "type": "number",
+      "description": "이 LOT 의 살아 있는(취소 아닌 — 취소 요청 중 포함) 입고 수량 합. lotQty 보다 작으면 일부만 적치한 LOT 이고, 이 입하 LOT 은 최종 마감되지 않는다"
+     },
      "supplierLotNo": {
       "type": [
        "string",
@@ -38838,6 +38975,21 @@
            "type": "integer",
            "format": "int64",
            "description": "미리 만든(대기) 자재 관리 LOT"
+          },
+          "receivedQty": {
+           "type": "number",
+           "exclusiveMinimum": 0,
+           "description": "실제로 받은 수량(품목 기본 단위). 안 보내면 라벨 수량 전체. LOT 수량이 이 값이 되고 LOT 번호는 그대로다. 적게 받으면 남은 양은 다음 라벨 조회 때 새 LOT 으로 나온다. 라벨보다 많아도 받는다"
+          },
+          "boxCount": {
+           "type": "integer",
+           "minimum": 1,
+           "description": "받은 박스 수 — qtyPerBox 와 함께 보낸다. 둘 다 안 보내면 라벨의 박스당 수량으로 다시 센다(올림). 받은 수량이 boxCount × qtyPerBox 를 넘으면 400"
+          },
+          "qtyPerBox": {
+           "type": "number",
+           "exclusiveMinimum": 0,
+           "description": "박스당 수량(품목 기본 단위) — boxCount 와 함께 보낸다"
           }
          }
         },
@@ -38860,6 +39012,21 @@
             "null"
            ],
            "description": "라벨에 찍힌 공급사 LOT 번호(앞뒤 공백 제거, 100자 안). 즉석 생성 때만 쓴다"
+          },
+          "receivedQty": {
+           "type": "number",
+           "exclusiveMinimum": 0,
+           "description": "실제로 받은 수량(품목 기본 단위). 안 보내면 라벨 수량 전체. LOT 수량이 이 값이 되고 LOT 번호는 그대로다. 적게 받으면 남은 양은 다음 라벨 조회 때 새 LOT 으로 나온다. 라벨보다 많아도 받는다"
+          },
+          "boxCount": {
+           "type": "integer",
+           "minimum": 1,
+           "description": "받은 박스 수 — qtyPerBox 와 함께 보낸다. 둘 다 안 보내면 라벨의 박스당 수량으로 다시 센다(올림). 받은 수량이 boxCount × qtyPerBox 를 넘으면 400"
+          },
+          "qtyPerBox": {
+           "type": "number",
+           "exclusiveMinimum": 0,
+           "description": "박스당 수량(품목 기본 단위) — boxCount 와 함께 보낸다"
           }
          }
         }
@@ -38951,7 +39118,24 @@
             "type": "string"
            },
            "lotQty": {
-            "type": "number"
+            "type": "number",
+            "description": "LOT 수량 = 받은 수량"
+           },
+           "boxCount": {
+            "type": [
+             "integer",
+             "null"
+            ],
+            "minimum": 1,
+            "description": "박스 수. 박스 수를 적지 않은 LOT 은 null. 근거: 사용자 결정 2026-12-29 · omf-mes-client#3200"
+           },
+           "qtyPerBox": {
+            "type": [
+             "number",
+             "null"
+            ],
+            "exclusiveMinimum": 0,
+            "description": "박스당 수량(품목 기본 단위). 덜 찬 박스가 있을 수 있어 boxCount × qtyPerBox 가 lotQty 보다 클 수 있다"
            },
            "statusCode": {
             "type": "string",
@@ -40638,7 +40822,7 @@
    },
    "PutawayPendingLot": {
     "type": "object",
-    "description": "적치 대기 자재 관리 LOT — 입하에서 온 LOT 이고 입하 LOT 이 마감됐고(또는 입하 LOT 없는 이전 흐름), 상태가 정상·불량이고, 입고 가능 수량이 0 보다 크고, 취소되지 않은 입고·PENDING 적치 지시가 없다. 근거: 피처 009 적치 지시 없는 구매 입고 적치 · omf-all-around#294",
+    "description": "적치 대기 자재 관리 LOT — 입하에서 온 LOT 이고 입하 LOT 이 마감됐고(또는 입하 LOT 없는 이전 흐름), 상태가 정상·불량이고, 입고 가능 수량이 0 보다 크고, PENDING 적치 지시가 없다. 일부만 적치한 LOT 은 남은 양으로 계속 나온다. 근거: 피처 009 적치 지시 없는 구매 입고 적치 · omf-all-around#294",
     "required": [
      "lotId",
      "lotNo",
@@ -40669,7 +40853,27 @@
      },
      "qty": {
       "type": "number",
-      "description": "입고 가능 수량 — 적치하면 이만큼 입고된다(요청에 수량 없음)"
+      "description": "남은 양 = 입고 가능 수량 − 이미 적치한 양(취소 요청 중인 입고 포함). 수량 없이 적치하면 이만큼 입고된다"
+     },
+     "lotQty": {
+      "type": "number",
+      "description": "LOT 전체 수량"
+     },
+     "boxCount": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "minimum": 1,
+      "description": "남은 양(qty)의 박스 수 = qty ÷ qtyPerBox 올림. 실제로 센 개수가 아니다. 박스 수를 적지 않은 LOT 은 null"
+     },
+     "qtyPerBox": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "exclusiveMinimum": 0,
+      "description": "박스당 수량(품목 기본 단위)"
      },
      "uomCode": {
       "type": "string"
@@ -40697,6 +40901,23 @@
       "type": "string",
       "format": "date-time",
       "description": "입하 마감 시각"
+     },
+     "lotUnitCode": {
+      "$ref": "#/components/schemas/MaterialLotUnitCode"
+     },
+     "parentLotNo": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "나누기 전 LOT 번호 — lotUnitCode 가 PACKAGE · SPLIT 일 때만 찬다"
+     },
+     "putAways": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/MaterialLotPutAway"
+      },
+      "description": "이미 적치한 자리 — 적치한 순. 없으면 빈 배열"
      }
     }
    },
@@ -40748,7 +40969,7 @@
      "NOT_INBOUND",
      "INBOUND_CANCELLED"
     ],
-    "description": "적치 대기가 아닌 이유 — 입하 마감 전 · IQC 판정 전(검사 대기·보류) · 이미 적치됨 · 배포 전 적치 지시 있음(지시로 끝낸다) · 처분됨(폐기·입고 가능 0) · 다른 공장 LOT · 구매 입하 LOT 아님 · 입하 문서가 취소됨. 근거: 피처 009 적치 지시 없는 구매 입고 적치 · omf-all-around#294"
+    "description": "적치 대기가 아닌 이유 — 입하 마감 전 · IQC 판정 전(검사 대기·보류) · 이미 모두 적치됨(남은 양 0) · 배포 전 적치 지시 있음(지시로 끝낸다) · 처분됨(폐기·입고 가능 0) · 다른 공장 LOT · 구매 입하 LOT 아님 · 입하 문서가 취소됨. 근거: 피처 009 적치 지시 없는 구매 입고 적치 · omf-all-around#294"
    },
    "PutawayPendingLotLookup": {
     "type": "object",
@@ -40778,7 +40999,7 @@
      },
      "putAway": {
       "type": "object",
-      "description": "ALREADY_PUT_AWAY 일 때 적치된 자리",
+      "description": "ALREADY_PUT_AWAY 일 때 적치된 자리 — 여러 곳이면 마지막에 적치한 자리다. 모두 보려면 putAways 를 쓴다",
       "required": [
        "warehouseName",
        "locationCode",
@@ -40803,6 +41024,13 @@
         ]
        }
       }
+     },
+     "putAways": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/MaterialLotPutAway"
+      },
+      "description": "ALREADY_PUT_AWAY 일 때 적치한 자리 모두 — 적치한 순. 일부만 적치한 LOT 은 lot.putAways 에 있다"
      },
      "putawayTaskIds": {
       "type": "array",
@@ -40968,6 +41196,11 @@
       "format": "int64",
       "description": "스캔한 위치(location-check 의 locationId)"
      },
+     "qty": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "description": "적치할 수량(품목 기본 단위). 안 보내면 남은 양 전부. 남은 양을 넘으면 400 RANGE(필드 qty)이고 아무것도 적치하지 않는다"
+     },
      "confirmUndesignated": {
       "type": "boolean",
       "default": false,
@@ -40998,6 +41231,11 @@
       "type": "integer",
       "format": "int64",
       "description": "고른 창고 — 재고는 그 창고의 「창고 전체」 자리에 들어간다. 사유는 받지 않는다"
+     },
+     "qty": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "description": "적치할 수량(품목 기본 단위). 안 보내면 남은 양 전부. 남은 양을 넘으면 400 RANGE(필드 qty)이고 아무것도 적치하지 않는다"
      },
      "businessDate": {
       "type": "string",
@@ -41046,7 +41284,12 @@
      },
      "qty": {
       "type": "number",
-      "description": "입고 수량 = 입고 가능 수량 전부"
+      "description": "이번에 적치한 수량"
+     },
+     "remainingQty": {
+      "type": "number",
+      "minimum": 0,
+      "description": "이 적치 뒤 남은 양 — 0 이면 다 적치했다"
      },
      "uomCode": {
       "type": "string"
@@ -41162,6 +41405,16 @@
        },
        "lotNo": {
         "type": "string"
+       },
+       "lotUnitCode": {
+        "$ref": "#/components/schemas/MaterialLotUnitCode"
+       },
+       "parentLotNo": {
+        "type": [
+         "string",
+         "null"
+        ],
+        "description": "나누기 전 LOT 번호 — lotUnitCode 가 PACKAGE · SPLIT 일 때만 찬다"
        }
       }
      },
@@ -41188,6 +41441,22 @@
      "qty": {
       "type": "string",
       "description": "적치한 수량(소수 꼬리 없는 10진 문자열). TASK 는 원장에 옮긴 양 — 보충 수령 지시는 남은 만큼만 옮긴다"
+     },
+     "boxCount": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "minimum": 1,
+      "description": "적치한 수량의 박스 수 = qty ÷ qtyPerBox 올림. 실제로 센 개수가 아니다. 박스 수를 적지 않은 LOT 은 null"
+     },
+     "qtyPerBox": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "exclusiveMinimum": 0,
+      "description": "박스당 수량(품목 기본 단위)"
      },
      "uomCode": {
       "type": "string"
@@ -41610,6 +41879,16 @@
        }
       ],
       "description": "null = 패키징 없음. 있으면 qty = count × qtyPerPackage 여야 한다"
+     },
+     "boxCount": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "박스 수 — qtyPerBox 와 함께 보낸다. 둘 다 안 보내면 LOT 의 박스당 수량으로 다시 센다(올림). qty 가 boxCount × qtyPerBox 를 넘으면 400"
+     },
+     "qtyPerBox": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "description": "박스당 수량(품목 기본 단위) — boxCount 와 함께 보낸다"
      }
     }
    },

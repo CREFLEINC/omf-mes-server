@@ -11,6 +11,8 @@ export const COMMON_VI: Readonly<Record<string, string>> = {
   '사용할 수 없는 계정입니다.': 'Tài khoản này không dùng được.',
   '현재 비밀번호가 맞지 않습니다.': 'Mật khẩu hiện tại không đúng.',
 
+  '아직 받지 않는 값입니다. 서버를 업데이트한 뒤 쓸 수 있습니다.': 'Máy chủ chưa hỗ trợ giá trị này. Hãy cập nhật máy chủ rồi dùng.',
+
   // 단말
   '단말 인증 범위 밖입니다.': 'Máy này không được phép dùng chức năng này.',
   '단말 토큰이 유효하지 않습니다 — 재발급이 필요합니다.': 'Token của máy này không hợp lệ. Cần cấp lại.',
