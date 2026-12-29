@@ -57,11 +57,11 @@ describe('피처 017 자동 최종 마감 (e2e)', () => {
     };
   }
 
-  it('Q16·US5-1·SC-005 일수 2(정책 없음 = 2) — 마감일 + 2 에는 안 하고, + 3 에만 자동 최종 마감(AUTO · 한 사람 없음)', async () => {
+  it('정책이 없으면 마감 다음 날 — 마감한 날에는 안 하고 다음 날 자동 최종 마감(AUTO · 한 사람 없음)', async () => {
     const wo = await closed();
-    await tick(addDays(wo.day, 2));
+    await tick(wo.day);
     expect(await finalRow(wo.workOrderId)).toBeNull();
-    expect(await tick(addDays(wo.day, 3))).toBeGreaterThanOrEqual(1);
+    expect(await tick(addDays(wo.day, 1))).toBeGreaterThanOrEqual(1);
     expect(await finalRow(wo.workOrderId)).toMatchObject({ method_code: 'AUTO', finalized_by: null });
   });
 

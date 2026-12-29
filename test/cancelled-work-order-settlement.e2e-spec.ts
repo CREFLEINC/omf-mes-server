@@ -171,17 +171,17 @@ describe('취소된 W/O 자재 정산 (e2e)', () => {
     expect(rest).not.toContain(Number(left.workOrderId));
   });
 
-  it('자동 — 취소일 + 2 에는 안 하고 + 3 에 정산한다(미리보기 날짜와 같다) · 자재가 남은 취소 W/O 는 건너뛴다', async () => {
+  it('자동 — 취소한 날에는 안 하고 다음 날 정산한다(미리보기 날짜와 같다) · 자재가 남은 취소 W/O 는 건너뛴다', async () => {
     const left = await cancelledWithMaterial(10);
     const cleared = await cancelledWithMaterial(10);
     await adjust(cleared.workOrderId, { kind: 'SCRAP', lotId: Number(cleared.lot.lotId), qty: 10, reason: '오염' }).expect(201);
     const { updated_at: cancelledAt } = await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: cleared.workOrderId } });
     const day = (n: number) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date(cancelledAt.getTime() + n * 86_400_000));
     const tick = (n: number) => runner.tick(new Date(`${day(n)}T05:00:00.000Z`), [fx.wip.ids.plant]);
-    expect((await fx.preview(cleared.workOrderId).expect(200)).body.autoFinalizeOn).toBe(day(3));
-    await tick(2);
+    expect((await fx.preview(cleared.workOrderId).expect(200)).body.autoFinalizeOn).toBe(day(1));
+    await tick(0);
     expect(await finalRow(cleared.workOrderId)).toBeNull();
-    await tick(3);
+    await tick(1);
     expect(await finalRow(cleared.workOrderId)).toMatchObject({ method_code: 'AUTO', finalized_by: null });
     expect(await finalRow(left.workOrderId)).toBeNull();
     expect((await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: cleared.workOrderId } })).status_code).toBe('CANCELLED');

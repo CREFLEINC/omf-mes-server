@@ -104,14 +104,14 @@ describe('피처 017 최종 마감 — 관리웹 (e2e)', () => {
     expect(await prisma.work_order_final_close.count({ where: { work_order_id: pending.workOrderId } })).toBe(1);
   });
 
-  it('Q13·FR-009 미리보기 자동 최종 마감 날짜 — POP 마감일 + 정책 일수 + 1, 정책 0 이면 null', async () => {
+  it('Q13·FR-009 미리보기 자동 최종 마감 날짜 — 정책이 없으면 POP 마감 다음 날, 정책 0 이면 null', async () => {
     const { workOrderId } = await inProgress();
     expect((await fx.preview(workOrderId).expect(200)).body.autoFinalizeOn).toBeNull();
     expect((await fx.close(workOrderId, FinalCloseFixture.UNDER)).status).toBe(200);
     const closedAt = (await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: workOrderId } })).closed_at as Date;
     const local = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' }).format(closedAt);
     const expected = new Date(`${local}T00:00:00.000Z`);
-    expected.setUTCDate(expected.getUTCDate() + 3);
+    expected.setUTCDate(expected.getUTCDate() + 1);
     expect((await fx.preview(workOrderId).expect(200)).body.autoFinalizeOn).toBe(expected.toISOString().slice(0, 10));
     const policy = await prisma.operation_policy.create({ data: {
       policy_code: 'WORK_ORDER_AUTO_FINALIZE_DAYS', plant_id: fx.wip.ids.plant, value_numeric: 0, effective_from: new Date('2026-01-01T00:00:00.000Z'),
