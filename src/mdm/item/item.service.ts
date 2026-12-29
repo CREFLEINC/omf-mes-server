@@ -2,7 +2,7 @@ import { productionItemWhere } from './production-item-where';
 import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
-import { ContractException, ERROR_CODE } from '../../common/errors';
+import { ContractException, ERROR_CODE, ErrorItem, field } from '../../common/errors';
 import { assertUpdated } from '../../common/optimistic-lock';
 import { PagedResponse, pagedResponse } from '../../common/pagination';
 import { loadStockUomTable, toStockUom } from '../../core/bom/stock-uom';
@@ -42,6 +42,7 @@ interface ItemView {
   defaultPackageUomId: number | null;
   defaultPackageCount: number | null;
   cartLoadQty: number | null;
+  boxNumbered: boolean;
   erpSpec: string | null;
   erpItemGroupCode: string | null;
   productionWarehouses: ItemProductionWarehouseView[];
@@ -67,6 +68,8 @@ export interface ItemUpdate {
   defaultPackageCount?: number | null;
   /** 대차 한 대에 싣는 수량(재고 단위) — 자재 창고 요청 수량을 이 배수로 올린다. 만드는 품목에는 넣지 않는다. */
   cartLoadQty?: number | null;
+  /** 참이면 자재 LOT 을 박스마다 만든다. 만드는 품목에는 켜지 않는다. */
+  boxNumbered?: boolean;
   nameKo?: string | null;
   nameVi?: string | null;
 }
@@ -189,7 +192,7 @@ export class ItemService {
 
     const updated = await this.prisma.$transaction(async (tx) => {
       await assertPackageDefault(tx, itemId, input, lotSize);
-      await assertCartLoad(tx, itemId, input.cartLoadQty);
+      await assertMaterialOnly(tx, itemId, input);
       const before = await tx.item.findUnique({
         where: { item_id: itemId },
         select: { item_id: true, item_code: true, item_name: true, inspection_required: true },
@@ -213,6 +216,7 @@ export class ItemService {
           ...optional('default_package_uom_id', input.defaultPackageUomId),
           ...optional('default_package_count', input.defaultPackageCount),
           ...optional('cart_load_qty', input.cartLoadQty),
+          ...optional('box_numbered', input.boxNumbered),
           ...optional('name_ko', input.nameKo),
           ...optional('name_vi', input.nameVi),
           version_no: { increment: 1 },
@@ -314,6 +318,7 @@ function view(row: ItemRow): ItemView {
     defaultPackageUomId: row.default_package_uom_id === null ? null : Number(row.default_package_uom_id),
     defaultPackageCount: row.default_package_count,
     cartLoadQty: row.cart_load_qty === null ? null : Number(row.cart_load_qty),
+    boxNumbered: row.box_numbered,
     erpSpec: row.erp_spec,
     erpItemGroupCode: row.erp_item_group_code,
     productionWarehouses: productionWarehouseViews(row.item_production_warehouse),
@@ -393,14 +398,16 @@ async function assertPackageDefault(
   }
 }
 
-/** 대차 적재 수량은 자재 창고에서 받는 품목에만 쓴다 — 반제품·완제품에 두면 아무 요청에도 쓰이지 않는다. */
-async function assertCartLoad(prisma: Prisma.TransactionClient, itemId: number, cartLoadQty: number | null | undefined): Promise<void> {
-  if (cartLoadQty == null) return;
+/** 대차 적재 수량 · 박스 번호는 자재 창고에서 받는 품목에만 쓴다 — 반제품·완제품에 두면 아무 데도 쓰이지 않는다. */
+async function assertMaterialOnly(prisma: Prisma.TransactionClient, itemId: number, input: ItemUpdate): Promise<void> {
+  const errors: ErrorItem[] = [
+    ...(input.cartLoadQty == null ? [] : [field('cartLoadQty', ERROR_CODE.INVALID, '대차 적재 수량은 원자재와 부자재에만 넣을 수 있습니다.')]),
+    ...(input.boxNumbered === true ? [field('boxNumbered', ERROR_CODE.INVALID, '박스마다 번호 매기기는 원자재와 부자재에만 켤 수 있습니다.')] : []),
+  ];
+  if (errors.length === 0) return;
   const item = await prisma.item.findUnique({ where: { item_id: itemId }, select: { item_type_code: true } });
   if (item === null || !PRODUCED_ITEM_TYPES.includes(item.item_type_code)) return;
-  throw new ContractException(HttpStatus.BAD_REQUEST, [
-    { scope: 'field', field: 'cartLoadQty', code: ERROR_CODE.INVALID, message: '대차 적재 수량은 원자재와 부자재에만 넣을 수 있습니다.' },
-  ]);
+  throw new ContractException(HttpStatus.BAD_REQUEST, errors);
 }
 
 /**
