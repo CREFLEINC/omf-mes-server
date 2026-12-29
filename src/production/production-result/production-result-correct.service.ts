@@ -13,6 +13,7 @@ import { assertReworkResultQty, keepsReworkSourceLot } from '../work-order/rewor
 import { CANCELLED_RESULT_MESSAGE, isCancelledResult } from '../work-order/work-order-progress';
 import { workOrderProgressWithin } from '../work-order/work-order-progress-load';
 import { lockWorkOrder } from '../work-order/work-order-write.service';
+import { assertWithinLotSize } from './lot-size-limit';
 import { assertNewLot, assertQtyScale, resultQuantities } from './production-result-rules';
 import { NUMBERING_DOCUMENT, ProductionResultService, RESULT_STATUS } from './production-result.service';
 import { RecordedResultView, SplitResultView, loadLotAllocations, productionResultView } from './production-result-view';
@@ -168,6 +169,7 @@ export class ProductionResultCorrectService {
     await lockLots(tx, plan.changed);
     await assertNoLotHistory(tx, plan.changed);
     await assertOqcAcceptsCorrection(tx, plan.deltas);
+    await assertWithinLotSize(tx, 'goodQty', plan.deltas);
 
     const max = await tx.production_result.aggregate({
       where: { work_order_id: original.work_order_id },

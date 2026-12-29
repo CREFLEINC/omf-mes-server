@@ -23,6 +23,7 @@ import { workOrderProgressWithin } from '../work-order/work-order-progress-load'
 import { assertVersion, lockWorkOrder } from '../work-order/work-order-write.service';
 import { AutoDeduction, syncInProcessAutoDeduction } from './in-process-auto-deduction';
 import { InProcessOutput, postInProcessStock } from './in-process-stock';
+import { assertWithinLotSize } from './lot-size-limit';
 import { openResultLot } from './new-result-lot';
 import { assertOqcAcceptsResult, lotsNotHeldByOqc } from './oqc-lot-guard';
 import {
@@ -234,6 +235,8 @@ export class ProductionResultService {
     const allocations = keepsSourceLot && body.newLot !== true ? [] : await this.allocationsOf(tx, prepared);
     assertSlots(allocations, await usableLots(tx, BigInt(body.workOrderId), allocations.map((allocation) => BigInt(allocation.lotId))));
     await assertOqcAcceptsResult(tx, BigInt(body.workOrderId), allocations.map((allocation) => BigInt(allocation.lotId)));
+    const added = allocations.map((allocation) => ({ lotId: BigInt(allocation.lotId), qty: new Prisma.Decimal(allocation.allocatedQty) }));
+    await assertWithinLotSize(tx, body.newLot === true ? 'goodQty' : 'lotAllocations', added);
     // ⑥ 이 W/O 를 `FOR UPDATE` 로 잠근 뒤라 경합이 없다 — `uq_production_result_seq` 를 손으로 채운다.
     const max = await tx.production_result.aggregate({
       where: { work_order_id: BigInt(body.workOrderId) },
@@ -263,7 +266,7 @@ export class ProductionResultService {
       workOrderId: body.workOrderId,
       productionResultId: row.production_result_id,
       productionResultNo: prepared.productionResultNo,
-      changes: allocations.map((allocation) => ({ lotId: BigInt(allocation.lotId), qty: new Prisma.Decimal(allocation.allocatedQty) })),
+      changes: added,
       uomId: BigInt(body.uomId),
       occurredAt,
       businessDate: body.businessDate,

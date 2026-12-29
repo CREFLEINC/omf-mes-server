@@ -146,6 +146,7 @@ describe('OQC 와 실적 정정·취소 (e2e)', () => {
 
   it('OQC 를 보류로 다시 판정하면 실적을 더 담고, 다시 합격할 때까지 검사 대기다', async () => {
     const { lotId, resultId } = await produced();
+    await prisma.lot.update({ where: { lot_id: BigInt(lotId) }, data: { initial_qty: 200 } });
     await judge(lotId, 'ACCEPTED').expect(201);
     await judge(lotId, 'HELD').expect(201);
 
@@ -172,6 +173,7 @@ describe('OQC 와 실적 정정·취소 (e2e)', () => {
 
   it('추적 시스템 연동 W/O 의 실적은 합격한 LOT 에도 받는다', async () => {
     const { lotId } = await produced();
+    await prisma.lot.update({ where: { lot_id: BigInt(lotId) }, data: { initial_qty: 200 } });
     await judge(lotId, 'ACCEPTED').expect(201);
     const { production_plan_id: planId } = await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: f.ids.workOrder } });
     const plan = { where: { production_plan_id: planId as bigint } };
