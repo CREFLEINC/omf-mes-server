@@ -130,7 +130,7 @@ export async function materialAvailability(
  * 공장 자재창고 + 생산창고 + 재공창고의 품목별 쓸 수 있는 잔액 합(보류·불량 제외)과, 그 창고들이 출발지인 W/O 출고 요청의 예정 합.
  * 창고가 없으면 묻지 않는다.
  */
-async function plantStock(
+export async function plantStock(
   client: Prisma.TransactionClient, plantId: bigint, itemIds: bigint[],
 ): Promise<{ available: Map<bigint, Prisma.Decimal>; planned: Map<bigint, Prisma.Decimal> }> {
   const [materialWarehouses, productionWarehouses, inProcessWarehouses] = await Promise.all([
