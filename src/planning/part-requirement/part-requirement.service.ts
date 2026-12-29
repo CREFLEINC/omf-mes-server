@@ -1,8 +1,9 @@
 import { Injectable } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 
 import { PrismaService } from '../../prisma/prisma.service';
 import { LinePlan } from '../line-schedule/line-schedule-reader';
-import { LineScheduleQuery, countRange, loadSchedule, scheduleScope, spanRange } from '../line-schedule/line-schedule.service';
+import { LineScheduleQuery, SchedulePlant, countRange, loadSchedule, scheduleScope, spanRange } from '../line-schedule/line-schedule.service';
 import { ScheduledPlan, Span } from '../line-schedule/schedule';
 import { addDays, localDate } from '../production-plan/plan-window';
 import {
@@ -27,7 +28,7 @@ interface Entry {
   resumeAt: number | null;
 }
 
-interface PartPlan extends PartNeed {
+export interface PartPlan extends PartNeed {
   entry: Entry;
   share: PartShare;
   demand: PartDemand | null;
@@ -43,21 +44,27 @@ export class PartRequirementService {
   async read(query: LineScheduleQuery, actorUserId: number, now: Date = new Date()) {
     const { plant, lineId } = await scheduleScope(this.prisma, query, actorUserId);
     const { planDateFrom: from, planDateTo: to } = query;
-    const count = countRange(from, to, localDate(now, plant.timezone));
-    const range = { ...ANY_DAY, countFrom: count.countFrom, countTo: addDays(count.countTo, SUPPLY_DAYS) };
-    const entries = (await loadSchedule(this.prisma, plant, null, range, now)).sort((a, b) => Number(a.line.lineId - b.line.lineId))
-      .flatMap(({ line, spans, expected }) => line.plans.map((plan, index): Entry => ({
-        lineId: line.lineId, plan, spans, expected: expected[index], resumeAt: resumeAtOf(plan, expected[index], spans),
-      })))
-      .filter(({ plan }) => !plan.finished && !plan.stale);
-    const facts = await readParts(this.prisma, plant, entries.map(({ plan }) => plan), spanRange(range), now);
-    const plans = planParts(entries, facts, now.getTime());
+    const { entries, plans } = await loadPartPlans(this.prisma, plant, { from, to }, now);
     const asked = ({ lineId: id, plan }: Entry): boolean => plan.row.plan_date >= from && plan.row.plan_date <= to && (lineId === null || id === lineId);
     return {
       calculatedAt: now.toISOString(),
       items: entries.filter((entry) => plans.has(entry) && asked(entry)).map((entry) => itemView(entry, plans.get(entry) as PartPlan[], entries, plans, now.getTime())),
     };
   }
+}
+
+/** 라인마다의 예상 시각과, 조립 계획마다 재고와 사출 LOT 을 나눠 가진 결과. */
+export async function loadPartPlans(client: Prisma.TransactionClient, plant: SchedulePlant, { from, to }: { from: string; to: string }, now: Date) {
+  const count = countRange(from, to, localDate(now, plant.timezone));
+  const range = { ...ANY_DAY, countFrom: count.countFrom, countTo: addDays(count.countTo, SUPPLY_DAYS) };
+  const lines = (await loadSchedule(client, plant, null, range, now)).sort((a, b) => Number(a.line.lineId - b.line.lineId));
+  const entries = lines
+    .flatMap(({ line, spans, expected }) => line.plans.map((plan, index): Entry => ({
+      lineId: line.lineId, plan, spans, expected: expected[index], resumeAt: resumeAtOf(plan, expected[index], spans),
+    })))
+    .filter(({ plan }) => !plan.finished && !plan.stale);
+  const facts = await readParts(client, plant, entries.map(({ plan }) => plan), spanRange(range), now);
+  return { range, lines, entries, plans: planParts(entries, facts, now.getTime()) };
 }
 
 function resumeAtOf(plan: LinePlan, expected: ScheduledPlan, spans: readonly Span[]): number | null {
