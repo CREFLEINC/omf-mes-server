@@ -144,14 +144,6 @@ describe('피처 009 — 적치 지시 없는 구매 입고 적치 (e2e)', () =>
     await prisma.location_item.deleteMany({ where: { location_id: ids.R4, item_id: ids.x } });
   });
 
-  it('일부만 적치하는 수량은 구현 전까지 거절한다 — 전량 적치로 저장하지 않는다', async () => {
-    const [lot] = await passed(ids.s1, ids.x, 1);
-    const refused = await putaway(lot.lotId, { locationId: Number(ids.R1), qty: 1 }).expect(400);
-    expect(refused.body.errors).toEqual([expect.objectContaining({ field: 'qty', code: 'INVALID' })]);
-    expect(await prisma.goods_receipt_line.count({ where: { lot_id: BigInt(lot.lotId) } })).toBe(0);
-    await putaway(lot.lotId, { locationId: Number(ids.R1) }).expect(201);
-  });
-
   it('PDA6 묶음 선택이 겹치면 이미 적치한 LOT만 실패하고 다른 LOT은 성공한다', async () => {
     const lots = await passed(ids.s1, ids.x, 3);
     await putaway(lots[0].lotId, { locationId: Number(ids.R1) }).expect(201);

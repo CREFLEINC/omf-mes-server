@@ -2325,7 +2325,6 @@ model item {
   default_package_uom_id                               BigInt?
   default_package_count                                Int?
   cart_load_qty                                        Decimal?                             @db.Decimal(20, 6)
-  box_numbered                                         Boolean                              @default(false)
   operation_policy                                     operation_policy[]
   outbound_item_setting                                outbound_item_setting[]
   inventory_adjustment_line                            inventory_adjustment_line[]
@@ -4997,8 +4996,6 @@ model lot {
   package_uom_id  BigInt?
   package_count   Int?
   qty_per_package Decimal?             @db.Decimal(20, 6)
-  box_count       Int?
-  qty_per_box     Decimal?             @db.Decimal(20, 6)
   inbound_lot     inbound_lot?         @relation(fields: [inbound_lot_id], references: [inbound_lot_id], onDelete: NoAction, onUpdate: NoAction)
   package_uom     uom?                 @relation("lot_package_uom_idTouom", fields: [package_uom_id], references: [uom_id], onDelete: NoAction, onUpdate: NoAction)
   inspection_result_lot inspection_result_lot[]
