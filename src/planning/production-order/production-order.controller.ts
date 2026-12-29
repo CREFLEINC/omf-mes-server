@@ -10,7 +10,7 @@ import { runIdempotent } from '../../common/master';
 import { ifMatchVersion, setEtag } from '../../common/optimistic-lock';
 import { OPERATION_PERMISSIONS } from '../../common/permissions/operation-permissions';
 import type { PagedResponse } from '../../common/pagination';
-import type { SettledPlan } from '../../core/material-issue/carryover-settle';
+import type { CancelledWorkOrder } from '../../production/work-order/work-order-cancel.service';
 import { AcknowledgeService, ProductionOrderAcknowledge } from './acknowledge.service';
 import { AutoPlanResult, AutoPlanService } from './auto-plan.service';
 import type { AuditEventView } from '../../audit/audit-event-view';
@@ -81,12 +81,12 @@ export class ProductionOrderController {
   @HttpCode(HttpStatus.OK)
   async unconfirmPlans(@Req() request: Request, @Param('productionOrderId', ParseIntPipe) id: number, @Body() body: { reason: string }) {
     const actor = userOf(request);
-    let settled: SettledPlan[] = [];
+    let cancelled: CancelledWorkOrder[] = [];
     const result = await runIdempotent(this.idempotency, request, HttpStatus.OK, (tx) => {
-      settled = [];
-      return this.planUnconfirm.unconfirm(tx, id, actor, body.reason, request.header('Idempotency-Key') ?? '', settled);
+      cancelled = [];
+      return this.planUnconfirm.unconfirm(tx, id, actor, body.reason, request.header('Idempotency-Key') ?? '', cancelled);
     }, FAMILY_CONFLICT_CODE);
-    await this.planUnconfirm.repickReceivers(settled, actor);
+    await this.planUnconfirm.afterCancel(cancelled, actor);
     return result;
   }
 
