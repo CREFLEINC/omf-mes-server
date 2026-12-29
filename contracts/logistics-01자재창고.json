@@ -16397,6 +16397,14 @@
       "description": "줄마다 자재 관리 LOT(lots)과 이력(events)을 함께 받는다 — GET /logistics/inbound-lots/{inboundLotId} 와 같은 값. 켜지 않으면 채우지 않는다"
      },
      {
+     "name": "needsCheck",
+     "in": "query",
+     "schema": {
+      "type": "boolean"
+     },
+     "description": "true 면 사람이 볼 입하 LOT 만 — 행 autoFinalize.stateCode 가 BLOCKED 또는 ERROR 인 것. false 면 나머지. 보내지 않으면 거르지 않는다. 건수는 page.total 이고 메뉴 배지 inboundNeedsCheck 와 같다. 근거: 사용자 결정 2026-12-29"
+    },
+    {
       "name": "hasUnallocated",
       "in": "query",
       "schema": {
@@ -17673,6 +17681,117 @@
           },
           {
            "$ref": "#/components/schemas/ErrorResponse"
+          }
+         ]
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/logistics/inbound-lots/{inboundLotId}:confirm-unallocated": {
+   "post": {
+    "tags": [
+     "logistics"
+    ],
+    "summary": "P/O 없는 수량 확인",
+    "x-screens": [
+     "W-01-16"
+    ],
+    "description": "P/O 없는 수량은 ERP 로 가지 않는다는 것을 사람이 확인해 둔다. 확인한 수량이 지금 수량과 같은 동안 자동 최종 마감이 막히지 않고, 다음 회차(공장 현지 0시)에 시스템이 최종 마감한다. 확인한 뒤 수량이 바뀌면 다시 막힌다. 입하 마감된(RECEIVED) 새 흐름 입하 LOT 만 — 거부 코드는 최종 마감과 같다. 보낸 unallocatedQty 가 지금 수량과 다르면 409 UNALLOCATED_CHANGED(details.unallocatedQty). 효과: unallocatedConfirmed, 이벤트 UNALLOCATED_CONFIRMED, versionNo + 1. 근거: W-01-16 · 사용자 결정 2026-12-29",
+    "parameters": [
+     {
+      "name": "inboundLotId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "입하 LOT"
+     },
+     {
+      "$ref": "#/components/parameters/IdempotencyKey"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/InboundLotUnallocatedConfirm"
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "확인됨 — 입하 LOT 행",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/InboundLot"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음 — W-01-16 가 필요하다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "없는 입하 LOT",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "저장 충돌(conflictCause · code=VERSION_CONFLICT) · 거부(errors[].code — INBOUND_LOT_FINALIZED · LEGACY_INBOUND_LOT · STATE_LOCKED · UNALLOCATED_CHANGED(그사이 수량이 바뀜 · details.unallocatedQty))",
+      "content": {
+       "application/json": {
+        "schema": {
+         "oneOf": [
+          {
+           "$ref": "#/components/schemas/ConflictResponse"
+          },
+          {
+           "$ref": "#/components/schemas/InboundLotWorkRecordError"
           }
          ]
         }
@@ -38160,6 +38279,9 @@
      "openInboundLotNo",
      "reopened",
      "finalizable",
+     "autoFinalize",
+     "unallocatedConfirmed",
+     "finalizedAutomatically",
      "lotProgress",
      "finalizeBlockers",
      "customsMissing",
@@ -38315,7 +38437,7 @@
        "string",
        "null"
       ],
-      "description": "최종 마감한 사람 이름(C6 정함 — W-01-16 「최종 마감 {시각} · {사람}」). 최종 마감 전 null"
+      "description": "최종 마감한 사람 이름(C6 정함 — W-01-16 「최종 마감 {시각} · {사람}」). 최종 마감 전이거나 시스템이 최종 마감했으면(finalizedAutomatically) null"
      },
      "reopenable": {
       "type": "boolean",
@@ -38354,6 +38476,32 @@
      "reopened": {
       "type": "boolean",
       "description": "마감 취소로 다시 연 적이 있는가(C2 정함 — RECEIPT_REOPENED 이벤트가 있으면 true)"
+     },
+     "autoFinalize": {
+      "oneOf": [
+       {
+        "$ref": "#/components/schemas/InboundLotAutoFinalize"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "자동 최종 마감 상태 — finalizable 이 true 인 행만, 나머지는 null"
+     },
+     "unallocatedConfirmed": {
+      "oneOf": [
+       {
+        "$ref": "#/components/schemas/InboundLotUnallocatedConfirmed"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "P/O 없는 수량을 확인한 기록 — 확인한 적이 없으면 null"
+     },
+     "finalizedAutomatically": {
+      "type": "boolean",
+      "description": "시스템이 최종 마감했다 — 최종 마감한 사람이 없다. 최종 마감 전이거나 사람이 했으면 false"
      },
      "finalizable": {
       "type": "boolean",
@@ -38493,7 +38641,7 @@
     "properties": {
      "eventCode": {
       "type": "string",
-      "description": "CREATED_BY_RECEIVE · LOTS_REGISTERED · LOTS_UNREGISTERED · SUPPLIER_LOT_SET · VOIDED · RECEIPT_CLOSED · RECEIPT_REOPENED"
+      "description": "CREATED_BY_RECEIVE · LOTS_REGISTERED · LOTS_UNREGISTERED · SUPPLIER_LOT_SET · VOIDED · RECEIPT_CLOSED · RECEIPT_REOPENED · UNALLOCATED_CONFIRMED"
      },
      "occurredAt": {
       "type": "string",
@@ -39665,6 +39813,159 @@
      }
     }
    },
+   "InboundLotUnallocatedConfirm": {
+    "type": "object",
+    "required": [
+     "versionNo",
+     "unallocatedQty"
+    ],
+    "description": "P/O 없는 수량 확인",
+    "properties": {
+     "versionNo": {
+      "type": "integer",
+      "description": "입하 LOT 의 versionNo"
+     },
+     "unallocatedQty": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "description": "화면에 보인 P/O 없는 수량(행 unallocatedQty) — 지금 값과 다르면 409 UNALLOCATED_CHANGED"
+     }
+    }
+   },
+   "InboundLotUnallocatedConfirmed": {
+    "type": "object",
+    "required": [
+     "qty",
+     "confirmedAt",
+     "confirmedByName"
+    ],
+    "description": "사람이 확인한 P/O 없는 수량",
+    "properties": {
+     "qty": {
+      "type": "number",
+      "description": "확인한 수량 — 행 unallocatedQty 와 다르면 확인이 풀린 것이다"
+     },
+     "confirmedAt": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "confirmedByName": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "확인한 사람 이름"
+     }
+    }
+   },
+   "InboundLotAutoFinalize": {
+    "type": "object",
+    "required": [
+     "stateCode",
+     "finishedAt",
+     "reasons"
+    ],
+    "description": "입하 LOT 자동 최종 마감 상태(사용자 결정 2026-12-29) — 공장 정책 INBOUND_LOT_AUTO_FINALIZE_DAYS 로 끝난 다음 날 시스템이 최종 마감한다",
+    "properties": {
+     "stateCode": {
+      "type": "string",
+      "enum": [
+       "OFF",
+       "BLOCKED",
+       "ERROR",
+       "SCHEDULED",
+       "NEXT_RUN"
+      ],
+      "description": "앞에서부터 첫 하나 — OFF 자동으로 처리하지 않음(공장 정책이 없거나 0, 또는 정책 적용 시작일 전에 끝남) · BLOCKED 사람이 볼 이유가 있음(reasons) · ERROR 이유는 없는데 마지막 자동 시도가 오류(lastAttempt) · SCHEDULED 처리 날짜 전 · NEXT_RUN 날짜가 됐고 막힘이 없음 — 다음 공장 현지 0시 회차에 처리",
+      "example": "BLOCKED",
+      "x-no-code-key": "서버 상수"
+     },
+     "finishedAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "끝난 시각 — 입하 마감 · IQC 확정 · 입고 · 처분 결정 · 불량창고 반출 중 가장 늦은 것"
+     },
+     "dueOn": {
+      "type": "string",
+      "format": "date",
+      "description": "자동 최종 마감 날짜(공장 현지) = 끝난 날 + 공장 정책 일수. OFF 면 키가 없다",
+      "example": "2026-12-30"
+     },
+     "reasons": {
+      "type": "array",
+      "description": "사람이 볼 이유 — 통관번호 → P/O 없는 수량 순. 통관번호 이유는 자동 처리가 ERP 에 물은 뒤에 나오고 번호를 고르면 사라진다. P/O 없는 수량은 조회할 때마다 다시 세고 확인하면 사라진다. 없으면 빈 배열",
+      "items": {
+       "type": "object",
+       "required": [
+        "reasonCode"
+       ],
+       "properties": {
+        "reasonCode": {
+         "type": "string",
+         "enum": [
+          "CUSTOMS_NOT_FOUND",
+          "CUSTOMS_MULTIPLE",
+          "CUSTOMS_ERP_ERROR",
+          "UNALLOCATED_REMAINS"
+         ],
+         "description": "CUSTOMS_NOT_FOUND 통관번호가 ERP 에 없음 · CUSTOMS_MULTIPLE 여럿이라 골라야 함 · CUSTOMS_ERP_ERROR ERP 에 묻지 못함 · UNALLOCATED_REMAINS P/O 없는 수량이 남음",
+         "x-no-code-key": "서버 상수"
+        },
+        "qty": {
+         "type": "number",
+         "description": "UNALLOCATED_REMAINS 만 — P/O 없는 수량"
+        },
+        "uomCode": {
+         "type": "string",
+         "description": "qty 의 단위"
+        }
+       }
+      }
+     },
+     "lastAttempt": {
+      "type": "object",
+      "required": [
+       "attemptedAt",
+       "resultCode",
+       "reasonCodes"
+      ],
+      "description": "끝난 뒤 자동 처리를 시도했다가 넘긴 마지막 기록. 없으면 키가 없다",
+      "properties": {
+       "attemptedAt": {
+        "type": "string",
+        "format": "date-time"
+       },
+       "resultCode": {
+        "type": "string",
+        "enum": [
+         "BLOCKED",
+         "LOCKED",
+         "ERROR"
+        ],
+        "description": "BLOCKED 이유가 있어 넘김 · LOCKED 다른 작업이 쓰고 있어 넘김 · ERROR 예상 못 한 오류",
+        "x-no-code-key": "서버 상수"
+       },
+       "reasonCodes": {
+        "type": "array",
+        "items": {
+         "type": "string",
+         "enum": [
+          "CUSTOMS_NOT_FOUND",
+          "CUSTOMS_MULTIPLE",
+          "CUSTOMS_ERP_ERROR",
+          "UNALLOCATED_REMAINS"
+         ],
+         "x-no-code-key": "서버 상수"
+        }
+       },
+       "errorMessage": {
+        "type": "string",
+        "description": "ERROR 일 때만"
+       }
+      }
+     }
+    }
+   },
    "InboundLotFinalize": {
     "type": "object",
     "required": [
@@ -39825,7 +40126,7 @@
     "required": [
      "errors"
     ],
-    "description": "W-01-16 쓰기의 400 — ErrorResponse 에 details 를 더한다. RANGE(라인 한도 초과) 면 details{purchaseOrderLineId, maxQty}(첫 라인), 배정 합 > 입하 수량이면 details{receivedQty, allocatedQty}, UNALLOCATED_REMAINS 면 details{unallocatedQty}",
+    "description": "W-01-16 쓰기의 400 — ErrorResponse 에 details 를 더한다. RANGE(라인 한도 초과) 면 details{purchaseOrderLineId, maxQty}(첫 라인), 배정 합 > 입하 수량이면 details{receivedQty, allocatedQty}, UNALLOCATED_REMAINS 와 409 UNALLOCATED_CHANGED 면 details{unallocatedQty}",
     "properties": {
      "errors": {
       "type": "array",

@@ -238,7 +238,8 @@ describe('계약 커버리지', () => {
     // 라인 예상 시각 GET /planning/line-schedules(사용자 승인 2026-12-29): 767 → 768.
     // LOT 크기 바꾸기 POST /production/work-orders/{workOrderId}/lots:resize(사용자 승인 2026-12-29): 768 → 769.
     // 사출 필요량 표 GET /planning/part-requirements(사용자 승인 2026-12-29): 769 → 770.
-    expect(registry.size).toBe(770);
+    // P/O 없는 수량 확인 POST /logistics/inbound-lots/{inboundLotId}:confirm-unallocated(사용자 승인 2026-12-29): 770 → 771.
+    expect(registry.size).toBe(771);
     expect(implemented).toBeLessThanOrEqual(registry.size);
   });
 });

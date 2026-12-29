@@ -26,6 +26,13 @@ export interface InboundLotCustomsMissing extends CustomsAsked {
 /** ERP 함수가 설정되지 않은 서버는 `null` — 막지 않는다(구매입고 보내기도 빈 값으로 보낸다). */
 export type CustomsPrecheck = Map<bigint, CustomsAsked> | null;
 
+/** 외자(ERP 발주유형 PO) 라인인데 통관번호가 비었나 — 저장된 값만 본다. */
+export function isCustomsMissing(line: {
+  erp_customs_clearance_no: string | null; purchase_order: { erp_order_type_code: string | null; erp_purchase_order_no: string | null };
+}): boolean {
+  return line.purchase_order.erp_order_type_code === IMPORT_ORDER_TYPE && line.purchase_order.erp_purchase_order_no !== null && line.erp_customs_clearance_no === null;
+}
+
 /** 이 입하 줄에 배정된 외자 P/O 라인 중 통관번호가 빈 라인. */
 function missingLines(db: Db, inboundReceiptLineId: bigint) {
   return db.purchase_order_line.findMany({

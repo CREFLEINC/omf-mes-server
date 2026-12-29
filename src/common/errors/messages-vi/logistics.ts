@@ -36,6 +36,7 @@ export const LOGISTICS_VI: Readonly<Record<string, string>> = {
   '이전 데이터 입하 LOT 은 마감을 취소할 수 없습니다.': 'LOT nhập hàng của dữ liệu cũ thì không thể hủy chốt.',
   '같은 공급사·품목에 입하 중인 입하 LOT 이 있습니다 — 먼저 마감하세요': 'Đang có LOT nhập hàng chưa chốt của cùng nhà cung cấp và mặt hàng. Hãy chốt LOT đó trước',
   '최종 마감된 입하 LOT 입니다.': 'LOT nhập hàng này đã chốt cuối.',
+  'P/O 없음 수량이 {0} 으로 바뀌었습니다. 수량을 다시 보고 확인하세요.': 'Số lượng không có P/O đã đổi thành {0}. Hãy xem lại số lượng rồi xác nhận.',
   '최종 마감된 입하 LOT 입니다 — 바꿀 수 없습니다.': 'LOT nhập hàng này đã chốt cuối nên không thay đổi được.',
 
   // 입고

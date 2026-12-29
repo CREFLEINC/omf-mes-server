@@ -5,6 +5,11 @@
 import { INestApplication, Logger } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
+import Ajv2020, { ValidateFunction } from 'ajv/dist/2020';
+import addFormats from 'ajv-formats';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import request from 'supertest';
 
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
@@ -16,9 +21,10 @@ import { CUSTOMS_LOOKUP, CustomsClearance, CustomsLookup } from '../src/integrat
 import { finishedAtOf } from '../src/logistics/inbound-lot/inbound-lot-auto-finalize';
 import { InboundLotAutoFinalizeRunner } from '../src/logistics/inbound-lot/inbound-lot-auto-finalize.runner';
 import { InboundLotFinalizeService } from '../src/logistics/inbound-lot/inbound-lot-finalize.service';
+import type { InboundLotView } from '../src/logistics/inbound-lot/inbound-lot-view';
 import { localDate, zonedToUtc } from '../src/planning/production-plan/plan-window';
 import { PrismaService } from '../src/prisma/prisma.service';
-import { InboundLotFixture, IssuedMaterialLot, issueAndReceive, passInboundLotIqc, sessionAuth } from './support/inbound-lot-fixture';
+import { InboundLotFixture, IssuedMaterialLot, idempotencyKey, issueAndReceive, passInboundLotIqc, sessionAuth } from './support/inbound-lot-fixture';
 import { createItemInspectionPlan } from './support/item-inspection-plan-fixture';
 import { legacyGoodsReceiptCall } from './support/legacy-goods-receipt';
 
@@ -27,6 +33,24 @@ const TZ = 'Asia/Ho_Chi_Minh';
 const DAY = localDate(new Date(), TZ);
 const POLICY = 'INBOUND_LOT_AUTO_FINALIZE_DAYS';
 const at = (days: number, time = '00:01:00'): Date => zonedToUtc(addDays(DAY, days), time, TZ);
+const LOTS = '/api/logistics/inbound-lots';
+
+const ajv = new Ajv2020({ strict: false, allErrors: true });
+addFormats(ajv);
+for (const format of ['int64', 'int32', 'double', 'float', 'binary', 'password']) ajv.addFormat(format, true);
+ajv.addSchema(JSON.parse(readFileSync(join(__dirname, '../contracts/logistics-01자재창고.json'), 'utf8')) as object, 'contract');
+const schemaOf = (path: string, method: string, status: number): ValidateFunction => ajv.compile({
+  $ref: `contract#/paths/${path.replace(/\//g, '~1')}/${method}/responses/${String(status)}/content/application~1json/schema`,
+});
+const LIST = schemaOf('/logistics/inbound-lots', 'get', 200);
+const CONFIRM_200 = schemaOf('/logistics/inbound-lots/{inboundLotId}:confirm-unallocated', 'post', 200);
+const CONFIRM_409 = schemaOf('/logistics/inbound-lots/{inboundLotId}:confirm-unallocated', 'post', 409);
+
+function expectShape(validate: ValidateFunction, body: unknown): void {
+  validate(body);
+  expect(validate.errors ?? []).toEqual([]);
+}
+
 const always = { acquire: async () => true, release: async () => undefined };
 
 /** ERP 통관번호 함수 대역 — 「발주번호|라인번호」마다 돌려줄 행. `error` 면 연결 실패. */
@@ -155,7 +179,83 @@ describe('입하 LOT 자동 최종 마감 러너 (e2e)', () => {
     expect(await runner().tick(at(1), [ids.plant])).toBe(1);
   });
 
+  it('목록·배지 — 막힌 것만 needsCheck 로 걸러지고 수가 배지와 같다. 통관번호 이유는 물어본 뒤에 나오고 번호를 고르면 사라진다', async () => {
+    await policy(1, DAY);
+    const plain = await finishedLot();
+    const noOrder = await finishedLot(false);
+    const customs = await importLot([{ no: 'CC-1', seq: 1 }, { no: 'CC-2', seq: 1 }]);
+    const dueOn = addDays(DAY, 1);
+
+    expect((await listed('')).get(Number(plain))).toMatchObject({ finalizedAutomatically: false, unallocatedConfirmed: null, autoFinalize: { stateCode: 'SCHEDULED', dueOn, reasons: [] } });
+    expect((await listed('')).get(Number(customs.id))?.autoFinalize).toMatchObject({ stateCode: 'SCHEDULED', reasons: [] });
+    const needs = await listed('&needsCheck=true');
+    expect([...needs.keys()]).toEqual([Number(noOrder)]);
+    expect(needs.get(Number(noOrder))?.autoFinalize).toMatchObject({ stateCode: 'BLOCKED', reasons: [{ reasonCode: 'UNALLOCATED_REMAINS', qty: 10, uomCode: 'EA' }] });
+
+    await runner().tick(at(1), [ids.plant]);
+    expect([...(await listed('&needsCheck=true')).keys()].sort()).toEqual([Number(noOrder), Number(customs.id)].sort());
+    expect((await listed('&needsCheck=true')).get(Number(customs.id))?.autoFinalize).toMatchObject({
+      stateCode: 'BLOCKED', reasons: [{ reasonCode: 'CUSTOMS_MULTIPLE' }], lastAttempt: { attemptedAt: at(1).toISOString(), resultCode: 'BLOCKED', reasonCodes: ['CUSTOMS_MULTIPLE'] },
+    });
+    expect((await listed('')).get(Number(plain))).toMatchObject({ statusCode: 'FINALIZED', finalizedAutomatically: true, finalizedByName: null, autoFinalize: null });
+    expect((await get(`/api/app/pending-counts?inboundFinalizePlantId=${String(ids.plant)}`).expect(200)).body).toMatchObject({ inboundFinalize: 2, inboundNeedsCheck: 2 });
+
+    // 다시 끝나기 전의 시도(마감 취소 뒤 다시 마감 등)는 지난 일이라 이유로 쓰지 않는다.
+    await prisma.inbound_lot_auto_finalize_attempt.update({ where: { inbound_lot_id: customs.id }, data: { attempted_at: at(-1) } });
+    expect((await listed('')).get(Number(customs.id))?.autoFinalize).not.toHaveProperty('lastAttempt');
+    await prisma.inbound_lot_auto_finalize_attempt.update({ where: { inbound_lot_id: customs.id }, data: { attempted_at: at(1) } });
+
+    await prisma.purchase_order_line.updateMany({ where: { inbound_receipt_po_allocation: { some: { inbound_receipt_line: { inbound_lot: { inbound_lot_id: customs.id } } } } }, data: { erp_customs_clearance_no: 'CC-1' } });
+    expect([...(await listed('&needsCheck=true')).keys()]).toEqual([Number(noOrder)]);
+    expect((await listed('&needsCheck=false')).has(Number(customs.id))).toBe(true);
+  });
+
+  it('자동 처리를 안 하는 공장과 시작일 전에 끝난 입하 LOT 은 OFF 이고 확인할 것에 들지 않는다', async () => {
+    const id = await finishedLot(false);
+    expect((await listed('')).get(Number(id))?.autoFinalize).toMatchObject({ stateCode: 'OFF' });
+    await policy(1, addDays(DAY, 1));
+    const view = (await listed('')).get(Number(id))?.autoFinalize;
+    expect(view).not.toHaveProperty('dueOn');
+    expect((await listed('&needsCheck=true')).size).toBe(0);
+  });
+
+  it('P/O 없는 수량 확인 — 화면 수량이 지금과 다르면 409, 같으면 기록하고 다음 회차에 최종 마감한다', async () => {
+    await policy(1, DAY);
+    const id = await finishedLot(false);
+    const version = (await row(id)).version_no;
+    const changed = await confirm(id, { versionNo: version, unallocatedQty: 7 }).expect(409);
+    expectShape(CONFIRM_409, changed.body);
+    expect(changed.body).toMatchObject({ errors: [{ code: 'UNALLOCATED_CHANGED' }], details: { unallocatedQty: 10 } });
+
+    const confirmed = await confirm(id, { versionNo: version, unallocatedQty: 10 }).expect(200);
+    expectShape(CONFIRM_200, confirmed.body);
+    expect(confirmed.body).toMatchObject({
+      versionNo: version + 1, unallocatedConfirmed: { qty: 10, confirmedByName: '자동마감 담당' }, autoFinalize: { stateCode: 'SCHEDULED', reasons: [] },
+    });
+    expect(await prisma.inbound_lot_event.count({ where: { inbound_lot_id: id, event_type_code: 'UNALLOCATED_CONFIRMED', actor_user_id: ids.user } })).toBe(1);
+    expect((await listed('&needsCheck=true')).size).toBe(0);
+
+    expect(await runner().tick(at(1), [ids.plant])).toBe(1);
+    const finalized = await confirm(id, { versionNo: version + 2, unallocatedQty: 10 }).expect(409);
+    expect(finalized.body.errors[0].code).toBe('INBOUND_LOT_FINALIZED');
+  });
+
   // ── 도우미 ─────────────────────────────────────────────────────
+
+  function get(path: string): request.Test {
+    return request(app.getHttpServer()).get(path).set('Cookie', cookie);
+  }
+
+  function confirm(id: bigint, body: { versionNo: number; unallocatedQty: number }): request.Test {
+    return request(app.getHttpServer()).post(`${LOTS}/${String(id)}:confirm-unallocated`).set('Cookie', cookie).set('Idempotency-Key', idempotencyKey(fx)).send(body);
+  }
+
+  /** 이 시험이 만든 입하 LOT(새 흐름) — 앞 시험의 것은 `afterEach` 가 이전 데이터로 돌리거나 이미 최종 마감됐다. */
+  async function listed(filter: string): Promise<Map<number, InboundLotView>> {
+    const response = await get(`${LOTS}?plantId=${String(ids.plant)}&erpSendModeCode=ON_FINALIZE&size=200${filter}`).expect(200);
+    expectShape(LIST, response.body);
+    return new Map((response.body.items as InboundLotView[]).map((item) => [item.inboundLotId, item]));
+  }
 
   function row(id: bigint) {
     return prisma.inbound_lot.findUniqueOrThrow({ where: { inbound_lot_id: id } });

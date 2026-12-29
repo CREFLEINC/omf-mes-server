@@ -3,6 +3,7 @@ import { Injectable } from '@nestjs/common';
 import type { Session } from '../../auth/session.types';
 import { omitEmpty } from '../../common/http/omit-empty';
 import { hasOperationPermission } from '../../common/permissions';
+import { needsCheckIds } from '../../logistics/inbound-lot/inbound-lot-auto-finalize-status';
 import { finalizableIds } from '../../logistics/inbound-lot/inbound-lot-finalizable';
 import { PrismaService } from '../../prisma/prisma.service';
 import { inspectionRequestListWhere } from '../../quality/inspection/inspection-request.service';
@@ -20,6 +21,7 @@ export interface PendingCounts {
   pqc?: number;
   oqc?: number;
   inboundFinalize?: number;
+  inboundNeedsCheck?: number;
   approvalMyTurn?: number;
   approvalRequested?: number;
   unreadNotifications: number;
@@ -38,21 +40,26 @@ export class PendingCountsService {
     const when = <T>(operation: string, count: () => Promise<T>): Promise<T> | undefined =>
       hasOperationPermission(session, operation) ? count() : undefined;
     const { inboundFinalizePlantId } = query;
-    const [inspections, inboundFinalize, approvals, notifications] = await Promise.all([
+    const [inspections, inbound, approvals, notifications] = await Promise.all([
       when('GET /quality/inspection-requests', () => this.inspections(query.iqcPlantIds)),
       inboundFinalizePlantId === undefined ? undefined
-        : when('GET /logistics/inbound-lots', async () => (await finalizableIds(this.prisma, { plant_id: inboundFinalizePlantId })).length),
+        : when('GET /logistics/inbound-lots', () => this.inbound(inboundFinalizePlantId)),
       when('GET /app/approval-requests', () => this.approvals.pendingCounts(session.userId)),
       // 안 읽은 알림 수는 권한을 보지 않는 조회다 — 자기 알림만 센다.
       this.notifications.unreadCount(session.userId),
     ]);
     return omitEmpty({
       ...inspections,
-      inboundFinalize,
+      ...inbound,
       approvalMyTurn: approvals?.myTurn,
       approvalRequested: approvals?.requested,
       unreadNotifications: notifications.unreadCount,
     });
+  }
+
+  private async inbound(plantId: number): Promise<{ inboundFinalize: number; inboundNeedsCheck: number }> {
+    const ids = await finalizableIds(this.prisma, { plant_id: plantId });
+    return { inboundFinalize: ids.length, inboundNeedsCheck: (await needsCheckIds(this.prisma, ids)).length };
   }
 
   private async inspections(iqcPlantIds: number[] | undefined): Promise<{ iqc: number; pqc: number; oqc: number }> {
