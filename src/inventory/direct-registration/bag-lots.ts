@@ -19,7 +19,7 @@ export function lotCountOf(lotTypeCode: string, warehouseTypeCode: string | null
 export function lineLotCountErrors(lotCount: number, fieldName: string, bySize = false): ErrorItem[] {
   if (lotCount <= BAG_LOT_LINE_MAX) return [];
   if (bySize) {
-    return [field(fieldName, ERROR_CODE.RANGE, `박스마다 번호를 매기는 품목이라 LOT 이 ${lotCount.toLocaleString('en-US')}개입니다 — 한 줄은 ${String(BAG_LOT_LINE_MAX)}개까지입니다. 수량을 나눠 적으세요.`)];
+    return [field(fieldName, ERROR_CODE.RANGE, `기준 LOT 크기로 나누면 LOT 이 ${lotCount.toLocaleString('en-US')}개입니다 — 한 줄은 ${String(BAG_LOT_LINE_MAX)}개까지입니다. 수량을 나눠 적으세요.`)];
   }
   return [field(fieldName, ERROR_CODE.RANGE, `생산창고에는 봉지마다 LOT 을 만듭니다 — 포장 수는 ${String(BAG_LOT_LINE_MAX)}까지입니다.`)];
 }
@@ -35,14 +35,11 @@ export interface LotPiece {
   packageUomId: bigint | null;
   packageCount: number | null;
   qtyPerPackage: Prisma.Decimal | null;
-  /** 자재창고 줄만 — 나머지는 박스를 세지 않는다. */
-  boxCount?: number;
-  qtyPerBox?: Prisma.Decimal;
 }
 
 /** 반영이 만들 LOT 들 — 봉지로 나누는 줄은 「봉지 1 × 포장당 수량」 LOT 을 포장 수만큼, 나머지는 줄 그대로 하나. */
 export function lotPiecesOf(line: LotPiece & { lotCount: number; pieces?: LotPiece[] | null }): LotPiece[] {
-  // 자재창고는 품목의 박스당 수량으로 미리 정한 조각을 그대로 쓴다(`splitPiecesOf`).
+  // 자재창고는 기준 LOT 크기로 미리 나눈 조각을 그대로 쓴다(`splitPiecesOf`).
   if (line.pieces != null) return line.pieces;
   if (line.lotCount === 1) {
     return [{ qty: line.qty, packageUomId: line.packageUomId, packageCount: line.packageCount, qtyPerPackage: line.qtyPerPackage }];

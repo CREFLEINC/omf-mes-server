@@ -67,7 +67,6 @@ export async function writePostedRows(
         source_type_code: STOCK_DIRECT_REGISTRATION_SOURCE, source_id: row.stock_direct_registration_id,
         status_code: NO_INSPECTION_LOT_STATUS, manufactured_at: line.manufacturedOn, created_by: BigInt(appUserId),
         package_uom_id: piece.packageUomId, package_count: piece.packageCount, qty_per_package: piece.qtyPerPackage,
-        box_count: piece.boxCount, qty_per_box: piece.qtyPerBox,
         completed_at: produced ? occurredAt : null, ...(produced ? { lifecycle_status_code: 'ACTIVE' } : {}),
       };
     }),
