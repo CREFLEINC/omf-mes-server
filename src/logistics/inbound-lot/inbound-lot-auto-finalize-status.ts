@@ -86,7 +86,12 @@ export async function inboundLotAutoFinalizeViews(
 }
 
 /** 사람이 볼 것 — 막혔거나(BLOCKED) 오류(ERROR)인 입하 LOT. 목록 조건 `needsCheck` 와 메뉴 배지가 같이 쓴다. */
-export async function needsCheckIds(db: Prisma.TransactionClient, finalizable: readonly bigint[]): Promise<bigint[]> {
-  const views = await inboundLotAutoFinalizeViews(db, finalizable);
-  return [...views].filter(([, view]) => view.stateCode === 'BLOCKED' || view.stateCode === 'ERROR').map(([id]) => id);
+export function needsCheckIds(db: Prisma.TransactionClient, finalizable: readonly bigint[]): Promise<bigint[]> {
+  return idsInAutoFinalizeStates(db, finalizable, ['BLOCKED', 'ERROR']);
+}
+
+export async function idsInAutoFinalizeStates(
+  db: Prisma.TransactionClient, finalizable: readonly bigint[], states: readonly InboundLotAutoFinalizeStateCode[],
+): Promise<bigint[]> {
+  return [...(await inboundLotAutoFinalizeViews(db, finalizable))].filter(([, view]) => states.includes(view.stateCode)).map(([id]) => id);
 }

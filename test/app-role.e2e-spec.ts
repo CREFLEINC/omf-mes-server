@@ -170,7 +170,8 @@ describe('역할·기능 권한 (e2e)', () => {
     // P-06-05(창고 POP 출고 요청 · 사용자 결정 2026-12-25) — 153.
     // W-06-25(공급사·품목 기본 정보)는 없앴다(사용자 결정 2026-11-25) — 152.
     // M-02-01(WIP 공정 이동 스캔)은 없앴다(사용자 결정 2026-12-28) — 151.
-    expect(response.body.items).toHaveLength(151);
+    // W-CO-16(자동 마감 설정 · 사용자 결정 2026-12-29) — 152.
+    expect(response.body.items).toHaveLength(152);
     for (const retired of ['M-02-01', 'W-CO-05', 'P-02-08', 'P-02-09', 'P-02-13', 'W-01-12', 'W-01-04', 'P-04-05', 'P-04-04', 'M-04-03', 'P-04-01', 'P-04-02', 'W-06-25']) {
       expect(response.body.items.map((p: { code: string }) => p.code)).not.toContain(retired);
     }

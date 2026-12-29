@@ -188,6 +188,7 @@ describe('입하 LOT 자동 최종 마감 러너 (e2e)', () => {
 
     expect((await listed('')).get(Number(plain))).toMatchObject({ finalizedAutomatically: false, unallocatedConfirmed: null, autoFinalize: { stateCode: 'SCHEDULED', dueOn, reasons: [] } });
     expect((await listed('')).get(Number(customs.id))?.autoFinalize).toMatchObject({ stateCode: 'SCHEDULED', reasons: [] });
+    expect([...(await listed('&autoFinalizeStateCode=SCHEDULED')).keys()].sort()).toEqual([Number(plain), Number(customs.id)].sort());
     const needs = await listed('&needsCheck=true');
     expect([...needs.keys()]).toEqual([Number(noOrder)]);
     expect(needs.get(Number(noOrder))?.autoFinalize).toMatchObject({ stateCode: 'BLOCKED', reasons: [{ reasonCode: 'UNALLOCATED_REMAINS', qty: 10, uomCode: 'EA' }] });
@@ -216,6 +217,8 @@ describe('입하 LOT 자동 최종 마감 러너 (e2e)', () => {
     await policy(1, addDays(DAY, 1));
     const view = (await listed('')).get(Number(id))?.autoFinalize;
     expect(view).not.toHaveProperty('dueOn');
+    expect([...(await listed('&autoFinalizeStateCode=OFF')).keys()]).toEqual([Number(id)]);
+    expect((await listed('&autoFinalizeStateCode=BLOCKED')).size).toBe(0);
     expect((await listed('&needsCheck=true')).size).toBe(0);
   });
 

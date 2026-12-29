@@ -235,6 +235,8 @@ export const PERMISSIONS: readonly Permission[] = [
   { code: 'W-CO-14', name: '인계작업 알림 설정', groupCode: 'CO' },
   // 설계 저장소 생성본에 없는 화면 — 피처 003 공장 주간 근무일(omf-all-around#66). 시드가 관리자에게 준다.
   { code: 'W-CO-15', name: '공장 근무일 설정', groupCode: 'CO' },
+  // W/O 자재 정산·입하 LOT 최종 마감을 공장마다 자동으로 할지(사용자 결정 2026-12-29). W-CO-15 보유 역할은 마이그 20261229160000 이 준다.
+  { code: 'W-CO-16', name: '자동 마감 설정', groupCode: 'CO' },
 ];
 
 /** 권한 부여 요청이 「없는 코드」를 담았는지 가르는 자리. 계약이 그 검사를 요구한다. */

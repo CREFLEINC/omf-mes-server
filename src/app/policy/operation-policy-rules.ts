@@ -78,10 +78,16 @@ const PLANT_ONLY_CODES: PolicyCode[] = [
 ];
 
 /**
- * `W-05-01`(운영 정책) 밖에서 그 코드 «하나만» 읽고 쓰는 화면. 그 화면 권한으로는 다른 코드를 못 쓴다 —
+ * `W-05-01`(운영 정책) 밖에서 «정해진 코드만» 읽고 쓰는 화면. 그 화면 권한으로는 다른 코드를 못 쓴다 —
  * 게이트는 오퍼레이션 단위라 코드까지는 못 가른다.
  */
-const CODE_SCREENS: Partial<Record<PolicyCode, string>> = { WEEKLY_WORKING_DAYS: 'W-CO-15', REPLENISHMENT_RUN_TIME: 'W-02-12', REPLENISHMENT_IN_TRANSIT: 'W-02-12' };
+const CODE_SCREENS: Partial<Record<PolicyCode, string>> = {
+  WEEKLY_WORKING_DAYS: 'W-CO-15',
+  REPLENISHMENT_RUN_TIME: 'W-02-12',
+  REPLENISHMENT_IN_TRANSIT: 'W-02-12',
+  WORK_ORDER_AUTO_FINALIZE_DAYS: 'W-CO-16',
+  INBOUND_LOT_AUTO_FINALIZE_DAYS: 'W-CO-16',
+};
 const POLICY_SCREEN = 'W-05-01';
 
 /**

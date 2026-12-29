@@ -5,7 +5,7 @@ import { ERROR_CODE, field, one } from '../../common/errors';
 import { PagedResponse, pagedResponse, pageRequest } from '../../common/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
 import { packageView, type MaterialPackageView } from '../material-lot-batch/material-lot-view';
-import { needsCheckIds } from './inbound-lot-auto-finalize-status';
+import { InboundLotAutoFinalizeStateCode, idsInAutoFinalizeStates, needsCheckIds } from './inbound-lot-auto-finalize-status';
 import { lastRegistrationsOf } from './inbound-lot-event';
 import { LotFinalizeFacts, finalizableIds, finalizeFactsOf } from './inbound-lot-finalizable';
 import { onlyOpenReceiptBlocks, reopenStatesOf } from './inbound-lot-reopenable';
@@ -26,6 +26,7 @@ export interface InboundLotQuery {
   finalizable?: boolean | string;
   hasUnallocated?: boolean | string;
   needsCheck?: boolean | string;
+  autoFinalizeStateCode?: InboundLotAutoFinalizeStateCode;
   erpSendModeCode?: string;
   receivingDateFrom?: string;
   receivingDateTo?: string;
@@ -114,6 +115,10 @@ export class InboundLotQueryService {
     if (needsCheck !== undefined) {
       const ids = await needsCheckIds(this.prisma, await finalizableIds(this.prisma, { ...where, AND: [...and] }));
       and.push({ inbound_lot_id: needsCheck ? { in: ids } : { notIn: ids } });
+    }
+    if (query.autoFinalizeStateCode !== undefined) {
+      const finalizableNow = await finalizableIds(this.prisma, { ...where, AND: [...and] });
+      and.push({ inbound_lot_id: { in: await idsInAutoFinalizeStates(this.prisma, finalizableNow, [query.autoFinalizeStateCode]) } });
     }
     if (and.length > 0) where.AND = and;
     const [total, items] = await Promise.all([

@@ -69,6 +69,7 @@ interface PolicyView {
   valueBoolean: boolean | null;
   effectiveFrom: string;
   effectiveTo: string | null;
+  updatedAt: string;
 }
 
 export type PolicyResult = { policy: PolicyView; versionNo: number };
@@ -264,6 +265,7 @@ function view(row: PolicyRow): PolicyView {
     valueBoolean: row.value_boolean,
     effectiveFrom: toDateString(row.effective_from) as string,
     effectiveTo: toDateString(row.effective_to),
+    updatedAt: row.updated_at.toISOString(),
   };
 }
 

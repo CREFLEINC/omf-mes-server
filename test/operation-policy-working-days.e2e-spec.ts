@@ -26,6 +26,7 @@ describe('공장 주간 근무일 (e2e)', () => {
   let prisma: PrismaService;
   let screenCookie: string;
   let deniedCookie: string;
+  let autoCookie: string;
   let plantId: bigint;
   let itemId: bigint;
   const userIds: bigint[] = [];
@@ -70,6 +71,7 @@ describe('공장 주간 근무일 (e2e)', () => {
     const sign = (id: bigint) => `${SESSION_COOKIE}=${jwt.sign({ sub: Number(id), typ: 'session' })}`;
     screenCookie = sign(await makeUser('SCREEN', 'W-CO-15'));
     deniedCookie = sign(await makeUser('DENIED', 'W-CO-14'));
+    autoCookie = sign(await makeUser('AUTO', 'W-CO-16'));
   });
 
   afterAll(async () => {
@@ -193,5 +195,23 @@ describe('공장 주간 근무일 (e2e)', () => {
   it('US7-3 W-CO-15 는 이 코드만 쓴다 — 다른 정책 코드는 403, 권한이 없으면 403', async () => {
     await post({ policyCode: 'MINOR_STOP_THRESHOLD_MINUTES', plantId: Number(plantId), valueNumeric: 5, effectiveFrom: TODAY }).expect(403);
     await post({ policyCode: CODE, plantId: Number(plantId), valueNumeric: 6, effectiveFrom: TODAY }, deniedCookie).expect(403);
+  });
+
+  it('W-CO-16 은 자동 마감 일수 둘만 읽고 쓰고, 고치면 updatedAt 이 늦어진다', async () => {
+    const body = (policyCode: string) => ({ policyCode, plantId: Number(plantId), valueNumeric: 1, effectiveFrom: TODAY });
+    const saved = await post(body('INBOUND_LOT_AUTO_FINALIZE_DAYS'), autoCookie).expect(201);
+    await post(body('WORK_ORDER_AUTO_FINALIZE_DAYS'), autoCookie).expect(201);
+    await post(body('WORK_ORDER_CLOSE_TOLERANCE_PCT'), autoCookie).expect(403);
+    await post(body('INBOUND_LOT_AUTO_FINALIZE_DAYS')).expect(403);
+
+    const listed = await request(app.getHttpServer()).get(PATH).query({ plantId: Number(plantId) }).set('Cookie', autoCookie).expect(200);
+    expect(listed.body.items.map((item: { policyCode: string }) => item.policyCode).sort()).toEqual(['INBOUND_LOT_AUTO_FINALIZE_DAYS', 'WORK_ORDER_AUTO_FINALIZE_DAYS']);
+
+    const id = saved.body.operationPolicyId as number;
+    const detail = await request(app.getHttpServer()).get(`${PATH}/${id}`).set('Cookie', autoCookie).expect(200);
+    expect(detail.body.updatedAt).toBe(saved.body.updatedAt);
+    const off = await request(app.getHttpServer()).put(`${PATH}/${id}`).set('Cookie', autoCookie).set('Idempotency-Key', randomUUID()).set('If-Match', detail.headers.etag as string)
+      .send({ valueNumeric: 0, effectiveFrom: TODAY }).expect(200);
+    expect(Date.parse(off.body.updatedAt)).toBeGreaterThan(Date.parse(saved.body.updatedAt));
   });
 });
