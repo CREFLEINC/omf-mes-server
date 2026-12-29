@@ -1,4 +1,4 @@
-import { SPLIT_RELATION, WIP_LOT_TYPE, WORK_ORDER_LOT_SOURCE, WipQuantity, inboundLineLotSql, splitAncestors, wipQuantities, wipRemaining } from '../../core/lot';
+import { SPLIT_RELATION, WIP_LOT_TYPE, WORK_ORDER_LOT_SOURCE, WipQuantity, inboundLineLotSql, madeQtySqlText, splitAncestors, wipQuantities, wipRemaining } from '../../core/lot';
 import { PrismaService } from '../../prisma/prisma.service';
 import { splitGoodsIssues } from '../flow/split-links';
 
@@ -51,7 +51,7 @@ export interface TraceLotNode {
 export const lotKey = (lotId: bigint | number): string => `L:${lotId}`;
 
 interface HeadRow {
-  lot_id: bigint; lot_no: string; lot_type_code: string; status_code: string; lifecycle_status_code: string | null; initial_qty: unknown;
+  lot_id: bigint; lot_no: string; lot_type_code: string; status_code: string; lifecycle_status_code: string | null; qty: unknown;
   uom_code: string; item_id: bigint; item_code: string; item_name: string; parent_lot_id: bigint | null; source_type_code: string;
   produced_at: Date | null; split_at: Date | null; split_event_type: string | null; split_event_id: bigint | null;
   operation_seq: number | null; process_name: string | null; finalized: boolean | null;
@@ -60,7 +60,7 @@ interface HeadRow {
 export async function lotNodes(prisma: PrismaService, lotIds: readonly bigint[]): Promise<Map<bigint, TraceLotNode>> {
   if (lotIds.length === 0) return new Map();
   const heads = await prisma.$queryRawUnsafe<HeadRow[]>(
-    `SELECT lt.lot_id, lt.lot_no, lt.lot_type_code, lt.status_code, lt.lifecycle_status_code, lt.initial_qty, u.uom_code,
+    `SELECT lt.lot_id, lt.lot_no, lt.lot_type_code, lt.status_code, lt.lifecycle_status_code, ${madeQtySqlText('lt')} AS qty, u.uom_code,
             i.item_id, i.item_code, i.item_name, lt.parent_lot_id, lt.source_type_code,
             (SELECT MIN(pr.occurred_at) FROM production.production_result_lot_allocation pa
                JOIN production.production_result pr ON pr.production_result_id = pa.production_result_id WHERE pa.lot_id = lt.lot_id) AS produced_at,
@@ -95,7 +95,7 @@ export async function lotNodes(prisma: PrismaService, lotIds: readonly bigint[])
         wipRemainingQty: wips.has(row.lot_id) && row.finalized !== false ? wipRemaining(wips.get(row.lot_id) as WipQuantity).toNumber() : null,
       },
       item: { itemId: Number(row.item_id), code: row.item_code, name: row.item_name },
-      qty: Number(row.initial_qty),
+      qty: Number(row.qty),
       uomCode: row.uom_code,
       ...(materials.has(row.lot_id) ? { material: materials.get(row.lot_id) } : {}),
       ...(kind === 'PRODUCTION_LOT' ? { producedAt: row.produced_at?.toISOString() ?? null } : {}),

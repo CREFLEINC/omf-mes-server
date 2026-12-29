@@ -2,7 +2,7 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 
 import { ConflictException, ContractException, ERROR_CODE } from '../../common/errors';
 import {
-  CONSUMED_RELATION, ESTIMATED_ACCURACY, INPUT_TIME_WINDOW, ReconcileBlocker, Tx, WORK_ORDER_LOT_SOURCE, matchFinalClose,
+  CONSUMED_RELATION, ESTIMATED_ACCURACY, INPUT_TIME_WINDOW, ReconcileBlocker, Tx, WORK_ORDER_FINAL_CLOSE_EVENT, WORK_ORDER_LOT_SOURCE, matchFinalClose,
 } from '../../core/lot';
 import { enqueueFinalConsumption } from '../../core/inventory-posting';
 import { SettledPlan } from '../../core/material-issue/carryover-settle';
@@ -17,7 +17,6 @@ import { assertVersion, lockWorkOrder } from './work-order-write.service';
 
 /** 최종 마감 방식 — 표 `work_order_final_close.method_code`. LEGACY 는 마이그레이션만 넣는다. */
 export type FinalizeMethod = 'MANUAL' | 'AUTO' | 'TRACKING';
-export const WORK_ORDER_FINAL_CLOSE_EVENT = 'WORK_ORDER_FINAL_CLOSE';
 /** 최종 마감할 수 있는 마감 전 상태 — 마감(`:close`)이 받는 상태와 같다(FR-007). */
 const CLOSABLE = ['IN_PROGRESS', 'COMPLETED', 'SUSPENDED'];
 

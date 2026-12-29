@@ -1,4 +1,4 @@
-import { inboundLineLotSql, inboundLotOfSql, splitAncestors } from '../../core/lot';
+import { inboundLineLotSql, inboundLotOfSql, madeQtySqlText, splitAncestors } from '../../core/lot';
 import { PrismaService } from '../../prisma/prisma.service';
 import { LIVE_CONSUMPTION, RECEIPT_CANCELLED } from '../flow/flow-sql';
 
@@ -32,7 +32,7 @@ interface RowSql {
   lot_type_code: string;
   status_code: string;
   lifecycle_status_code: string | null;
-  initial_qty: unknown;
+  qty: unknown;
   uom_code: string;
   item_id: bigint;
   item_code: string;
@@ -86,7 +86,7 @@ export async function traceLotRows(prisma: PrismaService, lotIds: readonly bigin
   });
   const material = side === 'MATERIAL';
   const rows = await prisma.$queryRawUnsafe<RowSql[]>(
-    `SELECT lt.lot_id, lt.lot_no, lt.lot_type_code, lt.status_code, lt.lifecycle_status_code, lt.initial_qty, u.uom_code,
+    `SELECT lt.lot_id, lt.lot_no, lt.lot_type_code, lt.status_code, lt.lifecycle_status_code, ${madeQtySqlText('lt')} AS qty, u.uom_code,
             i.item_id, i.item_code, i.item_name, pt.partner_id, pt.partner_code, pt.partner_name,
             ${material ? 'il.inbound_lot_no, NULL::timestamptz AS shipped_at, srt.at AS base_at' : 'NULL AS inbound_lot_no, sh.shipped_at, rc.at AS base_at'}
        FROM unnest($1::bigint[], $2::bigint[]) WITH ORDINALITY AS b(lot_id, root_id, ord)
@@ -107,7 +107,7 @@ export async function traceLotRows(prisma: PrismaService, lotIds: readonly bigin
     return {
       lot: { lotId: Number(row.lot_id), lotNo: row.lot_no, lotTypeCode: row.lot_type_code, statusCode: row.status_code, lifecycleStatusCode: row.lifecycle_status_code },
       item: { itemId: Number(row.item_id), code: row.item_code, name: row.item_name },
-      qty: Number(row.initial_qty),
+      qty: Number(row.qty),
       uomCode: row.uom_code,
       partner: row.partner_id === null ? null : { partnerId: Number(row.partner_id), code: row.partner_code ?? '', name: row.partner_name ?? '' },
       inboundLotNo: row.inbound_lot_no,

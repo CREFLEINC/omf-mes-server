@@ -40,6 +40,8 @@ function harness(options: Options) {
     // 분할 자손이 없는 LOT — 가족은 자기 하나다(피처 008).
     $queryRaw: jest.fn((strings: TemplateStringsArray, ...values: unknown[]) =>
       Promise.resolve((values[0] as bigint[]).map((lot_id) => ({ lot_id })))),
+    // LOT 을 채운 W/O(`lotWorkOrderIds`) — 만든 W/O 하나다.
+    $queryRawUnsafe: jest.fn().mockResolvedValue([{ work_order_id: 70n }]),
     lot: {
       findUnique: jest.fn().mockResolvedValue(options.lot === undefined ? { source_type_code: 'WORK_ORDER', source_id: 70n, lot_id: 5n } : options.lot),
       findMany: lotFindMany,
@@ -55,7 +57,7 @@ function harness(options: Options) {
             ? options.traced === true
               ? [{ lot_lot_relation_target_lot_idTolot: { source_id: 70n } }]
               : []
-            : (options.relations ?? []).map((source_lot_id) => ({ source_lot_id })),
+            : (options.relations ?? []).map((source_lot_id) => ({ source_lot_id, source_event_type_code: 'PRODUCTION_RESULT', source_event_id: 1n })),
         ),
       ),
     },

@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 
 import { PRODUCT_SPLIT_SOURCES, WORK_ORDER_LOT_SOURCE } from './lot-source';
+import { WORK_ORDER_FINAL_CLOSE_EVENT } from './lot-work-orders';
 import type { Tx } from './lot-registry.service';
 import { CONSUMPTION_TYPE_CANCEL } from './counted-consumption';
 
@@ -225,13 +226,13 @@ export const madeAt = (serial: { produced_at: Date | null; created_at: Date }): 
 
 /**
  * 계보가 한 줄이라도 있는 W/O — 없으면 #166 배포 전 실적이라 읽는 쪽이 W/O 단위로 물러난다
- * (소급하지 않는다 · 헤더 결정 2026-10-22).
+ * (소급하지 않는다 · 헤더 결정 2026-10-22). 최종 마감 줄은 세지 않는다 — LOT 을 이어 채운 다른 W/O 의 것일 수 있다.
  */
 export async function tracedWorkOrders(db: Pick<Tx, 'lot_relation'>, workOrderIds: readonly bigint[]): Promise<Set<bigint>> {
   if (workOrderIds.length === 0) return new Set();
   const rows = await db.lot_relation.findMany({
     where: {
-      relation_type_code: CONSUMED_RELATION,
+      relation_type_code: CONSUMED_RELATION, source_event_type_code: { not: WORK_ORDER_FINAL_CLOSE_EVENT },
       lot_lot_relation_target_lot_idTolot: { source_type_code: WORK_ORDER_LOT_SOURCE, source_id: { in: [...workOrderIds] } },
     },
     distinct: ['target_lot_id'],

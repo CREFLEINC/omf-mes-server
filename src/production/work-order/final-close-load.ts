@@ -221,11 +221,13 @@ async function loadFills(db: Db, workOrderIds: readonly bigint[]): Promise<Map<b
   }));
 }
 
+const SLOT_SELECT = { source_id: true, lot_id: true, lot_no: true, work_order_lot_seq: true } satisfies Prisma.lotSelect;
+
 interface OrderResults { results: ResultFacts[]; slots: { lotId: bigint; lotNo: string; seq: number | null }[]; producedTotal: Prisma.Decimal }
 
-/** 정정 반영 잎 실적마다 양품·불량과 현재 배분(`allocationOrigin` · 0 행은 뺀다), 그 W/O 의 선발행 슬롯. 실적 합만 여럿에 읽을 때는 `producedTotalsOf`. */
+/** 정정 반영 잎 실적마다 양품·불량과 현재 배분(`allocationOrigin` · 0 행은 뺀다), 그 W/O 의 생산 LOT(이어받아 채운 LOT 포함). 실적 합만 여럿에 읽을 때는 `producedTotalsOf`. */
 async function loadResults(db: Db, workOrderIds: readonly bigint[]): Promise<Map<bigint, OrderResults>> {
-  const [resultRows, lots] = await Promise.all([
+  const [resultRows, own] = await Promise.all([
     db.production_result.findMany({
       where: { work_order_id: { in: [...workOrderIds] } },
       select: {
@@ -235,14 +237,20 @@ async function loadResults(db: Db, workOrderIds: readonly bigint[]): Promise<Map
       },
     }),
     db.lot.findMany({
-      where: { source_type_code: WORK_ORDER_LOT_SOURCE, source_id: { in: [...workOrderIds] } },
-      select: { source_id: true, lot_id: true, lot_no: true, work_order_lot_seq: true },
+      where: { source_type_code: WORK_ORDER_LOT_SOURCE, source_id: { in: [...workOrderIds] } }, select: SLOT_SELECT,
     }),
   ]);
   const rows = byWorkOrder(resultRows, (row) => row);
-  const slots = byWorkOrder(lots.map((slot) => ({ ...slot, work_order_id: slot.source_id })),
-    (slot) => ({ lotId: slot.lot_id, lotNo: slot.lot_no, seq: slot.work_order_lot_seq }));
-  return new Map(workOrderIds.map((id) => [id, { ...resultFactsOf(rows.get(id) ?? []), slots: slots.get(id) ?? [] }]));
+  const ownIds = new Set(own.map((lot) => lot.lot_id));
+  const inherited = [...new Set(resultRows.flatMap((row) => row.production_result_lot_allocation.map((allocation) => allocation.lot_id)))].filter((id) => !ownIds.has(id));
+  const lots = inherited.length === 0 ? own : [...own, ...await db.lot.findMany({ where: { lot_id: { in: inherited } }, select: SLOT_SELECT })];
+  return new Map(workOrderIds.map((id) => {
+    const filled = new Set((rows.get(id) ?? []).flatMap((row) => row.production_result_lot_allocation.map((allocation) => allocation.lot_id)));
+    // 이어받은 LOT 은 자기 LOT 보다 먼저 채운다 — 순번은 LOT 을 만든 W/O 의 것이라 쓰지 않고 맨 앞(0)에 둔다.
+    const slots = lots.filter((lot) => lot.source_id === id || filled.has(lot.lot_id))
+      .map((lot) => ({ lotId: lot.lot_id, lotNo: lot.lot_no, seq: lot.source_id === id ? lot.work_order_lot_seq : 0 }));
+    return [id, { ...resultFactsOf(rows.get(id) ?? []), slots }];
+  }));
 }
 
 interface ResultRow {

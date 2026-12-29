@@ -15,6 +15,7 @@ describe('LotImpactService', () => {
           ? traced.map((source_id) => ({ lot_lot_relation_target_lot_idTolot: { source_id } }))
           : related.map(([source_lot_id, target_lot_id]) => ({
               source_lot_id, target_lot_id, lot_lot_relation_source_lot_idTolot: { lot_no: `M-${String(source_lot_id)}` },
+              source_event_type_code: 'PRODUCTION_RESULT', source_event_id: 1n, lot_lot_relation_target_lot_idTolot: { source_id: traced[0] },
             })),
       ),
     );
@@ -43,7 +44,7 @@ describe('LotImpactService', () => {
     expect(lotFindMany).toHaveBeenCalledWith(expect.objectContaining({
       where: {
         source_type_code: 'WORK_ORDER',
-        OR: [{ source_id: { in: [41n] } }, { source_id: { in: [] }, lot_id: { in: [] } }],
+        OR: [{ source_id: { in: [41n] } }, { lot_id: { in: [] } }],
       },
     }));
   });
@@ -52,12 +53,12 @@ describe('LotImpactService', () => {
     const open = service([{ work_order: { work_order_id: 41n, work_order_no: 'WO-41' } }], [], true, [], [], null);
     await expect(open.impacts.affectedProductionLots(5)).resolves.toMatchObject({ items: [] });
     expect(open.lotFindMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { source_type_code: 'WORK_ORDER', OR: [{ source_id: { in: [] } }, { source_id: { in: [] }, lot_id: { in: [] } }] },
+      where: { source_type_code: 'WORK_ORDER', OR: [{ source_id: { in: [] } }, { lot_id: { in: [] } }] },
     }));
     const final = service([{ work_order: { work_order_id: 41n, work_order_no: 'WO-41' } }], [], true, [41n], [[5n, 90n]], 'MANUAL');
     await expect(final.impacts.affectedProductionLots(5)).resolves.toMatchObject({ basis: 'FINAL_CLOSE_ESTIMATE' });
     expect(final.lotFindMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { source_type_code: 'WORK_ORDER', OR: [{ source_id: { in: [] } }, { source_id: { in: [41n] }, lot_id: { in: [90n] } }] },
+      where: { source_type_code: 'WORK_ORDER', OR: [{ source_id: { in: [] } }, { lot_id: { in: [90n] } }] },
     }));
   });
 
@@ -73,7 +74,7 @@ describe('LotImpactService', () => {
     expect(lotFindMany).toHaveBeenCalledWith(expect.objectContaining({
       where: {
         source_type_code: 'WORK_ORDER',
-        OR: [{ source_id: { in: [] } }, { source_id: { in: [41n] }, lot_id: { in: [90n] } }],
+        OR: [{ source_id: { in: [] } }, { lot_id: { in: [90n] } }],
       },
     }));
   });

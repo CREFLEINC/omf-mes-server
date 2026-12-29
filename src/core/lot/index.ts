@@ -1,5 +1,6 @@
 export { LotRegistryModule } from './lot-registry.module';
 export * from './lot-genealogy';
+export * from './lot-work-orders';
 export * from './counted-consumption';
 export * from './inbound-lot';
 export * from './iqc-handover';
