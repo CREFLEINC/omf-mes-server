@@ -13,12 +13,12 @@ import { assertReworkResultQty, keepsReworkSourceLot } from '../work-order/rewor
 import { CANCELLED_RESULT_MESSAGE, isCancelledResult } from '../work-order/work-order-progress';
 import { workOrderProgressWithin } from '../work-order/work-order-progress-load';
 import { lockWorkOrder } from '../work-order/work-order-write.service';
-import { assertQtyScale, resultQuantities } from './production-result-rules';
+import { assertNewLot, assertQtyScale, resultQuantities } from './production-result-rules';
 import { NUMBERING_DOCUMENT, ProductionResultService, RESULT_STATUS } from './production-result.service';
 import { RecordedResultView, SplitResultView, loadLotAllocations, productionResultView } from './production-result-view';
 import { ResultDefectInput, assertDefectCodes, copyDefects, loadDefects, resolveDefectQty, writeDefects } from './result-defect';
 import { assertOqcAcceptsCorrection } from './oqc-lot-guard';
-import { assertNoLotHistory, lockLots, planAllocations, rejudgeCompletedLots } from './result-correct-lots';
+import { ChosenLot, assertNoLotHistory, lockLots, planAllocations, rejudgeCompletedLots } from './result-correct-lots';
 import { assertReworkCorrectable } from './rework-defect-split';
 import { allocateLikeOriginal, loadAllocations } from './worker-allocation';
 
@@ -40,6 +40,8 @@ export interface ProductionResultCorrect {
   defects?: ResultDefectInput[];
   /** 배분 없던 실적(양품 0 원본)에 양품을 넣을 때만 — 정정 양품 전량을 받을 이 W/O 의 생산 LOT. */
   lotId?: number;
+  /** 같은 자리에서 `lotId` 대신 — 서버가 LOT 을 새로 만들어 담는다. */
+  newLot?: boolean;
 }
 
 /** 실적 취소(사용자 결정 2026-12-21) — 사유만 받는다. 사유 코드와 OTHER 의 자유 입력 규칙은 정정과 같다. */
@@ -112,6 +114,7 @@ export class ProductionResultCorrectService {
     const defectQty = resolveDefectQty(body);
     const defectProcessId = await assertDefectCodes(this.prisma, workOrderId, body.defects ?? []);
     const quantities = cancelling ? CANCELLED_QUANTITIES : correctedQuantities(original, body, defectQty);
+    assertNewLot(body.newLot, body.lotId !== undefined, quantities.good_qty);
     const nonconformanceNo = await this.results.reworkNonconformanceNo(original.work_order_id, quantities, period);
     return this.prisma.$transaction(async (tx) => ({
       ...(await this.commit(tx, {
@@ -159,7 +162,7 @@ export class ProductionResultCorrectService {
       tx,
       { productionResultId: original.production_result_id, workOrderId: original.work_order_id, uomId: original.uom_id, keepsSourceLot },
       { before: original.good_qty, after: new Prisma.Decimal(quantities.good_qty) },
-      body.lotId === undefined ? undefined : BigInt(body.lotId),
+      this.chosenLot(tx, prepared, original),
     );
     // 자물쇠 순서 W/O → 실적 → LOT — LOT 완료도 원천 W/O → LOT 순이다.
     await lockLots(tx, plan.changed);
@@ -207,7 +210,7 @@ export class ProductionResultCorrectService {
       });
     }
     // 고른 LOT(배분 없던 실적의 첫 배분)은 실적 등록처럼 활성·정상으로 올린다 — 이미 활성인 슬롯은 코어가 건너뛴다.
-    if (body.lotId !== undefined) {
+    if (body.lotId !== undefined || body.newLot === true) {
       await this.results.activateLotsWithin(tx, {
         workOrderId, lotIds: plan.changed, productionResultId: row.production_result_id, occurredAt: original.occurred_at,
         appUserId: context.appUserId, workerId: prepared.workerId,
@@ -244,6 +247,15 @@ export class ProductionResultCorrectService {
       row, allocations.get(row.production_result_id) ?? [], defects.get(row.production_result_id) ?? [], lots.get(row.production_result_id) ?? [],
     );
     return { ...view, reworkSplit };
+  }
+
+  private chosenLot(tx: Tx, { body, context }: PreparedCorrection, original: production_result): ChosenLot | undefined {
+    const { lotId } = body;
+    if (lotId !== undefined) return { field: 'lotId', lotId: () => Promise.resolve(BigInt(lotId)) };
+    if (body.newLot !== true) return undefined;
+    return { field: 'newLot', lotId: () => this.results.openLotWithin(tx, {
+      workOrderId: original.work_order_id, occurredAt: original.occurred_at, appUserId: context.appUserId,
+    }) };
   }
 
   /** 단말 정정은 누가·어느 단말에서 했는지 감사에 남는다 — 정정본의 `worker_id` 는 원본의 귀속 그대로다. */

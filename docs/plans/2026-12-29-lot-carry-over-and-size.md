@@ -84,8 +84,6 @@ DB: `production.work_order.lot_size numeric(20,6) NULL`, 0 보다 크다는 CHEC
 
 「채우던 LOT」은 `GET /trace/lots?workOrderId=…&currentOnly=true` 가 돌려주는 LOT 이다. 서버는 다 차서 남는 수량을 다음 LOT 으로 나누지 않는다.
 
-LOT 번호 충돌: 번호를 그날 LOT 개수로 매겨, 두 라인이 동시에 저장하면 같은 번호가 나온다. 공장마다 한 번에 하나씩 매기도록 잠근다. 재고 직접 등록 5,000줄을 승인하는 몇 초 동안은 그 공장의 새 LOT 실적이 기다린다.
-
 시험
 - LOT 이 없는 W/O 에 `newLot` 으로 저장하면 LOT 하나가 크기·순번·종류·BOM 이 맞게 생기고 양품이 담긴다. 라벨도 발행된다.
 - 마지막 LOT 을 완료한 뒤 저장하면 다음 순번이 생긴다. ⑦ 전에 배포한 W/O 도 같다.

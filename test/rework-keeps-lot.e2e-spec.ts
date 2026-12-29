@@ -126,13 +126,15 @@ describe('재작업 W/O — 원래 LOT 유지 (e2e)', () => {
     expect(await prisma.production_result_lot_allocation.count({ where: { lot_id: own.lot_id } })).toBe(0);
   });
 
-  it('LOT 을 골라 보내면 400 이고 실적이 남지 않는다', async () => {
+  it('LOT 을 골라 보내거나 새로 만들라고 하면 400 이고 실적이 남지 않는다', async () => {
     const { workOrderId, lotId } = await released();
 
     const { body } = await record(workOrderId, { goodQty: 25, lotAllocations: [{ lotId: Number(lotId), allocatedQty: 25 }] }).expect(400);
 
     expect(body.errors[0]).toMatchObject({ field: 'lotAllocations', code: 'INVALID' });
     expect(body.errors[0].message).toContain('원래 LOT');
+    const made = await record(workOrderId, { goodQty: 25, newLot: true }).expect(400);
+    expect(made.body.errors[0]).toMatchObject({ field: 'newLot', code: 'STATE_LOCKED', message: '이 W/O 에는 LOT 을 새로 만들 수 없습니다.' });
     expect(await prisma.production_result.count({ where: { work_order_id: workOrderId } })).toBe(0);
   });
 
