@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 
-import { IMPORT_ORDER_TYPE } from '../../integration/erp/customs-clearance';
+import { InboundLotAutoFinalizeView, inboundLotAutoFinalizeViews } from './inbound-lot-auto-finalize-status';
+import { isCustomsMissing } from './inbound-lot-customs';
 import { FinalizeBlocker, LotProgress, finalizeFactsOf } from './inbound-lot-finalizable';
 import { openPoKeyOf, openPoQtyByKey } from './inbound-lot-open-po';
 import { onlyOpenReceiptBlocks, reopenStatesOf } from './inbound-lot-reopenable';
@@ -82,6 +83,8 @@ export interface InboundLotView {
   closedAutomatically: boolean;
   finalizedAt: string | null;
   finalizedByName: string | null;
+  /** 시스템이 최종 마감했다(client#3172) — 사람이 없다. */
+  finalizedAutomatically: boolean;
   reopenable: boolean;
   reopenReasonCode: string | null;
   reopenBlockerCode: 'OPEN_RECEIPT_EXISTS' | null;
@@ -92,6 +95,10 @@ export interface InboundLotView {
   /** 저장된 값만 본다 — 최종 마감 때 ERP 에 묻고 하나면 적으므로 `finalizable` 에는 넣지 않는다(사용자 결정 2026-12-14). */
   customsMissing: InboundLotCustomsMissingLineView[];
   lotProgress: LotProgress;
+  /** 자동 최종 마감 상태 — `finalizable` 인 행만, 나머지는 null. */
+  autoFinalize: InboundLotAutoFinalizeView | null;
+  /** 사람이 확인한 P/O 없는 수량 — 지금 `unallocatedQty` 와 다르면 확인이 풀린 것이다. */
+  unallocatedConfirmed: { qty: number; confirmedAt: string; confirmedByName: string | null } | null;
   erpSendModeCode: string;
   versionNo: number;
 }
@@ -99,7 +106,7 @@ export interface InboundLotView {
 const INBOUND_LOT_SELECT = {
   inbound_lot_id: true, inbound_lot_no: true, plant_id: true, supplier_id: true, item_id: true, uom_id: true, status_code: true,
   receiving_date: true, received_closed_at: true, closed_automatically: true, finalized_at: true, finalized_by: true,
-  erp_send_mode_code: true, version_no: true,
+  erp_send_mode_code: true, version_no: true, unallocated_confirmed_qty: true, unallocated_confirmed_at: true, unallocated_confirmed_by: true,
   supplier: { select: { partner_code: true, partner_name: true } },
   item: { select: { item_code: true, item_name: true } },
   plant: { select: { timezone_code: true } },
@@ -135,7 +142,7 @@ export async function loadInboundLotViews(
   const rows = await db.inbound_lot.findMany({ where, select: INBOUND_LOT_SELECT, ...page });
   if (rows.length === 0) return [];
   const ids = rows.map((row) => row.inbound_lot_id);
-  const finalizers = [...new Set(rows.flatMap((row) => (row.finalized_by === null ? [] : [row.finalized_by])))];
+  const userIds = [...new Set(rows.flatMap((row) => [row.finalized_by, row.unallocated_confirmed_by]).filter((id) => id !== null))];
   const keyOf = (row: (typeof rows)[number]) => ({ plantId: row.plant_id, supplierId: row.supplier_id, itemId: row.item_id, uomId: row.uom_id });
   const [counts, received, requests, firsts, reopenedEvents, reopenStates, finalizeFacts, users, openPo] = await Promise.all([
     db.lot.groupBy({ by: ['inbound_lot_id'], where: { inbound_lot_id: { in: ids } }, _count: { _all: true } }),
@@ -161,7 +168,7 @@ export async function loadInboundLotViews(
     reopenStatesOf(db, ids),
     // 입하 중은 입고·처분 전이라 판정할 것이 없다 — PDA 받기 응답마다 도는 길이라 건너뛴다(진행 0·막힘 없음).
     finalizeFactsOf(db, rows.filter((row) => row.status_code !== 'RECEIVING').map((row) => row.inbound_lot_id)),
-    finalizers.length === 0 ? [] : db.app_user.findMany({ where: { app_user_id: { in: finalizers } }, select: { app_user_id: true, user_name: true } }),
+    userIds.length === 0 ? [] : db.app_user.findMany({ where: { app_user_id: { in: userIds } }, select: { app_user_id: true, user_name: true } }),
     openPoQtyByKey(db, rows.map(keyOf)),
   ]);
   const userName = new Map(users.map((user) => [user.app_user_id, user.user_name]));
@@ -170,6 +177,7 @@ export async function loadInboundLotViews(
   const receivedOf = new Map(received.map((row) => [row.inbound_lot_id, Number(row.qty)]));
   const iqcOf = new Map(requests.map((row) => [row.inbound_lot_id, row]));
   const firstOf = new Map(firsts.map((row) => [row.inbound_lot_id, row._min.occurred_at]));
+  const autoFinalizeOf = await inboundLotAutoFinalizeViews(db, [...finalizeFacts].filter(([, facts]) => facts.state.finalizable).map(([id]) => id));
   const returnedOf = await returnedQtyByInboundLot(db, ids);
   const replacementsOf = new Map<bigint, Awaited<ReturnType<typeof replacementLinksOf>>>();
   for (const link of await replacementLinksOf(db, ids)) replacementsOf.set(link.inboundLotId, [...(replacementsOf.get(link.inboundLotId) ?? []), link]);
@@ -213,17 +221,26 @@ export async function loadInboundLotViews(
       closedAutomatically: row.closed_automatically,
       finalizedAt: row.finalized_at?.toISOString() ?? null,
       finalizedByName: row.finalized_by === null ? null : (userName.get(row.finalized_by) ?? null),
+      finalizedAutomatically: row.status_code === 'FINALIZED' && row.erp_send_mode_code === 'ON_FINALIZE' && row.finalized_by === null,
       reopenable: reopen !== undefined && reopen.blockers.length === 0, reopenReasonCode: reopen?.reasonCode ?? null,
       reopenBlockerCode: openBlocked ? 'OPEN_RECEIPT_EXISTS' : null, openInboundLotNo: openBlocked ? reopen.openInboundLotNo : null,
       reopened: reopened.has(row.inbound_lot_id), finalizable: finalize?.finalizable ?? false,
       finalizeBlockers: finalize?.blockers ?? [], lotProgress: finalize?.progress ?? NO_PROGRESS,
       customsMissing: customsMissingOf(line.inbound_receipt_po_allocation, row.item),
+      autoFinalize: autoFinalizeOf.get(row.inbound_lot_id) ?? null, unallocatedConfirmed: unallocatedConfirmedOf(row, userName),
       erpSendModeCode: row.erp_send_mode_code, versionNo: row.version_no,
     };
   });
 }
 
 type AllocationRow = Prisma.inbound_lotGetPayload<{ select: typeof INBOUND_LOT_SELECT }>['inbound_receipt_line']['inbound_receipt_po_allocation'][number];
+
+function unallocatedConfirmedOf(
+  row: Prisma.inbound_lotGetPayload<{ select: typeof INBOUND_LOT_SELECT }>, userName: ReadonlyMap<bigint, string>,
+): InboundLotView['unallocatedConfirmed'] {
+  const { unallocated_confirmed_qty: qty, unallocated_confirmed_at: at, unallocated_confirmed_by: by } = row;
+  return qty === null || at === null ? null : { qty: Number(qty), confirmedAt: at.toISOString(), confirmedByName: by === null ? null : (userName.get(by) ?? null) };
+}
 
 const NO_PROGRESS: LotProgress = { received: 0, inIqc: 0, inDisposition: 0, disposed: 0, returned: 0 };
 
@@ -243,8 +260,7 @@ function allocationView(row: AllocationRow): InboundLotPoAllocationView {
 /** 외자(ERP 발주유형 PO) 라인 중 통관번호가 빈 라인 — 배정 순서로. 입하 LOT 과 P/O 라인의 품목은 같다(배정 후보가 품목으로 거른다). */
 function customsMissingOf(rows: AllocationRow[], item: { item_code: string; item_name: string }): InboundLotCustomsMissingLineView[] {
   return rows
-    .filter((row) => row.purchase_order_line.purchase_order.erp_order_type_code === IMPORT_ORDER_TYPE
-      && row.purchase_order_line.purchase_order.erp_purchase_order_no !== null && row.purchase_order_line.erp_customs_clearance_no === null)
+    .filter((row) => isCustomsMissing(row.purchase_order_line))
     .map(allocationView).sort(byOrderAge)
     .map((view) => ({
       purchaseOrderLineId: view.purchaseOrderLineId, erpPurchaseOrderNo: view.erpPurchaseOrderNo as string, lineNo: view.lineNo,

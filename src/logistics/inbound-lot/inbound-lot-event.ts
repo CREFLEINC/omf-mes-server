@@ -6,7 +6,7 @@ import type { InboundLotActor } from '../../core/lot';
 export type InboundLotEventCode =
   | 'CREATED_BY_RECEIVE' | 'LOTS_REGISTERED' | 'LOTS_UNREGISTERED' | 'SUPPLIER_LOT_SET' | 'VOIDED'
   | 'RECEIPT_CLOSED' | 'RECEIPT_REOPENED' | 'SPLIT' | 'ALLOCATION_EDITED' | 'RECEIPT_FINALIZED'
-  | 'RETURN_RELEASED' | 'RETURN_RESTORED' | 'REPLACEMENT_EDITED';
+  | 'RETURN_RELEASED' | 'RETURN_RESTORED' | 'REPLACEMENT_EDITED' | 'UNALLOCATED_CONFIRMED';
 
 /**
  * `LOTS_REGISTERED.summary.lots[]` 한 줄. 해제가 `batchId` 로 원천 묶음을 되돌리고, 상세가 `fromSupplierLabel`·등록 시각을

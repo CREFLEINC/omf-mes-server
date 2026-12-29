@@ -5,10 +5,11 @@ import { ERROR_CODE, field, one } from '../../common/errors';
 import { PagedResponse, pagedResponse, pageRequest } from '../../common/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
 import { packageView, type MaterialPackageView } from '../material-lot-batch/material-lot-view';
+import { needsCheckIds } from './inbound-lot-auto-finalize-status';
 import { lastRegistrationsOf } from './inbound-lot-event';
 import { LotFinalizeFacts, finalizableIds, finalizeFactsOf } from './inbound-lot-finalizable';
 import { onlyOpenReceiptBlocks, reopenStatesOf } from './inbound-lot-reopenable';
-import { unallocatedIds } from './inbound-lot-return';
+import { unallocatedQtyByInboundLot } from './inbound-lot-return';
 import { InboundLotView, loadInboundLotViews } from './inbound-lot-view';
 
 export interface InboundLotQuery {
@@ -24,6 +25,7 @@ export interface InboundLotQuery {
   closedAutomatically?: boolean | string;
   finalizable?: boolean | string;
   hasUnallocated?: boolean | string;
+  needsCheck?: boolean | string;
   erpSendModeCode?: string;
   receivingDateFrom?: string;
   receivingDateTo?: string;
@@ -105,8 +107,13 @@ export class InboundLotQueryService {
     }
     const hasUnallocated = flag(query.hasUnallocated);
     if (hasUnallocated !== undefined) {
-      const ids = await unallocatedIds(this.prisma, { ...where, AND: [...and] });
+      const ids = [...(await unallocatedQtyByInboundLot(this.prisma, { ...where, AND: [...and] })).keys()];
       and.push({ inbound_lot_id: hasUnallocated ? { in: ids } : { notIn: ids } });
+    }
+    const needsCheck = flag(query.needsCheck);
+    if (needsCheck !== undefined) {
+      const ids = await needsCheckIds(this.prisma, await finalizableIds(this.prisma, { ...where, AND: [...and] }));
+      and.push({ inbound_lot_id: needsCheck ? { in: ids } : { notIn: ids } });
     }
     if (and.length > 0) where.AND = and;
     const [total, items] = await Promise.all([

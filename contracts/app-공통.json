@@ -2287,7 +2287,7 @@
        "minimum": 1
       },
       "example": 1,
-      "description": "입고 마감 대기를 셀 공장. 없으면 inboundFinalize 를 싣지 않는다"
+      "description": "입고 마감 대기를 셀 공장. 없으면 inboundFinalize · inboundNeedsCheck 를 싣지 않는다"
      }
     ],
     "security": [
@@ -12147,6 +12147,11 @@
       "type": "integer",
       "description": "GET /logistics/inbound-lots?plantId=&erpSendModeCode=ON_FINALIZE&finalizable=true",
       "example": 3
+     },
+     "inboundNeedsCheck": {
+      "type": "integer",
+      "description": "GET /logistics/inbound-lots?plantId=&erpSendModeCode=ON_FINALIZE&needsCheck=true — 자동 최종 마감이 막혔거나 오류인 입하 LOT",
+      "example": 1
      },
      "approvalMyTurn": {
       "type": "integer",

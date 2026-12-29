@@ -9,13 +9,19 @@ import { CustomsPrecheck, askCustoms, assertCustomsFilled } from './inbound-lot-
 import { enqueueInboundLotReceipt } from './inbound-lot-erp';
 import { recordInboundLotEvent } from './inbound-lot-event';
 import { FinalizeBlockerCode, assertVersion, finalizeFactsOf, inboundLotFinalized } from './inbound-lot-finalizable';
-import { unallocatableQtyOf } from './inbound-lot-return';
+import { unallocatableQtyOf, unallocatedQtyByInboundLot } from './inbound-lot-return';
 import { InboundLotView, loadInboundLotViews } from './inbound-lot-view';
 
 /** 계약 `InboundLotFinalize`. */
 export interface InboundLotFinalize {
   versionNo: number;
   acknowledgeUnallocated?: boolean;
+}
+
+/** 계약 `InboundLotUnallocatedConfirm` — `unallocatedQty` 는 화면에 보인 P/O 없는 수량. */
+export interface InboundLotUnallocatedConfirm {
+  versionNo: number;
+  unallocatedQty: number;
 }
 
 interface LockedForFinalize {
@@ -69,19 +75,32 @@ export class InboundLotFinalizeService {
     tx: Prisma.TransactionClient, inboundLotId: number, body: InboundLotFinalize, appUserId: number, customs: CustomsPrecheck,
   ): Promise<InboundLotView> {
     const id = BigInt(inboundLotId);
-    const [locked] = await tx.$queryRaw<LockedForFinalize[]>`
-      SELECT inbound_lot_no, status_code, erp_send_mode_code, version_no, inbound_receipt_line_id, unallocated_confirmed_qty
-        FROM trace.inbound_lot WHERE inbound_lot_id = ${id} FOR UPDATE`;
-    if (locked === undefined) throw new NotFoundException('없는 입하 LOT 입니다.');
-    assertVersion(locked.version_no, body.versionNo);
-    if (locked.erp_send_mode_code !== NEW_FLOW) {
-      throw new ContractException(HttpStatus.CONFLICT, [{ scope: 'screen', code: 'LEGACY_INBOUND_LOT', message: '이전 데이터 입하 LOT 은 최종 마감하지 않습니다.' }]);
-    }
-    if (locked.status_code === FINALIZED) throw inboundLotFinalized();
-    if (locked.status_code !== RECEIVED) {
-      throw new ContractException(HttpStatus.CONFLICT, [{ scope: 'screen', code: ERROR_CODE.STATE_LOCKED, message: '입하 마감된 입하 LOT 만 최종 마감할 수 있습니다.' }]);
-    }
+    const locked = await lockReceived(tx, id, body.versionNo);
     await this.finalizeLocked(tx, id, locked, customs, { appUserId, acknowledgeUnallocated: body.acknowledgeUnallocated === true });
+    const [view] = await loadInboundLotViews(tx, { inbound_lot_id: id });
+    return view;
+  }
+
+  /**
+   * P/O 없는 수량을 확인해 둔다(client#3172) — 그 수량은 ERP 로 가지 않는다는 것을 사람이 알았다는 기록이고, 다음 회차에 시스템이 최종
+   * 마감한다. 확인한 뒤 수량이 바뀌면 다시 막힌다(`finalizeLocked` 가 견준다).
+   */
+  async confirmUnallocated(tx: Prisma.TransactionClient, inboundLotId: number, body: InboundLotUnallocatedConfirm, appUserId: number): Promise<InboundLotView> {
+    const id = BigInt(inboundLotId);
+    await lockReceived(tx, id, body.versionNo);
+    const remains = (await unallocatedQtyByInboundLot(tx, { inbound_lot_id: id })).get(id) ?? new Prisma.Decimal(0);
+    if (!remains.equals(body.unallocatedQty)) {
+      throw new ContractException(HttpStatus.CONFLICT, [{
+        scope: 'screen', code: 'UNALLOCATED_CHANGED', message: `P/O 없음 수량이 ${remains.toString()} 으로 바뀌었습니다. 수량을 다시 보고 확인하세요.`,
+      }], { details: { unallocatedQty: Number(remains) } });
+    }
+    const at = new Date();
+    const by = BigInt(appUserId);
+    await tx.inbound_lot.update({
+      where: { inbound_lot_id: id },
+      data: { unallocated_confirmed_qty: remains, unallocated_confirmed_at: at, unallocated_confirmed_by: by, version_no: { increment: 1 }, updated_by: by },
+    });
+    await recordInboundLotEvent(tx, id, 'UNALLOCATED_CONFIRMED', { appUserId }, { unallocatedQty: remains.toString() }, at);
     const [view] = await loadInboundLotViews(tx, { inbound_lot_id: id });
     return view;
   }
@@ -150,4 +169,21 @@ export class InboundLotFinalizeService {
     }, at);
     await enqueueInboundLotReceipt(tx, this.outbox, { id, no: locked.inbound_lot_no });
   }
+}
+
+/** 사람이 누른 최종 마감·확인 — 잠그고 판 번호와 상태(새 흐름 · 입하 마감됨)를 본다. */
+async function lockReceived(tx: Prisma.TransactionClient, id: bigint, versionNo: number): Promise<LockedForFinalize> {
+  const [locked] = await tx.$queryRaw<LockedForFinalize[]>`
+    SELECT inbound_lot_no, status_code, erp_send_mode_code, version_no, inbound_receipt_line_id, unallocated_confirmed_qty
+      FROM trace.inbound_lot WHERE inbound_lot_id = ${id} FOR UPDATE`;
+  if (locked === undefined) throw new NotFoundException('없는 입하 LOT 입니다.');
+  assertVersion(locked.version_no, versionNo);
+  if (locked.erp_send_mode_code !== NEW_FLOW) {
+    throw new ContractException(HttpStatus.CONFLICT, [{ scope: 'screen', code: 'LEGACY_INBOUND_LOT', message: '이전 데이터 입하 LOT 은 최종 마감하지 않습니다.' }]);
+  }
+  if (locked.status_code === FINALIZED) throw inboundLotFinalized();
+  if (locked.status_code !== RECEIVED) {
+    throw new ContractException(HttpStatus.CONFLICT, [{ scope: 'screen', code: ERROR_CODE.STATE_LOCKED, message: '입하 마감된 입하 LOT 만 최종 마감할 수 있습니다.' }]);
+  }
+  return locked;
 }

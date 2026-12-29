@@ -16,7 +16,7 @@ import {
   InboundLotAllocationCandidateView, InboundLotAllocationService, InboundLotPoAllocationReplace,
 } from './inbound-lot-allocation.service';
 import { InboundLotCloseReceipt, InboundLotCloseService, InboundLotClosedView } from './inbound-lot-close';
-import { InboundLotFinalize, InboundLotFinalizeService } from './inbound-lot-finalize.service';
+import { InboundLotFinalize, InboundLotFinalizeService, InboundLotUnallocatedConfirm } from './inbound-lot-finalize.service';
 import { InboundLotDetailView, InboundLotQuery, InboundLotQueryService } from './inbound-lot-query.service';
 import { InboundLotReopenReceipt, InboundLotReopenService } from './inbound-lot-reopen.service';
 import { InboundLotReplacementCandidateView, InboundLotReplacementReplace, InboundLotReplacementService } from './inbound-lot-replacement.service';
@@ -33,6 +33,7 @@ const CLOSE_RECEIPT = 'POST /logistics/inbound-lots/{inboundLotId}:close-receipt
 const REOPEN_RECEIPT = 'POST /logistics/inbound-lots/{inboundLotId}:reopen-receipt';
 const SPLIT_LOTS = 'POST /logistics/inbound-lots/{inboundLotId}:split-lots';
 const FINALIZE = 'POST /logistics/inbound-lots/{inboundLotId}:finalize';
+const CONFIRM_UNALLOCATED = 'POST /logistics/inbound-lots/{inboundLotId}:confirm-unallocated';
 
 /** 입하 LOT — 조회(§2)·PDA 받기·해제·공급사 LOT·마감·마감 취소·자재 관리 LOT 분리(§3)·W-01-16 배정 수정·최종 마감(§5). 피처 005 · 화면 M-01-01·M-01-03·W-01-16·W-01-01. */
 @Controller('logistics')
@@ -175,6 +176,18 @@ export class InboundLotController {
     @Body() body: InboundLotReplacementReplace,
   ): Promise<InboundLotDetailView> {
     return this.replacements.replace(inboundLotId, body, logisticsAppUserId(request));
+  }
+
+  @Post('inbound-lots/:inboundLotId\\:confirm-unallocated')
+  @HttpCode(HttpStatus.OK)
+  @Contract(CONFIRM_UNALLOCATED)
+  confirmUnallocated(
+    @Req() request: Request,
+    @Param('inboundLotId', ParseIntPipe) inboundLotId: number,
+    @Body() body: InboundLotUnallocatedConfirm,
+  ): Promise<InboundLotView> {
+    const appUserId = logisticsAppUserId(request);
+    return runIdempotent(this.idempotency, request, HttpStatus.OK, (tx) => this.finalizer.confirmUnallocated(tx, inboundLotId, body, appUserId));
   }
 
   @Post('inbound-lots/:inboundLotId\\:finalize')
