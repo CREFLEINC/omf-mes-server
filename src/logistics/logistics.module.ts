@@ -25,6 +25,7 @@ import { PrismaModule } from '../prisma/prisma.module';
 import { LogisticsHandoverNotifier } from './logistics-handover';
 import { InboundLotController } from './inbound-lot/inbound-lot.controller';
 import { INBOUND_LOT_AUTO_CLOSE_LEASE, InboundLotAutoCloseRunner } from './inbound-lot/inbound-lot-auto-close.runner';
+import { INBOUND_LOT_AUTO_FINALIZE_LEASE, InboundLotAutoFinalizeRunner } from './inbound-lot/inbound-lot-auto-finalize.runner';
 import { InboundLotCloseService } from './inbound-lot/inbound-lot-close';
 import { InboundLotReopenService } from './inbound-lot/inbound-lot-reopen.service';
 import { InboundLotAllocationService } from './inbound-lot/inbound-lot-allocation.service';
@@ -329,6 +330,18 @@ import { TransferDispatchCancelService } from './stock-transfer/transfer-dispatc
           new SyncLease(prisma, INBOUND_LOT_AUTO_CLOSE_LEASE),
           closer,
           numbering,
+        ),
+    },
+    // 입하 LOT 자동 최종 마감(client#3172) — 공장 정책을 켠 공장만 돈다. 값이 'false' 면 전체를 끈다.
+    {
+      provide: InboundLotAutoFinalizeRunner,
+      inject: [ConfigService, PrismaService, InboundLotFinalizeService],
+      useFactory: (config: ConfigService, prisma: PrismaService, finalizer: InboundLotFinalizeService): InboundLotAutoFinalizeRunner =>
+        new InboundLotAutoFinalizeRunner(
+          config.get<string>('INBOUND_LOT_AUTO_FINALIZE_ENABLED') !== 'false',
+          prisma,
+          new SyncLease(prisma, INBOUND_LOT_AUTO_FINALIZE_LEASE),
+          finalizer,
         ),
     },
     IqcHandoverNotifier,

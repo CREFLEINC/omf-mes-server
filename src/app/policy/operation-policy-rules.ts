@@ -26,6 +26,8 @@ export const POLICY_CODES = [
   'WORK_ORDER_AUTO_FINALIZE_DAYS',
   // W/O 마감에서 정상으로 볼 허용 범위 % — 없으면 0(사용자 결정 2026-12-24).
   'WORK_ORDER_CLOSE_TOLERANCE_PCT',
+  // 입하 LOT 이 끝난 날(현지) + n 일에 자동 최종 마감 — 없으면 0(끔). 적용 시작일 전에 끝난 건은 보지 않는다(사용자 결정 2026-12-29).
+  'INBOUND_LOT_AUTO_FINALIZE_DAYS',
 ] as const;
 export type PolicyCode = (typeof POLICY_CODES)[number];
 
@@ -46,6 +48,7 @@ const VALUE_SLOT: Record<PolicyCode, 'boolean' | 'numeric' | 'text'> = {
   BACKFLUSH_WAREHOUSE: 'text',
   WORK_ORDER_AUTO_FINALIZE_DAYS: 'numeric',
   WORK_ORDER_CLOSE_TOLERANCE_PCT: 'numeric',
+  INBOUND_LOT_AUTO_FINALIZE_DAYS: 'numeric',
 };
 
 /** 통제 수준 두 코드가 함께 쓰는 값 — 계약이 셋으로 닫았다. */
@@ -66,6 +69,7 @@ export const RUN_TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 const PLANT_ONLY_CODES: PolicyCode[] = [
   'WORK_ORDER_AUTO_FINALIZE_DAYS',
   'WORK_ORDER_CLOSE_TOLERANCE_PCT',
+  'INBOUND_LOT_AUTO_FINALIZE_DAYS',
   'WEEKLY_WORKING_DAYS',
   'REPLENISHMENT_RUN_TIME',
   'REPLENISHMENT_IN_TRANSIT',
@@ -229,7 +233,7 @@ export function assertValues(code: PolicyCode, input: PolicyValues): void {
       message: `주간 근무일은 ${WEEKLY_WORKING_DAYS.join(' · ')} 중 하나입니다.`,
     });
   }
-  if (code === 'WORK_ORDER_AUTO_FINALIZE_DAYS' && filled.numeric !== null && !(Number.isInteger(filled.numeric) && filled.numeric >= 0)) {
+  if ((code === 'WORK_ORDER_AUTO_FINALIZE_DAYS' || code === 'INBOUND_LOT_AUTO_FINALIZE_DAYS') && filled.numeric !== null && !(Number.isInteger(filled.numeric) && filled.numeric >= 0)) {
     errors.push({ scope: 'field', field: 'valueNumeric', code: ERROR_CODE.RANGE, message: '자동 최종 마감 일수는 0 이상의 정수입니다(0 = 끔).' });
   }
   if (code === 'WORK_ORDER_CLOSE_TOLERANCE_PCT' && filled.numeric !== null && !(filled.numeric >= 0 && filled.numeric <= CLOSE_TOLERANCE_PCT_MAX)) {

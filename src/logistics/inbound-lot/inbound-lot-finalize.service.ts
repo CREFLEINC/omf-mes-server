@@ -24,6 +24,13 @@ interface LockedForFinalize {
   erp_send_mode_code: string;
   version_no: number;
   inbound_receipt_line_id: bigint;
+  unallocated_confirmed_qty: Prisma.Decimal | null;
+}
+
+/** 누가 — 시스템이면 사람이 없고, P/O 없는 수량은 미리 확인해 둔 것만 지나간다. */
+interface Finalizer {
+  appUserId: number | null;
+  acknowledgeUnallocated: boolean;
 }
 
 const FINALIZED = 'FINALIZED';
@@ -63,7 +70,7 @@ export class InboundLotFinalizeService {
   ): Promise<InboundLotView> {
     const id = BigInt(inboundLotId);
     const [locked] = await tx.$queryRaw<LockedForFinalize[]>`
-      SELECT inbound_lot_no, status_code, erp_send_mode_code, version_no, inbound_receipt_line_id
+      SELECT inbound_lot_no, status_code, erp_send_mode_code, version_no, inbound_receipt_line_id, unallocated_confirmed_qty
         FROM trace.inbound_lot WHERE inbound_lot_id = ${id} FOR UPDATE`;
     if (locked === undefined) throw new NotFoundException('없는 입하 LOT 입니다.');
     assertVersion(locked.version_no, body.versionNo);
@@ -74,6 +81,26 @@ export class InboundLotFinalizeService {
     if (locked.status_code !== RECEIVED) {
       throw new ContractException(HttpStatus.CONFLICT, [{ scope: 'screen', code: ERROR_CODE.STATE_LOCKED, message: '입하 마감된 입하 LOT 만 최종 마감할 수 있습니다.' }]);
     }
+    await this.finalizeLocked(tx, id, locked, customs, { appUserId, acknowledgeUnallocated: body.acknowledgeUnallocated === true });
+    const [view] = await loadInboundLotViews(tx, { inbound_lot_id: id });
+    return view;
+  }
+
+  /** 시스템이 최종 마감한다(자동 최종 마감 러너) — 다른 작업이 잡고 있거나 그사이 최종 마감됐으면 기다리지 않고 거짓. */
+  async finalizeBySystem(tx: Prisma.TransactionClient, id: bigint, customs: CustomsPrecheck): Promise<boolean> {
+    const [locked] = await tx.$queryRaw<LockedForFinalize[]>`
+      SELECT inbound_lot_no, status_code, erp_send_mode_code, version_no, inbound_receipt_line_id, unallocated_confirmed_qty
+        FROM trace.inbound_lot
+       WHERE inbound_lot_id = ${id} AND status_code = ${RECEIVED} AND erp_send_mode_code = ${NEW_FLOW} FOR UPDATE SKIP LOCKED`;
+    if (locked === undefined) return false;
+    await this.finalizeLocked(tx, id, locked, customs, { appUserId: null, acknowledgeUnallocated: false });
+    return true;
+  }
+
+  /** 잠근 `RECEIVED` 입하 LOT 하나 — 막힘을 다시 보고 최종 마감한 뒤 ERP 구매입고를 적재한다. */
+  private async finalizeLocked(
+    tx: Prisma.TransactionClient, id: bigint, locked: LockedForFinalize, customs: CustomsPrecheck, by: Finalizer,
+  ): Promise<void> {
     // 그 LOT 들의 입고를 잡는다 — 입고 취소 요청·실행(입고 `FOR UPDATE`)과 줄을 세워 판정이 낡지 않게 한다.
     await tx.$queryRaw`
       SELECT gr.goods_receipt_id
@@ -101,7 +128,8 @@ export class InboundLotFinalizeService {
     const allocated = line.inbound_receipt_po_allocation.reduce((sum, row) => sum.plus(row.allocated_qty), new Prisma.Decimal(0));
     // 반품해 나간 수량 · P/O 없이 받는 교환 수량은 확인받을 「P/O 없음」이 아니다.
     const unallocated = line.received_qty.minus((await unallocatableQtyOf(tx, id)).total).minus(allocated);
-    if (unallocated.greaterThan(0) && body.acknowledgeUnallocated !== true) {
+    const acknowledged = by.acknowledgeUnallocated || locked.unallocated_confirmed_qty?.equals(unallocated) === true;
+    if (unallocated.greaterThan(0) && !acknowledged) {
       throw new ContractException(HttpStatus.BAD_REQUEST, [{
         scope: 'screen', code: 'UNALLOCATED_REMAINS',
         message: `P/O 없음 ${unallocated.toString()} 이 남아 있습니다 — 그 수량은 ERP 로 가지 않습니다. 확인한 뒤 다시 최종 마감하세요.`,
@@ -109,18 +137,17 @@ export class InboundLotFinalizeService {
     }
 
     const at = new Date();
-    const by = BigInt(appUserId);
+    const userId = by.appUserId === null ? null : BigInt(by.appUserId);
     await tx.inbound_lot.update({
       where: { inbound_lot_id: id },
-      data: { status_code: FINALIZED, finalized_at: at, finalized_by: by, version_no: { increment: 1 }, updated_by: by },
+      data: { status_code: FINALIZED, finalized_at: at, finalized_by: userId, version_no: { increment: 1 }, updated_by: userId },
     });
-    await recordInboundLotEvent(tx, id, 'RECEIPT_FINALIZED', { appUserId }, {
+    await recordInboundLotEvent(tx, id, 'RECEIPT_FINALIZED', by.appUserId === null ? null : { appUserId: by.appUserId }, {
+      auto: by.appUserId === null,
       allocations: line.inbound_receipt_po_allocation.map((row) => ({ purchaseOrderLineId: String(row.purchase_order_line_id), qty: row.allocated_qty.toString() })),
       unallocatedQty: unallocated.toString(),
-      acknowledgeUnallocated: body.acknowledgeUnallocated === true,
+      acknowledgeUnallocated: acknowledged,
     }, at);
     await enqueueInboundLotReceipt(tx, this.outbox, { id, no: locked.inbound_lot_no });
-    const [view] = await loadInboundLotViews(tx, { inbound_lot_id: id });
-    return view;
   }
 }

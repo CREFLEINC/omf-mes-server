@@ -98,6 +98,8 @@ function disableErpSync(): void {
   // 입하 LOT 날짜 자동 마감 러너도 끈다(피처 005) — 값이 없으면 켜지는 러너라 켜 두면 실제 시각으로 검사의 지난 날짜 입하 LOT 을 닫는다.
   // 러너 검사는 러너를 직접 만들어 tick 을 부른다.
   process.env.INBOUND_LOT_AUTO_CLOSE_ENABLED = 'false';
+  // 입하 LOT 자동 최종 마감 러너도 끈다(client#3172) — 러너 검사는 러너를 직접 만들어 tick 을 부른다.
+  process.env.INBOUND_LOT_AUTO_FINALIZE_ENABLED = 'false';
   // W/O 자동 최종 마감 러너도 끈다(피처 017) — 켜 두면 검사가 마감한 지난 날짜 W/O 를 실제 시각으로 최종 마감한다.
   process.env.WORK_ORDER_AUTO_FINALIZE_ENABLED = 'false';
   // 새벽 유지 작업도 끈다(#1395 2단계) — 켜 두면 실제 새벽 시각에 검사가 만든 오래된 행을 지운다.
