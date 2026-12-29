@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 
 import { ContractException } from '../../common/errors';
 import { assertUpdated } from '../../common/optimistic-lock';
+import { receivableQtyOf } from '../goods-receipt/lot-receivable';
 
 /** 최종 마감 막힘 코드(계약 `InboundLotFinalizeBlocker.code`) — 이 순서로 싣는다. */
 export type FinalizeBlockerCode = 'IQC_IN_PROGRESS' | 'DISPOSITION_IN_PROGRESS' | 'RECEIPT_CANCEL_PENDING' | 'NOT_RECEIVED';
@@ -19,6 +20,10 @@ export interface LotFinalizeFacts {
   statusCode: string;
   /** 전기된(`POSTED`) 자재 입고가 이 LOT 을 덮는다. */
   posted: boolean;
+  /** 살아 있는(취소 요청 중 포함) 입고 수량 합. */
+  receivedQty: Prisma.Decimal;
+  /** 일부만 적치해 아직 입고할 양이 남았다. */
+  toReceive: boolean;
   /** 이 LOT 을 담은 입고가 취소 요청 중(`CANCEL_REQUESTED`)이다. */
   cancelPending: boolean;
   /** 열린 부적합(판정 대기·처분 진행)에 담겼다. */
@@ -65,13 +70,13 @@ const CLOSED_NONCONFORMANCE = ['DECIDED', 'CANCELLED'];
 const ORDER: readonly FinalizeBlockerCode[] = ['IQC_IN_PROGRESS', 'DISPOSITION_IN_PROGRESS', 'RECEIPT_CANCEL_PENDING', 'NOT_RECEIVED'];
 
 /**
- * LOT 이 「끝났나」 — 입고됐고 취소 요청 중이 아님, 또는 폐기·공급사 반품이 끝남(R-24).
+ * LOT 이 「끝났나」 — 남은 양 없이 입고됐고 취소 요청 중이 아님, 또는 폐기·공급사 반품이 끝남(R-24).
  * ⭐ 폐기·반품 처분만 하고 재고를 내보내지 않은 LOT(`pendingOut`)은 여기 오기 전에 처분 진행으로 막힌다(사용자 결정 2026-12-25) —
  *    불량창고에 넣은 LOT 은 `posted` 라, 막지 않으면 물건이 창고에 남은 채 최종 마감된다.
  */
 function finished(lot: LotFinalizeFacts): boolean {
   // ⭐ 불량창고에 남은 재고는 입고로 치지 않는다 — 그대로 마감하면 살아난 자재가 구매입고에서 빠진다(구매입고는 일반 창고에 들어온 양이다).
-  return (lot.posted && !lot.cancelPending && !lot.defectStock) || lot.statusCode === SCRAPPED || lot.returned;
+  return (lot.posted && !lot.toReceive && !lot.cancelPending && !lot.defectStock) || lot.statusCode === SCRAPPED || lot.returned;
 }
 
 /** 처분이 아직 안 끝났나 — 부적합이 열려 있거나, 폐기·반품 처분의 재고가 남았다. */
@@ -84,7 +89,7 @@ const disposing = (lot: LotFinalizeFacts): boolean => lot.inDisposition || lot.p
 export function finalizeStateOf(input: InboundLotFinalizeInput): InboundLotFinalizeState {
   const inIqc = input.iqcOpen ? input.lots.filter((lot) => lot.statusCode === INSPECTION_PENDING) : [];
   const progress: LotProgress = {
-    received: input.lots.filter((lot) => lot.posted).length,
+    received: input.lots.filter((lot) => lot.posted && !lot.toReceive).length,
     inIqc: inIqc.length,
     inDisposition: input.lots.filter(disposing).length,
     disposed: input.lots.filter((lot) => lot.statusCode === SCRAPPED && !lot.pendingOut).length,
@@ -119,6 +124,7 @@ interface LotRow {
   lot_no: string;
   status_code: string;
   posted: boolean;
+  received_qty: Prisma.Decimal;
   cancel_pending: boolean;
   in_disposition: boolean;
   return_decided: boolean;
@@ -138,6 +144,9 @@ export async function finalizeFactsOf(db: Prisma.TransactionClient, inboundLotId
              EXISTS (SELECT 1 FROM logistics.goods_receipt_line grl
                        JOIN logistics.goods_receipt gr ON gr.goods_receipt_id = grl.goods_receipt_id
                       WHERE grl.lot_id = l.lot_id AND gr.status_code = 'POSTED') AS posted,
+             (SELECT coalesce(sum(grl.receipt_qty), 0) FROM logistics.goods_receipt_line grl
+                JOIN logistics.goods_receipt gr ON gr.goods_receipt_id = grl.goods_receipt_id
+               WHERE grl.lot_id = l.lot_id AND gr.status_code IN ('POSTED', 'CANCEL_REQUESTED')) AS received_qty,
              EXISTS (SELECT 1 FROM logistics.goods_receipt_line grl
                        JOIN logistics.goods_receipt gr ON gr.goods_receipt_id = grl.goods_receipt_id
                       WHERE grl.lot_id = l.lot_id AND gr.status_code = 'CANCEL_REQUESTED') AS cancel_pending,
@@ -159,12 +168,14 @@ export async function finalizeFactsOf(db: Prisma.TransactionClient, inboundLotId
       select: { inbound_lot_id: true },
     }),
   ]);
+  const receivable = await receivableQtyOf(db, rows.map((row) => row.lot_id));
   const iqcOpen = new Set(requests.map((row) => row.inbound_lot_id));
   const lotsOf = new Map<bigint, LotRow[]>();
   for (const row of rows) lotsOf.set(row.inbound_lot_id, [...(lotsOf.get(row.inbound_lot_id) ?? []), row]);
   return new Map(heads.map((head) => {
     const lots = (lotsOf.get(head.inbound_lot_id) ?? []).map((row) => ({
       lotId: row.lot_id, lotNo: row.lot_no, statusCode: row.status_code, posted: row.posted, cancelPending: row.cancel_pending,
+      receivedQty: row.received_qty, toReceive: receivable.get(row.lot_id)?.greaterThan(0) === true,
       inDisposition: row.in_disposition, returned: row.return_decided && !row.on_hand,
       pendingOut: (row.return_decided || row.status_code === SCRAPPED) && row.on_hand, defectStock: row.defect_stock,
     }));
