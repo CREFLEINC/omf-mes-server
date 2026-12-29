@@ -18,6 +18,7 @@ import request from 'supertest';
 
 import { hashPassword } from '../../src/auth/password';
 import { PrismaService } from '../../src/prisma/prisma.service';
+import { preIssueLots } from './pre-issued-lots';
 import { Operation, WipLotFixture } from './wip-lot-fixture';
 import type { PreparedTest } from './work-order-issue';
 
@@ -146,6 +147,7 @@ export class FinalCloseFixture {
       default_wip_location_id: this.wip.ids.location, default_fg_location_id: this.wip.ids.location, default_scrap_location_id: this.wip.ids.location,
     } });
     await this.wip.release(row.work_order_id, lotSize).expect(200);
+    await preIssueLots(this.app, row.work_order_id);
     await this.wip.backdateRelease(row.work_order_id);
     await this.started(row.work_order_id);
     return { workOrderId: row.work_order_id, slots: await this.wip.slots(row.work_order_id) };

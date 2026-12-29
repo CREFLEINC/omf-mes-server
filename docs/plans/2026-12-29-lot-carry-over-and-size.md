@@ -1,6 +1,6 @@
 # 생산 LOT 을 실적 저장 때 만들기 — 계약안 (2026-12-29)
 
-상태: ①(#2132)·②(#2133)는 머지. ③~⑧은 승인 전이다.
+상태: ①~⑥은 머지. ⑦은 개발 승인(2026-12-29), ⑧은 승인 전이다.
 
 ## 정한 규칙 (사용자 결정 2026-12-29)
 
@@ -115,6 +115,7 @@ DB: `production.work_order.lot_size numeric(20,6) NULL`, 0 보다 크다는 CHEC
 
 - `POST /production/work-orders/{workOrderId}:release` — 생산 LOT 을 만들지 않는다. 본문은 그대로다.
 - flowtrack W/O 는 지금처럼 배포할 때 LOT 하나를 만든다. flowtrack 실적이 W/O 에 LOT 이 하나 있어야 들어온다.
+- 재작업 W/O 도 지금처럼 배포할 때 LOT 을 만든다. 재작업 실적 화면은 있는 LOT 에서 고르게 하고 `newLot` 을 보내지 않는다. OQC 불합격에서 난 재작업 W/O 는 원래 LOT 을 쓰므로 만들지 않는다.
 - `POST /production/production-results` — 양품이 있는데 `lotAllocations` 도 `newLot` 도 없고 W/O 에 LOT 이 없으면 400 `lotAllocations` REQUIRED. 지금은 LOT 에 담지 않고 받는다.
 - `WorkOrder.preIssuedLots` 는 그때까지 만든 LOT 을 센다. 배포 직후에는 0 이다.
 - 마감 때 폐번은 실적을 취소해 0 이 된 LOT 과 ⑦ 전에 배포한 W/O 의 대기 LOT 에만 일어난다.
@@ -137,4 +138,4 @@ DB: `production.work_order.lot_size numeric(20,6) NULL`, 0 보다 크다는 CHEC
 
 ## 남은 질문
 
-- 지금 POP 은 거절된 실적을 지운다. ⑦·⑧을 켜기 전에 POP 이 거절된 실적을 남겨 두고 작업자가 고치게 할지 정해야 한다. 정하기 전에는 ⑦·⑧을 올리지 않는다.
+- 없음. POP 은 거절된 실적의 수량을 입력칸에 남긴다(client#3175). ⑦·⑧은 그 POP 이 모든 단말에 깔린 뒤에 현장에 올린다.

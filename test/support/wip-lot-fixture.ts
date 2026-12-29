@@ -16,6 +16,7 @@ import request from 'supertest';
 
 import { hashPassword } from '../../src/auth/password';
 import { PrismaService } from '../../src/prisma/prisma.service';
+import { preIssueLots } from './pre-issued-lots';
 import { PreparedTest, ensureIssuedToWorkOrder } from './work-order-issue';
 
 const PASSWORD = '반제품LOT-비밀번호';
@@ -245,10 +246,11 @@ export class WipLotFixture {
       .send({ lotSize });
   }
 
-  /** 계획 → 배포(API) → 선발행 슬롯. */
+  /** 계획 → 배포(API) → 대기 LOT(배포가 LOT 을 미리 만들던 때의 W/O 모양). 배포만 한 W/O 는 `release` 를 직접 부른다. */
   async releasedWorkOrder(operation: Operation, orderQty = 100, lotSize = orderQty): Promise<{ workOrderId: bigint; lots: LotRowLite[] }> {
     const workOrderId = await this.plannedWorkOrder(operation, orderQty);
     await this.release(workOrderId, lotSize).expect(200);
+    await preIssueLots(this.app, workOrderId);
     await this.backdateRelease(workOrderId);
     return { workOrderId, lots: await this.slots(workOrderId) };
   }

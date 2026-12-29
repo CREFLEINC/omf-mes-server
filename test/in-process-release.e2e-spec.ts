@@ -11,6 +11,7 @@ import { configureApp } from '../src/app.setup';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { InProcessPlace, ensureInProcessWarehouse } from './support/in-process-fixture';
 import { WipLotFixture } from './support/wip-lot-fixture';
+import { preIssueLots } from './support/pre-issued-lots';
 
 describe('재공 재고 — 배포가 재공 위치를 적는다 (e2e)', () => {
   let app: INestApplication;
@@ -103,6 +104,7 @@ describe('재공 재고 — 배포가 재공 위치를 적는다 (e2e)', () => {
     try {
       const semi = await withoutLocation();
       await fx.release(semi, 10).expect(200);
+      await preIssueLots(app, semi);
       await fx.backdateRelease(semi);
       const [lot] = await fx.slots(semi);
       await fx.result(semi, lot.lot_id, 10, '2026-11-25T03:00:00.000Z').expect(201);

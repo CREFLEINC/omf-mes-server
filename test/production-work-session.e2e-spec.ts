@@ -268,7 +268,7 @@ describe('작업 세션 조회 4건 (e2e)', () => {
       return Number(row.work_order_id);
     };
 
-    /** ⭐ 발행·배포를 API 로 탄다 — 선발행 LOT 까지 붙는 진짜 `RELEASED` 다. */
+    /** ⭐ 발행·배포를 API 로 탄다 — 진짜 `RELEASED` 다. */
     async function releasedByApi(): Promise<number> {
       const created = await request(app.getHttpServer())
         .post(WORK_ORDERS)
@@ -354,7 +354,6 @@ describe('작업 세션 조회 4건 (e2e)', () => {
       });
       const after = await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: BigInt(workOrderId) } });
       expect(after.status_code).toBe('IN_PROGRESS');
-      expect(await prisma.lot.count({ where: { source_type_code: LOT_SOURCE, source_id: BigInt(workOrderId) } })).toBeGreaterThan(0);
     });
 
     it('세션 열기가 START 이벤트를 같은 트랜잭션으로 만든다', async () => {
@@ -921,6 +920,12 @@ describe('작업 세션 조회 4건 (e2e)', () => {
         beforeAll(async () => {
           // 02:30 시작(W1 주 · W2 부) → 03:30 W2 이탈 · W3 참여.
           ({ id: sessionId, workOrderId } = await running({ workerIds: [Number(ids.worker2)] }));
+          // 양품은 W/O 의 하나뿐인 LOT 에 담긴다 — LOT 이 없으면 실적을 받지 않는다.
+          const { plant_id: plantId } = await prisma.terminal.findUniqueOrThrow({ where: { terminal_id: ids.terminalA } });
+          await prisma.lot.create({ data: {
+            lot_no: `${PREFIX}-SHARE`, item_id: ids.item, lot_type_code: 'PRODUCTION', plant_id: plantId, initial_qty: 100, uom_id: ids.uom,
+            source_type_code: LOT_SOURCE, source_id: BigInt(workOrderId), status_code: 'INSPECTION_PENDING', lifecycle_status_code: 'WAITING', work_order_lot_seq: 1,
+          } });
           const w2 = await subOf(sessionId, ids.worker2);
           await leaveWorker(sessionId, w2.workSessionWorkerId, { leftAt: '2026-09-07T03:30:00.000Z' }).expect(200);
           await joinWorker(sessionId, { workerId: Number(ids.worker3), joinedAt: '2026-09-07T03:30:00.000Z' }).expect(201);
@@ -1432,6 +1437,7 @@ describe('작업 세션 조회 4건 (e2e)', () => {
     const plantScope = { plant: { plant_code: { startsWith: PREFIX } } };
     // ⚠ API 로 연 세션의 `idempotency_key` 는 UUID 라 접두어로 못 잡는다 — W/O 축으로 지운다.
     const sessionScope = { work_order: { production_plan: { plan_no: { startsWith: PREFIX } } } };
+    await prisma.production_result_lot_allocation.deleteMany({ where: { lot: plantScope } });
     // 실적을 지우면 작업자 배분도 함께 지워진다(FK CASCADE).
     await prisma.production_result.deleteMany({ where: { work_order: { production_plan: { plan_no: { startsWith: PREFIX } } } } });
     await prisma.approval_request.deleteMany({ where: { approval_request_no: { startsWith: PREFIX } } });
@@ -1440,8 +1446,8 @@ describe('작업 세션 조회 4건 (e2e)', () => {
     await prisma.work_session.deleteMany({ where: sessionScope });
     // 배포가 품목 PQC 기준 없이도 생략(SKIPPED) PQC 의뢰를 세운다(omf-all-around#366) — W/O 보다 먼저 지운다.
     await prisma.inspection_request.deleteMany({ where: sessionScope });
-    // API 로 배포한 W/O 는 선발행 LOT 을 달고 나온다 — 그 사슬을 먼저 지운다.
     await prisma.lot_lifecycle_history.deleteMany({ where: { lot: plantScope } });
+    await prisma.lot_status_event.deleteMany({ where: { lot: plantScope } });
     await prisma.lot.deleteMany({ where: plantScope });
     await prisma.precheck_decision.deleteMany({ where: { work_order: { production_plan: { plan_no: { startsWith: PREFIX } } } } });
     await prisma.work_order.deleteMany({ where: { production_plan: { plan_no: { startsWith: PREFIX } } } });

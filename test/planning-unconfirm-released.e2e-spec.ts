@@ -14,6 +14,7 @@ import { SESSION_COOKIE } from '../src/auth/session-cookie';
 import { localDate } from '../src/planning/production-plan/plan-window';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { MaterialIssueFixture } from './support/material-issue-fixture';
+import { preIssueLots } from './support/pre-issued-lots';
 
 const PREFIX = `URL${randomUUID().slice(0, 6)}`;
 const HANOI = 'Asia/Ho_Chi_Minh';
@@ -55,6 +56,7 @@ describe('배포 뒤 편성 수정 (e2e)', () => {
     const { production_order_id: orderId } = await prisma.production_plan.findUniqueOrThrow({ where: { production_plan_id: planId } });
     const workOrderId = await fx.workOrder({ plantKey: 'P1', lineId, operation: 'XYZ', productionDate: today, planId });
     await fx.release(workOrderId).expect(200);
+    await preIssueLots(app, workOrderId);
     return { orderId, planId, workOrderId };
   }
   const unconfirm = (orderId: bigint) =>

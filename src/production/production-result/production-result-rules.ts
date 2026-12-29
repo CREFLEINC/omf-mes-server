@@ -103,8 +103,7 @@ export function assertAllocations(allocations: readonly ResultLotAllocation[], g
 }
 
 /**
- * 실적을 받는 W/O 상태(§3-2). 기준은 하나 — 「선발행 슬롯이 서 있는가」(`:release` 가 만들고
- * `:cancel` 이 전건 폐번한다). ⛔ `transitions.ts` 를 안 탄다 — 전이가 아니라 「받는가」의 잠금이다.
+ * 실적을 받는 W/O 상태(§3-2). 기준은 하나 — 배포했고 취소하지 않았는가. ⛔ `transitions.ts` 를 안 탄다 — 전이가 아니라 「받는가」의 잠금이다.
  * 마감(`CLOSED`)은 `assertNotClosed` 가 따로 막는다 — 최종 마감 문구가 먼저 나가야 해서 순서가 갈린다.
  */
 export function assertResultAccepted(statusCode: string): void {

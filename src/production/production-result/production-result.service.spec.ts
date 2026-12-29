@@ -102,7 +102,8 @@ function stub(options: StubOptions = {}) {
     lot: {
       findMany: ({ where }: { where: Row }) => {
         lotWheres.push(where);
-        return Promise.resolve(options.slots ?? []);
+        // LOT 을 고르지 않은 양품은 W/O 의 하나뿐인 LOT 에 담긴다 — 따로 정하지 않은 시험은 그 LOT 이 있는 W/O 다.
+        return Promise.resolve(options.slots ?? [{ lot_id: 8001n, lifecycle_status_code: 'ACTIVE' }]);
       },
     },
     production_result: {
@@ -178,7 +179,7 @@ function stub(options: StubOptions = {}) {
     equipment: { count: () => Promise.resolve(1) },
     mold: { count: () => Promise.resolve(1) },
     // 실적 시각 하한(배포·작업 시작)은 e2e(`production-result-time.e2e-spec.ts`)가 본다 — 여기서는 시각이 없는 W/O·세션이다.
-    work_order: { findUnique: () => Promise.resolve({ released_at: null }) },
+    work_order: { findUnique: () => Promise.resolve({ released_at: null }), count: () => Promise.resolve(0) },
     work_session: {
       findUnique: () => Promise.resolve({ started_at: null }),
       count: ({ where }: { where: Row }) => {
@@ -444,7 +445,7 @@ describe('생산 실적 등록 (I-7 PR ②)', () => {
       inputs: [{ material_consumption_id: 1n, item_id: 41n, lot_id: 77n, occurred_at: new Date(0), corrects_consumption_id: null }],
     });
 
-    await harness.service.create(body(), context());
+    await harness.service.create(body({ goodQty: 0, defectQty: 10 }), context());
 
     expect(harness.relations).toEqual([]);
   });

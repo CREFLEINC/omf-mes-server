@@ -211,7 +211,7 @@ describe('POP 저장 API 의 단말 공정 판정 (e2e)', () => {
     it('정상 흐름 — 배포된 재작업 W/O 를 골라 실적을 저장한다(배포 전 W/O 는 실적을 받지 않는다)', async () => {
       const token = await terminal('RW3', { [String(ids.process)]: { can_input_result: true } });
       const result = (workOrderId: bigint) => asPop(request(app.getHttpServer()).post('/api/production/production-results'), token).send({
-        workOrderId: Number(workOrderId), goodQty: 1, uomId: Number(ids.uom), resultSourceCode: 'MANUAL', occurredAt: new Date().toISOString(),
+        workOrderId: Number(workOrderId), goodQty: 0, defectQty: 1, uomId: Number(ids.uom), resultSourceCode: 'MANUAL', occurredAt: new Date().toISOString(),
       });
 
       await result(ids.reworkReleased).expect(201);
@@ -405,7 +405,7 @@ describe('POP 저장 API 의 단말 공정 판정 (e2e)', () => {
 
   function saveResult(token: string, extra: Record<string, unknown> = {}): request.Test {
     return asPop(request(app.getHttpServer()).post('/api/production/production-results'), token).send({
-      workOrderId: Number(ids.workOrder), goodQty: 1, uomId: Number(ids.uom), resultSourceCode: 'MANUAL',
+      workOrderId: Number(ids.workOrder), goodQty: 0, defectQty: 1, uomId: Number(ids.uom), resultSourceCode: 'MANUAL',
       occurredAt: new Date().toISOString(), ...extra,
     });
   }
