@@ -4,7 +4,7 @@ import { Prisma } from '@prisma/client';
 import { ERROR_CODE, field, one } from '../../common/errors';
 import { PagedResponse, pagedResponse, pageRequest } from '../../common/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
-import { boxView, packageView, type BoxView, type MaterialPackageView } from '../material-lot-batch/material-lot-view';
+import { packageView, type MaterialPackageView } from '../material-lot-batch/material-lot-view';
 import { InboundLotAutoFinalizeStateCode, idsInAutoFinalizeStates, needsCheckIds } from './inbound-lot-auto-finalize-status';
 import { lastRegistrationsOf } from './inbound-lot-event';
 import { LotFinalizeFacts, finalizableIds, finalizeFactsOf } from './inbound-lot-finalizable';
@@ -36,12 +36,11 @@ export interface InboundLotQuery {
 }
 
 /** 계약 `InboundLotMaterialLot`. */
-export interface InboundLotMaterialLotView extends BoxView {
+export interface InboundLotMaterialLotView {
   lotId: number;
   lotNo: string;
   lotQty: number;
   package: MaterialPackageView | null;
-  originalLabelQty: number | null;
   supplierLotNo: string | null;
   lifecycleStatusCode: string;
   statusCode: string;
@@ -156,7 +155,7 @@ export class InboundLotQueryService {
         where: { inbound_lot_id: { in: ids } },
         select: {
           inbound_lot_id: true, lot_id: true, lot_no: true, initial_qty: true, lifecycle_status_code: true, status_code: true, created_at: true,
-          package_uom_id: true, package_count: true, qty_per_package: true, box_count: true, qty_per_box: true, package_uom: { select: { uom_code: true, uom_name: true } },
+          package_uom_id: true, package_count: true, qty_per_package: true, package_uom: { select: { uom_code: true, uom_name: true } },
           lot_external_identifier: {
             where: { identifier_type_code: SUPPLIER_LOT }, select: { external_identifier: true },
             orderBy: { lot_external_identifier_id: 'asc' }, take: 1,
@@ -181,7 +180,6 @@ export class InboundLotQueryService {
           const registration = registered.get(id)?.get(String(lot.lot_id));
           return {
             lotId: Number(lot.lot_id), lotNo: lot.lot_no, lotQty: Number(lot.initial_qty), package: packageView(lot),
-            ...boxView(lot), originalLabelQty: labelQtyIfChanged(registration?.label?.qty, lot.initial_qty),
             supplierLotNo: lot.lot_external_identifier[0]?.external_identifier ?? null,
             // 이전 데이터 LOT 은 생애가 NULL(= 사용 중)이다.
             lifecycleStatusCode: lot.lifecycle_status_code ?? 'ACTIVE', statusCode: lot.status_code,
@@ -197,11 +195,6 @@ export class InboundLotQueryService {
       };
     });
   }
-}
-
-/** 박스 수만 고쳐 받은 LOT 은 수량이 라벨과 같다. */
-function labelQtyIfChanged(labelQty: string | undefined, lotQty: Prisma.Decimal): number | null {
-  return labelQty === undefined || lotQty.equals(labelQty) ? null : Number(labelQty);
 }
 
 function lotFinalizeView(facts: LotFinalizeFacts | undefined): Pick<InboundLotMaterialLotView, 'goodsReceived' | 'dispositionStatusCode'> {

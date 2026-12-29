@@ -3,7 +3,7 @@ import type { Request } from 'express';
 
 import { TerminalAccess } from '../../auth/terminal-access';
 import { currentTerminal } from '../../auth/terminal-context';
-import { Contract } from '../../common/contract';
+import { Contract, refuseNotImplementedFields } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
 import { runIdempotent } from '../../common/master';
 import { PagedResponse } from '../../common/pagination';
@@ -72,6 +72,7 @@ export class InboundLotController {
   @Contract(RECEIVE)
   @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
   receive(@Req() request: Request, @Body() body: InboundLotReceive): Promise<InboundLotReceiveResult> {
+    body.lots.forEach((lot, index) => refuseNotImplementedFields(lot, ['receivedQty', 'boxCount', 'qtyPerBox'], `lots.${String(index)}.`));
     const actor = logisticsWriteActorOf(request, RECEIVE);
     return this.receives.receive(request, body, actor, currentTerminal(request)?.plantId);
   }

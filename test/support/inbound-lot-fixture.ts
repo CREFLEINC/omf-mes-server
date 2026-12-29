@@ -53,8 +53,7 @@ export interface ReceivedInboundLot {
   lots: { lotId: number; lotNo: string; lotQty: number; statusCode: string; fromSupplierLabel: boolean }[];
 }
 
-export type ReceiveEntry = ({ lotId: number } | { lotNo: string; supplierLotNo?: string | null })
-  & { receivedQty?: number; boxCount?: number; qtyPerBox?: number };
+export type ReceiveEntry = { lotId: number } | { lotNo: string; supplierLotNo?: string | null };
 
 export interface InboundLotFixture {
   app: INestApplication;

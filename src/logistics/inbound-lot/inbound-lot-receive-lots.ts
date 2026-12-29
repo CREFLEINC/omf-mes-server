@@ -2,20 +2,22 @@ import { HttpStatus } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE, ErrorItem, field } from '../../common/errors';
-import { parseMaterialLotNo } from '../../core/lot';
-import { PlanLineFacts, ReceiveRejectionCode, readPlanLines, receiveRejectionOf } from '../material-lot-batch/receive-rejection';
-import { LotQtyFacts, ReceivedQtyEntry, ReceivedQty, assertBoxPair, receivedQtyOf } from './received-qty';
+import { MATERIAL_LOT_BATCH_SOURCE, PREISSUED_LIFECYCLE, VOIDED_LIFECYCLE, parseMaterialLotNo } from '../../core/lot';
+import { CLOSED_ORDER_STATUSES } from '../purchase-order/purchase-order-receipt';
 
 /** 본문 `lots[]` 한 줄 — 미리 만든 LOT(`lotId`) 또는 공급사 사전부착 라벨(`lotNo`). */
-export interface InboundLotReceiveEntry extends ReceivedQtyEntry {
+export interface InboundLotReceiveEntry {
   lotId?: number;
   lotNo?: string;
   supplierLotNo?: string | null;
 }
 
-interface ResolvedBase extends ReceivedQty {
+export type ReceiveRejectionCode = 'ALREADY_RECEIVED' | 'VOIDED' | 'NOT_MATERIAL_LOT' | 'PURCHASE_ORDER_FULLY_RECEIVED';
+
+interface ResolvedBase {
   index: number;
   lotNo: string;
+  qty: Prisma.Decimal;
   itemId: bigint;
   supplierId: bigint;
 }
@@ -25,15 +27,22 @@ export interface WaitingLot extends ResolvedBase { kind: 'waiting'; lotId: bigin
 export interface LabelLot extends ResolvedBase { kind: 'label'; supplierLotNo: string | null }
 export type ResolvedReceiveLot = WaitingLot | LabelLot;
 
+const MATERIAL_LOT_TYPE = 'MATERIAL';
 const SUPPLIER_LOT_NO_MAX = 100;
 
-interface LabelEntry { index: number; entry: InboundLotReceiveEntry; lotNo: string; supplierLotNo: string | null }
+/** 자동 LOT 을 만들 때 정한 P/O 라인 — 다 받았거나 취소·닫혔으면 받기가 거절한다. */
+interface PlanLineFacts {
+  lot_id: bigint;
+  purchase_order_no: string;
+  fully_received: boolean;
+}
 
-interface LotFacts extends LotQtyFacts {
+interface LotFacts {
   lot_id: bigint;
   lot_no: string;
   plant_id: bigint;
   item_id: bigint;
+  initial_qty: Prisma.Decimal;
   lot_type_code: string;
   source_type_code: string;
   source_id: bigint;
@@ -50,7 +59,6 @@ export function assertReceiveEntries(entries: readonly InboundLotReceiveEntry[])
     const key = entry.lotId === undefined ? `no:${String(entry.lotNo)}` : `id:${String(entry.lotId)}`;
     if (seen.has(key)) errors.push(field(`lots.${String(index)}`, ERROR_CODE.INVALID, '같은 LOT 을 한 요청에 두 번 실었습니다.'));
     seen.add(key);
-    assertBoxPair(entry, `lots.${String(index)}`, errors);
     if (entry.lotNo === undefined) continue;
     try {
       parseMaterialLotNo(entry.lotNo);
@@ -79,11 +87,11 @@ export async function resolveReceiveLots(
   const byNo = new Map(facts.filter((row) => row.plant_id === plantId).map((row) => [row.lot_no, row]));
   const errors: ErrorItem[] = [];
   const found: { index: number; row: LotFacts }[] = [];
-  const labels: LabelEntry[] = [];
+  const labels: { index: number; lotNo: string; supplierLotNo: string | null }[] = [];
   for (const [index, entry] of entries.entries()) {
     const row = entry.lotId === undefined ? byNo.get(entry.lotNo as string) : byId.get(BigInt(entry.lotId));
     if (row !== undefined && row.plant_id === plantId) found.push({ index, row });
-    else if (entry.lotId === undefined) labels.push({ index, entry, lotNo: entry.lotNo as string, supplierLotNo: entry.supplierLotNo?.trim() || null });
+    else if (entry.lotId === undefined) labels.push({ index, lotNo: entry.lotNo as string, supplierLotNo: entry.supplierLotNo?.trim() || null });
     else errors.push(field(`lots.${String(index)}.lotId`, ERROR_CODE.INVALID, '없는 LOT 입니다.'));
   }
   const counted = new Map<bigint, number>();
@@ -91,7 +99,6 @@ export async function resolveReceiveLots(
     if (counted.has(row.lot_id)) errors.push(field(`lots.${String(index)}`, ERROR_CODE.INVALID, '같은 LOT 을 한 요청에 두 번 실었습니다.'));
     counted.set(row.lot_id, index);
   }
-  const qtyOf = new Map(found.map(({ index, row }) => [index, receivedQtyOf(entries[index], row, `lots.${String(index)}`, errors)]));
   const labelLots = await resolveLabels(db, labels, errors);
   if (errors.length > 0) throw new ContractException(HttpStatus.BAD_REQUEST, errors);
   rejectNotWaiting(found, await readPlanLines(db, found.map(({ row }) => row.lot_id)));
@@ -102,7 +109,7 @@ export async function resolveReceiveLots(
   });
   const supplierOf = new Map(batches.map((batch) => [batch.material_lot_batch_id, batch.supplier_id]));
   const waiting: WaitingLot[] = found.map(({ index, row }) => ({
-    kind: 'waiting', index, lotId: row.lot_id, lotNo: row.lot_no, ...(qtyOf.get(index) as ReceivedQty), itemId: row.item_id,
+    kind: 'waiting', index, lotId: row.lot_id, lotNo: row.lot_no, qty: row.initial_qty, itemId: row.item_id,
     supplierId: supplierOf.get(row.source_id) as bigint, batchId: row.source_id,
   }));
   return [...waiting, ...labelLots].sort((left, right) => left.index - right.index);
@@ -116,8 +123,7 @@ async function readLots(
   const byId = ids.length === 0 ? Prisma.sql`false` : Prisma.sql`l.lot_id IN (${Prisma.join(ids)})`;
   const byNo = nos.length === 0 ? Prisma.sql`false` : Prisma.sql`(l.plant_id = ${plantId} AND l.lot_no IN (${Prisma.join(nos)}))`;
   return db.$queryRaw<LotFacts[]>`
-    SELECT l.lot_id, l.lot_no, l.plant_id, l.item_id, l.initial_qty, l.package_uom_id, l.package_count, l.qty_per_package,
-           l.box_count, l.qty_per_box, l.lot_type_code, l.source_type_code, l.source_id,
+    SELECT l.lot_id, l.lot_no, l.plant_id, l.item_id, l.initial_qty, l.lot_type_code, l.source_type_code, l.source_id,
            l.lifecycle_status_code, il.inbound_lot_no, il.status_code AS inbound_lot_status_code
       FROM trace.lot l
       LEFT JOIN trace.inbound_lot il ON il.inbound_lot_id = l.inbound_lot_id
@@ -126,10 +132,27 @@ async function readLots(
      ${lock ? Prisma.sql`FOR UPDATE OF l` : Prisma.empty}`;
 }
 
+/**
+ * 「다 받음」 = 받은 양 ≥ 발주(초과 허용 뺌 — 라벨을 남은 양만큼 만든다 · 사용자 2026-12-14), 또는 라인 취소·P/O 닫힘.
+ * 받은 양은 입하 마감 때 배정으로 오르므로 입하 중인 다른 LOT 은 아직 세지 않는다.
+ */
+async function readPlanLines(db: Prisma.TransactionClient, lotIds: readonly bigint[]): Promise<Map<bigint, PlanLineFacts>> {
+  if (lotIds.length === 0) return new Map();
+  const rows = await db.$queryRaw<PlanLineFacts[]>`
+    SELECT p.lot_id, po.purchase_order_no,
+           (pol.received_qty >= pol.ordered_qty OR pol.cancelled_at IS NOT NULL
+             OR po.status_code IN (${Prisma.join(CLOSED_ORDER_STATUSES)})) AS fully_received
+      FROM trace.material_lot_po_plan p
+      JOIN logistics.purchase_order_line pol ON pol.purchase_order_line_id = p.purchase_order_line_id
+      JOIN logistics.purchase_order po ON po.purchase_order_id = pol.purchase_order_id
+     WHERE p.lot_id IN (${Prisma.join(lotIds.map((id) => Prisma.sql`${id}::bigint`))})`;
+  return new Map(rows.map((row) => [row.lot_id, row]));
+}
+
 /** 시스템에 없는 라벨 — 라벨의 품목·공급사 코드가 MES 에 있어야 한다(P-3). 수량은 라벨의 수량 칸이다. */
 async function resolveLabels(
   db: Prisma.TransactionClient,
-  labels: LabelEntry[],
+  labels: { index: number; lotNo: string; supplierLotNo: string | null }[],
   errors: ErrorItem[],
 ): Promise<LabelLot[]> {
   if (labels.length === 0) return [];
@@ -150,15 +173,9 @@ async function resolveLabels(
     if (supplierId === undefined) errors.push(field(at, ERROR_CODE.INVALID, '사전부착 LOT 번호의 공급사코드가 MES 에 없습니다.'));
     if (!qty.greaterThan(0)) errors.push(field(at, ERROR_CODE.INVALID, '사전부착 LOT 번호의 수량이 0 입니다.'));
     if (itemId === undefined || supplierId === undefined) continue;
-    const received = receivedQtyOf(label.entry, labelQtyFacts(qty), `lots.${String(label.index)}`, errors);
-    resolved.push({ kind: 'label', index: label.index, lotNo: label.lotNo, ...received, itemId, supplierId, supplierLotNo: label.supplierLotNo });
+    resolved.push({ kind: 'label', index: label.index, lotNo: label.lotNo, qty, itemId, supplierId, supplierLotNo: label.supplierLotNo });
   }
   return resolved;
-}
-
-/** 공급사 라벨에는 수량만 있다 — 포장 · 박스 수는 비어 있다. */
-function labelQtyFacts(qty: Prisma.Decimal): LotQtyFacts {
-  return { initial_qty: qty, package_uom_id: null, package_count: null, qty_per_package: null, box_count: null, qty_per_box: null };
 }
 
 /**
@@ -168,7 +185,7 @@ function labelQtyFacts(qty: Prisma.Decimal): LotQtyFacts {
 function rejectNotWaiting(found: { index: number; row: LotFacts }[], planOf: ReadonlyMap<bigint, PlanLineFacts>): void {
   const rejected = found.flatMap(({ index, row }) => {
     const plan = planOf.get(row.lot_id);
-    const reasonCode = receiveRejectionOf(row, plan);
+    const reasonCode = rejectionOf(row) ?? (plan?.fully_received === true ? 'PURCHASE_ORDER_FULLY_RECEIVED' : null);
     return reasonCode === null ? [] : [{
       index, lotId: Number(row.lot_id), lotNo: row.lot_no, reasonCode,
       inboundLotNo: row.inbound_lot_no, inboundLotStatusCode: row.inbound_lot_status_code,
@@ -187,3 +204,10 @@ const MESSAGE: Record<ReceiveRejectionCode, string> = {
   NOT_MATERIAL_LOT: '자재 관리 LOT 이 아닙니다.',
   PURCHASE_ORDER_FULLY_RECEIVED: '이 LOT 의 P/O 는 이미 다 입하됐습니다.',
 };
+
+function rejectionOf(row: LotFacts): ReceiveRejectionCode | null {
+  if (row.lot_type_code !== MATERIAL_LOT_TYPE) return 'NOT_MATERIAL_LOT';
+  if (row.lifecycle_status_code === VOIDED_LIFECYCLE) return 'VOIDED';
+  if (row.lifecycle_status_code === PREISSUED_LIFECYCLE && row.source_type_code === MATERIAL_LOT_BATCH_SOURCE) return null;
+  return 'ALREADY_RECEIVED';
+}

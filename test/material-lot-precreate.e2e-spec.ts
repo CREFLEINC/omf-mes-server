@@ -335,32 +335,6 @@ describe('피처 014 S3 — 자재 관리 LOT P/O 미리 생성 (e2e)', () => {
     });
   });
 
-  it('라벨보다 적게 받으면 남은 양이 다음 라벨 조회에 새 LOT 으로 나오고, 더 받으면 나오지 않는다', async () => {
-    await makeOrder(ids.itemY, '2026-11-01', [200]);
-    const [first, second] = ((await lotsOf(ids.itemY, 'UNPRINTED', 1, 20).expect(200)).body as LotsBody).items;
-    await receiveScan(fx, { lotId: first.lotId, receivedQty: 60 });
-    const after = (await lotsOf(ids.itemY, 'UNPRINTED', 1, 20).expect(200)).body as LotsBody;
-    expect(after.items.map((row) => row.lotQty)).toEqual([100, 40]);
-    await receiveScan(fx, { lotId: second.lotId, receivedQty: 130 });
-    const more = (await lotsOf(ids.itemY, 'UNPRINTED', 1, 20).expect(200)).body as LotsBody;
-    expect(more).toMatchObject({ items: [{ lotQty: 40 }], generation: { createdNow: 0 } });
-  });
-
-  it('PDA 는 등록하기 전에 라벨을 조회해 수량과 등록할 수 없는 이유를 본다 — 다른 공장 단말은 못 본다', async () => {
-    await makeOrder(ids.itemY, '2026-11-02', [100]);
-    const waiting = ((await lotsOf(ids.itemY, 'UNPRINTED', 1, 20).expect(200)).body as LotsBody).items[0];
-    const received = ((await lotsOf(ids.itemY, 'RECEIVED', 1, 20).expect(200)).body as LotsBody).items[0];
-    const lookup = (no: string, token = mobileToken): request.Test => request(app.getHttpServer()).get(LOOKUP)
-      .set('Authorization', `Bearer ${token}`).query({ plantId: Number(ids.plant), lotNo: no });
-    const open = await lookup(waiting.lotNo).expect(200);
-    expectShape('/logistics/material-lots/lookup', open.body);
-    expect(open.body).toMatchObject({ lot: { lotQty: waiting.lotQty, boxCount: null }, receivable: { eligible: true, reasonCode: null } });
-    expect((await lookup(received.lotNo).expect(200)).body.receivable).toEqual({ eligible: false, reasonCode: 'ALREADY_RECEIVED' });
-    await prisma.purchase_order_line.updateMany({ where: { purchase_order_line_id: BigInt(waiting.purchaseOrderLine?.purchaseOrderLineId as number) }, data: { cancelled_at: new Date() } });
-    expect((await lookup(waiting.lotNo).expect(200)).body.receivable).toEqual({ eligible: false, reasonCode: 'PURCHASE_ORDER_FULLY_RECEIVED' });
-    await lookup(waiting.lotNo, await terminalToken(ids.foreignPlant, 'MOBILE')).expect(401);
-  });
-
   it('Q3 US2-1·2 SC-003 몫 10,000 · 쪽 20 → 첫 요청 20개만(전체 100), 다음 쪽 20 더, 앞 쪽 다시는 안 만든다, size 201 은 400', async () => {
     await makeOrder(ids.itemD, '2026-11-01', [10000]);
     const started = Date.now();
@@ -929,7 +903,7 @@ describe('피처 014 S3 — 자재 관리 LOT P/O 미리 생성 (e2e)', () => {
       ['itemB', 'B', { default_lot_storage_uom_id: null, default_production_lot_size: null, default_package_uom_id: null, default_package_count: null }],
       ['itemB2', 'B2', { default_lot_storage_uom_id: null, default_production_lot_size: null, default_package_uom_id: null, default_package_count: null }],
       ['itemC', 'C', { default_lot_storage_uom_id: ids.box, default_production_lot_size: 1, default_package_uom_id: null, default_package_count: null }],
-      ['itemW', 'W', {}], ['itemX', 'X', {}], ['itemR', 'R', {}], ['itemY', 'Y', {}],
+      ['itemW', 'W', {}], ['itemX', 'X', {}], ['itemR', 'R', {}],
     ];
     for (const [name, code, overrides] of items) {
       ids[name] = (await prisma.item.create({

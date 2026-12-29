@@ -12,8 +12,6 @@ export const LOGISTICS_VI: Readonly<Record<string, string>> = {
   '없는 입하 LOT 입니다.': 'LOT nhập hàng không tồn tại.',
   '같은 LOT 을 한 요청에 두 번 실었습니다.': 'Cùng một LOT được gửi hai lần trong một yêu cầu.',
   '같은 LOT 을 두 번 실었습니다.': 'Cùng một LOT được gửi hai lần.',
-  '박스 수와 박스당 수량을 함께 넣으세요.': 'Hãy nhập cả số thùng và số lượng mỗi thùng.',
-  '받은 수량이 박스 수 × 박스당 수량보다 많습니다. 박스 수를 확인하세요.': 'Số lượng nhận nhiều hơn số thùng × số lượng mỗi thùng. Hãy kiểm tra số thùng.',
   '사전부착 LOT 번호 형식이 올바르지 않습니다.': 'Số LOT dán sẵn không đúng định dạng.',
   '사전부착 LOT 번호의 제품코드가 MES 에 없습니다.': 'Mã hàng trong số LOT dán sẵn không có trong MES.',
   '사전부착 LOT 번호의 공급사코드가 MES 에 없습니다.': 'Mã nhà cung cấp trong số LOT dán sẵn không có trong MES.',
