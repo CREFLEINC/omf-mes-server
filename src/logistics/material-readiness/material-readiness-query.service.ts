@@ -5,8 +5,10 @@ import { weeklyWorkingDays } from '../../app/policy/working-days';
 import { ContractException, ERROR_CODE, field } from '../../common/errors';
 import { PageMeta, pageRequest, pagedResponse } from '../../common/pagination';
 import { workOrderDeadlines } from '../../core/material-issue/arrival-deadline';
+import { pairKey } from '../../core/material-issue/planned-stock';
 import { localDate } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
+import { returnPendingStock } from '../../production/material-return/return-pending-stock';
 import { READINESS_STATUSES, ReadinessLine, ReadinessStatus, readinessLines } from './readiness-allocation';
 
 export interface ReadinessQuery {
@@ -40,6 +42,8 @@ export interface ReadinessLineView {
   pendingIssueQty: number;
   shortageQty: number;
   requestedNoStockQty: number;
+  /** 반납 입고 대기 — 생산 창고 · 자재의 합이라 같은 자재 줄마다 같은 값이다. 부족에서 빼지 않는다(omf-all-around#539). */
+  returnPendingQty: number;
   materialWarehouseQty: number;
   carryUnit: null;
   statusCode: ReadinessStatus;
@@ -124,7 +128,9 @@ export class MaterialReadinessQueryService {
       .sort((a, b) => a.productionDate.localeCompare(b.productionDate) || a.workOrderNo.localeCompare(b.workOrderNo));
     const statusCounts = countOf(views.map((v) => v.statusCode));
     const shown = views.filter((v) => query.statusCode === undefined || v.statusCode === query.statusCode);
-    return { ...pagedResponse(shown.slice(page.skip, page.skip + page.take), shown.length, page), statusCounts };
+    const rows = shown.slice(page.skip, page.skip + page.take);
+    await this.fillReturnPending(rows.flatMap((row) => row.lines));
+    return { ...pagedResponse(rows, shown.length, page), statusCounts };
   }
 
   /** 같은 계산을 생산 창고 · 자재마다 묶는다. 나쁜 상태 · 이른 도착 기한 순. */
@@ -151,7 +157,15 @@ export class MaterialReadinessQueryService {
       );
     const statusCounts = countOf(views.map((v) => v.statusCode));
     const shown = views.filter((v) => query.statusCode === undefined || v.statusCode === query.statusCode);
-    return { ...pagedResponse(shown.slice(page.skip, page.skip + page.take), shown.length, page), statusCounts };
+    const rows = shown.slice(page.skip, page.skip + page.take);
+    await this.fillReturnPending(rows);
+    return { ...pagedResponse(rows, shown.length, page), statusCounts };
+  }
+
+  /** 보낼 쪽의 줄에만 반납 입고 대기를 채운다 — 부족 계산이 끝난 뒤의 표시 값이다. */
+  private async fillReturnPending(lines: ReadinessLineView[]): Promise<void> {
+    const pending = await returnPendingStock(this.prisma, lines.map((l) => BigInt(l.productionWarehouseId)), lines.map((l) => BigInt(l.itemId)));
+    for (const line of lines) line.returnPendingQty = pending.get(pairKey(BigInt(line.productionWarehouseId), BigInt(line.itemId)))?.toNumber() ?? 0;
   }
 
   private async workOrdersOf(lines: ReadinessLine[]): Promise<Map<bigint, WorkOrderRow>> {
@@ -213,6 +227,7 @@ function lineView(line: ReadinessLine, names: Names): ReadinessLineView {
     pendingIssueQty: n(line.pendingIssueQty),
     shortageQty: n(line.shortageQty),
     requestedNoStockQty: n(line.requestedNoStockQty),
+    returnPendingQty: 0,
     materialWarehouseQty: n(line.materialStocks.reduce((total, stock) => total.plus(stock.qty), ZERO)),
     carryUnit: null,
     statusCode: line.statusCode,

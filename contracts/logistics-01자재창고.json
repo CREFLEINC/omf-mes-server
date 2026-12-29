@@ -36638,6 +36638,33 @@
       "items": {
        "$ref": "#/components/schemas/FreeStockRow"
       }
+     },
+     "returnPending": {
+      "type": "array",
+      "description": "반납 입고 대기가 있는 창고 · 품목 — items 에 없는 쌍도 싣는다. 근거: omf-all-around#539",
+      "items": {
+       "type": "object",
+       "required": [
+        "warehouseId",
+        "itemId",
+        "returnPendingQty"
+       ],
+       "properties": {
+        "warehouseId": {
+         "type": "integer",
+         "format": "int64"
+        },
+        "itemId": {
+         "type": "integer",
+         "format": "int64"
+        },
+        "returnPendingQty": {
+         "type": "number",
+         "minimum": 0,
+         "description": "반납 입고 대기 — 현장에서 반납했지만 이 창고가 아직 입고하지 않은 양. 보류 · 불량 · 검사 대기 LOT 은 세지 않는다."
+        }
+       }
+      }
      }
     }
    },
@@ -37313,6 +37340,11 @@
          "type": "number",
          "minimum": 0,
          "description": "notIssuedQty + onTheWayQty"
+        },
+        "returnPendingQty": {
+         "type": "number",
+         "minimum": 0,
+         "description": "반납 입고 대기 — 현장에서 반납했지만 이 창고가 아직 입고하지 않은 양. 보류 · 불량 · 검사 대기 LOT 은 세지 않는다. incomingQty 에 더하지 않는다. 근거: omf-all-around#539"
         }
        }
       }
@@ -45484,6 +45516,11 @@
       "minimum": 0,
       "description": "부족(shortageQty) 가운데 이미 요청했지만 자재 창고에 재고가 없는 양 — 화면은 「요청했지만 재고 없음」으로 보인다. 출고 대기(pendingIssueQty)에는 들어가지 않는다. 더 요청할 양은 shortageQty − 이 값이다. 근거: 재고 없는 자재 요청(사용자 결정 2026-12-26)",
       "example": 70
+     },
+     "returnPendingQty": {
+      "type": "number",
+      "minimum": 0,
+      "description": "반납 입고 대기 — 현장에서 반납했지만 이 창고가 아직 입고하지 않은 양. 보류 · 불량 · 검사 대기 LOT 은 세지 않는다. 부족(shortageQty)에서 빼지 않는다. 같은 생산 창고 · 자재 줄마다 같은 값이다. 근거: omf-all-around#539"
      },
      "materialWarehouseQty": {
       "type": "number",
