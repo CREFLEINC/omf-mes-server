@@ -231,6 +231,7 @@ model document_issue_log {
   target_id             BigInt
   lot_id                BigInt?
   issue_seq             Int       @default(1)
+  copies                Int       @default(1)
   reissue_reason_code   String?   @db.VarChar(50)
   issued_by             BigInt?
   issued_at             DateTime  @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
