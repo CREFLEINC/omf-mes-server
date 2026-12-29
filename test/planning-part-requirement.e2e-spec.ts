@@ -12,7 +12,9 @@ import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { SESSION_COOKIE } from '../src/auth/session-cookie';
+import { PartDistributeService } from '../src/planning/part-requirement/part-distribute.service';
 import { PartRequirementService } from '../src/planning/part-requirement/part-requirement.service';
+import { ProductionPlanService } from '../src/planning/production-plan/production-plan.service';
 import { PrismaService } from '../src/prisma/prisma.service';
 
 const PREFIX = `E2E_PR_${randomUUID().slice(0, 8)}`;
@@ -45,20 +47,24 @@ describe('사출 필요량 표 (e2e)', () => {
       routing_id: routingId, operation_seq: 10, process_id: id.process, operation_name: kind, standard_cycle_time_sec: injection ? 72 : 36, mold_required: injection,
     } });
     const { bom_id: bomId } = await prisma.bom.create({ data: {
-      parent_item_id: itemId, bom_code: code, bom_version: 1, status_code: 'CONFIRMED', effective_from: new Date('2026-01-01'), base_qty: 1, base_uom_id: id.uom,
+      parent_item_id: itemId, bom_code: code, bom_version: 1, status_code: 'CONFIRMED', effective_from: new Date('2026-01-01'), base_qty: 1, base_uom_id: id.uom, is_default: true,
     } });
     return { itemId, bomId, routingId, operationId };
   };
   const component = (parent: Made, child: Made, qty = 1) =>
     prisma.bom_component.create({ data: { bom_id: parent.bomId, component_item_id: child.itemId, required_qty: qty, uom_id: id.uom } });
-  const plan = async (lineId: bigint, made: Made, day: string, qty: number) => {
+  const order = async (made: Made, qty: number) => {
     seq += 1;
-    const order = await prisma.production_order.create({ data: {
+    return prisma.production_order.create({ data: {
       production_order_no: `${PREFIX}_PO${seq}`, business_unit_id: id.unit, plant_id: id.plant, item_id: made.itemId, order_qty: qty, uom_id: id.uom, status_code: 'RECEIVED',
     } });
+  };
+  const plan = async (lineId: bigint, made: Made, day: string, qty: number, shiftId = id.day) => {
+    const { production_order_id: orderId } = await order(made, qty);
+    seq += 1;
     return (await prisma.production_plan.create({ data: {
-      production_order_id: order.production_order_id, plan_no: `${PREFIX}_PP${seq}`, plan_date: new Date(day), planned_qty: qty, uom_id: id.uom, bom_id: made.bomId, routing_id: made.routingId,
-      planned_line_id: lineId, planned_shift_id: id.day, line_sequence_no: seq, status_code: 'CONFIRMED',
+      production_order_id: orderId, plan_no: `${PREFIX}_PP${seq}`, plan_date: new Date(day), planned_qty: qty, uom_id: id.uom, bom_id: made.bomId, routing_id: made.routingId,
+      planned_line_id: lineId, planned_shift_id: shiftId, line_sequence_no: seq, status_code: 'CONFIRMED',
     } })).production_plan_id;
   };
   const workOrder = async (made: Made, planId: bigint | null, qty: number, extra: object = {}) => {
@@ -96,7 +102,7 @@ describe('사출 필요량 표 (e2e)', () => {
     id.uom = (await prisma.uom.findFirstOrThrow({ where: { decimal_scale: 0 } })).uom_id;
     const time = (text: string) => new Date(`1970-01-01T${text}:00Z`);
     id.day = (await prisma.shift.create({ data: { plant_id: id.plant, shift_code: `${PREFIX}_D`, shift_name: '주간', start_time: time('06:00'), end_time: time('18:00') } })).shift_id;
-    await prisma.shift.create({ data: { plant_id: id.plant, shift_code: `${PREFIX}_N`, shift_name: '야간', start_time: time('18:00'), end_time: time('06:00'), crosses_midnight: true } });
+    id.night = (await prisma.shift.create({ data: { plant_id: id.plant, shift_code: `${PREFIX}_N`, shift_name: '야간', start_time: time('18:00'), end_time: time('06:00'), crosses_midnight: true } })).shift_id;
     id.process = (await prisma.process.create({ data: { plant_id: id.plant, process_code: `${PREFIX}_P`, process_name: 'P', process_type_code: 'MACHINING' } })).process_id;
     id.other = (await prisma.plant.create({ data: {
       plant_code: `${PREFIX}_Q`, plant_name: 'Q', legal_entity_id: id.legal, business_unit_id: id.unit, timezone_code: 'Asia/Ho_Chi_Minh',
@@ -127,15 +133,19 @@ describe('사출 필요량 표 (e2e)', () => {
       await prisma.inventory_balance.deleteMany({ where: { plant_id: id.plant } });
       await prisma.lot.deleteMany({ where: { plant_id: id.plant } });
       await prisma.work_order.deleteMany({ where: { work_order_no: mine } });
-      await prisma.production_plan.deleteMany({ where: { plan_no: mine } });
+      await prisma.production_plan.deleteMany({ where: { production_order: { production_order_no: mine } } });
       await prisma.production_order.deleteMany({ where: { production_order_no: mine } });
       await prisma.bom_component.deleteMany({ where: { bom: { bom_code: mine } } });
       await prisma.bom.deleteMany({ where: { bom_code: mine } });
       await prisma.routing_operation.deleteMany({ where: { routing: { routing_code: mine } } });
       await prisma.routing.deleteMany({ where: { routing_code: mine } });
+      await prisma.item_resource_map.deleteMany({ where: { plant_id: id.plant } });
+      await prisma.equipment.deleteMany({ where: { plant_id: id.plant } });
+      await prisma.item_production_line.deleteMany({ where: { plant_id: id.plant } });
       await prisma.item.deleteMany({ where: { item_code: mine } });
       await prisma.process.deleteMany({ where: { process_code: mine } });
       await prisma.shift.deleteMany({ where: { plant_id: id.plant } });
+      await prisma.production_line.updateMany({ where: { plant_id: id.plant }, data: { parent_line_id: null } });
       await prisma.production_line.deleteMany({ where: { plant_id: id.plant } });
       await prisma.location.deleteMany({ where: { warehouse_id: { in: [id.inProcess, id.product] } } });
       await prisma.warehouse.deleteMany({ where: { plant_id: id.plant } });
@@ -208,13 +218,13 @@ describe('사출 필요량 표 (e2e)', () => {
     const assembly = await line();
     const [a, part] = [await item('ASSEMBLY'), await item('INJECTION')];
     await component(a, part);
-    const order = await workOrder(a, await plan(assembly, a, '2027-03-01', 1000), 1000);
+    const work = await workOrder(a, await plan(assembly, a, '2027-03-01', 1000), 1000);
     await prisma.work_order_close_adjustment.create({ data: {
-      work_order_id: await workOrder(a, null, 1), to_work_order_id: order, kind_code: 'TRANSFER', item_id: part.itemId, lot_id: await lot(part, 300), qty: 300, uom_id: id.uom, worker_id: id.worker, terminal_kind_code: 'POP',
+      work_order_id: await workOrder(a, null, 1), to_work_order_id: work, kind_code: 'TRANSFER', item_id: part.itemId, lot_id: await lot(part, 300), qty: 300, uom_id: id.uom, worker_id: id.worker, terminal_kind_code: 'POP',
     } });
     seq += 1;
     await prisma.production_result.create({ data: {
-      production_result_no: `${PREFIX}_R${seq}`, work_order_id: order, result_sequence: 1, uom_id: id.uom, good_qty: 100, defect_qty: 20, result_source_code: 'MANUAL',
+      production_result_no: `${PREFIX}_R${seq}`, work_order_id: work, result_sequence: 1, uom_id: id.uom, good_qty: 100, defect_qty: 20, result_source_code: 'MANUAL',
       occurred_at: at('03-01 07:00'), worker_id: id.worker, status_code: 'CONFIRMED', idempotency_key: `${PREFIX}_R${seq}`,
     } });
     const [row] = await read(assembly, '03-01 07:00');
@@ -245,8 +255,10 @@ describe('사출 필요량 표 (e2e)', () => {
     const [assembly, injection] = [await line(), await line()];
     const [a, part] = [await item('ASSEMBLY'), await item('INJECTION')];
     await component(a, part);
-    await plan(assembly, a, '2027-03-01', 600);
+    const target = await plan(assembly, a, '2027-03-01', 600);
     await plan(injection, part, '2027-03-01', 400);
+    await prisma.item_production_line.create({ data: { plant_id: id.plant, item_id: part.itemId, production_line_id: injection } });
+    await order(part, 100);
     const get = (query: object = {}, user = id.user) => request(app.getHttpServer()).get('/api/planning/part-requirements').set('Cookie', cookieOf(user))
       .query({ plantId: Number(id.plant), planDateFrom: '2027-03-01', planDateTo: '2027-03-31', ...query });
     const ajv = new Ajv2020({ strict: false, allErrors: true });
@@ -254,12 +266,123 @@ describe('사출 필요량 표 (e2e)', () => {
     for (const f of ['int64', 'int32', 'double', 'float']) ajv.addFormat(f, true);
     const contract = JSON.parse(readFileSync(join(__dirname, '../contracts/production-02생산실행.json'), 'utf8')) as object;
     ajv.addSchema(contract, 'https://omf-mes.invalid/contract');
-    const valid = ajv.compile({ $ref: 'https://omf-mes.invalid/contract#/components/schemas/PartRequirementResponse' });
+    const shape = (name: string) => ajv.compile({ $ref: `https://omf-mes.invalid/contract#/components/schemas/${name}` });
+    const valid = shape('PartRequirementResponse');
     const { body } = await get().expect(200);
     expect(valid(body)).toBe(true);
     const parts = (body.items as { parts: { supplies: unknown[]; latestStarts: unknown[] }[] }[]).flatMap((row) => row.parts);
     expect(parts.some((row) => row.supplies.length > 0 && row.latestStarts.length > 0)).toBe(true);
     expect((await get({ planDateTo: '2027-02-28' }).expect(400)).body.errors[0]).toMatchObject({ field: 'planDateTo', code: 'RANGE' });
     expect((await get({}, id.scoped).expect(403)).body.errors[0].code).toBe('PERMISSION_DENIED');
+
+    const distribute = (extra: object = {}, user = id.user) => request(app.getHttpServer()).post('/api/planning/part-requirements:distribute').set('Cookie', cookieOf(user))
+      .send({ productionPlanId: Number(target), itemId: Number(part.itemId), ...extra });
+    const split = (await distribute().expect(200)).body;
+    expect(shape('PartDistribution')(split)).toBe(true);
+    expect([split.shortageQty, split.orderShortageQty, split.orders.length, split.drafts.length]).toEqual([200, 100, 1, 1]);
+    expect((await distribute({}, id.scoped).expect(400)).body.errors[0]).toMatchObject({ field: 'productionPlanId', code: 'INVALID' });
+    await distribute({ lineIds: [] }).expect(400);
+  });
+
+  describe('나눠 맡기기', () => {
+    /** 부품을 만들 수 있는 라인을 앞에서부터 잇는다. */
+    const link = async (made: Made, ...lineIds: bigint[]) => {
+      for (const [index, lineId] of lineIds.entries()) {
+        await prisma.item_production_line.create({ data: { plant_id: id.plant, item_id: made.itemId, production_line_id: lineId, priority_no: index + 1 } });
+      }
+    };
+    const distribute = (planId: bigint, part: Made, now: string, lineIds?: bigint[]) =>
+      app.get(PartDistributeService).distribute({ productionPlanId: Number(planId), itemId: Number(part.itemId), ...(lineIds === undefined ? {} : { lineIds: lineIds.map(Number) }) }, Number(id.user), at(now));
+    type Result = Awaited<ReturnType<typeof distribute>>;
+    const lotsOn = (result: Result, lineId: bigint) => result.lines.find((row) => row.productionLineId === Number(lineId))?.lots.map((row) => show(row.readyAt));
+    /** 초안을 화면처럼 한 건씩 등록하고, 그 라인들의 사출이 끝나는 예상 시각을 다시 읽는다. */
+    const save = async (result: Result, assembly: bigint, now: string, day = '2027-03-01') => {
+      for (const draft of result.drafts) await app.get(ProductionPlanService).create(draft, Number(id.user));
+      const [row] = (await read(assembly, now, day)).slice(-1);
+      return { statusCode: row.statusCode, shortageQty: row.parts[0].shortageQty, ends: row.parts[0].supplies.map((supply) => show(supply.expectedEndAt)) };
+    };
+
+    it('사출기를 고르는 대로 조립이 기다리는 시간과 빼도 되는 사출기를 내고, 초안을 저장하면 끊기지 않는다', async () => {
+      const [assembly, one, three, four] = [await line(), await line(), await line(), await line()];
+      const [a, b, part, other] = [await item('ASSEMBLY'), await item('ASSEMBLY'), await item('INJECTION'), await item('INJECTION')];
+      await component(a, part);
+      await link(part, one, three, four);
+      await plan(assembly, b, '2027-03-01', 600);
+      const target = await plan(assembly, a, '2027-03-01', 600);
+      await plan(four, other, '2027-03-01', 100);
+      const [first, second] = [await order(part, 450), await order(part, 1000)];
+
+      const alone = await distribute(target, part, '03-01 06:00', [one]);
+      expect([alone.shortageQty, lotsOn(alone, one), alone.assembly.waitMinutes, show(alone.assembly.expectedEndAt)]).toEqual([600, ['03-01 12:00', '03-01 16:00', '03-01 20:00'], 240, '03-01 22:00']);
+      expect(alone.assembly.waits.map((wait) => [show(wait.from), show(wait.to)])).toEqual([['03-01 14:00', '03-01 16:00'], ['03-01 18:00', '03-01 20:00']]);
+      const three3 = await distribute(target, part, '03-01 06:00', [one, three, four]);
+      expect([three3.assembly.waitMinutes, three3.unneededLineIds, show(three3.lines[2].freeAt)]).toEqual([0, [Number(four)], '03-01 10:00']);
+
+      const auto = await distribute(target, part, '03-01 06:00');
+      expect(auto.lines.map((row) => [row.productionLineId, row.selected, row.qty])).toEqual([[Number(one), true, 400], [Number(three), true, 200], [Number(four), false, 0]]);
+      expect([auto.assembly.waitMinutes, auto.unneededLineIds, auto.unplacedQty, auto.orderShortageQty]).toEqual([0, [], 0, 0]);
+      expect(auto.orders.map((row) => [row.productionOrderId, row.qty])).toEqual([[Number(first.production_order_id), 450], [Number(second.production_order_id), 150]]);
+      expect(auto.drafts.map((row) => [row.plannedLineId, row.productionOrderId, row.plannedQty])).toEqual([
+        [Number(one), Number(first.production_order_id), 400], [Number(three), Number(first.production_order_id), 50], [Number(three), Number(second.production_order_id), 150],
+      ]);
+      expect(await save(auto, assembly, '03-01 06:00')).toMatchObject({ statusCode: 'READY', shortageQty: 0 });
+      expect(await distribute(target, part, '03-01 06:00')).toMatchObject({ shortageQty: 0, drafts: [], assembly: { waitMinutes: 0 } });
+    });
+
+    it('준비를 시작한 교대와 LOT 을 시작한 교대로 초안을 나누고, ERP W/O 의 남은 수량까지만 초안을 만든다', async () => {
+      const [assembly, one] = [await line(), await line()];
+      const [a, part] = [await item('ASSEMBLY'), await item('INJECTION')];
+      await component(a, part);
+      await link(part, one);
+      const target = await plan(assembly, a, '2027-03-02', 600);
+      await order(part, 500);
+      const result = await distribute(target, part, '03-01 17:00');
+      expect(lotsOn(result, one)).toEqual(['03-01 23:00', '03-02 03:00', '03-02 07:00']);
+      expect(result.drafts.map((row) => [row.planDate, row.plannedShiftId, row.plannedQty])).toEqual([['2027-03-01', Number(id.day), 200], ['2027-03-01', Number(id.night), 300]]);
+      expect(result.orderShortageQty).toBe(100);
+      expect(await save(result, assembly, '03-01 17:00', '2027-03-02')).toEqual({ statusCode: 'SHORT', shortageQty: 100, ends: ['03-01 23:00', '03-02 05:00'] });
+    });
+
+    it('두 계획 사이의 빈 시간에는 다음 계획을 밀지 않을 만큼만 맡기고 나머지는 그 뒤에 맡긴다', async () => {
+      const [assembly, one] = [await line(), await line()];
+      const [a, part, other] = [await item('ASSEMBLY'), await item('INJECTION'), await item('INJECTION')];
+      await component(a, part);
+      await link(part, one);
+      const target = await plan(assembly, a, '2027-03-02', 600);
+      await plan(one, other, '2027-03-01', 100, id.night);
+      await order(part, 600);
+      // 다음 계획은 18시에 준비를 시작해 20~22시에 만든다. 그 뒤 22시에 다시 준비해 24시부터 만든다.
+      const result = await distribute(target, part, '03-01 06:00');
+      expect(lotsOn(result, one)).toEqual(['03-01 12:00', '03-01 16:00', '03-02 04:00']);
+      expect(await save(result, assembly, '03-01 06:00', '2027-03-02')).toEqual({ statusCode: 'READY', shortageQty: 0, ends: ['03-01 16:00', '03-02 04:00'] });
+    });
+
+    it('라인 연결이 없으면 품목-설비 연결, 그다음 Routing 공정의 설비로 라인을 찾고, 틀린 계획·부품·라인은 거절한다', async () => {
+      const [assembly, one, two] = [await line(), await line(), await line()];
+      const [a, part] = [await item('ASSEMBLY'), await item('INJECTION', null)];
+      await component(a, part);
+      const target = await plan(assembly, a, '2027-03-01', 200);
+      const process = await prisma.process.create({ data: { plant_id: id.plant, process_code: `${PREFIX}_PI`, process_name: 'PI', process_type_code: 'MACHINING' } });
+      await prisma.routing_operation.update({ where: { routing_operation_id: part.operationId }, data: { process_id: process.process_id } });
+      const [byProcess, byMap] = [one, two].map((lineId, index) => prisma.equipment.create({ data: {
+        plant_id: id.plant, equipment_code: `${PREFIX}_E${index}`, equipment_name: 'E', equipment_type_code: 'INJECTION', status_code: 'IN_SERVICE', production_line_id: lineId, process_id: index === 0 ? process.process_id : null,
+      } }));
+      await byProcess;
+      const fails = async (run: Promise<unknown>) => run.then(() => null, (error: { getResponse: () => { errors: { field: string; code: string }[] } }) => error.getResponse().errors.map((row) => [row.field, row.code]));
+      expect(await fails(distribute(target, part, '03-01 06:00'))).toEqual([['itemId', 'STATE_LOCKED']]);
+      await prisma.item.update({ where: { item_id: part.itemId }, data: { default_production_lot_size: 200 } });
+      const linesOf = async () => (await distribute(target, part, '03-01 06:00')).lines.map((row) => row.productionLineId);
+      expect(await linesOf()).toEqual([Number(one)]);
+      await prisma.item_resource_map.create({ data: { plant_id: id.plant, item_id: part.itemId, equipment_id: (await byMap).equipment_id } });
+      expect(await linesOf()).toEqual([Number(two)]);
+      // 예상 중단 50% 인 라인은 4시간짜리 LOT 에 8시간이 걸리고, 아래에 라인이 있는 묶음은 만들 수 있는 라인이 아니다.
+      await prisma.production_line.update({ where: { production_line_id: two }, data: { expected_stop_pct: 50 } });
+      expect(lotsOn(await distribute(target, part, '03-01 06:00'), two)).toEqual(['03-01 16:00']);
+      expect(await fails(distribute(target, part, '03-01 06:00', [one]))).toEqual([['lineIds', 'INVALID']]);
+      expect(await fails(distribute(target, a, '03-01 06:00'))).toEqual([['itemId', 'INVALID']]);
+      await prisma.production_line.update({ where: { production_line_id: one }, data: { parent_line_id: two } });
+      expect(await distribute(target, part, '03-01 06:00')).toMatchObject({ lines: [], unplacedQty: 200, drafts: [] });
+      expect(await fails(distribute(999_999_999n, part, '03-01 06:00'))).toEqual([['productionPlanId', 'INVALID']]);
+    });
   });
 });

@@ -26,6 +26,8 @@ export interface Part {
   stockQty: number;
   /** 새로 만들 때의 LOT 크기 — 품목 기본값, 없으면 그 품목을 마지막으로 배포한 W/O 의 값. */
   lotSize: number | null;
+  routingId: bigint;
+  processTypes: string[];
   /** 새로 만들 때의 속도와 준비 시간 — 표준 C/T 가 없으면 null. */
   make: Omit<NewSupply, 'lotSize'> | null;
 }
@@ -159,6 +161,7 @@ async function readPartItems(
     }, own.some((operation) => operation.mold_required));
     return [item.item_id, {
       itemId: item.item_id, itemCode: item.item_code, itemName: item.item_name, uomCode: item.uom.uom_code,
+      routingId: routingOf.get(item.item_id) as bigint, processTypes: shift.processTypes,
       stockQty: available.get(item.item_id)?.toNumber() ?? 0,
       lotSize: (item.default_production_lot_size ?? lastLotSize.get(item.item_id))?.toNumber() ?? null,
       make: bottleneck === null ? null : {
