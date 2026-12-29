@@ -11,6 +11,7 @@ import { TransferPlanSettleService } from './close-adjustment/transfer-plan-sett
 import { hasLiveInputs, hasLivePurges, startedByResultOnly, workOrdersWithResults } from './live-inputs';
 import { keepsReworkSourceLot } from './rework-source-lot';
 import { cancelPqcRequests } from './work-order-pqc-request';
+import { ReleaseMaterialRequest } from './release-material-request';
 import { assertVersion, lockWorkOrder } from './work-order-write.service';
 
 /** 계약 `WorkOrderCancel` — required 는 `reasonCode` 하나다. */
@@ -18,6 +19,15 @@ export interface WorkOrderCancel {
   reasonCode: string;
   /** ⛔ 받되 **버린다** — 담을 칸이 없고 `remarks` 에 덧붙이지도 않는다(§6-1 · 「알려둘 것」). */
   note?: string;
+}
+
+/** 취소가 커밋 «뒤»에 남기는 일 — `afterCancel` 에 넘긴다. */
+export interface CancelledWorkOrder {
+  workOrderId: bigint;
+  /** 닫은 이관 예정 — 받는 W/O 가 창고에서 다시 집는다. */
+  settled: SettledPlan[];
+  /** 함께 취소한 자재창고 요청의 품목 — 그 요청에 기대던 다른 W/O 의 부족분을 다시 요청한다(#538). */
+  itemIds: bigint[];
 }
 
 const STATUS_COLUMN = 'production.work_order.status_code';
@@ -46,29 +56,34 @@ export class WorkOrderCancelService {
     private readonly documentState: DocumentStateService,
     private readonly lots: LotLifecycleService,
     private readonly plans: TransferPlanSettleService,
+    private readonly materialRequests: ReleaseMaterialRequest,
   ) {}
 
-  async cancel(workOrderId: number, version: number, body: WorkOrderCancel, appUserId?: number): Promise<void> {
+  /** 돌려준 것은 멱등 트랜잭션까지 끝난 «뒤» `afterCancel` 에 넘긴다 — 재요청이 오래 걸려도 끝난 취소가 오류로 보이지 않게 한다. */
+  async cancel(workOrderId: number, version: number, body: WorkOrderCancel, appUserId?: number): Promise<CancelledWorkOrder> {
     assertNotBlank([['reasonCode', body.reasonCode]]);
     await assertCodeValues(this.prisma, [
       { field: 'reasonCode', value: body.reasonCode, groupCode: CANCEL_REASON_GROUP },
     ]);
-    const settled = await this.prisma.$transaction((tx) => this.commit(tx, workOrderId, version, body, appUserId, true));
-    await this.plans.repickReceivers(settled, appUserId ?? null);
+    return this.prisma.$transaction((tx) => this.commit(tx, workOrderId, version, body, appUserId, true));
   }
 
   /**
    * 호출자의 트랜잭션 안에서 취소한다 — 추적 시스템 연동(계정 없음 · `updated_by` 비움)과 편성 수정이 부른다.
-   * 돌려준 이관 예정은 커밋 «뒤» `repickReceivers` 에 넘긴다.
+   * 돌려준 것은 커밋 «뒤» `afterCancel` 에 넘긴다.
    */
-  async cancelWithin(tx: Tx, workOrderId: number, body: WorkOrderCancel, appUserId?: number): Promise<SettledPlan[]> {
+  async cancelWithin(tx: Tx, workOrderId: number, body: WorkOrderCancel, appUserId?: number): Promise<CancelledWorkOrder> {
     await assertCodeValues(tx, [{ field: 'reasonCode', value: body.reasonCode, groupCode: CANCEL_REASON_GROUP }]);
     return this.commit(tx, workOrderId, undefined, body, appUserId, false);
   }
 
-  /** 취소한 W/O 가 보내기로 했던 자재를 받는 W/O 가 창고에서 다시 집게 한다 — 커밋 뒤에 부른다. */
-  repickReceivers(settled: SettledPlan[], appUserId: number | null): Promise<void> {
-    return this.plans.repickReceivers(settled, appUserId);
+  /**
+   * 커밋 «뒤»에 부른다 — 취소한 W/O 가 보내기로 했던 자재를 받는 W/O 가 창고에서 다시 집게 하고,
+   * 함께 취소한 자재창고 요청에 기대던 W/O 의 부족분을 새로 요청한다(#538).
+   */
+  async afterCancel(cancelled: readonly CancelledWorkOrder[], appUserId: number | null): Promise<void> {
+    await this.plans.repickReceivers(cancelled.flatMap((row) => row.settled), appUserId);
+    await this.materialRequests.afterCancel(cancelled, appUserId);
   }
 
   private async commit(
@@ -78,7 +93,7 @@ export class WorkOrderCancelService {
     body: WorkOrderCancel,
     appUserId: number | undefined,
     guarded: boolean,
-  ): Promise<SettledPlan[]> {
+  ): Promise<CancelledWorkOrder> {
     const locked = await lockWorkOrder(tx, workOrderId);
     assertVersion(locked, version);
     // ⛔ 400 이다 — `COMPLETED`·`CLOSED` 는 `from` 밖이라 여기서 `STATE_LOCKED` 로 걸린다.
@@ -98,13 +113,14 @@ export class WorkOrderCancelService {
       },
     });
     await settleWorkOrderRequests(tx, this.documentState, { workOrderId: BigInt(workOrderId), reason: 'WO_CANCELLED', appUserId: appUserId ?? null });
-    await settleDemandRequests(tx, this.documentState, { workOrderId: BigInt(workOrderId), reason: 'WO_CANCELLED', appUserId: appUserId ?? null });
+    const itemIds = await settleDemandRequests(tx, this.documentState, { workOrderId: BigInt(workOrderId), reason: 'WO_CANCELLED', appUserId: appUserId ?? null });
     await cancelPqcRequests(tx, this.documentState, BigInt(workOrderId), appUserId ?? null);
     // 이관 예정 — 보내는 쪽으로 잡힌 것은 받는 W/O 가 창고에서 다시 집게 돌려주고(커밋 뒤), 받는 쪽으로 잡힌 것은 닫기만 한다.
     const actor = { appUserId: appUserId ?? null, workerId: null };
-    const sent = await this.plans.within(tx, { from: BigInt(workOrderId) }, 'SENDER_CANCELLED', actor);
+    const settled = await this.plans.within(tx, { from: BigInt(workOrderId) }, 'SENDER_CANCELLED', actor);
     await this.plans.within(tx, { to: BigInt(workOrderId) }, 'RECEIVER_CLOSED', actor);
 
+    const cancelled = { workOrderId: BigInt(workOrderId), settled, itemIds };
     const slots = await tx.lot.findMany({
       where: {
         source_type_code: WORK_ORDER_LOT_SOURCE,
@@ -113,7 +129,7 @@ export class WorkOrderCancelService {
       },
       select: { lot_id: true },
     });
-    if (slots.length === 0) return sent;
+    if (slots.length === 0) return cancelled;
     await this.lots.moveWithin(tx, {
       lotIds: slots.map((slot) => slot.lot_id),
       action: CANCEL_ACTION,
@@ -121,7 +137,7 @@ export class WorkOrderCancelService {
       sourceDocumentId: BigInt(workOrderId),
       changedAt,
     });
-    return sent;
+    return cancelled;
   }
 }
 

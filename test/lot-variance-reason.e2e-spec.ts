@@ -49,6 +49,7 @@ describe('LOT 미달 사유 보존 (e2e)', () => {
   it('미달로 완료한 LOT 의 사유는 W/O 를 정상 마감해도 LOT 에 남는다 — W/O 칸은 마감 창 기본값이었다가 정상 마감에 비워진다', async () => {
     const { workOrderId, slots: [short, long] } = await fx.released('x_10', 100, 2);
     await recorded(workOrderId, short.lot_id, 80);
+    await prisma.lot.update({ where: { lot_id: long.lot_id }, data: { initial_qty: 120 } });
     await recorded(workOrderId, long.lot_id, 120);
 
     const completed = await complete(short.lot_id, 'MATERIAL_SHORTAGE').expect(200);
