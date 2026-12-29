@@ -20173,7 +20173,7 @@
      "dueOn": {
       "type": "string",
       "format": "date",
-      "description": "자동 최종 마감 날짜(공장 현지) = POP 마감일(취소면 취소일) + 공장 정책 일수 + 1. OFF 면 키가 없다",
+      "description": "자동 최종 마감 날짜(공장 현지) = POP 마감일(취소면 취소일) + 공장 정책 일수(1 = 다음 날 · 정책이 없으면 1). OFF 면 키가 없다",
       "example": "2026-12-24"
      },
      "reasons": {
@@ -20450,7 +20450,7 @@
        "null"
       ],
       "format": "date",
-      "description": "자동 최종 마감 날짜(공장 현지) = POP 마감일 + 공장 정책 일수(기본 2) + 1. 취소된 W/O 는 취소일부터 센다. 정책 0(끔)이거나 POP 마감 전이거나 취소된 W/O 에 나간 자재가 없으면 null",
+      "description": "자동 최종 마감 날짜(공장 현지) = POP 마감일 + 공장 정책 일수(정책이 없으면 1 = 다음 날). 취소된 W/O 는 취소일부터 센다. 정책 0(끔)이거나 POP 마감 전이거나 취소된 W/O 에 나간 자재가 없으면 null",
       "example": "2026-11-30"
      },
      "lastAutoFinalizeAttempt": {

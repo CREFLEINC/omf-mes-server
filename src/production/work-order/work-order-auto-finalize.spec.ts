@@ -4,12 +4,13 @@ import { WorkOrderAutoFinalizeRunner } from './work-order-auto-finalize.runner';
 const HANOI = 'Asia/Ho_Chi_Minh';
 
 describe('자동 최종 마감 날짜 판정 (피처 017 T035)', () => {
-  it('Q16·US5-1 「closed_at 현지 날짜 + 일수 < 오늘 현지 날짜」 — 11-27 + 2 → 11-29 아님·11-30 맞음', () => {
+  it('마감일 + 일수 — 11-27 마감 · 일수 1 → 당일 아님 · 다음 날 맞음, 일수 2 → 11-29', () => {
     const closedAt = new Date('2026-11-27T03:00:00.000Z');
-    expect(autoFinalizeOn(closedAt, HANOI, 2)).toBe('2026-11-30');
-    expect(autoFinalizeDue(closedAt, HANOI, 2, '2026-11-29')).toBe(false);
-    expect(autoFinalizeDue(closedAt, HANOI, 2, '2026-11-30')).toBe(true);
-    expect(autoFinalizeDue(closedAt, HANOI, 2, '2026-12-01')).toBe(true);
+    expect(autoFinalizeOn(closedAt, HANOI, 1)).toBe('2026-11-28');
+    expect(autoFinalizeDue(closedAt, HANOI, 1, '2026-11-27')).toBe(false);
+    expect(autoFinalizeDue(closedAt, HANOI, 1, '2026-11-28')).toBe(true);
+    expect(autoFinalizeDue(closedAt, HANOI, 1, '2026-12-01')).toBe(true);
+    expect(autoFinalizeOn(closedAt, HANOI, 2)).toBe('2026-11-29');
   });
 
   it('Q16·US5-2 일수 0 은 끔 · 마감 전이면 날짜가 없다', () => {
@@ -19,8 +20,8 @@ describe('자동 최종 마감 날짜 판정 (피처 017 T035)', () => {
   });
 
   it('시간대 경계 — UTC 17시 전후(하노이 자정)로 현지 마감일이 갈린다', () => {
-    expect(autoFinalizeOn(new Date('2026-11-27T16:59:00.000Z'), HANOI, 2)).toBe('2026-11-30');
-    expect(autoFinalizeOn(new Date('2026-11-27T17:00:00.000Z'), HANOI, 2)).toBe('2026-12-01');
+    expect(autoFinalizeOn(new Date('2026-11-27T16:59:00.000Z'), HANOI, 1)).toBe('2026-11-28');
+    expect(autoFinalizeOn(new Date('2026-11-27T17:00:00.000Z'), HANOI, 1)).toBe('2026-11-29');
   });
 
   it('달력 날짜 더하기 — 달·해를 넘는다', () => {
