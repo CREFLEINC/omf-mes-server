@@ -194,11 +194,21 @@ SQL_FILE=seed/mes-pl11-line-equipment-mold.sql seed/load-mes-initial-data.sh
 
 - 넣지 않은 것: 매각 설비 7대, Code No 가 빈 금형 73벌, 코드와 차수가 같은 두 벌짜리 금형 2쌍(KM14036 #1 · MW61-00021C 1).
 - Cavity 8X8(5벌) · 2X1X4(13벌)는 뜻이 애매해 1로 넣었다(사용자 결정). SQL 주석에 원본 표기가 있다 — 화면에서 고친다.
-- 설비 사양(제조사 · 모델 · 형체력 · S/N 등)은 담을 칸이 없어 SQL 주석에 제조사 · 모델 · 형체력만 남겼다.
+- 설비 사양 중 제조사 · S/N 등은 담을 칸이 없다. 사출기의 톤수 · 모델명은 아래 파일이 넣는다. 프레스의 형체력 · 모델은 SQL 주석에만 있다.
 - OA 라인 사출기 2대(77 · 78호기)도 PL11 로 넣었다. 77호기 자산코드는 매각된 49호기와 같다.
 - ADT 금형의 「폐기대상」 · 「노후」 · 등급은 담을 칸이 없다. 폐기된 것이 아니므로 운용으로 넣었다.
 - 품목-금형 · 품목-설비 연결은 넣지 않는다.
 - SQL로 넣으므로 API가 남기는 감사 기록(`audit_event`)이 없다.
+
+### 사출기 톤수 · 모델명
+
+`mes-pl11-injection-machine-spec.sql`은 「설비 이력 리스트」의 압착력 · model 로 PL11 사출기 73대의 톤수 · 모델명을 채운다.
+설비가 이미 있는 DB 에는 이 파일만, 새 DB 에는 위 설비 시드 다음에 돌린다. 빈 칸만 채우므로 화면에서 고친 값을 덮지 않는다.
+
+```bash
+SQL_FILE=seed/mes-pl11-injection-machine-spec.sql seed/load-mes-initial-data.sh --dry-run
+SQL_FILE=seed/mes-pl11-injection-machine-spec.sql seed/load-mes-initial-data.sh
+```
 
 ## 시나리오·교육용 데이터
 
