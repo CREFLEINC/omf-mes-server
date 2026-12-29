@@ -22,7 +22,7 @@ describe('LOT 을 고르지 않은 양품 (e2e)', () => {
     configureApp(app, 'api');
     await app.init();
     prisma = app.get(PrismaService);
-    fx = new WipLotFixture(app, prisma, 'DEFLOT', ['W-01-10']);
+    fx = new WipLotFixture(app, prisma, 'DEFLOT', ['W-01-10', 'P-02-06']);
     await fx.setup();
   }, 120_000);
 
@@ -48,6 +48,7 @@ describe('LOT 을 고르지 않은 양품 (e2e)', () => {
       .set('If-Match', String(version)).send({}).expect(200);
     expect((await prisma.lot.findUniqueOrThrow({ where: { lot_id: lot.lot_id } })).lifecycle_status_code).toBe('ACTIVE');
 
+    await fx.complete(lot.lot_id, '2026-11-25T04:30:00.000Z').expect(200);
     const { warehouse_id: warehouseId } = await prisma.location.findUniqueOrThrow({ where: { location_id: fx.ids.location } });
     await fx.http().post('/api/logistics/goods-receipts').set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).send({
       receiptTypeCode: 'PRODUCT', plantId: Number(fx.ids.plant), warehouseId: Number(warehouseId), receiptDatetime: '2026-11-25T05:00:00.000Z', businessDate: '2026-11-25',

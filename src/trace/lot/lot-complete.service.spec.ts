@@ -252,21 +252,17 @@ describe('생산 LOT 완료 (I-7 PR ④)', () => {
     expect(none.lotUpdates).toEqual([]);
   });
 
-  it('완료 — 마감된 W/O 의 LOT 을 «미달»로 완료하면 400 이고 500 이 아니다(트리거를 앞당겨 막는다)', async () => {
+  it('완료 — 마감된 W/O 의 LOT 을 «미달»로 완료하면 사유를 LOT 에만 적는다(W/O 를 고치면 트리거가 500 을 낸다)', async () => {
     const harness = stub({
       initialQty: 50,
       allocated: 30,
       workOrder: { closed_at: new Date('2026-09-06T02:00:00.000Z') },
     });
 
-    const caught = await harness.service
-      .complete(LOT_ID, body({ completionVarianceReasonCode: 'MATERIAL_SHORTAGE' }), context())
-      .catch((e: unknown) => e);
+    await harness.service.complete(LOT_ID, body({ completionVarianceReasonCode: 'MATERIAL_SHORTAGE' }), context());
 
-    // `trg_work_order_closed_immutable`(BEFORE UPDATE)이 던지면 500 이 샌다.
-    expect(errorsOf(caught)).toMatchObject([{ code: ERROR_CODE.STATE_LOCKED }]);
     expect(harness.workOrderUpdates).toEqual([]);
-    expect(harness.lotUpdates).toEqual([]);
+    expect(harness.lotUpdates).toEqual([expect.objectContaining({ completion_variance_reason_code: 'MATERIAL_SHORTAGE' })]);
   });
 
   it('완료 — 정상이면 `work_order` 를 UPDATE 하지 않아 마감된 W/O 에서도 통과한다', async () => {

@@ -43,7 +43,6 @@ export const LOT_VI: Readonly<Record<string, string>> = {
   '실적이 배분되지 않은 LOT 은 완료할 수 없습니다.': 'Không thể hoàn thành LOT chưa được phân bổ kết quả.',
   '작업자를 찾을 수 없습니다.': 'Không tìm thấy công nhân.',
   '원천 MES W/O 가 없습니다.': 'Không có MES W/O nguồn.',
-  '마감된 MES W/O 의 LOT 은 미달로 완료할 수 없습니다.': 'LOT của MES W/O đã đóng thì không hoàn thành thiếu được.',
   '계획 수량에 미달한 완료는 사유가 필요합니다.': 'Hoàn thành thiếu so với số lượng kế hoạch thì cần lý do.',
   '정상·초과 완료에는 사유를 담지 않습니다.': 'Hoàn thành bình thường hoặc vượt thì không nhập lý do.',
   '조정 수량은 0 일 수 없습니다.': 'Số lượng điều chỉnh không được bằng 0.',

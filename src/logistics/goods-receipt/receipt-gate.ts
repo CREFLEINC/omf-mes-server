@@ -101,6 +101,8 @@ export async function assertNotPurchaseInbound(db: Pick<PrismaService, 'lot'>, i
 /**
  * 입하 LOT 의 문 셋 — 입고 상한 · 불량은 불량창고만 · IQC 합격 전 금지. 입하와 무관한 LOT 은 지나간다.
  * ⛔ 그 앞에 반제품 — 공정 반제품 LOT 은 다음 공정에 투입하는 것이지 입고하지 않는다(피처 016 FR-004).
+ * ⛔ 완료하지 않은 생산 LOT 도 막는다 — 창고로 간 LOT 이 POP 의 현재 LOT 으로 남는다(사용자 결정 2026-12-18). W/O 가 마감됐어도
+ *    막는다 — 덜 찬 LOT 은 다음 교대가 이어 채우거나 미달로 완료한 뒤에 입고한다(사용자 결정 2026-12-29).
  */
 export async function inboundGate(
   db: Prisma.TransactionClient,
@@ -115,7 +117,7 @@ export async function inboundGate(
     errors.push(field(`${at}.lotId`, ERROR_CODE.INVALID, '반제품 LOT 은 제품 입고할 수 없습니다.'));
     return;
   }
-  if (await isUncompletedProduction(db, lot)) {
+  if (lot.source_type_code === WORK_ORDER_LOT_SOURCE && lot.completed_at === null) {
     errors.push(field(`${at}.lotId`, ERROR_CODE.STATE_LOCKED, 'POP 에서 LOT 완료(라벨 스캔)를 하지 않은 생산 LOT 은 입고할 수 없습니다.'));
     return;
   }
@@ -151,16 +153,6 @@ export async function inboundGate(
       errors.push(field(`${at}.lotId`, ERROR_CODE.STATE_LOCKED, 'IQC 수입검사 합격 전인 LOT 은 입고할 수 없습니다.'));
     }
   }
-}
-
-/**
- * POP 완료 스캔을 빠뜨린 생산 LOT 인가 — 그대로 입고되면 창고에 간 LOT 이 POP 의 현재 LOT 으로 남아 다음 LOT 으로 못 넘어간다
- * (사용자 결정 2026-12-18). ⛔ 마감된 W/O 는 막지 않는다 — 마감 뒤에는 미달 LOT 을 완료할 수 없어 재고가 재공에 갇힌다.
- */
-async function isUncompletedProduction(db: Prisma.TransactionClient, lot: InboundGateLot): Promise<boolean> {
-  if (lot.source_type_code !== WORK_ORDER_LOT_SOURCE || lot.completed_at !== null) return false;
-  const workOrder = await db.work_order.findUnique({ where: { work_order_id: lot.source_id }, select: { closed_at: true } });
-  return workOrder !== null && workOrder.closed_at === null;
 }
 
 /**
