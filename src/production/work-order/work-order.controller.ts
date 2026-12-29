@@ -42,6 +42,7 @@ import { WorkOrderWorkLogService } from './work-order-work-log.service';
 import { finalClosePreview } from './final-close-preview';
 import { WipCandidateQuery, wipCandidates } from './wip-candidates';
 import { WorkOrderFinalizeService } from './work-order-finalize.service';
+import { LotResize, LotResizeContext, LotResizeResult, WorkOrderLotResizeService } from './work-order-lot-resize.service';
 import { WorkOrderListQuery } from './work-order-list-where';
 import { WorkOrderDetailQuery, WorkOrderListResponse, WorkOrderQueryService } from './work-order-query.service';
 import { WorkOrderResourcePlanCreate, WorkOrderResourcePlanService } from './work-order-resource-plan.service';
@@ -75,6 +76,7 @@ export class WorkOrderController {
     private readonly finalizes: WorkOrderFinalizeService,
     private readonly cancels: WorkOrderCancelService,
     private readonly resourcePlans: WorkOrderResourcePlanService,
+    private readonly lotSizes: WorkOrderLotResizeService,
     private readonly dailyResults: WorkOrderDailyResultsService,
     private readonly workLogs: WorkOrderWorkLogService,
     private readonly idempotency: IdempotencyService,
@@ -331,6 +333,20 @@ export class WorkOrderController {
     }, FAMILY_CONFLICT_CODE);
   }
 
+  /** LOT 크기 바꾸기 — 포장 기준이 바뀌면 POP 실적 화면에서 부른다. */
+  @Post(':workOrderId/lots\\:resize')
+  @Contract('POST /production/work-orders/{workOrderId}/lots:resize')
+  @TerminalAccess(['POP'], assertTerminalProductionScope)
+  @HttpCode(HttpStatus.OK)
+  resizeLots(
+    @Req() request: Request,
+    @Param('workOrderId', ParseIntPipe) workOrderId: number,
+    @Body() body: LotResize,
+  ): Promise<LotResizeResult> {
+    const context = lotContext(request, 'POST /production/work-orders/{workOrderId}/lots:resize');
+    return runIdempotent(this.idempotency, request, HttpStatus.OK, () => this.lotSizes.resize(workOrderId, body, context), FAMILY_CONFLICT_CODE);
+  }
+
   @Get(':workOrderId/resource-plans')
   @Contract('GET /production/work-orders/{workOrderId}/resource-plans')
   async resourcePlanList(@Param('workOrderId', ParseIntPipe) workOrderId: number): Promise<{ items: WorkOrderResourcePlanView[] }> {
@@ -399,6 +415,18 @@ function closeActor(request: Request): WorkOrderCloseActor {
   if (session !== undefined) return { appUserId: session.userId };
   const workerNo = request.headers['x-worker-no'];
   return { workerNo: typeof workerNo === 'string' ? workerNo : undefined };
+}
+
+function lotContext(request: Request, operationKey: string): LotResizeContext {
+  const workerNo = request.headers['x-worker-no'];
+  const terminal = currentTerminal(request);
+  return {
+    workerNo: typeof workerNo === 'string' ? workerNo : undefined,
+    appUserId: currentSession(request)?.userId,
+    ...(terminal === undefined || typeof workerNo !== 'string' ? {} : { terminalAudit: {
+      workerNo, terminalId: terminal.terminalId, plantId: terminal.plantId, correlationId: String(request.headers['idempotency-key']), operationKey,
+    } }),
+  };
 }
 
 /** 선발행 슬롯의 `created_by` 가 NOT NULL 이라 세션이 반드시 필요하다(`lot.controller.ts` 선례). */

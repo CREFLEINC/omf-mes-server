@@ -165,10 +165,13 @@ export async function assertQtyScale(db: Pick<Prisma.TransactionClient, 'uom'>, 
     ...(body.lotAllocations ?? []).map((row): [string, number] => ['lotAllocations', row.allocatedQty]),
     ...(body.defects ?? []).map((row): [string, number] => ['defects', row.qty]),
   ];
-  const over = values.find(([, qty]) => qty !== undefined && new Prisma.Decimal(qty).decimalPlaces() > uom.decimal_scale);
-  if (over === undefined) return;
+  for (const [name, qty] of values) if (qty !== undefined) assertScale(name, qty, uom);
+}
+
+export function assertScale(name: string, qty: number, uom: { uom_code: string; decimal_scale: number }): void {
   const scale = uom.decimal_scale;
-  throw one(field(over[0], ERROR_CODE.RANGE, scale === 0 ? `${uom.uom_code} 단위는 정수로만 적을 수 있습니다.` : `소수 ${scale}자리까지 적을 수 있습니다.`));
+  if (new Prisma.Decimal(qty).decimalPlaces() <= scale) return;
+  throw one(field(name, ERROR_CODE.RANGE, scale === 0 ? `${uom.uom_code} 단위는 정수로만 적을 수 있습니다.` : `소수 ${scale}자리까지 적을 수 있습니다.`));
 }
 
 export function assertNotClosed(statusCode: string): void {
