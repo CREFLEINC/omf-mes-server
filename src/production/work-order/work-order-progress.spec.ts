@@ -92,14 +92,22 @@ describe('누계에서 정정된 원본 제외 (I-7 PR ③)', () => {
 });
 
 describe('마감 사유 추천 (사용자 결정 2026-12-21)', () => {
-  const HANOI = { timezone: 'Asia/Ho_Chi_Minh' };
+  const HANOI = { timezone: 'Asia/Ho_Chi_Minh', unfilledLot: false };
   const at = (iso: string) => new Date(iso);
   const suggest = (orderQty: number, goodQty: number, overrides: Partial<ProgressInput>) =>
-    progressOf(input(orderQty, goodQty, { reasonTimezone: HANOI, ...overrides })).suggestedVarianceReasonCode;
+    progressOf(input(orderQty, goodQty, { reasonBasis: HANOI, ...overrides })).suggestedVarianceReasonCode;
 
   it('초과면 초과 생산이다 — 날짜와 상관없다', () => {
     expect(suggest(2500, 2700, { plannedEndAt: null })).toBe('OVER_PRODUCTION');
     expect(suggest(2500, 2700, { plannedEndAt: at('2026-12-30T10:00:00.000Z'), now: at('2026-12-21T09:00:00.000Z') })).toBe('OVER_PRODUCTION');
+  });
+
+  it('미달이고 채우다 만 LOT 이 있으면 날짜와 상관없이 교대 종료, 초과면 그래도 초과 생산이다', () => {
+    const reasonBasis = { ...HANOI, unfilledLot: true };
+    const dates = { now: at('2026-12-21T09:00:00.000Z'), plannedEndAt: at('2026-12-22T03:00:00.000Z') };
+    expect(suggest(672, 400, { reasonBasis, ...dates })).toBe('SHIFT_END');
+    expect(suggest(672, 400, { reasonBasis, plannedEndAt: null })).toBe('SHIFT_END');
+    expect(suggest(672, 700, { reasonBasis, ...dates })).toBe('OVER_PRODUCTION');
   });
 
   it('미달이고 오늘이 계획 종료일 전이면 생산계획 변경, 당일·이후·종료 없음이면 기타다', () => {
@@ -116,7 +124,7 @@ describe('마감 사유 추천 (사용자 결정 2026-12-21)', () => {
   });
 
   it('정상이면 키가 없고, 공장 시간대를 주지 않은 집계(목록·실적 응답)에도 키가 없다', () => {
-    expect(Object.keys(progressOf(input(2500, 2500, { reasonTimezone: HANOI })))).not.toContain('suggestedVarianceReasonCode');
+    expect(Object.keys(progressOf(input(2500, 2500, { reasonBasis: HANOI })))).not.toContain('suggestedVarianceReasonCode');
     expect(Object.keys(progressOf(input(2500, 2700)))).not.toContain('suggestedVarianceReasonCode');
   });
 });

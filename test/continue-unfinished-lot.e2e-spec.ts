@@ -47,10 +47,10 @@ describe('앞 W/O 가 채우다 만 LOT 이어 채우기 (e2e)', () => {
   const current = async (workOrderId: bigint) => (await fx.listLots({ workOrderId: Number(workOrderId), currentOnly: true }).expect(200)).body.items[0];
   const filled = async (lotId: bigint) => (await fx.http().get(`/api/trace/lots/${lotId}?withProgress=true`).set('Cookie', fx.cookie).expect(200)).body.lot;
 
-  async function close(workOrderId: bigint): Promise<void> {
+  async function close(workOrderId: bigint, reasonCode = 'MATERIAL_SHORTAGE'): Promise<void> {
     const { version_no: version } = await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: workOrderId } });
     await fx.http().post(`/api/production/work-orders/${workOrderId}:close`).set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID())
-      .set('If-Match', String(version)).send({ remainderDispositionCode: 'CARRY_OVER', reasonCode: 'MATERIAL_SHORTAGE' }).expect(200);
+      .set('If-Match', String(version)).send({ remainderDispositionCode: 'CARRY_OVER', reasonCode }).expect(200);
   }
 
   /** 주간 W/O 가 672 중 400 을 채우고 마감한 LOT 과, 그다음 야간 W/O. */
@@ -229,6 +229,25 @@ describe('앞 W/O 가 채우다 만 LOT 이어 채우기 (e2e)', () => {
     await fx.result(night.workOrderId, day.lots[0].lot_id, 272, NIGHT_AT).expect(201);
 
     expect((await filled(day.lots[0].lot_id)).statusCode).toBe('INSPECTION_PENDING');
+  });
+
+  it('LOT 을 채우다 만 W/O 의 마감 사유는 교대 종료로 추천한다 — 이어받은 LOT 도 같고, LOT 이 딱 떨어지거나 완료하면 추천하지 않는다', async () => {
+    const suggested = async (workOrderId: bigint) => (await fx.http().get(`/api/production/work-orders/${workOrderId}`).set('Cookie', fx.cookie).expect(200))
+      .body.progress.suggestedVarianceReasonCode;
+    const day = await workOrder(1344);
+    await fx.result(day.workOrderId, day.lots[0].lot_id, 672, DAY_AT).expect(201);
+    expect(await suggested(day.workOrderId)).not.toBe('SHIFT_END');
+    await fx.complete(day.lots[0].lot_id, DAY_AT).expect(200);
+    await fx.result(day.workOrderId, day.lots[1].lot_id, 400, DAY_AT).expect(201);
+    expect(await suggested(day.workOrderId)).toBe('SHIFT_END');
+    await close(day.workOrderId, 'SHIFT_END');
+    expect((await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: day.workOrderId } })).completion_variance_reason_code).toBe('SHIFT_END');
+
+    const night = await workOrder(1344);
+    await fx.result(night.workOrderId, day.lots[1].lot_id, 100, NIGHT_AT).expect(201);
+    expect(await suggested(night.workOrderId)).toBe('SHIFT_END');
+    await completeShort(day.lots[1].lot_id).expect(200);
+    expect(await suggested(night.workOrderId)).not.toBe('SHIFT_END');
   });
 
   /** 마감된 W/O 는 트리거가 고치지 못하게 막는다 — 조건 하나만 다른 앞 W/O 를 만들려고 잠시 끈다. */
