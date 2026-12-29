@@ -4,7 +4,7 @@ import { Prisma } from '@prisma/client';
 import { recordTerminalWorkerAudit, type TerminalWorkerAuditActor } from '../../audit/terminal-worker-audit';
 import { ERROR_CODE, field, one } from '../../common/errors';
 import { resolveWorkerId } from '../../common/master';
-import { PRODUCED_LOT_TYPES, Tx, WORK_ORDER_LOT_SOURCE, continuableLotIds, liveAllocatedQty } from '../../core/lot';
+import { PRODUCED_LOT_TYPES, Tx, WORK_ORDER_LOT_SOURCE, continuableLotIds, hasCurrentLot, liveAllocatedQty } from '../../core/lot';
 import { PrismaService } from '../../prisma/prisma.service';
 import { assertScale } from '../production-result/production-result-rules';
 import { lockLots } from '../production-result/result-correct-lots';
@@ -82,11 +82,11 @@ export class WorkOrderLotResizeService {
     const own: Prisma.lotWhereInput = {
       source_type_code: WORK_ORDER_LOT_SOURCE, source_id: workOrderId, lot_type_code: { in: [...PRODUCED_LOT_TYPES] }, completed_at: null,
     };
-    const candidates = await tx.lot.findMany({ where: own, select: { lot_id: true } });
     if (currentLotId === null) {
-      if (candidates.length > 0 || (await continuableLotIds(tx, workOrderId)).length > 0) throw one(field('currentLotId', ERROR_CODE.INVALID, LOT_CHANGED));
+      if (await hasCurrentLot(tx, workOrderId)) throw one(field('currentLotId', ERROR_CODE.INVALID, LOT_CHANGED));
       return [];
     }
+    const candidates = await tx.lot.findMany({ where: own, select: { lot_id: true } });
     await lockLots(tx, [...candidates.map((lot) => lot.lot_id), currentLotId]);
     const inherited = await continuableLotIds(tx, workOrderId, [currentLotId]);
     const lots = await tx.lot.findMany({

@@ -14,6 +14,12 @@ export interface PlannedAllocation {
   uomId: bigint;
 }
 
+/** 배분이 없던 실적에 양품을 넣을 LOT — 고른 LOT 이거나 새로 만들 LOT 이다. 새 LOT 은 쓸 자리가 맞을 때만 만든다. */
+export interface ChosenLot {
+  field: 'lotId' | 'newLot';
+  lotId: () => Promise<bigint>;
+}
+
 /** 정정본의 배분과, 지금 배분에서 바뀌는 LOT·그 차이(정정 뒤 − 지금). 재공 재고는 이 차이만큼 움직인다. */
 export interface AllocationPlan {
   rows: PlannedAllocation[];
@@ -32,7 +38,7 @@ interface AllocationRow {
  * 양품이 그대로면(사유만·불량만 정정) 지금 배분을 그대로 옮긴다 — LOT 수량이 바뀌지 않는다.
  * 양품이 바뀌면 `correctedAllocationTotal` 을 원본이 배분한 LOT 에 같은 비율로 나눈다. 비율은 체인에서 배분 합이 0 보다 큰
  * 가장 가까운 실적의 것이다 — 0 으로 정정된 실적을 다시 정정해도 처음 비율이 살아 있게. 그런 실적이 없으면 지금 LOT 에 0 을 쓴다.
- * 체인에 배분이 하나도 없고 양품 0 이던 실적에 양품이 생기면 `chosenLotId`(그 W/O 의 슬롯)에 정정 양품 전량을 배분한다 — 그때만 받는다.
+ * 체인에 배분이 하나도 없고 양품 0 이던 실적에 양품이 생기면 `chosen`(그 W/O 의 슬롯)에 정정 양품 전량을 배분한다 — 그때만 받는다.
  * 양품이 있었는데 배분하지 않은 실적은 배분 없이 둔다.
  * `changed` 는 수량이 바뀌는 LOT — 지금 센 현재 배분과 비교한다.
  */
@@ -40,13 +46,13 @@ export async function planAllocations(
   tx: Tx,
   target: { productionResultId: bigint; workOrderId: bigint; uomId: bigint; keepsSourceLot: boolean },
   goodQty: { before: Prisma.Decimal; after: Prisma.Decimal },
-  chosenLotId: bigint | undefined,
+  chosen: ChosenLot | undefined,
 ): Promise<AllocationPlan> {
   const chain = await allocationChain(tx, target.productionResultId);
   const current = chain.find((rows) => rows.length > 0);
-  if (current === undefined) return firstAllocation(tx, target, goodQty, chosenLotId);
-  if (chosenLotId !== undefined) {
-    throw one(field('lotId', ERROR_CODE.INVALID, '이미 LOT 에 배분된 실적은 그 LOT 들에 같은 비율로 나눕니다 — LOT 을 고르지 않습니다.'));
+  if (current === undefined) return firstAllocation(tx, target, goodQty, chosen);
+  if (chosen !== undefined) {
+    throw one(field(chosen.field, ERROR_CODE.INVALID, '이미 LOT 에 배분된 실적은 그 LOT 들에 같은 비율로 나눕니다 — LOT 을 고르지 않습니다.'));
   }
   if (goodQty.after.equals(goodQty.before)) {
     return { rows: current.map((row) => ({ lotId: row.lot_id, qty: row.allocated_qty, uomId: row.uom_id })), changed: [], deltas: [] };
@@ -76,18 +82,19 @@ async function firstAllocation(
   tx: Tx,
   target: { workOrderId: bigint; uomId: bigint; keepsSourceLot: boolean },
   goodQty: { before: Prisma.Decimal; after: Prisma.Decimal },
-  chosenLotId: bigint | undefined,
+  chosen: ChosenLot | undefined,
 ): Promise<AllocationPlan> {
   if (target.keepsSourceLot || !goodQty.before.isZero() || !goodQty.after.greaterThan(0)) {
-    if (chosenLotId !== undefined) {
-      throw one(field('lotId', ERROR_CODE.INVALID, 'LOT 은 양품이 없던 실적에 양품을 넣을 때만 고릅니다.'));
+    if (chosen !== undefined) {
+      throw one(field(chosen.field, ERROR_CODE.INVALID, 'LOT 은 양품이 없던 실적에 양품을 넣을 때만 고릅니다.'));
     }
     return { rows: [], changed: [], deltas: [] };
   }
-  if (chosenLotId === undefined) {
+  if (chosen === undefined) {
     throw one(field('lotId', ERROR_CODE.REQUIRED,
       '양품이 없던 실적에 양품을 넣으려면 배분할 생산 LOT 을 골라야 합니다(예: 양품·불량 재판정으로 불량을 양품으로 돌릴 때).'));
   }
+  const chosenLotId = await chosen.lotId();
   const [slot] = await usableLots(tx, target.workOrderId, [chosenLotId]);
   if (slot === undefined) throw one(field('lotId', ERROR_CODE.INVALID, NOT_USABLE_LOT));
   if (slot.lifecycle_status_code === 'VOIDED') throw one(field('lotId', ERROR_CODE.STATE_LOCKED, '폐번된 LOT 에는 배분할 수 없습니다.'));

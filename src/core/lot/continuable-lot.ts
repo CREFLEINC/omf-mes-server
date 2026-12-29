@@ -42,3 +42,15 @@ export async function continuableLotIds(
      ORDER BY l.lot_id`;
   return rows.map((row) => row.lot_id);
 }
+
+/** 이 W/O 에 지금 채울 LOT 이 있는가 — 자기 미완료 LOT 이나 이어 채울 앞 W/O 의 LOT. `GET /trace/lots?currentOnly=true` 가 LOT 을 내는 조건과 같다. */
+export async function hasCurrentLot(tx: Prisma.TransactionClient, workOrderId: bigint): Promise<boolean> {
+  const own = await tx.lot.findFirst({
+    where: {
+      source_type_code: WORK_ORDER_LOT_SOURCE, source_id: workOrderId, lot_type_code: { in: [...PRODUCED_LOT_TYPES] },
+      completed_at: null, lifecycle_status_code: { in: ['ACTIVE', 'WAITING'] },
+    },
+    select: { lot_id: true },
+  });
+  return own !== null || (await continuableLotIds(tx, workOrderId)).length > 0;
+}

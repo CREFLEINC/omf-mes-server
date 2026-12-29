@@ -7,6 +7,7 @@ import { InventoryPostingService } from '../../core/inventory-posting';
 import { assertNotBlank, optional, resolveWorkerId } from '../../common/master';
 import {
   LotHoldService,
+  LotRegistryService,
   LotLifecycleService,
   LotQualityStatusService,
   lotsFreeOfOpenHolds,
@@ -22,11 +23,13 @@ import { workOrderProgressWithin } from '../work-order/work-order-progress-load'
 import { assertVersion, lockWorkOrder } from '../work-order/work-order-write.service';
 import { AutoDeduction, syncInProcessAutoDeduction } from './in-process-auto-deduction';
 import { InProcessOutput, postInProcessStock } from './in-process-stock';
+import { openResultLot } from './new-result-lot';
 import { assertOqcAcceptsResult, lotsNotHeldByOqc } from './oqc-lot-guard';
 import {
   ProductionResultCreate,
   ResultLotAllocation,
   assertAllocations,
+  assertNewLot,
   assertNotClosed,
   assertQtyScale,
   assertResultAccepted,
@@ -127,6 +130,7 @@ export class ProductionResultService {
     private readonly holds: LotHoldService,
     private readonly posting: InventoryPostingService,
     private readonly documentState: DocumentStateService,
+    private readonly registry: LotRegistryService,
   ) {}
 
   async create(body: ProductionResultCreate, context: ProductionResultContext): Promise<RecordedResultView> {
@@ -134,6 +138,7 @@ export class ProductionResultService {
     const quantities = resultQuantities({ ...body, defectQty: resolveDefectQty(body) });
     const allocations = body.lotAllocations ?? [];
     assertAllocations(allocations, quantities.good_qty);
+    assertNewLot(body.newLot, body.lotAllocations !== undefined, quantities.good_qty);
     // 지연 사유는 그룹 값이 **0건**이라 대조를 걸지 않는다 — 걸면 모든 값이 400 이 된다(I-6 §9-1 #2).
     const late = body.lateEntryReasonCode;
     if (late !== undefined) assertNotBlank([['lateEntryReasonCode', late]]);
@@ -226,7 +231,7 @@ export class ProductionResultService {
       if (prepared.allocations.length > 0) throw one(field('lotAllocations', ERROR_CODE.INVALID, REWORK_KEEPS_LOT));
       await assertReworkResultQty(tx, { workOrderId: BigInt(body.workOrderId), uomId: BigInt(body.uomId), quantities: prepared.quantities });
     }
-    const allocations = keepsSourceLot ? [] : await this.allocationsOf(tx, prepared);
+    const allocations = keepsSourceLot && body.newLot !== true ? [] : await this.allocationsOf(tx, prepared);
     assertSlots(allocations, await usableLots(tx, BigInt(body.workOrderId), allocations.map((allocation) => BigInt(allocation.lotId))));
     await assertOqcAcceptsResult(tx, BigInt(body.workOrderId), allocations.map((allocation) => BigInt(allocation.lotId)));
     // ⑥ 이 W/O 를 `FOR UPDATE` 로 잠근 뒤라 경합이 없다 — `uq_production_result_seq` 를 손으로 채운다.
@@ -318,6 +323,11 @@ export class ProductionResultService {
     // ⛔ 투입 자재 LOT → 생산 LOT 계보를 여기서 만들지 않는다 — 최종 마감 때 한 번에 만든다(피처 017 FR-004 · R-5).
     //    투입·실적이 서로 다른 단말에서 어떤 순서로 와도 결과가 같아야 한다(FR-001·002).
     await this.releaseUninspectedLots(tx, input);
+  }
+
+  /** 양품을 담을 새 LOT — 등록과, 양품이 없던 실적에 양품을 넣는 정정이 같이 쓴다. */
+  openLotWithin(tx: Tx, input: Parameters<typeof openResultLot>[2]): Promise<bigint> {
+    return openResultLot(tx, this.registry, input);
   }
 
   /** 바뀐 LOT 배분만큼 재공 재고를 맞춘다 — 등록은 배분 전량, 정정은 차이다. 호출자의 트랜잭션 안에서 쓴다. */
@@ -424,6 +434,10 @@ export class ProductionResultService {
    */
   private async allocationsOf(tx: Tx, prepared: PreparedResult): Promise<readonly ResultLotAllocation[]> {
     const { body, allocations, quantities } = prepared;
+    if (body.newLot === true) {
+      const lotId = await this.openLotWithin(tx, { workOrderId: BigInt(body.workOrderId), occurredAt: prepared.occurredAt, appUserId: prepared.context.appUserId });
+      return [{ lotId: Number(lotId), allocatedQty: quantities.good_qty }];
+    }
     if (allocations.length > 0 || quantities.good_qty === 0) return allocations;
     const lots = await tx.lot.findMany({
       where: {

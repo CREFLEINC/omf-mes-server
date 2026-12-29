@@ -78,6 +78,8 @@ export interface LotPreIssueInput {
   lotTypeCode: typeof PRODUCTION_LOT_TYPE | typeof WIP_LOT_TYPE;
   lotNos: string[];
   qtys: Prisma.Decimal[];
+  /** 첫 LOT 의 W/O 안 순번 — 이미 LOT 이 있는 W/O 에 더 만들 때 준다. 없으면 1 이다. */
+  firstSeq?: number;
 }
 
 @Injectable()
@@ -224,7 +226,7 @@ export class LotRegistryService {
           source_id: input.workOrderId,
           status_code: INITIAL_LOT_STATUS,
           lifecycle_status_code: PREISSUED_LIFECYCLE,
-          work_order_lot_seq: index + 1,
+          work_order_lot_seq: (input.firstSeq ?? 1) + index,
           bom_id: input.bomId,
           bom_version: input.bomVersion,
           created_by: appUserId === null ? null : BigInt(appUserId),

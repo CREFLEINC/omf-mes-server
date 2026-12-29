@@ -4940,7 +4940,7 @@
       }
      },
      "400": {
-      "description": "검증 실패. 고쳐야 풀린다 · 수량(다섯 수량·lotAllocations[].allocatedQty·defects[].qty)이 단위의 소수 자리(단위 마스터 decimalScale)보다 길면 { field: 그 칸, code: RANGE } — 정수 단위(EA 등)는 「EA 단위는 정수로만 적을 수 있습니다.」, 그 밖은 「소수 3자리까지 적을 수 있습니다.」. 만든 제품의 수량만 본다 — BOM 소요량·자재 소모는 EA 라도 소수다(결함 13 · 사용자 결정 2026-12-21) · 실적 단위(uomId)가 W/O 단위와 다르면 { field: uomId, code: INVALID } 「실적 단위는 W/O 단위(EA)여야 합니다.」 — 괄호 안은 그 W/O 의 단위 코드다. 재작업 W/O 도 같다(사용자 결정 2026-12-21) · 실적 시각(occurredAt)이 지금보다 5분 넘게 늦거나 W/O 배포·작업 시작 시각보다 5분 넘게 이르면 { field: occurredAt, code: RANGE } 「실적 시각이 현재 시각보다 늦을 수 없습니다. 기기 시계를 확인하세요.」·「실적 시각은 W/O 배포 시각보다 앞설 수 없습니다. …」·「실적 시각은 작업 시작 시각보다 앞설 수 없습니다. …」(결함 12 · 사용자 결정 2026-12-21) · OQC 불합격에서 난 재작업 W/O 면 lotAllocations 를 보냈을 때 { field: lotAllocations, code: INVALID }, 실적 합이 W/O 수량을 넘으면 { field: goodQty, code: RANGE }(사용자 결정 2026-12-17) ⭐ 최종 마감(피처 017) — 그 W/O 가 최종 마감됐으면 400 { scope: field, field: workOrderId, code: STATE_LOCKED } 「최종 마감된 작업지시라 실적을 등록할 수 없습니다」. 마감(:close)만 된 W/O 도 지연 실적을 받지 않는다 — 400 { scope: field, field: workOrderId, code: STATE_LOCKED } 「마감된 작업지시에는 실적을 추가할 수 없습니다.」(마감이 ERP 생산입고를 송신 대기열에 쌓는다 · 사용자 결정 2026-12-02). POP 단말도 같은 400 이다 — 단말 범위 검사는 자기 공장·공정 매핑의 마감 W/O 를 통과시킨다(401 은 인증 실패라 쓰지 않는다). · OQC 불합격에서 난 재작업 W/O 인데 원래 LOT 의 재고가 이동 중이라 불량 수량을 나눌 수 없으면 { scope: screen, code: STATE_LOCKED } · 담을 LOT 이 OQC 에 합격했거나 불합격을 정상으로 처리했으면 { scope: screen, code: STATE_LOCKED } 「OQC 에 합격한 LOT 은 수량을 늘릴 수 없습니다. …」, 불합격이면 같은 코드 「OQC 불합격 LOT 에는 실적을 더 담을 수 없습니다. …」 — 검사하지 않은 물건이 합격품에 섞이지 않게 한다. OQC 를 보류로 다시 판정하면 받고, 그 LOT 은 다시 판정할 때까지 검사 대기로 남는다. 추적 시스템 연동 W/O 는 막지 않는다(사용자 결정 2026-12-25)",
+      "description": "검증 실패. 고쳐야 풀린다 · newLot 인데 현재 LOT 이 있으면 { field: newLot, code: STATE_LOCKED } 「채우던 LOT 이 있습니다. 현재 LOT 을 다시 불러와 주세요.」, W/O 에 LOT 크기가 없거나 원래 LOT 을 쓰는 재작업·추적 시스템 연동 W/O 면 같은 코드, lotAllocations 와 함께 보냈거나 양품이 0 이면 { field: newLot, code: INVALID } — 아무것도 저장하지 않는다(사용자 결정 2026-12-29) · 수량(다섯 수량·lotAllocations[].allocatedQty·defects[].qty)이 단위의 소수 자리(단위 마스터 decimalScale)보다 길면 { field: 그 칸, code: RANGE } — 정수 단위(EA 등)는 「EA 단위는 정수로만 적을 수 있습니다.」, 그 밖은 「소수 3자리까지 적을 수 있습니다.」. 만든 제품의 수량만 본다 — BOM 소요량·자재 소모는 EA 라도 소수다(결함 13 · 사용자 결정 2026-12-21) · 실적 단위(uomId)가 W/O 단위와 다르면 { field: uomId, code: INVALID } 「실적 단위는 W/O 단위(EA)여야 합니다.」 — 괄호 안은 그 W/O 의 단위 코드다. 재작업 W/O 도 같다(사용자 결정 2026-12-21) · 실적 시각(occurredAt)이 지금보다 5분 넘게 늦거나 W/O 배포·작업 시작 시각보다 5분 넘게 이르면 { field: occurredAt, code: RANGE } 「실적 시각이 현재 시각보다 늦을 수 없습니다. 기기 시계를 확인하세요.」·「실적 시각은 W/O 배포 시각보다 앞설 수 없습니다. …」·「실적 시각은 작업 시작 시각보다 앞설 수 없습니다. …」(결함 12 · 사용자 결정 2026-12-21) · OQC 불합격에서 난 재작업 W/O 면 lotAllocations 를 보냈을 때 { field: lotAllocations, code: INVALID }, 실적 합이 W/O 수량을 넘으면 { field: goodQty, code: RANGE }(사용자 결정 2026-12-17) ⭐ 최종 마감(피처 017) — 그 W/O 가 최종 마감됐으면 400 { scope: field, field: workOrderId, code: STATE_LOCKED } 「최종 마감된 작업지시라 실적을 등록할 수 없습니다」. 마감(:close)만 된 W/O 도 지연 실적을 받지 않는다 — 400 { scope: field, field: workOrderId, code: STATE_LOCKED } 「마감된 작업지시에는 실적을 추가할 수 없습니다.」(마감이 ERP 생산입고를 송신 대기열에 쌓는다 · 사용자 결정 2026-12-02). POP 단말도 같은 400 이다 — 단말 범위 검사는 자기 공장·공정 매핑의 마감 W/O 를 통과시킨다(401 은 인증 실패라 쓰지 않는다). · OQC 불합격에서 난 재작업 W/O 인데 원래 LOT 의 재고가 이동 중이라 불량 수량을 나눌 수 없으면 { scope: screen, code: STATE_LOCKED } · 담을 LOT 이 OQC 에 합격했거나 불합격을 정상으로 처리했으면 { scope: screen, code: STATE_LOCKED } 「OQC 에 합격한 LOT 은 수량을 늘릴 수 없습니다. …」, 불합격이면 같은 코드 「OQC 불합격 LOT 에는 실적을 더 담을 수 없습니다. …」 — 검사하지 않은 물건이 합격품에 섞이지 않게 한다. OQC 를 보류로 다시 판정하면 받고, 그 LOT 은 다시 판정할 때까지 검사 대기로 남는다. 추적 시스템 연동 W/O 는 막지 않는다(사용자 결정 2026-12-25)",
       "content": {
        "application/json": {
         "schema": {
@@ -17265,7 +17265,12 @@
      "type": "integer",
      "format": "int64",
      "example": 1001,
-     "description": "양품 0 이던 실적(정정 체인에 LOT 배분이 하나도 없다)에 양품을 넣을 때만 — 정정 양품 전량을 받을 이 W/O 의 생산 LOT(선발행 슬롯, 폐번 아님 · 실적 등록과 같은 규칙). 그때 없으면 400 { field: lotId, code: REQUIRED }(대표 사례: 양품·불량 재판정). 그 밖의 정정에 실으면 400 { field: lotId, code: INVALID } — 무시하지 않는다(배분이 있는 실적은 그 LOT 들에 같은 비율로 나눈다). 이 W/O 의 슬롯이 아니면 INVALID, 폐번 슬롯이면 STATE_LOCKED. 그 LOT 에 입고·출하·제품 분리·다음 공정 투입 이력이 있으면 이력 안내 400. 대기 슬롯은 실적 등록처럼 활성·정상으로 오른다"
+     "description": "양품 0 이던 실적(정정 체인에 LOT 배분이 하나도 없다)에 양품을 넣을 때만 — 정정 양품 전량을 받을 이 W/O 의 생산 LOT(선발행 슬롯, 폐번 아님 · 실적 등록과 같은 규칙). 그때 이 칸도 newLot 도 없으면 400 { field: lotId, code: REQUIRED }(대표 사례: 양품·불량 재판정). 그 밖의 정정에 실으면 400 { field: lotId, code: INVALID } — 무시하지 않는다(배분이 있는 실적은 그 LOT 들에 같은 비율로 나눈다). 이 W/O 의 슬롯이 아니면 INVALID, 폐번 슬롯이면 STATE_LOCKED. 그 LOT 에 입고·출하·제품 분리·다음 공정 투입 이력이 있으면 이력 안내 400. 대기 슬롯은 실적 등록처럼 활성·정상으로 오른다"
+    },
+    "newLot": {
+     "type": "boolean",
+     "description": "양품 0 이던 실적에 양품을 넣을 때 lotId 대신 보낸다 — true 면 서버가 생산 LOT 을 하나 만들어 정정 양품을 모두 담는다. 규칙은 실적 등록의 newLot 과 같다(사용자 결정 2026-12-29)",
+     "example": true
     },
     "defects": {
       "type": "array",
@@ -17387,6 +17392,11 @@
        "$ref": "#/components/schemas/ResultLotAllocation"
       },
       "description": "실적↔LOT 배분은 본문에 싣는다 — 독립 경로를 두지 않는다. OQC 불합격에서 난 재작업 W/O 에는 보내지 않는다(400 · 사용자 결정 2026-12-17). 생략하면 생산 LOT 이 하나인 W/O 는 서버가 그 LOT 에 양품을 모두 담고, 여럿이면 400 REQUIRED 다(사용자 결정 2026-12-20). 마감된 앞 W/O 가 채우다 만 LOT 도 받는다 — 조건은 GET /trace/lots 의 currentOnly 와 같고, 실적은 이 W/O 에 남고 LOT 수량만 합쳐진다. 그사이 다른 W/O 가 다 채웠으면 400 INVALID 다(사용자 결정 2026-12-29)"
+     },
+     "newLot": {
+      "type": "boolean",
+      "description": "true 면 서버가 생산 LOT 을 W/O 의 LOT 크기(WorkOrder.lotSize)로 하나 만들어 양품(goodQty)을 모두 담는다. 응답 lotAllocations 에 새 LOT 이 실린다. lotAllocations 와 함께 보내지 않고, 양품이 0 이면 보내지 않는다. 현재 LOT(GET /trace/lots?currentOnly=true — 대기 LOT 과 이어 채울 앞 W/O 의 LOT 포함)이 있으면 만들지 않고 400 이다. LOT 번호의 날짜는 occurredAt 의 공장 현지 날짜다(사용자 결정 2026-12-29)",
+      "example": true
      },
      "defects": {
       "type": "array",
@@ -18959,7 +18969,7 @@
     "properties": {
      "lotSize": {
       "type": "number",
-      "description": "LOT 크기 — 슬롯 하나의 계획 수량. 사용자가 화면에서 입력한다(품목별 기본값이 없어 매번 입력 — W-02-04 §8-2). 슬롯 수는 서버가 파생한다: N = 올림(지시수량 orderQty ÷ lotSize). 각 슬롯의 trace.lot.initial_qty 는 lotSize 로, 마지막 슬롯은 나머지가 있으면 나머지로 채운다 — 슬롯 계획 수량의 합이 지시수량과 같아야 마감 3분류(미달/정상/초과) 판정이 어긋나지 않는다. lotSize ≥ 지시수량이면 슬롯 1개(initial_qty = 지시수량 · 화면은 경고하되 막지 않는다 — W-02-04 §6). N 은 계획값이지 상한이 아니다 — 초과 생산은 추가 발번, 미달 슬롯은 마감 자동 폐번(R27). (⭐ 지금 확정된 처리는 기존 슬롯 초과 배분이다 — 누적 양품이 슬롯 계획 수량을 넘어도 막지 않고 「초과 달성」으로 인정한다(✓확정 QA #27). 별도 슬롯을 더 만드는 동선은 아직 없다.) 근거: W-02-04 §4-B(initial_qty ← LOT 크기)·§5-3 · WF02 S4(N=양품목표÷LOT크기 ✓확정 2026-07-29) · omf-mes#206",
+      "description": "LOT 크기 — 슬롯 하나의 계획 수량. 사용자가 화면에서 입력한다(품목별 기본값이 없어 매번 입력 — W-02-04 §8-2). 슬롯 수는 서버가 파생한다: N = 올림(지시수량 orderQty ÷ lotSize). 각 슬롯의 trace.lot.initial_qty 는 lotSize 로, 마지막 슬롯은 나머지가 있으면 나머지로 채운다 — 슬롯 계획 수량의 합이 지시수량과 같아야 마감 3분류(미달/정상/초과) 판정이 어긋나지 않는다. lotSize ≥ 지시수량이면 슬롯 1개(initial_qty = 지시수량 · 화면은 경고하되 막지 않는다 — W-02-04 §6). N 은 계획값이지 상한이 아니다 — 초과 생산은 추가 발번, 미달 슬롯은 마감 자동 폐번(R27). 누적 양품이 슬롯 계획 수량을 넘어도 막지 않는다. LOT 을 모두 완료한 뒤 더 만들면 실적 등록의 newLot 으로 LOT 을 더 만든다(사용자 결정 2026-12-29). 근거: W-02-04 §4-B(initial_qty ← LOT 크기)·§5-3 · WF02 S4(N=양품목표÷LOT크기 ✓확정 2026-07-29) · omf-mes#206",
       "example": 500,
       "x-internal-note": "⭐ 이 필드가 §I-17(선발행 「실물 미귀속」을 수량 0 으로 담을 수 없다 — trace.lot CHECK(initial_qty > 0))의 실제 해법이다. R26의 「완료 전 실물 미귀속」을 initial_qty=0 으로 표현하지 않고 계획 수량(lotSize)으로 채운 뒤 상태로 미귀속 여부를 구분한다. 근거: omf-mes#76 추가 발번의 «주체·동선»은 미정 — P-02-04 §8 미결 7(226행) · 미결-대장 413행 판정 대기."
      },

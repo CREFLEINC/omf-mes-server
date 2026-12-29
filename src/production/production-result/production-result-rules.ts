@@ -26,6 +26,8 @@ export interface ProductionResultCreate {
   equipmentId?: number;
   moldId?: number;
   lotAllocations?: ResultLotAllocation[];
+  /** 서버가 LOT 을 새로 만들어 양품을 모두 담는다. */
+  newLot?: boolean;
   defects?: ResultDefectInput[];
   remarks?: string;
 }
@@ -66,6 +68,13 @@ export function resultQuantities(body: ResultQuantityInput): Record<string, numb
     throw one(field('goodQty', ERROR_CODE.INVALID, '다섯 수량의 합이 0일 수 없습니다.'));
   }
   return columns;
+}
+
+/** 새 LOT 을 만드는 요청의 앞뒤 — 다른 LOT 을 함께 고르거나 담을 양품이 없으면 무엇을 하려는지 알 수 없다. */
+export function assertNewLot(newLot: boolean | undefined, choosesLot: boolean, goodQty: number): void {
+  if (newLot !== true) return;
+  if (choosesLot) throw one(field('newLot', ERROR_CODE.INVALID, '새 LOT 과 있는 LOT 을 함께 고를 수 없습니다.'));
+  if (goodQty === 0) throw one(field('newLot', ERROR_CODE.INVALID, '새 LOT 에는 양품이 있어야 합니다.'));
 }
 
 /**
