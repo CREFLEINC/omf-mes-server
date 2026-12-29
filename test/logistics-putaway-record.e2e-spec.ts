@@ -133,7 +133,7 @@ describe('피처 011 — PDA 적치 기록 조회 (e2e)', () => {
       recordType: 'DIRECT', recordId: records.d1.recordId, putawayModeCode: 'DESIGNATED', sourceCode: 'PURCHASE',
       recordedAt: at(DAY, 1), documentNo: records.d1.documentNo,
       lot: { lotId: expect.any(Number), lotNo: records.d1.lotNo },
-      item: { itemId: Number(ids.x), itemCode: `${PREFIX}-X`, itemName: '기록자재 X' }, qty: '10', uomCode: 'EA', qualityStatusCode: 'NORMAL',
+      item: { itemId: Number(ids.x), itemCode: `${PREFIX}-X`, itemName: '기록자재 X' }, qty: '10', boxCount: null, qtyPerBox: null, uomCode: 'EA', qualityStatusCode: 'NORMAL',
       warehouse: { warehouseId: Number(ids.a), warehouseCode: `${PREFIX}-WHA`, warehouseName: `${PREFIX} 창고 A` },
       location: { locationId: Number(ids.R1), locationCode: codes.R1, path: `${PREFIX} 창고 A › R1 랙` },
       worker: { workerNo: `${PREFIX}-WA`, workerName: '기록작업자 WA' }, terminalCode: `${PREFIX}-T1`, receiptStatusCode: 'POSTED',

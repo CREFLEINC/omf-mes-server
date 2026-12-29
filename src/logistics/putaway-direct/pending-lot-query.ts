@@ -3,12 +3,13 @@ import { Prisma } from '@prisma/client';
 import { LOT_SPLIT_SOURCE } from '../../core/lot';
 import { PrismaService } from '../../prisma/prisma.service';
 import { inboundLineOfLot, receivableQtyOf } from '../goods-receipt/lot-receivable';
+import { MaterialLotPutAwayView, boxesOf } from './put-aways';
 import { showsOnTerminal, terminalWarehouseFacts } from './terminal-warehouse-fit';
 
 /**
  * 「적치 대기」 자재 관리 LOT(피처 009 research R-3) — 목록·LOT 확인·적치 쓰기·배지가 이 판정 하나를 쓴다.
  * 조건: 입하에서 온 LOT · 단말 공장 · (a) 입하 LOT 마감(또는 입하 LOT 없음 — 이전 흐름) · (b) 정상/불량 ·
- * (c) 입고 가능 수량 > 0 · (d) 취소되지 않은 입고 없음 · (e) PENDING 적치 지시 없음 · (f) 입하 문서가 취소되지 않음. 저장하지 않고 계산한다.
+ * (c)(d) 아직 적치하지 않은 양이 남음(일부만 적치한 LOT 은 남은 양으로 계속 나온다) · (e) PENDING 적치 지시 없음 · (f) 입하 문서가 취소되지 않음. 저장하지 않고 계산한다.
  */
 export type PendingReason = 'RECEIVING' | 'INSPECTION' | 'ALREADY_PUT_AWAY' | 'HAS_TASK' | 'DISPOSED' | 'OTHER_PLANT' | 'NOT_INBOUND' | 'INBOUND_CANCELLED';
 
@@ -36,6 +37,9 @@ export interface PendingLotFacts {
   inboundCancelled: boolean;
   inboundLot: { inboundLotId: bigint; inboundLotNo: string; statusCode: string; closedAt: Date | null } | null;
   supplierName: string | null;
+  lotQty: Prisma.Decimal;
+  box: { box_count: number | null; qty_per_box: Prisma.Decimal | null };
+  /** 남은 양. */
   receivableQty: Prisma.Decimal;
   liveReceipt: { goodsReceiptLineId: bigint } | null;
   pendingTaskIds: bigint[];
@@ -47,7 +51,7 @@ export function pendingReasonOf(facts: PendingLotFacts, plantId: bigint | null):
   if (plantId !== null && facts.plantId !== plantId) return 'OTHER_PLANT';
   if (facts.inboundCancelled) return 'INBOUND_CANCELLED';
   if (facts.pendingTaskIds.length > 0) return 'HAS_TASK';
-  if (facts.liveReceipt !== null) return 'ALREADY_PUT_AWAY';
+  if (facts.liveReceipt !== null && facts.receivableQty.lessThanOrEqualTo(0)) return 'ALREADY_PUT_AWAY';
   if (facts.inboundLot?.statusCode === 'RECEIVING') return 'RECEIVING';
   if (facts.statusCode === INSPECTION_STATUS) return 'INSPECTION';
   if (facts.inboundLot !== null && facts.inboundLot.statusCode !== 'RECEIVED') return 'DISPOSED';
@@ -66,6 +70,7 @@ export async function pendingLotFacts(db: Db, lotIds: readonly bigint[], { suppl
       where: { lot_id: { in: ids } },
       select: {
         lot_id: true, lot_no: true, plant_id: true, item_id: true, uom_id: true, status_code: true, source_type_code: true, source_id: true,
+        initial_qty: true, box_count: true, qty_per_box: true,
         item: { select: { item_code: true, item_name: true, item_type_code: true } }, uom: { select: { uom_code: true } },
         inbound_lot: { select: { inbound_lot_id: true, inbound_lot_no: true, status_code: true, received_closed_at: true, supplier: { select: { partner_name: true } } } },
       },
@@ -92,6 +97,7 @@ export async function pendingLotFacts(db: Db, lotIds: readonly bigint[], { suppl
         statusCode: lot.inbound_lot.status_code, closedAt: lot.inbound_lot.received_closed_at,
       },
       supplierName: lot.inbound_lot?.supplier.partner_name ?? (inboundLineId === null || !supplier ? null : await supplierOfLine(db, inboundLineId)),
+      lotQty: lot.initial_qty, box: lot,
       receivableQty: receivable.get(lot.lot_id) ?? new Prisma.Decimal(0),
       liveReceipt: receipt === undefined ? null : { goodsReceiptLineId: receipt.goods_receipt_line_id },
       pendingTaskIds: tasks.filter((task) => task.lot_id === lot.lot_id).map((task) => task.putaway_task_id),
@@ -145,11 +151,11 @@ async function unsortedPendingLots(db: PlantDb, plantId: bigint, { lotId, wareho
 }
 
 /**
- * 입하에서 왔고 입고 · 적치 지시가 없는 LOT 가운데 `where`(`l` = LOT)에 맞는 것. 입하 LOT 이 있으면 그 상태가 `inboundStatuses` 여야 한다.
+ * 입하에서 왔고 다 입고하지 않았고 적치 지시가 없는 LOT 가운데 `where`(`l` = LOT)에 맞는 것. 입하 LOT 이 있으면 그 상태가 `inboundStatuses` 여야 한다.
  *
  * LOT 이 아니라 «아직 안 끝난 입하 LOT» 에서 찾기 시작한다 — 끝난 입하의 LOT 까지 훑으면 쌓인 만큼 느려진다. 입하 LOT 이 없는 이전
  * 흐름 LOT 은 부분 색인 `ix_lot_legacy_inbound` 로 찾으며, 그 색인을 타려면 원천 값이 바인드 변수가 아니라 SQL 글자여야 한다.
- * 입고 여부는 후보마다 `ix_goods_receipt_line_lot` 로 찾는다. `OFFSET 0` 이 없으면 플래너가 입고 줄 전체를 해시로 읽는다(제품 입고까지
+ * 입고한 양은 후보마다 `ix_goods_receipt_line_lot` 로 더한다. 조인으로 바꾸면 플래너가 입고 줄 전체를 해시로 읽는다(제품 입고까지
  * 쌓여 180일 치에 약 100만 줄 · 성능 #1395).
  */
 export async function pendingCandidateIds(
@@ -157,8 +163,8 @@ export async function pendingCandidateIds(
 ): Promise<bigint[]> {
   const narrow = Prisma.sql`l.plant_id = ${plantId} AND ${where}
        AND l.source_type_code IN (${Prisma.raw(`'${INBOUND_LOT_SOURCE}', '${LOT_SPLIT_SOURCE}'`)})
-       AND NOT EXISTS (SELECT 1 FROM logistics.goods_receipt_line g JOIN logistics.goods_receipt r ON r.goods_receipt_id = g.goods_receipt_id
-                        WHERE g.lot_id = l.lot_id AND r.status_code = ANY(${LIVE_RECEIPT_STATUSES}::text[]) OFFSET 0)
+       AND l.initial_qty > (SELECT coalesce(sum(g.receipt_qty), 0) FROM logistics.goods_receipt_line g JOIN logistics.goods_receipt r ON r.goods_receipt_id = g.goods_receipt_id
+                        WHERE g.lot_id = l.lot_id AND r.status_code = ANY(${LIVE_RECEIPT_STATUSES}::text[]))
        AND NOT EXISTS (SELECT 1 FROM logistics.putaway_task t WHERE t.lot_id = l.lot_id AND t.status_code = 'PENDING')`;
   const rows = await db.$queryRaw<{ lot_id: bigint }[]>`
     SELECT l.lot_id FROM trace.inbound_lot il JOIN trace.lot l ON l.inbound_lot_id = il.inbound_lot_id
@@ -181,13 +187,15 @@ function compare<T extends number | string>(a: T, b: T): number {
 
 export interface PendingLotView {
   lotId: number; lotNo: string; itemId: number; itemCode: string; itemName: string; qty: number; uomCode: string;
+  lotQty: number; boxCount: number | null; qtyPerBox: number | null; putAways: MaterialLotPutAwayView[];
   lotStatusCode: string; inboundLotId?: number; inboundLotNo?: string; supplierName?: string; inboundClosedAt?: string;
 }
 
-export function pendingLotView(facts: PendingLotFacts): PendingLotView {
+export function pendingLotView(facts: PendingLotFacts, putAways: MaterialLotPutAwayView[]): PendingLotView {
   return {
     lotId: Number(facts.lotId), lotNo: facts.lotNo, itemId: Number(facts.itemId), itemCode: facts.itemCode, itemName: facts.itemName,
     qty: facts.receivableQty.toNumber(), uomCode: facts.uomCode, lotStatusCode: facts.statusCode,
+    lotQty: facts.lotQty.toNumber(), ...boxesOf(facts.receivableQty, facts.box), putAways,
     ...(facts.inboundLot === null ? {} : { inboundLotId: Number(facts.inboundLot.inboundLotId), inboundLotNo: facts.inboundLot.inboundLotNo }),
     ...(facts.supplierName === null ? {} : { supplierName: facts.supplierName }),
     ...(facts.inboundLot?.closedAt == null ? {} : { inboundClosedAt: facts.inboundLot.closedAt.toISOString() }),

@@ -7,7 +7,7 @@ const closed = { inboundLotId: 3n, inboundLotNo: 'IL-1', statusCode: 'RECEIVED',
 const facts: PendingLotFacts = {
   lotId: 1n, lotNo: 'L-1', plantId: 1n, itemId: 10n, itemCode: 'X', itemName: 'X', itemTypeCode: 'RAW_MATERIAL', uomId: 1n, uomCode: 'EA',
   statusCode: 'NORMAL', inboundLineId: 7n, inboundCancelled: false, inboundLot: closed,
-  supplierName: 'S', receivableQty: new Prisma.Decimal(10), liveReceipt: null, pendingTaskIds: [],
+  supplierName: 'S', lotQty: new Prisma.Decimal(10), box: { box_count: null, qty_per_box: null }, receivableQty: new Prisma.Decimal(10), liveReceipt: null, pendingTaskIds: [],
 };
 const reason = (patch: Partial<PendingLotFacts>, plantId: bigint | null = 1n) => pendingReasonOf({ ...facts, ...patch }, plantId);
 
@@ -26,7 +26,11 @@ describe('적치 대기 조건 (research R-3)', () => {
   it('HAS_TASK (e) — PENDING 적치 지시가 있으면 지시로 끝낸다(입고가 있어도 먼저)', () => {
     expect(reason({ pendingTaskIds: [5n], liveReceipt: { goodsReceiptLineId: 1n } })).toBe('HAS_TASK');
   });
-  it('ALREADY_PUT_AWAY (d) — 취소되지 않은 입고가 있다', () => expect(reason({ liveReceipt: { goodsReceiptLineId: 1n } })).toBe('ALREADY_PUT_AWAY'));
+  it('ALREADY_PUT_AWAY (d) — 다 적치했다. 일부만 적치했으면 남은 양으로 적치 대기다', () => {
+    const liveReceipt = { goodsReceiptLineId: 1n };
+    expect(reason({ liveReceipt, receivableQty: new Prisma.Decimal(0) })).toBe('ALREADY_PUT_AWAY');
+    expect(reason({ liveReceipt, receivableQty: new Prisma.Decimal(4) })).toBeNull();
+  });
   it('US5-1 RECEIVING (a) — 입하 마감 전', () => {
     expect(reason({ inboundLot: { ...closed, statusCode: 'RECEIVING' }, statusCode: 'INSPECTION_PENDING' })).toBe('RECEIVING');
   });
