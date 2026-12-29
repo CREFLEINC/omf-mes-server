@@ -255,8 +255,10 @@ describe('사출 필요량 표 (e2e)', () => {
     const [assembly, injection] = [await line(), await line()];
     const [a, part] = [await item('ASSEMBLY'), await item('INJECTION')];
     await component(a, part);
-    await plan(assembly, a, '2027-03-01', 600);
+    const target = await plan(assembly, a, '2027-03-01', 600);
     await plan(injection, part, '2027-03-01', 400);
+    await prisma.item_production_line.create({ data: { plant_id: id.plant, item_id: part.itemId, production_line_id: injection } });
+    await order(part, 100);
     const get = (query: object = {}, user = id.user) => request(app.getHttpServer()).get('/api/planning/part-requirements').set('Cookie', cookieOf(user))
       .query({ plantId: Number(id.plant), planDateFrom: '2027-03-01', planDateTo: '2027-03-31', ...query });
     const ajv = new Ajv2020({ strict: false, allErrors: true });
@@ -264,13 +266,22 @@ describe('사출 필요량 표 (e2e)', () => {
     for (const f of ['int64', 'int32', 'double', 'float']) ajv.addFormat(f, true);
     const contract = JSON.parse(readFileSync(join(__dirname, '../contracts/production-02생산실행.json'), 'utf8')) as object;
     ajv.addSchema(contract, 'https://omf-mes.invalid/contract');
-    const valid = ajv.compile({ $ref: 'https://omf-mes.invalid/contract#/components/schemas/PartRequirementResponse' });
+    const shape = (name: string) => ajv.compile({ $ref: `https://omf-mes.invalid/contract#/components/schemas/${name}` });
+    const valid = shape('PartRequirementResponse');
     const { body } = await get().expect(200);
     expect(valid(body)).toBe(true);
     const parts = (body.items as { parts: { supplies: unknown[]; latestStarts: unknown[] }[] }[]).flatMap((row) => row.parts);
     expect(parts.some((row) => row.supplies.length > 0 && row.latestStarts.length > 0)).toBe(true);
     expect((await get({ planDateTo: '2027-02-28' }).expect(400)).body.errors[0]).toMatchObject({ field: 'planDateTo', code: 'RANGE' });
     expect((await get({}, id.scoped).expect(403)).body.errors[0].code).toBe('PERMISSION_DENIED');
+
+    const distribute = (extra: object = {}, user = id.user) => request(app.getHttpServer()).post('/api/planning/part-requirements:distribute').set('Cookie', cookieOf(user))
+      .send({ productionPlanId: Number(target), itemId: Number(part.itemId), ...extra });
+    const split = (await distribute().expect(200)).body;
+    expect(shape('PartDistribution')(split)).toBe(true);
+    expect([split.shortageQty, split.orderShortageQty, split.orders.length, split.drafts.length]).toEqual([200, 100, 1, 1]);
+    expect((await distribute({}, id.scoped).expect(400)).body.errors[0]).toMatchObject({ field: 'productionPlanId', code: 'INVALID' });
+    await distribute({ lineIds: [] }).expect(400);
   });
 
   describe('나눠 맡기기', () => {
