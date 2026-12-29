@@ -812,6 +812,7 @@ const SEED: CodeGroupSeed[] = [
       { code: 'EQUIPMENT_FAILURE', codeName: '설비 고장', order: 20 },
       { code: 'QUALITY_DEFECT', codeName: '품질 불량 다발', order: 30 },
       { code: 'PLAN_CHANGE', codeName: '생산계획 변경', order: 40 },
+      { code: 'SHIFT_END', codeName: '교대 종료', nameVi: 'Kết thúc ca', order: 45 },
       { code: 'OVER_PRODUCTION', codeName: '초과 생산(계획 대비 초과 달성)', order: 50 },
       { code: 'OTHER', codeName: '기타', order: 60 },
     ],

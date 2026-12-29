@@ -172,7 +172,7 @@ describe('생산 LOT 완료 (I-7 PR ④)', () => {
     expect(normal.lotUpdates).toEqual([]);
   });
 
-  it('완료 — 사유는 `WORK_ORDER_COMPLETION_VARIANCE_REASON` 6값과 대조한다', async () => {
+  it('완료 — 사유는 `WORK_ORDER_COMPLETION_VARIANCE_REASON` 값과 대조한다', async () => {
     const good = stub({ initialQty: 50, allocated: 30 });
     const bad = stub({ initialQty: 50, allocated: 30 });
 

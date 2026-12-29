@@ -40,7 +40,7 @@ import {
   preIssuedLotsOfMany,
   progressOfMany,
 } from './work-order-progress';
-import { workOrderProgressOf } from './work-order-progress-load';
+import { hasUnfilledLot, workOrderProgressOf } from './work-order-progress-load';
 import { UNDETERMINABLE_DELAY_WHERE, WorkOrderListSummary, delayedWhere, workOrderListSummaryOf } from './work-order-summary';
 import {
   DISPLAY_JOIN,
@@ -315,8 +315,9 @@ export class WorkOrderQueryService {
     if (!row) throw new NotFoundException('없는 MES W/O 입니다.');
 
     const [progress, preIssuedLots, erpMessageQueued, voidedLotCount, closers, warehouses, sources, wipReconcileResult, previousMoldId, inProcess] = await Promise.all([
-      // 마감 사유 추천은 공장 날짜로 가른다 — 단건만 싣는다(사용자 결정 2026-12-21).
-      query.withProgress === false ? undefined : this.timezoneOf(row.work_order_id, db).then((timezone) => workOrderProgressOf(db, row, { timezone })),
+      // 마감 사유 추천은 채우다 만 LOT 과 공장 날짜로 가른다 — 단건만 싣는다(사용자 결정 2026-12-21).
+      query.withProgress === false ? undefined : Promise.all([this.timezoneOf(row.work_order_id, db), hasUnfilledLot(db, row.work_order_id)])
+        .then(([timezone, unfilledLot]) => workOrderProgressOf(db, row, { timezone, unfilledLot })),
       query.withPreIssuedLots === true ? this.preIssuedLots(row.work_order_id, db) : undefined,
       this.erpQueued(row.work_order_id, db),
       row.closed_at === null ? undefined : this.voidedLots(row.work_order_id, db),
