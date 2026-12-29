@@ -341,6 +341,91 @@ describe('W/O 배포 뒤 자재창고 요청 (e2e)', () => {
     expect(y).toMatchObject({ status_code: forY.status_code, cancelled_at: null, closed_at: null });
   });
 
+  describe('W/O 취소로 함께 취소된 다른 W/O 몫 (#538)', () => {
+    const cancel = async (workOrderId: bigint) => {
+      const { version_no: version } = await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: workOrderId } });
+      await app.get(WorkOrderCancelService).cancel(Number(workOrderId), version, { reasonCode: 'PLAN_CHANGE' });
+    };
+    const shortLines = async (s: Site) => (await readinessLines(prisma, { plantId: s.plantId, timezone: HANOI, days })).filter((line) => line.shortageQty.gt(0));
+    /** X 를 대차 100 개 단위로 요청한다 — 앞 W/O 의 요청이 올라 뒤 W/O 를 덮는다. */
+    const withCart = async (run: () => Promise<void>) => {
+      await prisma.item.update({ where: { item_id: fx.items.X }, data: { cart_load_qty: 100 } });
+      try { await run(); } finally { await prisma.item.update({ where: { item_id: fx.items.X }, data: { cart_load_qty: null } }); }
+    };
+
+    it('앞 W/O 의 올린 요청이 덮던 뒤 W/O 의 부족분을 뒤 W/O 이름으로 새로 요청한다 — 두 번째 뒤 W/O 는 그 요청이 다시 덮는다', () => withCart(async () => {
+      const s = await site('RA');
+      await fx.stock(s.mat, 'X', 1000);
+      await fx.stock(s.prod, 'Y', 1000);
+      const first = await trackingWorkOrder(s, d1, 10);
+      const second = await trackingWorkOrder(s, d2, 15);
+      const third = await trackingWorkOrder(s, d2, 5);
+      for (const wo of [first, second, third]) await materials.requestFor(wo);
+      expect((await demandRequests(first)).map(linesOf)).toEqual([[[fx.items.X, 100, 0]]]);
+      expect([...(await demandRequests(second)), ...(await demandRequests(third))]).toEqual([]);
+
+      await cancel(first);
+
+      expect((await demandRequests(first)).map((row) => row.status_code)).toEqual(['CANCELLED']);
+      const [made, ...rest] = await demandRequests(second);
+      expect(rest).toEqual([]);
+      expect(made).toMatchObject({ status_code: 'REGISTERED', source_warehouse_id: s.mat.warehouseId, remarks: `W/O 취소 재요청 — ${await workOrderNo(second)}` });
+      expect(linesOf(made)).toEqual([[fx.items.X, 100, 0]]);
+      expect((await fx.pickings(made.material_issue_request_id)).map((order) => order.status_code)).toEqual(['REGISTERED']);
+      expect(await demandRequests(third)).toEqual([]);
+      expect(await shortLines(s)).toEqual([]);
+    }));
+
+    it('뒤 W/O 가 이미 다른 요청이나 재고로 덮이면 새로 요청하지 않는다', async () => {
+      const s = await site('RB');
+      await fx.stock(s.prod, 'X', 20);
+      await fx.stock(s.mat, 'X', 100);
+      await fx.stock(s.mat, 'Y', 100);
+      const first = await trackingWorkOrder(s, d1, 10);
+      const second = await trackingWorkOrder(s, d2, 10);
+      await materials.requestFor(first);
+      await materials.requestFor(second);
+      const before = await demandRequests(second);
+
+      await cancel(first);
+
+      expect(await demandRequests(second)).toEqual(before);
+      expect(await shortLines(s)).toEqual([]);
+    });
+
+    it('피킹을 시작한 요청은 취소되지 않아 새로 요청하지 않는다', () => withCart(async () => {
+      const s = await site('RC');
+      await fx.stock(s.mat, 'X', 1000);
+      await fx.stock(s.prod, 'Y', 1000);
+      const first = await trackingWorkOrder(s, d1, 10);
+      const second = await trackingWorkOrder(s, d2, 15);
+      await materials.requestFor(first);
+      await fx.pick((await demandRequests(first))[0].material_issue_request_id, 3);
+
+      await cancel(first);
+
+      expect((await demandRequests(first)).map((row) => row.status_code)).toEqual(['REGISTERED']);
+      expect(await demandRequests(second)).toEqual([]);
+    }));
+
+    it('새 요청을 못 만들어도 취소는 된다', () => withCart(async () => {
+      const s = await site('RD');
+      await fx.stock(s.mat, 'X', 1000);
+      await fx.stock(s.prod, 'Y', 1000);
+      const first = await trackingWorkOrder(s, d1, 10);
+      const second = await trackingWorkOrder(s, d2, 15);
+      await materials.requestFor(first);
+      const spy = jest.spyOn(materials, 'requestFor').mockRejectedValueOnce(new Error('시험 — 요청 실패'));
+
+      await cancel(first);
+
+      expect(spy).toHaveBeenCalledTimes(1);
+      spy.mockRestore();
+      expect((await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: first } })).status_code).toBe('CANCELLED');
+      expect(await demandRequests(second)).toEqual([]);
+    }));
+  });
+
   /** 연동 마감 — 양품이 없어 미달이다. */
   async function close(workOrderId: bigint): Promise<void> {
     const worker = await prisma.worker.upsert({

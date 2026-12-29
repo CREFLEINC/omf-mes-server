@@ -2,10 +2,9 @@ import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 
 import { ContractException, ERROR_CODE, field } from '../../common/errors';
 import type { Prisma } from '@prisma/client';
-import { SettledPlan } from '../../core/material-issue/carryover-settle';
 import { lockEquipmentOccupancy } from '../../production/work-order/equipment-occupancy';
 import { hasLiveInputs, hasLivePurges, startedByResultOnly, workOrdersWithResults } from '../../production/work-order/live-inputs';
-import { WorkOrderCancelService } from '../../production/work-order/work-order-cancel.service';
+import { CancelledWorkOrder, WorkOrderCancelService } from '../../production/work-order/work-order-cancel.service';
 import { PRODUCTION_ORDER_AUDIT_TARGET } from '../plan-proposal/proposal-audit';
 import { isAutoWorkOrderPlant } from '../../app/policy/plant-policy-text';
 import { localDate } from '../production-plan/plan-window';
@@ -82,12 +81,12 @@ async function blockCodeOf(
 export class OrderPlanUnconfirmService {
   constructor(private readonly cancels: WorkOrderCancelService) {}
 
-  /** 커밋 «뒤» 할 일 — 취소한 배포 W/O 가 넘기기로 했던 자재를 받는 W/O 가 다시 집는다. 멱등 재전송이면 빈 것이다. */
-  repickReceivers(settled: SettledPlan[], actor: number): Promise<void> {
-    return this.cancels.repickReceivers(settled, actor);
+  /** 커밋 «뒤» 할 일 — 취소한 배포 W/O 에 자재를 기대던 다른 W/O 가 다시 집고 다시 요청한다. 멱등 재전송이면 빈 것이다. */
+  afterCancel(cancelled: readonly CancelledWorkOrder[], actor: number): Promise<void> {
+    return this.cancels.afterCancel(cancelled, actor);
   }
 
-  async unconfirm(tx: Prisma.TransactionClient, id: number, actor: number, reasonInput: string, correlationId: string, settled: SettledPlan[]) {
+  async unconfirm(tx: Prisma.TransactionClient, id: number, actor: number, reasonInput: string, correlationId: string, cancelled: CancelledWorkOrder[]) {
     const reason = reasonInput.trim();
     if (!reason) {
       throw new ContractException(HttpStatus.BAD_REQUEST, [field('reason', ERROR_CODE.REQUIRED, '확정 취소 사유를 입력하세요.')]);
@@ -128,7 +127,7 @@ export class OrderPlanUnconfirmService {
     });
     // 배포된 W/O 는 W/O 취소와 같이 정리한다 — 출고 요청 · 피킹 · 이관 예정 · 미리 발행한 LOT.
     for (const workId of releasedIds) {
-      settled.push(...await this.cancels.cancelWithin(tx, Number(workId), { reasonCode: PLAN_CHANGE_REASON }, actor));
+      cancelled.push(await this.cancels.cancelWithin(tx, Number(workId), { reasonCode: PLAN_CHANGE_REASON }, actor));
     }
     await tx.production_plan.updateMany({
       where: { production_plan_id: { in: planIds } },
