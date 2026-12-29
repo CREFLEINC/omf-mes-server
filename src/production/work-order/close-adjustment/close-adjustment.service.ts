@@ -19,7 +19,7 @@ import { assertNotFinalized } from '../final-close-guard';
 import { loadFinalCloseFacts } from '../final-close-load';
 import { inProcessInputLines } from '../in-process-inputs';
 import { IssuedLot, loadIssuedLots } from '../issued-lots';
-import { ADJUSTMENT_KIND, ADJUSTMENT_MESSAGES, AdjustmentKind, ZERO, blockedLotReasons, exceeds, inputStateOf, nonNegative, remainingQty, shapeError } from './close-adjustment-rules';
+import { ADJUSTMENT_KIND, ADJUSTMENT_MESSAGES, AdjustmentKind, ZERO, blockedLotReasons, exceeds, inputStateOf, nonNegative, usableQty, shapeError } from './close-adjustment-rules';
 import { lockOpenRequests } from '../../material-consumption/open-request-fill';
 import { planReceiverInput, recordReceiverInput } from '../../material-consumption/transfer-auto-input';
 import type { MaterialReturnActor } from '../../terminal-access/terminal-material-return-scope';
@@ -308,7 +308,7 @@ export class CloseAdjustmentService {
         where: { work_order_id: workOrderId, lot_id: issued.lotId, kind_code: ADJUSTMENT_KIND.TRANSFER, cancelled_at: null, auto_consumption_id: null },
       });
       if (sent > 0) throw new ConflictException('user', TRANSFER_MESSAGES.ALREADY, { code: 'ALREADY_TRANSFERRED' });
-      const left = nonNegative(remainingQty(issued.tally).minus(reserved));
+      const left = nonNegative(usableQty(issued.tally).minus(reserved));
       if (new Prisma.Decimal(body.qty as number).greaterThan(left)) {
         throw new ConflictException('user', TRANSFER_MESSAGES.exceeded(left.toString()), { code: 'QTY_EXCEEDED', meta: { availableQty: left.toNumber() } });
       }

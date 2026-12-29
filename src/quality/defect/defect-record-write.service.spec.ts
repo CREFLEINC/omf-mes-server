@@ -1,11 +1,19 @@
 import { ContractException } from '../../common/errors';
+import { MaterialIssueRepicker } from '../../core/material-issue/repick';
+import { NumberingService } from '../../core/numbering';
 import { PrismaService } from '../../prisma/prisma.service';
 import { DefectRecordActor, DefectRecordCreate, DefectRecordWriteService } from './defect-record-write.service';
+import type { UnusedHolder } from './material-defect-holder';
 
 jest.mock('../../common/master', () => ({
   ...jest.requireActual('../../common/master'),
   assertCodeValues: async () => undefined,
 }));
+
+// 가진 W/O 찾기는 e2e(`pre-input-material-defect`)가 본다 — 여기서는 답만 바꾼다.
+let holder: UnusedHolder | null = null;
+jest.mock('./material-defect-holder', () => ({ unusedHolderOf: async () => holder }));
+beforeEach(() => { holder = null; });
 
 type Row = Record<string, unknown>;
 
@@ -43,7 +51,7 @@ function harness(options: {
     material_consumption: {
       findFirst: async () =>
         options.consumption === undefined
-          ? { material_consumption_id: 61n, work_order_id: 41n, actual_use_process_id: 33n, work_order: { routing_operation: { process_id: 34n } } }
+          ? { material_consumption_id: 61n, work_order_id: 41n, actual_use_process_id: 33n, created_at: new Date('2026-10-16T00:00:00Z'), work_order: { routing_operation: { process_id: 34n } } }
           : options.consumption,
     },
     defect_record: {
@@ -61,13 +69,14 @@ function harness(options: {
         };
       },
     },
+    work_order_close_adjustment: { count: async () => 0 },
     production_result: { findUnique: async () => ({ work_order_id: 41n }) },
     // 최종 마감 판정(피처 017) — W/O 를 FOR SHARE 로 읽는다. 최종 마감 전이다.
     // 같은 질의 흉내가 의뢰 공장 읽기도 받는다.
     $queryRaw: async () => [{ finalized: options.finalized === true, plant_id: options.requestPlantId ?? 1053n }],
     $transaction: async (work: (tx: unknown) => Promise<unknown>) => work(prisma),
   } as unknown as PrismaService;
-  const writes = new DefectRecordWriteService(prisma);
+  const writes = new DefectRecordWriteService(prisma, {} as NumberingService, {} as MaterialIssueRepicker);
   const service = {
     create: (input: DefectRecordCreate, actor: DefectRecordActor) => writes.create(input, actor, (work) => work(prisma)),
     prepareInspectionDefects: writes.prepareInspectionDefects.bind(writes),
@@ -264,6 +273,23 @@ describe('자재 불량(MATERIAL)', () => {
     const { service } = harness({ consumption: null });
     await expect(service.create(material({ lotId: null }), { appUserId: 9 })).rejects.toBeInstanceOf(ContractException);
     await expect(service.create(material(), { appUserId: 9 })).rejects.toBeInstanceOf(ContractException);
+  });
+
+  it('마지막 투입보다 늦게 받아 투입하지 않은 W/O 가 있으면 그 W/O 의 투입 전 불량이다 — 먼저 받은 것이면 투입한 W/O 다 (#540)', async () => {
+    const { service, created } = harness();
+    holder = { workOrderId: 42n, processId: 35n, uomId: 1n, since: new Date('2026-10-16T00:30:00Z') };
+    await service.create(material(), { appUserId: 9 });
+    expect(created[0]).toMatchObject({ work_order_id: 42n, occurrence_process_id: 35n, source_document_id: -42n });
+    holder = { ...holder, since: new Date('2026-10-15T23:00:00Z') };
+    await service.create(material(), { appUserId: 9 });
+    expect(created[1]).toMatchObject({ work_order_id: 41n, source_document_id: 61n });
+  });
+
+  it('투입 전 불량은 LOT 단위로만 받는다 (#540)', async () => {
+    const { service, created } = harness({ consumption: null });
+    holder = { workOrderId: 42n, processId: 35n, uomId: 2n, since: new Date() };
+    expect(firstError(await service.create(material(), { appUserId: 9 }).catch((e: unknown) => e))).toMatchObject({ field: 'uomId' });
+    expect(created).toEqual([]);
   });
 
   it('단말 작업자가 주체면 계정 없이 그 작업자로 남긴다', async () => {

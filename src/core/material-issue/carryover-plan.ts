@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client';
 
 import { allocateStock } from '../picking';
 import { plannedTransferQty, receivedTransferQty, transferCoverage, transferKey } from './planned-stock';
+import { preInputDefects } from './pre-input-defect';
 
 const ZERO = new Prisma.Decimal(0);
 const PLAN_LIVE = 'PLANNED';
@@ -56,7 +57,7 @@ export async function planCarryover(
   await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`wotp:${fromId}`}, 0))::text`;
 
   const items = new Map(input.lines.map((line) => [line.itemId, line.uomId]));
-  const [senderLines, received, plannedIn, sentOut, swappedIn, plans] = await Promise.all([
+  const [senderLines, received, plannedIn, sentOut, swappedIn, plans, defects] = await Promise.all([
     tx.material_issue_request_line.findMany({
       where: { item_id: { in: [...items.keys()] }, material_issue_request: { work_order_id: fromId, status_code: { not: REQUEST_CANCELLED }, closed_at: null } },
       select: {
@@ -80,6 +81,7 @@ export async function planCarryover(
       where: { status_code: PLAN_LIVE, OR: [{ from_work_order_id: fromId }, { to_work_order_id: input.workOrderId }], item_id: { in: [...items.keys()] } },
       select: { item_id: true },
     }),
+    preInputDefects(tx, [fromId]),
   ]);
   const toCome = await stillToCome(tx, fromId, senderLines);
   for (const [itemId, uomId] of items) {
@@ -91,7 +93,9 @@ export async function planCarryover(
       .plus(toCome.get(itemId) ?? ZERO);
     const key = transferKey(fromId, itemId, uomId);
     const sumOf = (rows: typeof sentOut) => rows.find((row) => row.item_id === itemId)?._sum.qty ?? ZERO;
-    const holds = allotted.plus(received.get(key) ?? ZERO).plus(sumOf(swappedIn)).plus(plannedIn.get(key) ?? ZERO).minus(sumOf(sentOut));
+    const holds = allotted.plus(received.get(key) ?? ZERO).plus(sumOf(swappedIn)).plus(plannedIn.get(key) ?? ZERO).minus(sumOf(sentOut))
+      // 투입 전에 찾은 불량은 남아도 다음 W/O 로 넘길 수 없다(omf-all-around#540).
+      .minus(defects.filter((row) => row.itemId === itemId).reduce((sum, row) => sum.plus(row.qty), ZERO));
     const surplus = holds.minus(mine.reduce((sum, line) => sum.plus(line.requested_qty), ZERO));
     if (surplus.lte(0)) continue;
     await tx.work_order_transfer_plan.create({

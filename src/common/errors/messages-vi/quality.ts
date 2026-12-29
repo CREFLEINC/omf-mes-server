@@ -8,6 +8,7 @@ export const QUALITY_VI: Readonly<Record<string, string>> = {
   '불량 수량은 0 보다 커야 합니다.': 'Số lượng lỗi phải lớn hơn 0.',
   '검사 결과나 생산 실적이 있어야 불량 기록을 남길 수 있습니다.': 'Phải có kết quả kiểm tra hoặc kết quả sản xuất thì mới ghi lỗi được.',
   '자재 불량은 자재 LOT 이 필요합니다.': 'Lỗi vật tư thì cần LOT vật tư.',
+  '이 LOT 을 가진 작업지시가 아닙니다.': 'Lệnh sản xuất này không giữ LOT đó.',
   '투입 기록이 없는 LOT 입니다.': 'LOT này không có lịch sử đưa vào sản xuất.',
   '없는 검사 결과입니다.': 'Kết quả kiểm tra không tồn tại.',
   '이 검사 결과의 LOT 이 아닙니다.': 'Không phải LOT của kết quả kiểm tra này.',

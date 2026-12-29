@@ -2,7 +2,7 @@ import { Prisma } from '@prisma/client';
 
 import { BOM_COMPONENT_SELECT, loadStockUomTable, materialRequirements, stockUomLines } from '../../core/bom';
 import { MES_MANAGED_OPERATION } from '../../core/work-order';
-import { remainingQty } from '../../production/work-order/close-adjustment/close-adjustment-rules';
+import { usableQty } from '../../production/work-order/close-adjustment/close-adjustment-rules';
 import { producedTotalsOf } from '../../production/work-order/final-close-load';
 import { loadIssuedLotsMany } from '../../production/work-order/issued-lots';
 import { plantStock } from '../bom/material-availability';
@@ -84,7 +84,7 @@ export async function readParts(
     );
     const required = requirement(new Prisma.Decimal(plan.remainingQty));
     const used = requirement(mine.reduce((sum, id) => sum.plus(produced.get(id) ?? ZERO), ZERO));
-    const left = sumByItem(mine.flatMap((id) => (issued.get(id)?.lots ?? []).map((lot) => ({ itemId: lot.itemId, qty: remainingQty(lot.tally) }))));
+    const left = sumByItem(mine.flatMap((id) => (issued.get(id)?.lots ?? []).map((lot) => ({ itemId: lot.itemId, qty: usableQty(lot.tally) }))));
     needs.set(plan, [...required].map(([itemId, qty]) => ({
       part: parts.get(itemId) as Part,
       requiredQty: qty.toNumber(),

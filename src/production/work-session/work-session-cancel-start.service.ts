@@ -7,6 +7,7 @@ import { DocumentStateService } from '../../core/document-state';
 import { InventoryPostingService } from '../../core/inventory-posting';
 import { CONSUMPTION_CANCELLED, CONSUMPTION_TYPE_CANCEL } from '../../core/lot/counted-consumption';
 import { reopenCarryover } from '../../core/material-issue/carryover-settle';
+import { preInputDefects } from '../../core/material-issue/pre-input-defect';
 import { cancelCoveredPickings } from '../../core/material-issue/request-lifecycle';
 import { NumberingService } from '../../core/numbering';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -237,7 +238,8 @@ async function hasFieldRecords(tx: Tx, workOrderId: bigint): Promise<boolean> {
   const where = { work_order_id: workOrderId };
   const counts = await Promise.all([
     tx.production_result.count({ where }),
-    tx.defect_record.count({ where }),
+    // 투입 전 불량(omf-all-around#540)은 라인에 받은 자재의 기록이라 시작 전에도 남긴다 — 그 시작이 한 일이 아니다.
+    tx.defect_record.count({ where }).then(async (count) => count - (count === 0 ? 0 : (await preInputDefects(tx, [workOrderId])).length)),
     tx.material_loss.count({ where }),
     tx.material_return.count({ where }),
     tx.tool_usage.count({ where }),

@@ -10,7 +10,7 @@ import { finalizeIssue } from '../../logistics/goods-issue/issue-finalize';
 import { lockLotInWarehouse } from '../../logistics/picking/whole-lot/lot-balances';
 import { MATERIAL_RETURN_DOCUMENT, RETURN_RECEIVED } from '../material-return/material-return.constants';
 import { attributionOf, issueCandidates, latestWorkOrderIssues } from '../material-return/return-attribution';
-import { remainingQty } from '../work-order/close-adjustment/close-adjustment-rules';
+import { usableQty } from '../work-order/close-adjustment/close-adjustment-rules';
 import { IssuedLot } from '../work-order/issued-lots';
 import { OpenRequestLine } from './open-request-fill';
 
@@ -123,7 +123,7 @@ export async function returnSpares(
   for (const lot of spares) {
     const issue = issues.get(lot.lotId);
     if (issue === undefined || need.lessThanOrEqualTo(0)) continue;
-    const part = Prisma.Decimal.min(need, remainingQty(lot.tally));
+    const part = Prisma.Decimal.min(need, usableQty(lot.tally));
     parts.push({ lotId: lot.lotId, qty: part, goodsIssueLineId: issue.goodsIssueLineId });
     need = need.minus(part);
   }

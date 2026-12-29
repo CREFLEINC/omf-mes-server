@@ -45,6 +45,7 @@ function stub(options: Options = {}) {
 
   const counter = (table: string) => ({
     count: () => Promise.resolve(options.recordIn === table ? 1 : 0),
+    findMany: () => Promise.resolve([]),
   });
   const tx: Record<string, unknown> = {
     $queryRaw: () => {

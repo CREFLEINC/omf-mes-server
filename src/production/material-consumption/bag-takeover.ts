@@ -7,7 +7,7 @@ import { PRODUCTION_WAREHOUSE } from '../../core/material-issue/production-wareh
 import { holdingsOf, issueCandidates, latestWorkOrderIssues } from '../material-return/return-attribution';
 import { cancelFilledPickings, lockOpenRequests, openRequestLineFor } from './open-request-fill';
 import { AutoIssueDeps, AutoIssueNumbers, issueBag, returnSpares } from './bag-auto-issue';
-import { ADJUSTMENT_KIND, blockedLotReasons, heldQty, inputStateOf, remainingQty, returnNotReceived } from '../work-order/close-adjustment/close-adjustment-rules';
+import { ADJUSTMENT_KIND, blockedLotReasons, heldQty, inputStateOf, usableQty, returnNotReceived } from '../work-order/close-adjustment/close-adjustment-rules';
 import { repickWorkOrderRequests } from '../work-order/close-adjustment/close-adjustment-transfer';
 import { finalizedWorkOrderIds } from '../work-order/final-close-guard';
 import { IssuedLot, loadIssuedLots } from '../work-order/issued-lots';
@@ -43,7 +43,7 @@ const refuse = (message: string, code: string = ERROR_CODE.INVALID) => one(field
 
 /** 안 쓴 봉지 — 투입 · 확인 · 채움 · 폐기 · 퍼지가 없고 창고가 아직 안 받은 현장 반납도 없다. 일부가 창고나 다른 W/O 로 간 봉지도 든다. */
 export function isUnusedBag({ tally }: IssuedLot): boolean {
-  return inputStateOf(tally) === 'NONE' && remainingQty(tally).greaterThan(0)
+  return inputStateOf(tally) === 'NONE' && usableQty(tally).greaterThan(0)
     && [tally.scrapped, tally.purged ?? new Prisma.Decimal(0), tally.stockReturn, returnNotReceived(tally)].every((qty) => qty.isZero());
 }
 
@@ -92,11 +92,11 @@ export async function judgeBagTakeover(db: Db, workOrderId: bigint, bag: Bag): P
   for (const { workOrderId: holderId } of issue === undefined ? [] : holdingsOf(issue)) {
     const facts = await loadIssuedLots(db, holderId);
     const lot = facts.lots.find((row) => row.lotId === bag.lot_id);
-    if (lot === undefined || remainingQty(lot.tally).isZero()) continue;
+    if (lot === undefined || usableQty(lot.tally).isZero()) continue;
     // 투입을 스캔하지 않는 공정과 최종 마감된 W/O 는 그 봉지를 썼는지 알 수 없다 — 쓴 것으로 본다.
     const known = await scansInput(db, holderId) && !facts.trackingSystem && !(await finalizedWorkOrderIds(db, [holderId])).has(holderId);
     if (!known || !isUnusedBag(lot)) throw refuse(BAG_MESSAGES.USED_ELSEWHERE);
-    holders.push({ workOrderId: holderId, qty: remainingQty(lot.tally) });
+    holders.push({ workOrderId: holderId, qty: usableQty(lot.tally) });
   }
   if (holders.length > 0) return { warehouseId: null, holders, qty: sumOf(holders.map((row) => row.qty)) };
   const elsewhere = await db.inventory_balance.count({ where: { lot_id: bag.lot_id, on_hand_qty: { gt: 0 } } });
@@ -157,7 +157,7 @@ async function spareBags(tx: Db, workOrderId: bigint, bag: Bag, qty: Prisma.Deci
   const normal = new Set((await tx.lot.findMany({
     where: { lot_id: { in: spare.map((lot) => lot.lotId) }, status_code: 'NORMAL', lot_hold: { none: { released_at: null } } }, select: { lot_id: true },
   })).map((row) => row.lot_id));
-  const exact = (lot: IssuedLot) => (remainingQty(lot.tally).equals(qty) ? 0 : 1);
+  const exact = (lot: IssuedLot) => (usableQty(lot.tally).equals(qty) ? 0 : 1);
   return spare.filter((lot) => normal.has(lot.lotId)).sort((a, b) => exact(a) - exact(b));
 }
 
@@ -183,7 +183,7 @@ export async function takeOverBag(tx: Db, deps: AutoIssueDeps, input: TakeoverIn
   if (numbers === null) throw refuse(BAG_MESSAGES.CHANGED, ERROR_CODE.STATE_LOCKED);
   const issue = { ...input, numbers, warehouseId: source.warehouseId };
   const candidatesNow = await spares(source.qty);
-  const swappable = sumOf(candidatesNow.map((lot) => remainingQty(lot.tally))).greaterThanOrEqualTo(source.qty);
+  const swappable = sumOf(candidatesNow.map((lot) => usableQty(lot.tally))).greaterThanOrEqualTo(source.qty);
   // 맞바꿀 봉지가 모자라면 아직 안 나간 출고 요청을 채우는 것이다 — 요청에 남은 양을 넘는 만큼만 되돌린다.
   const target = swappable ? null : await openRequestLineFor(tx, workOrderId, bag);
   const { qty, locationId } = await issueBag(tx, deps, issue, target);
@@ -209,7 +209,7 @@ async function swapBags(tx: Db, input: TakeoverInput, holders: readonly BagHolde
   // 그 W/O 의 최종 마감(`FOR UPDATE`)과 줄을 세운다 — 마감이 먼저 끝났으면 거절한다.
   await tx.$queryRaw`SELECT work_order_id FROM production.work_order WHERE work_order_id = ANY(${holderIds}::bigint[]) ORDER BY work_order_id FOR SHARE`;
   if ((await finalizedWorkOrderIds(tx, holderIds)).size > 0) throw refuse(BAG_MESSAGES.USED_ELSEWHERE);
-  const spare = spares.map((lot) => ({ lotId: lot.lotId, left: remainingQty(lot.tally) }));
+  const spare = spares.map((lot) => ({ lotId: lot.lotId, left: usableQty(lot.tally) }));
   const rows: { from: bigint; to: bigint; lotId: bigint; qty: Prisma.Decimal }[] = [];
   for (const holder of holders) {
     rows.push({ from: holder.workOrderId, to: workOrderId, lotId: bag.lot_id, qty: holder.qty });

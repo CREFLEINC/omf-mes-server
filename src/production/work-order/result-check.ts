@@ -4,7 +4,7 @@ import { Prisma } from '@prisma/client';
 import { ERROR_CODE, field, one } from '../../common/errors';
 import { IN_PROCESS_WAREHOUSE } from '../../core/material-issue/production-warehouse';
 import { reconcileRows } from '../../core/lot';
-import { remainingQty } from './close-adjustment/close-adjustment-rules';
+import { remainingQty, usableQty } from './close-adjustment/close-adjustment-rules';
 import { converter } from './final-close-sources';
 import { closeTolerancePct } from './close-tolerance';
 import { CompletionJudgment, judgeCompletion } from './completion';
@@ -96,10 +96,16 @@ function inputScanRows(facts: FinalCloseFacts) {
   return reconcileRows(new Map(facts.reconcile.rows.map((row) => [row.itemId, row.expectedQty])), lots);
 }
 
+/** 가진 양 기준 대조 — 투입 전 불량은 쓸 수 없어 뺀다(omf-all-around#540). 최종 마감 대조는 실물 그대로다. */
+function heldRows(facts: FinalCloseFacts) {
+  if (!facts.issuedLots.lots.some(({ tally }) => tally.openDefect?.greaterThan(0))) return facts.reconcile.rows;
+  return reconcileRows(new Map(facts.reconcile.rows.map((row) => [row.itemId, row.expectedQty])), reconcileLots(facts.issuedLots, ({ tally }) => usableQty(tally)));
+}
+
 /** 부족 품목 — 단위는 최종 마감 미리보기와 같은 순서(출고 LOT 단위 → 재고 단위 → 기본 단위)로 고른다. */
 async function materialShortage(db: Db, facts: FinalCloseFacts, purpose?: 'START'): Promise<NonNullable<ResultCheck['materialShortage']>> {
   const basis = facts.inputScan && purpose !== 'START' ? 'INPUT_SCAN' : 'HELD';
-  const source = basis === 'INPUT_SCAN' ? inputScanRows(facts) : facts.reconcile.rows;
+  const source = basis === 'INPUT_SCAN' ? inputScanRows(facts) : heldRows(facts);
   let rows = source.filter((row) => row.judgement === 'SHORTAGE' && row.expectedQty !== null && row.diffQty !== null);
   if (!rows.length) return { basis, items: [] };
   // 작업 시작 때는 출고 전이라도 같은 공장 재공에서 바로 투입할 반제품이 있으면 부족으로 싣지 않는다(사용자 결정 2026-12-24).
