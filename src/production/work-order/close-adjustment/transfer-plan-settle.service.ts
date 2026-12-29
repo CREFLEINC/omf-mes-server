@@ -9,9 +9,11 @@ import { SettleReason, SettledPlan, settleCarryover } from '../../../core/materi
 import { MaterialIssueRepicker } from '../../../core/material-issue/repick';
 import { NumberingService } from '../../../core/numbering';
 import { PrismaService } from '../../../prisma/prisma.service';
+import { loadFinalCloseFacts } from '../final-close-load';
 import { ADJUSTMENT_KIND } from './close-adjustment-rules';
 import { repickWorkOrderRequests } from './close-adjustment-transfer';
 import { CloseAdjustmentActor, assertKindAllowed } from './close-adjustment.service';
+import { isUsedUp } from './leftover';
 
 const TRANSFER_PLAN_DOCUMENT = 'WORK_ORDER_TRANSFER_PLAN';
 const ZERO = new Prisma.Decimal(0);
@@ -71,6 +73,18 @@ export class TransferPlanSettleService {
     actor: { appUserId: number | null; workerId: bigint | null },
   ): Promise<SettledPlan[]> {
     return settleCarryover(tx, scope, reason, actor);
+  }
+
+  /**
+   * 보내는 W/O 마감 — 남은 것이 없는 품목의 나가는 예정만 닫는다(#537). 남은 자재 단계에서 할 일이 없어 [마침] 이 오지 않는데,
+   * 받는 W/O 가 이미 시작했으면 닫을 계기가 더 없다. 남은 품목은 그대로 두어 그 단계가 이관·반납을 받는다.
+   */
+  async usedUpWithin(tx: Prisma.TransactionClient, workOrderId: bigint, actor: { appUserId: number | null; workerId: bigint | null }): Promise<SettledPlan[]> {
+    const plans = await tx.work_order_transfer_plan.findMany({ where: { from_work_order_id: workOrderId, status_code: 'PLANNED' }, select: { item_id: true } });
+    if (plans.length === 0) return [];
+    const facts = await loadFinalCloseFacts(tx, workOrderId);
+    const itemIds = plans.map((plan) => plan.item_id).filter((itemId) => isUsedUp(facts, itemId));
+    return itemIds.length === 0 ? [] : settleCarryover(tx, { from: workOrderId, itemIds }, 'STEP_DONE', actor);
   }
 
   /** 커밋 «뒤»에 부른다 — 채번이 트랜잭션 밖이다. 받는 쪽이 닫힌(RECEIVER_CLOSED) 확정은 넘기지 않는다. */

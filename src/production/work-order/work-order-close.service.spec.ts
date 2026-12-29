@@ -128,7 +128,7 @@ function stub(options: {
   } as unknown as OutboxService;
 
   const documentState = new DocumentStateService();
-  const plans = { within: () => Promise.resolve([]), repickReceivers: () => Promise.resolve() } as unknown as TransferPlanSettleService;
+  const plans = { within: () => Promise.resolve([]), usedUpWithin: () => Promise.resolve([]), repickReceivers: () => Promise.resolve() } as unknown as TransferPlanSettleService;
   return {
     close: new WorkOrderCloseService(prisma, documentState, lots, outbox, { notify: () => Promise.resolve() } as unknown as WorkOrderNotifier, plans),
     cancel: new WorkOrderCancelService(prisma, documentState, lots, plans),
