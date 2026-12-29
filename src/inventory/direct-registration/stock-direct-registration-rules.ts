@@ -82,7 +82,7 @@ export interface CheckedRegistration {
   remarks: string | null;
   /** 반영이 만들 LOT 수(`lotCountOf` · 자재창고는 `pieces` 의 수). */
   lotCount: number;
-  /** 자재창고 자재 줄을 품목 기준 LOT 크기로 나눈 조각 — 없으면(`null`) 줄 그대로 · 봉지 규칙이다. */
+  /** 자재창고 자재 줄이 만들 LOT(`splitPiecesOf`) — 없으면(`null`) 줄 그대로 · 봉지 규칙이다. */
   pieces?: LotPiece[] | null;
 }
 
