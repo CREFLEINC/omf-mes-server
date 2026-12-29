@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client';
 
 import { AUTO_ISSUE_REMARK } from '../../production/material-consumption/bag-auto-issue';
-import { blockedLotReasons, remainingQty } from '../../production/work-order/close-adjustment/close-adjustment-rules';
+import { blockedLotReasons, usableQty } from '../../production/work-order/close-adjustment/close-adjustment-rules';
 import { loadIssuedLotsMany } from '../../production/work-order/issued-lots';
 
 const ZERO = new Prisma.Decimal(0);
@@ -66,7 +66,7 @@ export async function lineLeftovers(db: Prisma.TransactionClient, lineIds: reado
     if (blocked.has(lot.lotId)) continue;
     const key = `${lot.workOrderId}:${lot.itemId}`;
     const turn = turns.get(lot.workOrderId) as LineTurn;
-    left.set(key, { ...turn, itemId: lot.itemId, qty: (left.get(key)?.qty ?? ZERO).plus(remainingQty(lot.tally)) });
+    left.set(key, { ...turn, itemId: lot.itemId, qty: (left.get(key)?.qty ?? ZERO).plus(usableQty(lot.tally)) });
   }
   for (const line of requested) {
     const row = left.get(`${line.material_issue_request.work_order_id}:${line.item_id}`);

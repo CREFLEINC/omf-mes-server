@@ -2,7 +2,7 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { requestPlant } from '../../app/dashboard/dashboard-scope';
-import { ContractException, ERROR_CODE, ErrorItem } from '../../common/errors';
+import { ConflictException, ContractException, ERROR_CODE, ErrorItem } from '../../common/errors';
 import { type WriteTransaction, assertCodeValues } from '../../common/master';
 import { PrismaService } from '../../prisma/prisma.service';
 import { assertNotFinalized } from '../../production/work-order/final-close-guard';
@@ -10,6 +10,11 @@ import { bundleLotWhere, isBundleIqcTarget } from '../inspection/inspection-requ
 import { iqcDefectLotIdWithin } from '../inspection/iqc-inbound-lot-result';
 import { DEFECT_RECORD_INCLUDE, DefectRecordView, defectRecordView } from './defect-view';
 import { COUNTED_CONSUMPTION } from '../../core/lot/counted-consumption';
+import { preInputDocumentId } from '../../core/material-issue/pre-input-defect';
+import { MaterialIssueRepicker } from '../../core/material-issue/repick';
+import { NumberingService } from '../../core/numbering';
+import { holdsReceivedLot, repickWorkOrderRequests } from '../../production/work-order/close-adjustment/close-adjustment-transfer';
+import { UnusedHolder, unusedHolderOf } from './material-defect-holder';
 
 /** 계약 `DefectRecordCreate`(장부 P-42). 두 공정은 IQC 원천일 때만 생략할 수 있다. */
 export interface DefectRecordCreate {
@@ -49,8 +54,9 @@ export interface PreparedInspectionDefects {
 }
 
 const IQC_SOURCE = 'IQC';
-/** 투입 뒤 발견한 자재 불량(omf-all-around#108 · 장부 P-52). */
+/** 자재 불량(omf-all-around#108 · 장부 P-52) — 투입 뒤, 또는 W/O 가 받아 두고 투입하기 전(#540)에 찾은 것. */
 const MATERIAL_SOURCE = 'MATERIAL';
+const HOLDER_CHANGED = '그사이 이 자재의 상태가 바뀌었습니다. 다시 스캔하세요.';
 
 /**
  * 누가 기록했나. 관리웹은 계정 세션, POP(P-02-14)은 단말 사번이 정한 작업자다 — 단말 요청에는 계정이 없다.
@@ -75,7 +81,11 @@ const SYSTEM_PROCESS_NAME: Record<InspectionDefectSource, string> = { IQC: '수�
  */
 @Injectable()
 export class DefectRecordWriteService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly numbering: NumberingService,
+    private readonly repicker: MaterialIssueRepicker,
+  ) {}
 
   async create(
     input: DefectRecordCreate, actor: DefectRecordActor, transact: WriteTransaction<DefectRecordView>,
@@ -110,7 +120,8 @@ export class DefectRecordWriteService {
     }))?.worker_id ?? null;
 
     const finalCloseTarget = target.workOrderId ?? (await this.resultWorkOrderOf(input.productionResultId));
-    return transact(async (tx) => {
+    const saved = await transact(async (tx) => {
+      if (material !== null) await this.assertSameHolder(tx, BigInt(input.lotId as number), material);
       // 최종 마감된 W/O 의 불량은 받지 않는다 — 매칭의 생산 수량(불량 몫)이 바뀐다(피처 017 FR-012). W/O 는 FOR SHARE 로 읽는다.
       if (finalCloseTarget !== null) await assertNotFinalized(tx, finalCloseTarget, 'DEFECT');
       return defectRecordView(await tx.defect_record.create({
@@ -125,7 +136,7 @@ export class DefectRecordWriteService {
           detection_process_id: processes.detection,
           inspection_result_id: optionalId(input.inspectionResultId),
           production_result_id: optionalId(input.productionResultId),
-          source_document_id: material === null ? null : material.consumptionId,
+          source_document_id: material === null ? null : material.documentId,
           work_order_id: target.workOrderId,
           lot_id: target.lotId,
           defect_description: input.defectDescription ?? null,
@@ -137,6 +148,18 @@ export class DefectRecordWriteService {
         include: DEFECT_RECORD_INCLUDE,
       }));
     });
+    // 이관으로 받은 자재가 모자라졌으면 창고가 그만큼 다시 내보낸다 — 이관 취소와 같은 길이다.
+    if (material?.holder != null && await holdsReceivedLot(this.prisma, material.holder.workOrderId, BigInt(input.lotId as number))) {
+      await repickWorkOrderRequests({ prisma: this.prisma, numbering: this.numbering, repicker: this.repicker }, material.holder.workOrderId, actor.appUserId ?? null);
+    }
+    return saved;
+  }
+
+  /** 투입 · 이관과 LOT 자물쇠로 줄을 세우고 다시 본다 — 그사이 투입됐거나 넘어갔으면 다른 W/O 의 수량이 준다. */
+  private async assertSameHolder(tx: Prisma.TransactionClient, lotId: bigint, material: MaterialDefaults): Promise<void> {
+    await tx.$queryRaw`SELECT lot_id FROM trace.lot WHERE lot_id = ${lotId} FOR NO KEY UPDATE`;
+    const now = await materialOrigin(tx, lotId);
+    if (now?.documentId !== material.documentId) throw new ConflictException('user', HOLDER_CHANGED, { code: ERROR_CODE.STATE_LOCKED });
   }
 
   /** W/O 를 싣지 않은 실적 불량 — 그 실적의 W/O 가 최종 마감 판정 대상이다. */
@@ -208,30 +231,24 @@ export class DefectRecordWriteService {
   /**
    * ⭐ 자재 불량은 **투입 기록**에서 작업지시와 공정을 채운다(사용자 결정 2026-10-16 — 발생·검출 공정은 투입
    * 공정). 그 LOT 의 가장 최근 투입이 기준이다. 투입 공정이 비어 있으면 그 W/O 의 라우팅 공정이다.
-   * ⛔ 투입 기록이 없는 LOT 은 받지 않는다 — 「투입 뒤 발견」이 아닌 자재를 이 원천으로 남기면 영향 범위가
-   *    0건으로 나와 «영향 없음»처럼 읽힌다.
+   * ⭐ 그 뒤에 출고나 이관으로 받아 아직 투입하지 않은 W/O 가 있으면 그 W/O 의 불량이고, 쓸 수 있는 양이 준다(사용자 결정 2026-12-29 · #540).
+   * ⛔ 투입한 적도 없고 가진 W/O 도 없는 LOT 은 받지 않는다 — 창고 자재의 불량은 보류 · 처분이 맡는다.
    */
   private async materialDefaults(
     input: DefectRecordCreate,
-  ): Promise<{ workOrderId: number; processId: number; consumptionId: bigint } | null> {
+  ): Promise<MaterialDefaults | null> {
     if (input.sourceCode !== MATERIAL_SOURCE) return null;
     if (input.lotId == null) throw one('lotId', ERROR_CODE.REQUIRED, '자재 불량은 자재 LOT 이 필요합니다.');
-    const consumption = await this.prisma.material_consumption.findFirst({
-      where: { lot_id: BigInt(input.lotId), ...COUNTED_CONSUMPTION },
-      orderBy: [{ occurred_at: 'desc' }, { material_consumption_id: 'desc' }],
-      select: {
-        material_consumption_id: true,
-        work_order_id: true,
-        actual_use_process_id: true,
-        work_order: { select: { routing_operation: { select: { process_id: true } } } },
-      },
-    });
-    if (consumption === null) throw one('lotId', ERROR_CODE.INVALID, '투입 기록이 없는 LOT 입니다.');
-    return {
-      consumptionId: consumption.material_consumption_id,
-      workOrderId: Number(consumption.work_order_id),
-      processId: Number(consumption.actual_use_process_id ?? consumption.work_order.routing_operation.process_id),
-    };
+    const origin = await materialOrigin(this.prisma, BigInt(input.lotId));
+    if (origin === null) throw one('lotId', ERROR_CODE.INVALID, '투입 기록이 없는 LOT 입니다.');
+    if (origin.holder !== null) {
+      // 수량을 LOT 단위로 빼므로 단위와 W/O 가 맞아야 한다.
+      if (BigInt(input.uomId) !== origin.holder.uomId) throw one('uomId', ERROR_CODE.INVALID, 'LOT 단위로 적어야 합니다.');
+      if (input.workOrderId != null && BigInt(input.workOrderId) !== origin.holder.workOrderId) {
+        throw one('workOrderId', ERROR_CODE.INVALID, '이 LOT 을 가진 작업지시가 아닙니다.');
+      }
+    }
+    return origin;
   }
 
   /** 검사 결과가 있으면 그 의뢰의 LOT·W/O 를 따른다. 요청 값과 다르면 400. */
@@ -368,4 +385,33 @@ function field(name: string, code: string, message: string): ErrorItem {
 
 function one(name: string, code: string, message: string): ContractException {
   return new ContractException(HttpStatus.BAD_REQUEST, [field(name, code, message)]);
+}
+
+/** 자재 불량이 붙을 W/O · 공정과 원천 문서 — `holder` 가 있으면 투입 전이다. */
+interface MaterialDefaults { workOrderId: number; processId: number; documentId: bigint; holder: UnusedHolder | null }
+
+/** 그 LOT 의 마지막 움직임 — 투입하지 않은 채 받은 것이 마지막 투입보다 늦으면 받은 W/O, 아니면 투입한 W/O. */
+async function materialOrigin(db: Prisma.TransactionClient, lotId: bigint): Promise<MaterialDefaults | null> {
+  const consumption = await db.material_consumption.findFirst({
+    where: { lot_id: lotId, ...COUNTED_CONSUMPTION },
+    orderBy: [{ occurred_at: 'desc' }, { material_consumption_id: 'desc' }],
+    select: {
+      material_consumption_id: true,
+      work_order_id: true,
+      actual_use_process_id: true,
+      created_at: true,
+      work_order: { select: { routing_operation: { select: { process_id: true } } } },
+    },
+  });
+  const holder = await unusedHolderOf(db, lotId);
+  if (holder !== null && (consumption === null || holder.since > consumption.created_at)) {
+    return { workOrderId: Number(holder.workOrderId), processId: Number(holder.processId), documentId: preInputDocumentId(holder.workOrderId), holder };
+  }
+  if (consumption === null) return null;
+  return {
+    workOrderId: Number(consumption.work_order_id),
+    processId: Number(consumption.actual_use_process_id ?? consumption.work_order.routing_operation.process_id),
+    documentId: consumption.material_consumption_id,
+    holder: null,
+  };
 }

@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 
 import { ConflictException, ERROR_CODE, field, one } from '../../../common/errors';
 import { regrindOf } from '../../../core/bom';
+import { preInputDefects } from '../../../core/material-issue/pre-input-defect';
 import { MaterialIssueRepicker } from '../../../core/material-issue/repick';
 import { NumberingService } from '../../../core/numbering';
 import { localDate } from '../../../planning/production-plan/plan-window';
@@ -34,7 +35,7 @@ export const TRANSFER_MESSAGES = {
   TARGET_FINALIZED: '받는 작업지시가 최종 마감돼 이관할 수 없습니다',
   ALREADY: '이 LOT 은 이미 다른 작업지시로 이관했습니다. 취소한 뒤 다시 이관하세요',
   exceeded: (available: string) => `남은 양보다 많이 이관할 수 없습니다 (가능 ${available})`,
-  IN_USE: '받은 작업지시가 이 LOT 을 이미 투입·반납·폐기했거나 다시 이관해 취소할 수 없습니다',
+  IN_USE: '받은 작업지시가 이 LOT 을 이미 투입·반납·폐기·불량 등록했거나 다시 이관해 취소할 수 없습니다',
   // 두 이관이 짝이라 하나만 취소하면 두 작업지시의 양이 어긋난다. 봉지를 그 작업지시에서 다시 스캔하면 돌아간다.
   AUTO: '투입 스캔으로 자동으로 바꾼 이관은 취소할 수 없습니다.',
   BLOCKED: '불량·보류·검사 대기 중인 LOT 은 다른 W/O 로 이관할 수 없습니다. 반납하거나 폐기하세요.',
@@ -79,7 +80,7 @@ export async function assertTransferTarget(db: Db, fromId: bigint, toId: bigint,
 }
 
 /**
- * 넘김 취소 판정 — 받은 W/O 가 그 LOT 을 아직 건드리지 않았어야 한다(투입 스캔·투입 확인·채움·반납·되돌림·폐기·퍼지·다시 넘김 없음).
+ * 넘김 취소 판정 — 받은 W/O 가 그 LOT 을 아직 건드리지 않았어야 한다(투입 스캔·투입 확인·채움·반납·되돌림·폐기·퍼지·투입 전 불량·다시 넘김 없음).
  * 쓴 뒤에 취소하면 받은 W/O 에 근거 없는 투입이 남는다. 받은 W/O 가 최종 마감됐어도 막는다.
  */
 export async function assertTransferCancellable(tx: Db, toId: bigint, lotId: bigint): Promise<void> {
@@ -89,7 +90,8 @@ export async function assertTransferCancellable(tx: Db, toId: bigint, lotId: big
   if (finalized) throw one(field('workOrderId', ERROR_CODE.STATE_LOCKED, TRANSFER_MESSAGES.TARGET_FINALIZED));
   const tally = (await loadIssuedLots(tx, toId)).lots.find((lot) => lot.lotId === lotId)?.tally;
   if (tally === undefined) return;
-  const touched = inputStateOf(tally) !== 'NONE' || tally.purged?.greaterThan(0) === true
+  const defects = (await preInputDefects(tx, [toId])).some((row) => row.lotId === lotId);
+  const touched = defects || inputStateOf(tally) !== 'NONE' || tally.purged?.greaterThan(0) === true
     || [tally.fieldReturn, tally.warehouseReturn, tally.stockReturn, tally.scrapped, tally.transferredOut].some((qty) => qty.greaterThan(0));
   if (touched) throw new ConflictException('user', TRANSFER_MESSAGES.IN_USE, { code: 'TRANSFER_IN_USE' });
 }

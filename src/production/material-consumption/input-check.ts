@@ -6,7 +6,7 @@ import { inProcessQty } from '../../core/inventory-posting';
 import { readInProcessRows } from '../../core/inventory-posting/in-process-balance';
 import { COUNTED_CONSUMPTION, NO_WIP_QUANTITY, WIP_LOT_TYPE, wipQuantities, wipRemaining } from '../../core/lot';
 import { PrismaService } from '../../prisma/prisma.service';
-import { remainingQty } from '../work-order/close-adjustment/close-adjustment-rules';
+import { usableQty } from '../work-order/close-adjustment/close-adjustment-rules';
 import { FINALIZED_MESSAGES, finalizedWorkOrderIds } from '../work-order/final-close-guard';
 import { loadIssuedLots } from '../work-order/issued-lots';
 import { BagSource } from './bag-takeover';
@@ -62,11 +62,11 @@ async function acceptedQty(prisma: PrismaService, workOrderId: bigint, lot: Inpu
   if (source.takeover !== null) return source.takeover.qty;
   const issued = (await loadIssuedLots(prisma, workOrderId)).lots.find((row) => row.lotId === lot.lot_id);
   if (issued === undefined) return null;
-  if (lot.lot_type_code === MATERIAL_LOT_TYPE) return remainingQty(issued.tally);
+  if (lot.lot_type_code === MATERIAL_LOT_TYPE) return usableQty(issued.tally);
   const { _sum } = await prisma.material_consumption.aggregate({
     where: { work_order_id: workOrderId, lot_id: lot.lot_id, ...COUNTED_CONSUMPTION }, _sum: { input_qty: true },
   });
-  return Prisma.Decimal.max(remainingQty(issued.tally).minus(_sum.input_qty ?? 0), 0);
+  return Prisma.Decimal.max(usableQty(issued.tally).minus(_sum.input_qty ?? 0), 0);
 }
 
 /** 투입 등록과 같은 차례로 본다 — 최종 마감은 등록이 트랜잭션 안에서 맨 뒤에 본다. */

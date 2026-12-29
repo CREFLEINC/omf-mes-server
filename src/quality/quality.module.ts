@@ -9,8 +9,10 @@ import { DocumentStateModule } from '../core/document-state';
 import { InspectionSheetModule } from '../core/inspection-sheet';
 import { InventoryPostingModule } from '../core/inventory-posting';
 import { LotRegistryModule, PutawayPendingNotifier } from '../core/lot';
+import { MaterialIssueRepicker } from '../core/material-issue/repick';
 import { NotificationCoreModule } from '../core/notification';
 import { NumberingModule } from '../core/numbering';
+import { PickingHandoverNotifier } from '../core/picking';
 import { PrismaModule } from '../prisma/prisma.module';
 import { WorkOrderHandoverNotifier } from '../production/work-order/work-order-handover';
 import { DefectCodeProcessService } from './code/defect-code-process.service';
@@ -178,6 +180,8 @@ import { NonconformanceWriteService } from './nonconformance/nonconformance-writ
     InspectionMeasurementService,
     DefectRecordService,
     DefectRecordWriteService,
+    PickingHandoverNotifier,
+    MaterialIssueRepicker,
     DefectDistributionService,
     LotStatusService,
     LotStatusTransitionService,

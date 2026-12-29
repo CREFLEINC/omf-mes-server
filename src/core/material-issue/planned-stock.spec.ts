@@ -59,6 +59,7 @@ describe('출고 예정 재고', () => {
         groupBy: jest.fn().mockResolvedValue([{ to_work_order_id: 7n, item_id: 10n, uom_id: 3n, _sum: { qty: d(80) } }]),
         findMany: jest.fn().mockResolvedValue([]),
       },
+      defect_record: { findMany: jest.fn().mockResolvedValue([]) },
       work_order_transfer_plan: { findMany: jest.fn().mockResolvedValue([]) },
       material_issue_request_line: {
         findMany: jest.fn().mockResolvedValue([
