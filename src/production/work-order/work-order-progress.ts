@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client';
 
 import { omitEmpty } from '../../common/http/omit-empty';
-import { judgeCompletion, suggestVarianceReason } from './completion';
+import { VarianceReasonBasis, judgeCompletion, suggestVarianceReason } from './completion';
 
 /**
  * 계약 `WorkOrderProgress`(required 3 · 칸 9) · `PreIssuedLotSummary`(required 3) 집계 —
@@ -64,7 +64,7 @@ export interface ProgressInput {
   tolerancePct: Prisma.Decimal;
   now: Date;
   /** 마감 사유 추천을 실을 때만 준다 — 단건 조회만 싣는다(목록은 W/O 마다 공장 시간대를 읽지 않는다). */
-  reasonTimezone?: { timezone: string | null };
+  reasonBasis?: VarianceReasonBasis;
 }
 
 export type WorkOrderProgressView = ReturnType<typeof progressOf>;
@@ -86,9 +86,9 @@ export function progressOf(input: ProgressInput) {
     completionJudgmentCode: judgment,
     // ⛔ `UNDETERMINABLE` 을 `ON_TIME` 으로 접지 않는다 — 계약이 명시로 금했다.
     delayStatusCode: delayStatusOf(input),
-    suggestedVarianceReasonCode: input.reasonTimezone === undefined
+    suggestedVarianceReasonCode: input.reasonBasis === undefined
       ? undefined
-      : suggestVarianceReason(judgment, input.plannedEndAt, input.now, input.reasonTimezone.timezone),
+      : suggestVarianceReason(judgment, input.plannedEndAt, input.now, input.reasonBasis),
   });
 }
 
