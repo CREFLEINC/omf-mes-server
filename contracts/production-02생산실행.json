@@ -2793,6 +2793,75 @@
     }
    }
   },
+  "/planning/part-requirements:distribute": {
+   "post": {
+    "tags": [
+     "planning"
+    ],
+    "x-screens": [
+     "W-02-02"
+    ],
+    "summary": "모자란 사출 부품을 사출라인들에 나눠 맡겨 본다",
+    "description": "조립 계획에 모자란 사출 부품(GET /planning/part-requirements 의 shortageQty)을 사출라인의 빈 시간에 LOT 단위로 나누고, 조립이 부품을 기다리는 시간과 사출 생산계획 초안을 낸다(사용자 결정 2026-12-29). 저장하지 않는다 — 화면이 drafts 를 받은 차례대로 POST /planning/production-plans 로 한 건씩 등록한다. 작성중 계획이라 확정 전에는 고치거나 지울 수 있다.\n\n만들 수 있는 라인은 품목-생산라인 연결, 없으면 품목-설비 연결의 설비가 있는 라인, 그것도 없으면 부품 Routing 공정의 설비가 있는 라인이다(사용 중인 맨 아래 라인만). LOT 은 하나씩 가장 먼저 끝낼 수 있는 라인에 맡긴다. 이미 있는 계획은 밀지 않는다 — 앞 빈 시간에 다 들어가지 않으면 나머지는 다음 빈 시간에서 다시 준비해 만든다. lineIds 를 비우면 조립이 가장 일찍 끝나는 조합 가운데 라인 수가 가장 적은 것을 고른다.\n\n조립의 다른 부품은 이미 계획된 LOT 만 본다. 모자라거나 나오는 때를 모르는 것은 제때 온다고 본다.\n\n⛔ 부작용이 없다 — 읽기지만 고른 라인을 본문에 실어야 해서 POST 다. 저장하지 않으므로 Idempotency-Key 를 받지 않는다.",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PartDistributeRequest"
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "나눈 결과. 모자란 것이 없으면 shortageQty 0, drafts 빈 배열",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PartDistribution"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "productionPlanId INVALID — 없거나 데이터 범위 밖이거나 끝난 계획 · productionPlanId STATE_LOCKED — 조립의 표준 C/T 가 없어 예상 시각을 모름 · itemId INVALID — 그 조립의 사내 생산 부품이 아님 · itemId STATE_LOCKED — LOT 크기 · 표준 C/T · 교대 · 기본 BOM 이 없음 · lineIds INVALID — 그 부품을 만들 수 없는 라인",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 게이팅에 막혔다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/planning/line-schedules": {
    "get": {
     "tags": [
@@ -16817,6 +16886,293 @@
       "format": "date-time",
       "example": "2026-12-30T01:00:00.000Z",
       "description": "조립을 끊지 않으려면 늦어도 생산을 시작할 시각. 이미 시작했거나 모르면 null"
+     }
+    }
+   },
+   "PartDistributeRequest": {
+    "type": "object",
+    "required": [
+     "productionPlanId",
+     "itemId"
+    ],
+    "properties": {
+     "productionPlanId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001,
+      "description": "조립 생산계획"
+     },
+     "itemId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001,
+      "description": "모자란 사출 부품"
+     },
+     "lineIds": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 200,
+      "items": {
+       "type": "integer",
+       "format": "int64",
+       "example": 1001
+      },
+      "description": "쓸 사출라인 — 생략하면 서버가 고른다"
+     }
+    },
+    "additionalProperties": false
+   },
+   "PartDistribution": {
+    "type": "object",
+    "required": [
+     "calculatedAt",
+     "shortageQty",
+     "lotSize",
+     "lines",
+     "unneededLineIds",
+     "unplacedQty",
+     "assembly",
+     "orders",
+     "orderShortageQty",
+     "drafts"
+    ],
+    "properties": {
+     "calculatedAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "계산에 쓴 지금 시각"
+     },
+     "shortageQty": {
+      "type": "number",
+      "minimum": 0,
+      "example": 600,
+      "description": "나눌 양 — 그 조립 계획에 모자란 양"
+     },
+     "lotSize": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "example": 200,
+      "description": "LOT 크기 — 모자란 것이 없고 LOT 크기도 없으면 null"
+     },
+     "lines": {
+      "type": "array",
+      "description": "그 부품을 만들 수 있는 사출라인 모두 — 품목 연결의 차례",
+      "items": {
+       "$ref": "#/components/schemas/PartDistributionLine"
+      }
+     },
+     "unneededLineIds": {
+      "type": "array",
+      "items": {
+       "type": "integer",
+       "format": "int64",
+       "example": 1001
+      },
+      "description": "고른 라인 가운데 그 하나를 빼도 조립이 끝나는 시각이 같은 라인"
+     },
+     "unplacedQty": {
+      "type": "number",
+      "minimum": 0,
+      "example": 0,
+      "description": "가동 시간을 아는 31일 안에 넣을 자리가 없어 맡기지 못한 양"
+     },
+     "assembly": {
+      "$ref": "#/components/schemas/PartDistributionAssembly"
+     },
+     "orders": {
+      "type": "array",
+      "description": "초안에 쓴 ERP W/O — 먼저 받은 것부터",
+      "items": {
+       "$ref": "#/components/schemas/PartDistributionOrder"
+      }
+     },
+     "orderShortageQty": {
+      "type": "number",
+      "minimum": 0,
+      "example": 0,
+      "description": "ERP W/O 의 남은 수량을 넘어 초안에 넣지 못한 양 — 0 보다 크면 생산 오더를 먼저 등록해야 한다"
+     },
+     "drafts": {
+      "type": "array",
+      "description": "생산계획 등록 본문 — 라인·교대·ERP W/O 마다 하나, 만드는 차례. 이 차례대로 등록해야 여기서 낸 시각과 같아진다",
+      "items": {
+       "$ref": "#/components/schemas/ProductionPlanCreate"
+      }
+     }
+    }
+   },
+   "PartDistributionLine": {
+    "type": "object",
+    "required": [
+     "productionLineId",
+     "freeAt",
+     "selected",
+     "qty",
+     "setupStartAt",
+     "startAt",
+     "endAt",
+     "lots"
+    ],
+    "properties": {
+     "productionLineId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "freeAt": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time",
+      "example": "2026-12-30T01:00:00.000Z",
+      "description": "준비를 시작할 수 있는 가장 이른 때 — 31일 안에 빈 시간이 없으면 null"
+     },
+     "selected": {
+      "type": "boolean",
+      "example": true,
+      "description": "이번에 쓴 라인"
+     },
+     "qty": {
+      "type": "number",
+      "minimum": 0,
+      "example": 400,
+      "description": "맡은 양 — 맡지 않았으면 0 이고 시각은 null"
+     },
+     "setupStartAt": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time",
+      "example": "2026-12-30T01:00:00.000Z",
+      "description": "준비(금형 교체와 퍼징) 시작"
+     },
+     "startAt": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time",
+      "example": "2026-12-30T01:00:00.000Z",
+      "description": "생산 시작"
+     },
+     "endAt": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time",
+      "example": "2026-12-30T01:00:00.000Z",
+      "description": "마지막 LOT 이 나오는 시각"
+     },
+     "lots": {
+      "type": "array",
+      "description": "나오는 차례",
+      "items": {
+       "$ref": "#/components/schemas/PartDistributionLot"
+      }
+     }
+    }
+   },
+   "PartDistributionLot": {
+    "type": "object",
+    "required": [
+     "qty",
+     "readyAt"
+    ],
+    "properties": {
+     "qty": {
+      "type": "number",
+      "minimum": 0,
+      "example": 200,
+      "description": "LOT 수량 — 마지막 LOT 은 나머지"
+     },
+     "readyAt": {
+      "type": "string",
+      "format": "date-time",
+      "example": "2026-12-30T01:00:00.000Z",
+      "description": "다 차서 조립에 넘어가는 시각"
+     }
+    }
+   },
+   "PartDistributionAssembly": {
+    "type": "object",
+    "required": [
+     "expectedEndAt",
+     "waitMinutes",
+     "waits"
+    ],
+    "properties": {
+     "expectedEndAt": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time",
+      "example": "2026-12-30T01:00:00.000Z",
+      "description": "이렇게 나눴을 때 조립이 끝나는 시각 — 31일 안에 끝나지 않으면 null. 맡기지 못한 양(unplacedQty)은 기다리지 않는다"
+     },
+     "waitMinutes": {
+      "type": "integer",
+      "minimum": 0,
+      "example": 240,
+      "description": "예상 시작에 시작했을 때 부품을 기다리는 시간의 합(분)"
+     },
+     "waits": {
+      "type": "array",
+      "description": "기다리는 구간",
+      "items": {
+       "$ref": "#/components/schemas/PartDistributionWait"
+      }
+     }
+    }
+   },
+   "PartDistributionWait": {
+    "type": "object",
+    "required": [
+     "from",
+     "to"
+    ],
+    "properties": {
+     "from": {
+      "type": "string",
+      "format": "date-time",
+      "example": "2026-12-30T01:00:00.000Z",
+      "description": "부품이 떨어진 시각"
+     },
+     "to": {
+      "type": "string",
+      "format": "date-time",
+      "example": "2026-12-30T01:00:00.000Z",
+      "description": "다음 LOT 이 나온 시각"
+     }
+    }
+   },
+   "PartDistributionOrder": {
+    "type": "object",
+    "required": [
+     "productionOrderId",
+     "productionOrderNo",
+     "qty"
+    ],
+    "properties": {
+     "productionOrderId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "productionOrderNo": {
+      "type": "string",
+      "example": "PO-20261230-0001"
+     },
+     "qty": {
+      "type": "number",
+      "minimum": 0,
+      "example": 400,
+      "description": "초안에 쓴 양"
      }
     }
    },
