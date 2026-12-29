@@ -4,6 +4,7 @@ import { Prisma } from '@prisma/client';
 import { ContractException, ERROR_CODE, field } from '../../common/errors';
 import { freeQty, pairKey } from '../../core/material-issue/planned-stock';
 import { PrismaService } from '../../prisma/prisma.service';
+import { returnPendingStock } from '../../production/material-return/return-pending-stock';
 
 export interface FreeStockQuery {
   warehouseIds?: unknown;
@@ -16,6 +17,13 @@ export interface FreeStockRow {
   availableQty: number;
   plannedQty: number;
   freeQty: number;
+}
+
+/** 반납 입고 대기가 있는 창고 · 품목 — 재고가 없는 쌍도 싣는다. `items` 의 줄은 이 값 때문에 늘지 않는다. */
+export interface ReturnPendingRow {
+  warehouseId: number;
+  itemId: number;
+  returnPendingQty: number;
 }
 
 const ZERO = new Prisma.Decimal(0);
@@ -32,10 +40,12 @@ const ZERO = new Prisma.Decimal(0);
 export class FreeStockService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async query(query: FreeStockQuery): Promise<{ items: FreeStockRow[] }> {
+  async query(query: FreeStockQuery): Promise<{ items: FreeStockRow[]; returnPending: ReturnPendingRow[] }> {
     const warehouseIds = ids(query.warehouseIds, 'warehouseIds');
     const itemIds = ids(query.itemIds, 'itemIds');
-    const { available, planned } = await freeQty(this.prisma, warehouseIds, itemIds);
+    const [{ available, planned }, pending] = await Promise.all([
+      freeQty(this.prisma, warehouseIds, itemIds), returnPendingStock(this.prisma, warehouseIds, itemIds),
+    ]);
     const items: FreeStockRow[] = [];
     for (const warehouseId of warehouseIds) {
       for (const itemId of itemIds) {
@@ -52,7 +62,11 @@ export class FreeStockService {
         });
       }
     }
-    return { items };
+    const returnPending = warehouseIds.flatMap((warehouseId) => itemIds.flatMap((itemId) => {
+      const qty = pending.get(pairKey(warehouseId, itemId));
+      return qty === undefined ? [] : [{ warehouseId: Number(warehouseId), itemId: Number(itemId), returnPendingQty: qty.toNumber() }];
+    }));
+    return { items, returnPending };
   }
 }
 
