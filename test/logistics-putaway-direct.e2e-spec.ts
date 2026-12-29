@@ -36,7 +36,7 @@ const AT = `${DAY}T04:00:00.000Z`;
 
 interface PendingItem {
   lotId: number; lotNo: string; itemId: number; itemCode: string; qty: number; uomCode: string; lotStatusCode: string;
-  inboundLotId?: number; inboundLotNo?: string; supplierName?: string; inboundClosedAt?: string;
+  lotQty: number; boxCount: number | null; putAways: { locationCode: string; qty: number }[]; inboundLotId?: number; inboundLotNo?: string; supplierName?: string; inboundClosedAt?: string;
 }
 interface PutawayResult {
   goodsReceiptId: number; goodsReceiptNo: string; lotId: number; lotNo: string; qty: number; uomCode: string; warehouseId: number; warehouseName: string;
@@ -47,7 +47,7 @@ interface LookupBody {
   found: boolean; eligible: boolean; reasonCode?: string; lot?: PendingItem; designated?: DesignatedGroup[];
   temporaryWarehouses?: { warehouseId: number; warehouseName: string; isDefect: boolean; designatedCount: number }[];
   putAway?: { warehouseName: string; locationCode: string; locationPath: string; putawayModeCode?: string };
-  putawayTaskIds?: number[];
+  putAways?: PendingItem['putAways']; putawayTaskIds?: number[];
 }
 
 describe('피처 009 — 적치 지시 없는 구매 입고 적치 (e2e)', () => {
@@ -144,11 +144,44 @@ describe('피처 009 — 적치 지시 없는 구매 입고 적치 (e2e)', () =>
     await prisma.location_item.deleteMany({ where: { location_id: ids.R4, item_id: ids.x } });
   });
 
-  it('일부만 적치하는 수량은 구현 전까지 거절한다 — 전량 적치로 저장하지 않는다', async () => {
+  it('LOT 하나를 두 자리에 나눠 적치한다 — 남은 양이 적치 대기에 남고, 남은 양을 넘으면 400, 자리마다 수량이 보인다', async () => {
     const [lot] = await passed(ids.s1, ids.x, 1);
-    const refused = await putaway(lot.lotId, { locationId: Number(ids.R1), qty: 1 }).expect(400);
-    expect(refused.body.errors).toEqual([expect.objectContaining({ field: 'qty', code: 'INVALID' })]);
-    expect(await prisma.goods_receipt_line.count({ where: { lot_id: BigInt(lot.lotId) } })).toBe(0);
+    await prisma.lot.update({ where: { lot_id: BigInt(lot.lotId) }, data: { box_count: 3, qty_per_box: 4 } });
+    const pending = async () => (await asMobile(request(app.getHttpServer()).get(LIST).query({ lotId: lot.lotId })).expect(200)).body.items as PendingItem[];
+    expect(await pending()).toEqual([expect.objectContaining({ qty: 10, lotQty: 10, boxCount: 3, qtyPerBox: 4, putAways: [] })]);
+
+    const first = (await putaway(lot.lotId, { locationId: Number(ids.R1), qty: 6 }).expect(201)).body as PutawayResult;
+    expect(first).toMatchObject({ qty: 6, remainingQty: 4 });
+    const placed = { goodsReceiptId: first.goodsReceiptId, warehouseName: `${PREFIX} 창고 A`, locationCode: codes.R1, locationPath: `${PREFIX} 창고 A › Z01 구역 › R1 랙`, qty: 6, receiptDatetime: new Date(AT).toISOString() };
+    const left = { qty: 4, lotQty: 10, boxCount: 1, putAways: [placed] };
+    expect(await pending()).toEqual([expect.objectContaining(left)]);
+    expect(await lookup(lot.lotNo)).toMatchObject({ eligible: true, lot: left });
+
+    const over = await putaway(lot.lotId, { locationId: Number(ids.R1), qty: 5 }).expect(400);
+    expect(over.body.errors).toEqual([expect.objectContaining({ field: 'qty', code: 'RANGE', message: '남은 수량(4)보다 많이 적치할 수 없습니다.' })]);
+    await temporary(lot.lotId, { warehouseId: Number(ids.b), qty: 5 }).expect(400);
+    // 취소 요청 중인 입고의 양은 다시 적치하지 못한다.
+    const receipt = { where: { goods_receipt_id: BigInt(first.goodsReceiptId) } };
+    await prisma.goods_receipt.update({ ...receipt, data: { status_code: 'CANCEL_REQUESTED' } });
+    await putaway(lot.lotId, { locationId: Number(ids.R1), qty: 5 }).expect(400);
+    await prisma.goods_receipt.update({ ...receipt, data: { status_code: 'POSTED' } });
+
+    const second = (await temporary(lot.lotId, { warehouseId: Number(ids.b), qty: 1 }).expect(201)).body as PutawayResult;
+    expect(second).toMatchObject({ qty: 1, remainingQty: 3 });
+    expect((await putaway(lot.lotId, { locationId: Number(ids.R1) }).expect(201)).body).toMatchObject({ qty: 3, remainingQty: 0 });
+    expect(await pending()).toEqual([]);
+    const done = await lookup(lot.lotNo);
+    expect(done).toMatchObject({ eligible: false, reasonCode: 'ALREADY_PUT_AWAY', putAway: { locationCode: codes.R1 } });
+    expect(done.putAways?.map((row) => [row.locationCode, row.qty])).toEqual([[codes.R1, 6], [codes.BWHOLE, 1], [codes.R1, 3]]);
+    const balances = await prisma.inventory_balance.findMany({ where: { lot_id: BigInt(lot.lotId) }, orderBy: { on_hand_qty: 'asc' } });
+    expect(balances.map((row) => [row.location_id, Number(row.on_hand_qty)])).toEqual([[ids.BWHOLE, 1], [ids.R1, 9]]);
+  });
+
+  it('같은 LOT 을 6개씩 동시에 적치하면 10개를 넘지 않는다', async () => {
+    const [lot] = await passed(ids.s1, ids.x, 1);
+    const results = await Promise.all([1, 2, 3].map(() => putaway(lot.lotId, { locationId: Number(ids.R1), qty: 6 })));
+    expect(results.map((r) => r.status).sort()).toEqual([201, 400, 400]);
+    for (const refused of results.filter((r) => r.status === 400)) expect(refused.body.errors).toEqual([expect.objectContaining({ field: 'qty', code: 'RANGE' })]);
     await putaway(lot.lotId, { locationId: Number(ids.R1) }).expect(201);
   });
 

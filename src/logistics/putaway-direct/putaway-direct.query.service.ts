@@ -11,6 +11,7 @@ import {
 import {
   PENDING_REASON_MESSAGES, PendingLotFacts, PendingLotView, PendingReason, pendingLotFacts, pendingLotView, pendingLotsOfPlant, pendingReasonOf,
 } from './pending-lot-query';
+import { LotPutAway, MaterialLotPutAwayView, putAwayViews, putAwaysOf } from './put-aways';
 
 export interface PendingLotQuery { plantId?: number; lotId?: number; q?: string; sort?: 'shortage'; page?: number; size?: number }
 
@@ -21,7 +22,7 @@ export interface PutAwayPlace { warehouseName: string; locationCode: string; loc
 
 export interface PendingLotLookup {
   lotId?: number; lotNo: string; found: boolean; eligible: boolean; reasonCode?: PendingReason;
-  putAway?: PutAwayPlace; putawayTaskIds?: number[]; lot?: PendingLotView;
+  putAway?: PutAwayPlace; putAways?: MaterialLotPutAwayView[]; putawayTaskIds?: number[]; lot?: PendingLotView;
   designated?: DesignatedGroupView[]; temporaryWarehouses?: TemporaryWarehouseView[];
 }
 
@@ -48,7 +49,9 @@ export class PutawayDirectQueryService {
     // 불량 LOT 은 적치해도 생산에 쓰지 못한다 — 급한 자재로 보이지 않게 한다.
     const shortageOf = (row: PendingLotFacts): ItemShortage | undefined => (row.statusCode === 'DEFECTIVE' ? undefined : shortages.get(row.itemId));
     const sorted = query.sort === 'shortage' ? [...rows].sort((a, b) => compareDate(shortageOf(a), shortageOf(b))) : rows;
-    return pagedResponse(sorted.slice(page.skip, page.skip + page.take).map((row) => ({ ...pendingLotView(row), ...shortageView(shortageOf(row)) })), rows.length, page);
+    const shown = sorted.slice(page.skip, page.skip + page.take);
+    const putAways = await putAwaysOf(this.prisma, shown.filter((row) => row.liveReceipt !== null).map((row) => row.lotId));
+    return pagedResponse(shown.map((row) => ({ ...pendingLotView(row, putAwayViews(putAways.get(row.lotId))), ...shortageView(shortageOf(row)) })), rows.length, page);
   }
 
   async lookup(plantId: bigint | null, lotNo: string): Promise<PendingLotLookup> {
@@ -59,15 +62,17 @@ export class PutawayDirectQueryService {
     const reason = pendingReasonOf(facts, plantId);
     const head = { lotId: Number(facts.lotId), lotNo: facts.lotNo, found: true };
     if (reason === 'OTHER_PLANT' || reason === 'NOT_INBOUND') return { ...head, eligible: false, reasonCode: reason };
+    const placed = (await putAwaysOf(this.prisma, [facts.lotId])).get(facts.lotId) ?? [];
+    const lot = pendingLotView(facts, putAwayViews(placed));
     if (reason !== null) {
       return {
-        ...head, eligible: false, reasonCode: reason, lot: pendingLotView(facts),
-        ...(reason === 'ALREADY_PUT_AWAY' ? { putAway: await this.putAwayPlace(facts.lotId) } : {}),
+        ...head, eligible: false, reasonCode: reason, lot,
+        ...(reason === 'ALREADY_PUT_AWAY' ? { putAway: lastPlace(placed), putAways: lot.putAways } : {}),
         ...(reason === 'HAS_TASK' ? { putawayTaskIds: facts.pendingTaskIds.map(Number) } : {}),
       };
     }
     const designations = await designationsOf(this.prisma, { plantId: facts.plantId, itemId: facts.itemId, defective: facts.statusCode === 'DEFECTIVE' });
-    return { ...head, eligible: true, lot: pendingLotView(facts), ...designations };
+    return { ...head, eligible: true, lot, ...designations };
   }
 
   async locationCheck(plantId: bigint | null, lotId: number, locationCode: string): Promise<LocationCheckView> {
@@ -89,32 +94,20 @@ export class PutawayDirectQueryService {
     if (facts === undefined) throw new NotFoundException('없는 LOT 입니다.');
     const reason = pendingReasonOf(facts, plantId);
     if (reason === null) return facts;
-    const place = reason === 'ALREADY_PUT_AWAY' ? await this.putAwayPlace(lotId) : undefined;
+    const place = reason === 'ALREADY_PUT_AWAY' ? lastPlace((await putAwaysOf(this.prisma, [lotId])).get(lotId) ?? []) : undefined;
     const message = place === undefined ? PENDING_REASON_MESSAGES[reason] : `${PENDING_REASON_MESSAGES[reason]} (${place.locationPath})`;
     throw new ContractException(HttpStatus.CONFLICT, [{ scope: 'screen', code: reason, message }]);
   }
+}
 
-  /** 이미 적치된 자리 — 살아 있는 마지막 입고 라인의 도착 위치, 지시로 적치를 끝냈으면 그 실제 위치. */
-  private async putAwayPlace(lotId: bigint): Promise<PutAwayPlace | undefined> {
-    const line = await this.prisma.goods_receipt_line.findFirst({
-      where: { lot_id: lotId, goods_receipt: { status_code: { in: ['POSTED', 'CANCEL_REQUESTED'] } } },
-      orderBy: { goods_receipt_line_id: 'desc' },
-      select: {
-        destination_location_id: true, putaway_mode_code: true,
-        putaway_task: { where: { actual_location_id: { not: null } }, select: { actual_location_id: true }, take: 1 },
-      },
-    });
-    if (line === null) return undefined;
-    const locationId = line.putaway_task[0]?.actual_location_id ?? line.destination_location_id;
-    const location = await this.prisma.location.findUniqueOrThrow({
-      where: { location_id: locationId }, select: { location_code: true, warehouse: { select: { warehouse_name: true } } },
-    });
-    return {
-      warehouseName: location.warehouse.warehouse_name, locationCode: location.location_code,
-      locationPath: (await locationPaths(this.prisma, [locationId])).get(locationId) ?? location.location_code,
-      ...(line.putaway_mode_code === null ? {} : { putawayModeCode: line.putaway_mode_code }),
-    };
-  }
+/** 마지막에 적치한 자리 — 모두 보는 것은 `putAways`. */
+function lastPlace(rows: readonly LotPutAway[]): PutAwayPlace | undefined {
+  const last = rows.at(-1);
+  if (last === undefined) return undefined;
+  return {
+    warehouseName: last.warehouseName, locationCode: last.locationCode, locationPath: last.locationPath,
+    ...(last.putawayModeCode === null ? {} : { putawayModeCode: last.putawayModeCode }),
+  };
 }
 
 /** 모자란 자재 먼저, 그 안에서 날짜가 이른 순. 같으면 0 — 원래 순서가 남는다(정렬이 안정적이다). */

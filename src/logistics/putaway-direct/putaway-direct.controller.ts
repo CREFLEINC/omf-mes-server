@@ -3,7 +3,7 @@ import type { Request } from 'express';
 
 import { TerminalAccess } from '../../auth/terminal-access';
 import { currentTerminal } from '../../auth/terminal-context';
-import { Contract, refuseNotImplementedFields } from '../../common/contract';
+import { Contract } from '../../common/contract';
 import { ContractException, ERROR_CODE } from '../../common/errors';
 import { PagedResponse } from '../../common/pagination';
 import { logisticsWriteActorOf } from '../logistics-write-actor';
@@ -54,7 +54,6 @@ export class PutawayDirectController {
   @Contract(PUTAWAY)
   @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
   putaway(@Req() request: Request, @Param('lotId', ParseIntPipe) lotId: number, @Body() body: PutawayDirectBody): Promise<PutawayDirectResult> {
-    refuseNotImplementedFields(body, ['qty']);
     return this.writes.putaway(request, lotId, body, logisticsWriteActorOf(request, PUTAWAY), plantOf(request, undefined));
   }
 
@@ -62,7 +61,6 @@ export class PutawayDirectController {
   @Contract(PUTAWAY_TEMPORARY)
   @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
   putawayTemporary(@Req() request: Request, @Param('lotId', ParseIntPipe) lotId: number, @Body() body: PutawayTemporaryBody): Promise<PutawayDirectResult> {
-    refuseNotImplementedFields(body, ['qty']);
     return this.writes.putawayTemporary(request, lotId, body, logisticsWriteActorOf(request, PUTAWAY_TEMPORARY), plantOf(request, undefined));
   }
 }
