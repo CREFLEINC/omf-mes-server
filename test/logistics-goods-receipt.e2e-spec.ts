@@ -581,6 +581,7 @@ describe('입고 (e2e)', () => {
         // IQC 대상이면 입고가 막힌다. 이 검사는 입하 줄과 상관없는 입고만 본다.
         source_id: 0,
         status_code: 'INSPECTION_PENDING',
+        completed_at: new Date(),
       },
     });
     return Number(lot.lot_id);

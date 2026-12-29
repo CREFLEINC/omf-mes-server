@@ -178,12 +178,9 @@ async function recordVarianceReason(tx: Tx, workOrderId: bigint, reasonCode: str
     select: { closed_at: true },
   });
   if (workOrder === null) throw one(field('lotId', ERROR_CODE.INVALID, '원천 MES W/O 가 없습니다.'));
-  // ⭐ 트리거 `trg_work_order_closed_immutable`(BEFORE UPDATE · `OLD.closed_at IS NOT NULL` 이면
-  //    RAISE)을 앞당겨 400 으로 막는다 — 그냥 두면 500 이 샌다. 정상·초과는 여기 오지 않으므로
-  //    마감된 W/O 의 LOT 이라도 통과한다.
-  if (workOrder.closed_at !== null) {
-    throw one(field('lotId', ERROR_CODE.STATE_LOCKED, '마감된 MES W/O 의 LOT 은 미달로 완료할 수 없습니다.'));
-  }
+  // 마감된 W/O 는 사유가 이미 정해졌고 고칠 수도 없다(트리거 `trg_work_order_closed_immutable`). 아무도 이어 채우지 않은 LOT 을
+  // 그대로 완료할 수 있게 LOT 칸에만 남긴다(사용자 결정 2026-12-29).
+  if (workOrder.closed_at !== null) return;
   // ⛔ `status_code` 도 `version_no` 도 안 건드린다 — 옮기는 것은 사유 한 칸뿐이다(§3-3).
   await tx.work_order.update({
     where: { work_order_id: workOrderId },

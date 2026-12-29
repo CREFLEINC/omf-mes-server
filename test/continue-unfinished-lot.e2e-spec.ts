@@ -66,6 +66,21 @@ describe('앞 W/O 가 채우다 만 LOT 이어 채우기 (e2e)', () => {
     fx.http().post(`/api/production/production-results/${productionResultId}:correct`).set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID())
       .set('X-Worker-No', fx.workerNo).send({ reasonCode: 'OTHER', note: '시험', ...body });
 
+  const completeShort = (lotId: bigint) =>
+    fx.http().post(`/api/trace/lots/${lotId}:complete`).set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).set('X-Worker-No', fx.workerNo)
+      .send({ businessDate: '2026-11-25', occurredAt: NIGHT_AT, completionVarianceReasonCode: 'EQUIPMENT_FAILURE' });
+
+  async function receive(lotId: bigint, qty: number) {
+    const { warehouse_id: warehouseId } = await prisma.location.findUniqueOrThrow({ where: { location_id: fx.ids.location } });
+    return fx.http().post('/api/logistics/goods-receipts').set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).send({
+      receiptTypeCode: 'PRODUCT', plantId: Number(fx.ids.plant), warehouseId: Number(warehouseId), receiptDatetime: NIGHT_AT, businessDate: '2026-11-25',
+      lines: [{
+        itemId: Number(fx.ids.itemX), lotId: Number(lotId), receiptQty: qty, uomId: Number(fx.ids.uom),
+        qualityStatusCode: 'NORMAL', inventoryStatusCode: 'AVAILABLE', destinationLocationId: Number(fx.ids.location),
+      }],
+    });
+  }
+
   const refused = async (workOrderId: bigint, lotId: bigint) => {
     const { body } = await fx.result(workOrderId, lotId, 10, NIGHT_AT).expect(400);
     expect(body.errors).toEqual([expect.objectContaining({ field: 'lotAllocations', code: 'INVALID', message: NOT_USABLE })]);
@@ -144,17 +159,37 @@ describe('앞 W/O 가 채우다 만 LOT 이어 채우기 (e2e)', () => {
 
   it('제품 입고한 LOT 은 덜 찼어도 이어 채우지 못한다', async () => {
     const { night, lot } = await handedOver();
-    const { warehouse_id: warehouseId } = await prisma.location.findUniqueOrThrow({ where: { location_id: fx.ids.location } });
-    await fx.http().post('/api/logistics/goods-receipts').set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).send({
-      receiptTypeCode: 'PRODUCT', plantId: Number(fx.ids.plant), warehouseId: Number(warehouseId), receiptDatetime: NIGHT_AT, businessDate: '2026-11-25',
-      lines: [{
-        itemId: Number(fx.ids.itemX), lotId: Number(lot.lot_id), receiptQty: 100, uomId: Number(fx.ids.uom),
-        qualityStatusCode: 'NORMAL', inventoryStatusCode: 'AVAILABLE', destinationLocationId: Number(fx.ids.location),
-      }],
-    }).expect(201);
+    await completeShort(lot.lot_id).expect(200);
+    expect((await receive(lot.lot_id, 100)).status).toBe(201);
+    // 규칙이 바뀌기 전에 완료 없이 입고한 LOT 이 있다.
+    await prisma.lot.update({ where: { lot_id: lot.lot_id }, data: { completed_at: null } });
 
     expect(await current(night.workOrderId)).toMatchObject({ lotId: Number(night.lots[0].lot_id) });
     await refused(night.workOrderId, lot.lot_id);
+  });
+
+  it('마감된 W/O 의 LOT 도 완료 전에는 입고하지 못하고, 이어 채울 사람이 없으면 미달 사유로 완료해 입고한다', async () => {
+    const { day, night, lot } = await handedOver();
+    const early = await receive(lot.lot_id, 400);
+    expect([early.status, early.body.errors]).toEqual([400, [expect.objectContaining({ field: 'lines[0].lotId', code: 'STATE_LOCKED' })]]);
+    await fx.complete(lot.lot_id, NIGHT_AT).expect(400);
+
+    const completed = await completeShort(lot.lot_id).expect(200);
+
+    expect(completed.body).toMatchObject({ completedAt: NIGHT_AT, completionVarianceReasonCode: 'EQUIPMENT_FAILURE' });
+    const closed = await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: day.workOrderId } });
+    expect(closed.completion_variance_reason_code).toBe('MATERIAL_SHORTAGE');
+    expect(await current(night.workOrderId)).toMatchObject({ lotId: Number(night.lots[0].lot_id) });
+    expect((await receive(lot.lot_id, 400)).status).toBe(201);
+  });
+
+  it('야간이 이어 채우는 것과 미달로 완료하는 것이 겹치면 하나만 된다', async () => {
+    const { night, lot } = await handedOver();
+
+    const [recorded, completed] = await Promise.all([fx.result(night.workOrderId, lot.lot_id, 272, NIGHT_AT), completeShort(lot.lot_id)]);
+
+    expect([[201, 400], [400, 200]]).toContainEqual([recorded.status, completed.status]);
+    expect((await filled(lot.lot_id)).progress.goodQty).toBe(recorded.status === 201 ? 672 : 400);
   });
 
   it('두 W/O 가 남은 자리를 동시에 채우면 하나만 받는다', async () => {
