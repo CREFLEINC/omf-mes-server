@@ -4,6 +4,9 @@
  * 재고 차원(위치·품목·LOT·상태마다 한 행)은 dòng tồn kho · 호퍼 실측 đo lượng còn lại trong phễu.
  */
 export const INVENTORY_VI: Readonly<Record<string, string>> = {
+  // 품목 확장 속성
+  '박스마다 번호 매기기는 완제품에 켤 수 없습니다.': 'Không thể bật «Đánh số từng thùng» cho thành phẩm.',
+
   // 재고 잔액
   '하위 위치가 있는 위치에는 재고를 둘 수 없습니다 — 맨 아래 위치를 고릅니다.': 'Không thể để hàng vào vị trí còn có vị trí cấp dưới. Hãy chọn vị trí cấp cuối.',
   '이 위치는 지정 품목만 받습니다.': 'Vị trí này chỉ nhận mặt hàng đã chỉ định.',

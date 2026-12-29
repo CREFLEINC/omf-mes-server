@@ -192,7 +192,7 @@ export class ItemService {
 
     const updated = await this.prisma.$transaction(async (tx) => {
       await assertPackageDefault(tx, itemId, input, lotSize);
-      await assertMaterialOnly(tx, itemId, input);
+      await assertUsableByType(tx, itemId, input);
       const before = await tx.item.findUnique({
         where: { item_id: itemId },
         select: { item_id: true, item_code: true, item_name: true, inspection_required: true },
@@ -398,16 +398,21 @@ async function assertPackageDefault(
   }
 }
 
-/** 대차 적재 수량 · 박스 번호는 자재 창고에서 받는 품목에만 쓴다 — 반제품·완제품에 두면 아무 데도 쓰이지 않는다. */
-async function assertMaterialOnly(prisma: Prisma.TransactionClient, itemId: number, input: ItemUpdate): Promise<void> {
-  const errors: ErrorItem[] = [
-    ...(input.cartLoadQty == null ? [] : [field('cartLoadQty', ERROR_CODE.INVALID, '대차 적재 수량은 원자재와 부자재에만 넣을 수 있습니다.')]),
-    ...(input.boxNumbered === true ? [field('boxNumbered', ERROR_CODE.INVALID, '박스마다 번호 매기기는 원자재와 부자재에만 켤 수 있습니다.')] : []),
-  ];
-  if (errors.length === 0) return;
+/**
+ * 대차 적재 수량은 반제품·완제품에 두면 아무 데도 쓰이지 않아 막는다. 박스 번호는 자재 LOT 으로 들어올 때 쓰므로 완제품만 막는다 —
+ * 외주 반제품은 입하로 자재창고에 들어와 자재 LOT 이 된다(사용자 결정 2026-12-29).
+ */
+async function assertUsableByType(prisma: Prisma.TransactionClient, itemId: number, input: ItemUpdate): Promise<void> {
+  if (input.cartLoadQty == null && input.boxNumbered !== true) return;
   const item = await prisma.item.findUnique({ where: { item_id: itemId }, select: { item_type_code: true } });
-  if (item === null || !PRODUCED_ITEM_TYPES.includes(item.item_type_code)) return;
-  throw new ContractException(HttpStatus.BAD_REQUEST, errors);
+  if (item === null) return;
+  const errors: ErrorItem[] = [
+    ...(input.cartLoadQty != null && PRODUCED_ITEM_TYPES.includes(item.item_type_code)
+      ? [field('cartLoadQty', ERROR_CODE.INVALID, '대차 적재 수량은 원자재와 부자재에만 넣을 수 있습니다.')] : []),
+    ...(input.boxNumbered === true && item.item_type_code === 'FINISHED'
+      ? [field('boxNumbered', ERROR_CODE.INVALID, '박스마다 번호 매기기는 완제품에 켤 수 없습니다.')] : []),
+  ];
+  if (errors.length > 0) throw new ContractException(HttpStatus.BAD_REQUEST, errors);
 }
 
 /**
