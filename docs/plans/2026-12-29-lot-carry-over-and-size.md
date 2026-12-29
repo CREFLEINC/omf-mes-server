@@ -1,6 +1,6 @@
 # 생산 LOT 을 실적 저장 때 만들기 — 계약안 (2026-12-29)
 
-상태: ①~⑥은 머지. ⑦은 개발 승인(2026-12-29), ⑧은 승인 전이다.
+상태: ①~⑦은 머지. ⑧은 개발 승인(2026-12-29).
 
 ## 정한 규칙 (사용자 결정 2026-12-29)
 
@@ -129,7 +129,7 @@ DB: `production.work_order.lot_size numeric(20,6) NULL`, 0 보다 크다는 CHEC
 
 ## ⑧ LOT 크기를 넘는 실적 거절
 
-- `POST /production/production-results` — 담긴 양품 합이 LOT 크기를 넘으면 400 `lotAllocations` RANGE 「LOT 크기를 넘습니다. 이 LOT 에는 {0}까지 더 담을 수 있습니다.」 `newLot` 이면 필드는 `goodQty` 다.
+- `POST /production/production-results` — 담긴 양품 합이 LOT 크기를 넘으면 400 `lotAllocations` RANGE 「이 수량을 담으면 LOT 크기를 넘습니다. 더 담을 수 있는 수량은 {0}입니다.」(이미 다 찼으면 「이 LOT 은 다 찼습니다. 더 만든 수량은 새 LOT 에 담아 주세요.」) `newLot` 이면 필드는 `goodQty` 다.
 - `:correct` — 정정으로 양품이 늘어 LOT 크기를 넘으면 400 `goodQty` RANGE. 이미 넘은 LOT 이라도 줄이는 정정은 받는다.
 - 이미 넘겨 저장한 실적과 완료한 LOT 은 그대로 둔다.
 - 서버는 오프라인에 모아 둔 실적도 똑같이 거절한다.

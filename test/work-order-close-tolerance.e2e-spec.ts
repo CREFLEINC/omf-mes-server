@@ -70,6 +70,8 @@ describe('W/O 마감 허용 범위 % (e2e)', () => {
       } });
       await post(`/production/work-orders/${workOrderId}:release`, { lotSize: 1000 }, await fx.version(workOrderId)).expect(200);
       await preIssueLots(app, workOrderId);
+      // 만들 때부터 LOT 크기만큼 담는 LOT 이다 — 지시보다 더 만든 양도 한 LOT 에 담는다.
+      await prisma.lot.updateMany({ where: { source_type_code: 'WORK_ORDER', source_id: workOrderId }, data: { initial_qty: 1000 } });
       await fx.wip.backdateRelease(workOrderId);
       works.push(workOrderId);
     }
