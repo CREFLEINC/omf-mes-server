@@ -132,7 +132,8 @@ VALUES
   ('INJ-78', '사출 78호기', 'Máy số 78', 'LINE', 'LINE-OA');
 
 -- 설비 — 코드는 자산코드. 사출기는 자기 하위 라인에, 에어 프레스는 D 작업구역에 둔다.
--- 고장 프레스 6대(사용여부 「유휴」)는 라인 없이 사용 안 함으로 넣는다. 주석은 원본의 제조사 · 모델 · 형체력이다(담을 칸이 없다).
+-- 고장 프레스 6대(사용여부 「유휴」)는 라인 없이 사용 안 함으로 넣는다. 주석은 원본의 제조사 · 모델 · 형체력이다 —
+-- 사출기의 톤수 · 모델명은 mes-pl11-injection-machine-spec.sql 이 넣는다.
 CREATE TEMP TABLE seed_equipment (
   equipment_code text PRIMARY KEY,
   equipment_name text NOT NULL,

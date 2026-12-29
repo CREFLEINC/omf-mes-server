@@ -41,6 +41,9 @@ export const EQUIPMENT_REFERRERS: readonly Referrer[] = [
 const STATUS_COLUMN = 'mdm.equipment.status_code';
 const DISPOSED = 'DISPOSED';
 
+/** 톤수(형체력)를 갖는 유일한 유형(사용자 결정 2026-12-29). */
+const INJECTION_MOLDING = 'INJECTION_MOLDING';
+
 /** 계약 `Equipment` 와 동형. */
 interface EquipmentView {
   equipmentId: number;
@@ -61,6 +64,8 @@ interface EquipmentView {
   calibrationCycleInterval: number | null;
   precisionValue: number | null;
   precisionUomId: number | null;
+  tonnage: number | null;
+  modelName: string | null;
 }
 
 /** 계약 `EquipmentHierarchy` — 「공장 > 상위 그룹 > 하위 그룹 > 설비」의 재료. */
@@ -84,6 +89,10 @@ export interface EquipmentWrite {
   calibrationCycleInterval?: number | null;
   precisionValue?: number | null;
   precisionUomId?: number | null;
+  /** 사출기만. 생략 = 유지(등록은 비움), null = 비움. */
+  tonnage?: number | null;
+  /** 생략 = 유지(등록은 비움), null·빈 글 = 비움. */
+  modelName?: string | null;
 }
 
 export interface EquipmentCreate extends Omit<EquipmentWrite, 'equipmentCode'> {
@@ -186,6 +195,8 @@ export class EquipmentService {
             ...optional('calibration_cycle_interval', input.calibrationCycleInterval),
             ...optional('precision_value', input.precisionValue),
             ...optional('precision_uom_id', input.precisionUomId),
+            ...optional('tonnage', input.tonnage),
+            ...optionalText('model_name', input.modelName),
           },
         }),
       ),
@@ -218,6 +229,9 @@ export class EquipmentService {
           ...optional('calibration_cycle_interval', input.calibrationCycleInterval),
           ...optional('precision_value', input.precisionValue),
           ...optional('precision_uom_id', input.precisionUomId),
+          // 사출기를 다른 유형으로 바꾸면 남아 있던 톤수를 지운다 — 톤수 칸이 없는 화면은 null 을 보내지 못한다.
+          ...optional('tonnage', input.equipmentTypeCode === INJECTION_MOLDING ? input.tonnage : null),
+          ...optionalText('model_name', input.modelName),
           version_no: { increment: 1 },
         },
       });
@@ -318,6 +332,9 @@ export class EquipmentService {
         code: ERROR_CODE.PAIR,
         message: '정밀도 수치와 단위는 함께 넣거나 함께 비웁니다.',
       });
+    }
+    if (input.tonnage != null && input.equipmentTypeCode !== INJECTION_MOLDING) {
+      errors.push({ scope: 'field', field: 'tonnage', code: ERROR_CODE.INVALID, message: '톤수는 사출기에만 넣을 수 있습니다.' });
     }
     if (errors.length > 0) throw new ContractException(HttpStatus.BAD_REQUEST, errors);
 
@@ -438,5 +455,7 @@ function view(row: EquipmentRow): EquipmentView {
     calibrationCycleInterval: row.calibration_cycle_interval,
     precisionValue: row.precision_value === null ? null : Number(row.precision_value),
     precisionUomId: row.precision_uom_id === null ? null : Number(row.precision_uom_id),
+    tonnage: row.tonnage,
+    modelName: row.model_name,
   };
 }
