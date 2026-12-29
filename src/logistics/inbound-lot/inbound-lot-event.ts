@@ -1,7 +1,6 @@
 import { Prisma } from '@prisma/client';
 
 import type { InboundLotActor } from '../../core/lot';
-import type { LabelQtySnapshot } from './received-qty';
 
 /** 입하 LOT 이력(`trace.inbound_lot_event` · `INBOUND_LOT_EVENT_TYPE`). 행위자가 둘 다 비면 시스템이다. */
 export type InboundLotEventCode =
@@ -19,8 +18,6 @@ export interface RegisteredLotSummary {
   lotQty: string;
   batchId: string | null;
   fromSupplierLabel: boolean;
-  /** 라벨과 다르게 받았을 때만 — 등록 해제가 수량 · 소포장 · 박스 수를 이 값으로 되돌린다. */
-  label?: LabelQtySnapshot;
 }
 
 export async function recordInboundLotEvent(
