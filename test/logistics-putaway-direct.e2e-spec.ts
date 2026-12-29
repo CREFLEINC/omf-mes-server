@@ -181,6 +181,7 @@ describe('피처 009 — 적치 지시 없는 구매 입고 적치 (e2e)', () =>
     const [lot] = await passed(ids.s1, ids.x, 1);
     const results = await Promise.all([1, 2, 3].map(() => putaway(lot.lotId, { locationId: Number(ids.R1), qty: 6 })));
     expect(results.map((r) => r.status).sort()).toEqual([201, 400, 400]);
+    for (const refused of results.filter((r) => r.status === 400)) expect(refused.body.errors).toEqual([expect.objectContaining({ field: 'qty', code: 'RANGE' })]);
     await putaway(lot.lotId, { locationId: Number(ids.R1) }).expect(201);
   });
 
