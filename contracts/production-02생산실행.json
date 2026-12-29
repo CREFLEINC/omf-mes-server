@@ -18101,6 +18101,12 @@
       "format": "int64",
       "example": 1001
      },
+     "lotSize": {
+      "type": "number",
+      "format": "double",
+      "description": "LOT 하나에 담는 수량(W/O 단위) — 배포할 때 받은 lotSize 이고 POP 이 lots:resize 로 바꾼다. 배포 전이거나 원래 LOT 을 그대로 쓰는 재작업 W/O, 이 칸이 생기기 전에 마감된 W/O 에는 칸이 없다(사용자 결정 2026-12-29)",
+      "example": 500.0
+     },
      "orderQty": {
       "type": "number",
       "format": "double",
