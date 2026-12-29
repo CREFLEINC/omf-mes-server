@@ -98,6 +98,38 @@ describe('통째 지시서 — 넘겨받으면 맡는 양이 준다 (e2e)', () =
     expect(await requested(to.orderId)).toBe(30);
   });
 
+  it('일부 출고한 뒤 나머지를 다 넘겨받으면 마감 전에도 「완료」로 보이고, 모자라거나 넘김을 취소하면 「진행 중」이다(#541)', async () => {
+    const { from, to, sentLot, stockLot } = await pair(30);
+    const requestId = Number(to.request.material_issue_request_id);
+    /** 목록·상세의 표시 상태와, 그 상태로 거른 목록에 나오는지. */
+    const shown = async () => {
+      const get = (path: string) => fx.http().get(`/api/logistics/material-issue-requests${path}`).set('Cookie', final).expect(200);
+      const ids = async (status: string) => ((await get(`?workOrderId=${to.workOrderId}&displayStatus=${status}`)).body.items as { materialIssueRequestId: number }[]).map((row) => row.materialIssueRequestId);
+      const list = (await get(`?workOrderId=${to.workOrderId}`)).body.items[0].displayStatus;
+      expect((await get(`/${requestId}`)).body.materialIssueRequest.displayStatus).toBe(list);
+      expect([await ids('IN_PROGRESS'), await ids('DONE')]).toEqual(list === 'DONE' ? [[], [requestId]] : [[requestId], []]);
+      return list as string;
+    };
+    await fx.pickLot(to.orderId, stockLot.lotNo).expect(200);
+    const early = await handOver(from.workOrderId, to.workOrderId, sentLot.lotId, 20).expect(201);
+    // 집었지만 아직 출고하지 않았다.
+    expect(await shown()).toBe('IN_PROGRESS');
+    await cancel(from.workOrderId, early.body.adjustmentId).expect(200);
+    const preview = await fx.preview(to.orderId).expect(200);
+    await fx.complete(to.orderId, { token: preview.body.token, confirmUnpicked: true }).expect(200);
+    expect(await shown()).toBe('IN_PROGRESS');
+
+    const part = await handOver(from.workOrderId, to.workOrderId, sentLot.lotId, 15).expect(201);
+    expect(await shown()).toBe('IN_PROGRESS');
+    await cancel(from.workOrderId, part.body.adjustmentId).expect(200);
+    const rest = await handOver(from.workOrderId, to.workOrderId, sentLot.lotId, 20).expect(201);
+    expect(await shown()).toBe('DONE');
+    // 표시만이다 — 요청은 열려 있다.
+    expect((await fx.requests(to.workOrderId))[0]).toMatchObject({ status_code: 'REGISTERED', closed_at: null });
+    await cancel(from.workOrderId, rest.body.adjustmentId).expect(200);
+    expect(await shown()).toBe('IN_PROGRESS');
+  });
+
   it('대기 중에 넘겨받은 양은 배포 때 뺀다 — X 50 중 30 을 받았으면 남은 20 을 맡고 25 봉지 하나가 나갈 차례, 50 을 다 받았으면 지시서 없이 배포된다', async () => {
     const s = await fx.scene();
     /** 보내는 W/O — 창고에서 가장 오래된 LOT(100)을 통째로 출고받는다. */

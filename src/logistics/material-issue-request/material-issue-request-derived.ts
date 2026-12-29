@@ -9,6 +9,7 @@ import { localDate } from '../../planning/production-plan/plan-window';
  * 출고 요청의 화면 값(피처 003 · W-02-11) — 저장하지 않고 요청 줄·피킹·W/O 에서 푼다. 상태 다섯(research R-1):
  * 대기 = WAITING · 배포 = REGISTERED 이고 집은 것·출고 없음 · 진행 중 = REGISTERED 이고 있음 · 완료 = POSTED 또는
  * W/O 취소·마감으로 닫힘 · 취소 = CANCELLED. 줄이 모두 0 인 배포 요청은 피킹이 없어 「배포」다.
+ * 진행 중인데 나머지가 이관으로 다 채워졌으면(`transferFilledRequests`) 더 나갈 것이 없어 「완료」로 보인다 — 저장 상태는 그대로다(#541).
  */
 
 export const DISPLAY_STATUSES = ['WAITING', 'RELEASED', 'IN_PROGRESS', 'DONE', 'CANCELLED'] as const;
@@ -35,8 +36,43 @@ const STATUS_WHERE: Record<DisplayStatus, Prisma.material_issue_requestWhereInpu
   CANCELLED: { status_code: 'CANCELLED' },
 };
 
-export function displayStatusWhere(codes: readonly DisplayStatus[]): Prisma.material_issue_requestWhereInput {
-  return { OR: codes.map((code) => STATUS_WHERE[code]) };
+/** `filled` — `transferFilledRequests` 의 요청. 「진행 중」에서 빼고 「완료」에 넣는다. */
+export function displayStatusWhere(codes: readonly DisplayStatus[], filled: ReadonlySet<bigint>): Prisma.material_issue_requestWhereInput {
+  const ids = [...filled];
+  const where = {
+    ...STATUS_WHERE,
+    IN_PROGRESS: { AND: [STATUS_WHERE.IN_PROGRESS, { material_issue_request_id: { notIn: ids } }] },
+    DONE: { OR: [STATUS_WHERE.DONE, { material_issue_request_id: { in: ids } }] },
+  };
+  return { OR: codes.map((code) => where[code]) };
+}
+
+/**
+ * 나머지가 이관으로 다 채워진 진행 중 통째 요청 — 모든 줄이 「출고 + 실제로 받은 이관 ≥ 요청」이고, 집었지만 아직 출고하지 않은 양이 없다.
+ * 이관 예정은 아직 받은 것이 아니라 세지 않는다. 저장하지 않아 이관을 취소하면 다시 「진행 중」이다(#541).
+ */
+export async function transferFilledRequests(db: Prisma.TransactionClient, requestIds?: readonly bigint[]): Promise<Set<bigint>> {
+  const rows = await db.material_issue_request.findMany({
+    where: {
+      AND: [STATUS_WHERE.IN_PROGRESS], whole_lot: true, work_order_id: { not: null },
+      ...(requestIds === undefined ? {} : { material_issue_request_id: { in: [...requestIds] } }),
+    },
+    select: {
+      material_issue_request_id: true, work_order_id: true,
+      material_issue_request_line: {
+        select: {
+          material_issue_request_line_id: true, requested_qty: true, issued_qty: true,
+          picking_line: { where: { picking_order: { status_code: { not: 'CANCELLED' } } }, select: { picked_qty: true } },
+        },
+      },
+    },
+  });
+  const covered = await transferCoverage(db, rows.flatMap((row) => row.work_order_id ?? []), { ignorePlans: true });
+  if (covered.size === 0) return new Set();
+  return new Set(rows.filter((row) => row.material_issue_request_line.every((line) => {
+    const picked = line.picking_line.reduce((sum, p) => sum.plus(p.picked_qty), ZERO);
+    return picked.lte(line.issued_qty) && line.issued_qty.plus(covered.get(line.material_issue_request_line_id) ?? ZERO).gte(line.requested_qty);
+  })).map((row) => row.material_issue_request_id));
 }
 
 /** 이름 칸까지 한 질의로 — 목록이 줄마다·행마다 다시 읽지 않는다. */
@@ -129,6 +165,8 @@ export interface LineShortages {
   covered: Map<bigint, Prisma.Decimal>;
   /** 품목 단위 줄마다 나눈 재고. */
   shares: Map<bigint, StockShare>;
+  /** 나머지가 이관으로 다 채워진 요청(`transferFilledRequests`). */
+  filled: Set<bigint>;
 }
 
 /** 동적 부족과 준비 상태를 줄마다. 출발 창고가 있는 활성 요청만 해당한다 — 쓸 일이 없으면 읽지 않는다. */
@@ -138,10 +176,11 @@ export async function lineShortages(db: Prisma.TransactionClient, rows: readonly
   const wholeLotOrders = rows.flatMap((row) => (row.whole_lot && row.work_order_id !== null ? [row.work_order_id] : []));
   const covered = wholeLotOrders.length === 0 ? new Map<bigint, Prisma.Decimal>() : await transferCoverage(db, wholeLotOrders);
   if (!rows.some((row) => row.source_warehouse_id !== null && ['WAITING', 'REGISTERED'].includes(row.status_code) && row.closed_at === null)) {
-    return { dynamic, readiness: new Map(), received, covered, shares: new Map() };
+    return { dynamic, readiness: new Map(), received, covered, shares: new Map(), filled: new Set() };
   }
-  const [shortages, readiness, shares] = await Promise.all([
+  const [shortages, readiness, shares, filled] = await Promise.all([
     dynamicShortages(db, {}), lineReadiness(db, {}), itemLevelShares(db, [...new Set(rows.flatMap((row) => row.source_warehouse_id ?? []))]),
+    transferFilledRequests(db, rows.map((row) => row.material_issue_request_id)),
   ]);
   for (const shortage of shortages) {
     for (const line of shortage.lines) {
@@ -149,7 +188,7 @@ export async function lineShortages(db: Prisma.TransactionClient, rows: readonly
       dynamic.set(line.requestLineId, (dynamic.get(line.requestLineId) ?? ZERO).plus(line.shortageQty));
     }
   }
-  return { dynamic, readiness, received, covered, shares };
+  return { dynamic, readiness, received, covered, shares, filled };
 }
 
 export function derive(row: DerivedRow, shortages: LineShortages): RequestDerived {
@@ -184,7 +223,7 @@ export function derive(row: DerivedRow, shortages: LineShortages): RequestDerive
   const timezone = workOrder?.production_plan?.production_order.plant.timezone_code ?? null;
   const plannedStart = workOrder?.planned_start_at ?? null;
   return {
-    displayStatus: statusOf(row, started),
+    displayStatus: shortages.filled.has(row.material_issue_request_id) ? 'DONE' : statusOf(row, started),
     requestedWorkerNo: row.requested_worker?.worker_no ?? null,
     requestedWorkerName: row.requested_worker?.worker_name ?? null,
     sourceWarehouseName: row.source_warehouse?.warehouse_name ?? null,
