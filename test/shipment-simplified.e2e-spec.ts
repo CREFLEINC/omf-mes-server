@@ -449,9 +449,12 @@ describe('출하 공정 단순화 (e2e)', () => {
       expect((await measurementsOf(saved.body.inspectionResultId as number)).map((row) => [row.inspectionItemSpecId, row.numericValue, row.judgmentCode]))
         .toEqual([[Number(spec.inspection_item_spec_id), 1.5, 'ACCEPTED']]);
 
-      await f.asSession(f.http().put(`/api/quality/inspection-results/${saved.body.inspectionResultId}`)
-        .set('Idempotency-Key', randomUUID()).set('If-Match', '"1"')
-        .send({ measurements: measured(2.5, 'REJECTED') })).expect(200);
+      const put = (body: object) => f.asSession(f.http().put(`/api/quality/inspection-results/${saved.body.inspectionResultId}`)
+        .set('Idempotency-Key', randomUUID()).set('If-Match', '"1"').send(body));
+      // 불합격 항목이 있는데 합격으로 두려면 사유가 필요하다 — 수정 본문에는 사유 칸이 없어 비고 맨 앞 줄을 본다(omf-all-around#533).
+      const refused = await put({ measurements: measured(2.5, 'REJECTED') }).expect(400);
+      expect(refused.body.errors).toEqual([expect.objectContaining({ field: 'judgmentChangeReason', code: 'REQUIRED' })]);
+      await put({ measurements: measured(2.5, 'REJECTED'), remarks: '[판정 변경 사유] 고객 특채' }).expect(200);
 
       expect((await measurementsOf(saved.body.inspectionResultId as number)).map((row) => [row.numericValue, row.judgmentCode])).toEqual([[2.5, 'REJECTED']]);
       // 수량은 여전히 서버가 매칭 LOT 피킹 합으로 채운다(R-5 — 판정만은 「수량은 받지 않음」으로 읽는다).
