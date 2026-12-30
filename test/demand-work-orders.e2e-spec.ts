@@ -18,7 +18,7 @@ const PREFIX = `DWO${randomUUID().slice(0, 6)}`;
 const HANOI = 'Asia/Ho_Chi_Minh';
 
 interface WorkOrder { workOrderId: number; workOrderNo: string }
-interface Row { itemId?: number; item?: { itemId: number }; rowKind?: string; demandWorkOrders: WorkOrder[] }
+interface Row { itemId?: number; item?: { itemId: number }; rowKind?: string; demandWorkOrders?: WorkOrder[] }
 
 describe('자재를 쓸 W/O (e2e)', () => {
   let app: INestApplication;
@@ -65,8 +65,10 @@ describe('자재를 쓸 W/O (e2e)', () => {
     return res.body;
   }
 
-  const ids = (row: Row): bigint[] => row.demandWorkOrders.map((wo) => BigInt(wo.workOrderId));
-  const byItem = (rows: Row[]) => new Map(rows.map((row) => [BigInt(row.itemId ?? row.item?.itemId ?? 0), ids(row)]));
+  const ids = (row: Row): bigint[] => (row.demandWorkOrders ?? []).map((wo) => BigInt(wo.workOrderId));
+  const byItem = (rows: Row[], order?: Row) => new Map(rows.map((row) => [
+    BigInt(row.itemId ?? row.item?.itemId ?? 0), ids(row.demandWorkOrders === undefined && order !== undefined ? order : row),
+  ]));
 
   /** 관리웹 요청 목록 · 상세와 PDA 지시서 목록 · 상세 — 목록과 상세의 머리는 같다. */
   async function seen(requestId: bigint) {
@@ -81,7 +83,9 @@ describe('자재를 쓸 W/O (e2e)', () => {
     expect(webList.items[0].demandWorkOrders).toEqual(web.materialIssueRequest.demandWorkOrders);
     expect(listed?.demandWorkOrders).toEqual(pda.pickingOrder.demandWorkOrders);
     expect(pda.pickingOrder.demandWorkOrders).toEqual(web.materialIssueRequest.demandWorkOrders);
-    return { header: ids(pda.pickingOrder), webLines: byItem(web.lines), pdaLines: byItem(pda.pickingOrder.itemLevel ? pda.items : pda.lines), first: pda.pickingOrder.demandWorkOrders[0], pickingId };
+    // 품목은 지시서와 다를 때만 싣는다.
+    for (const item of pda.pickingOrder.itemLevel ? (pda.items as Row[]) : []) expect(item.demandWorkOrders).not.toEqual(pda.pickingOrder.demandWorkOrders);
+    return { header: ids(pda.pickingOrder), webLines: byItem(web.lines), pdaLines: pda.pickingOrder.itemLevel ? byItem(pda.items, pda.pickingOrder) : byItem(pda.lines), first: pda.pickingOrder.demandWorkOrders[0], pickingId };
   }
 
   it('W/O 출고 요청은 그 W/O — 번호 · 계획 날짜 · 라인 · 만들 품목을 함께 싣는다', async () => {
