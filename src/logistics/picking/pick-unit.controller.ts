@@ -1,18 +1,23 @@
-import { Controller, Get, HttpStatus, Query, Req, Res } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpStatus, Post, Query, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
 
 import { TerminalAccess } from '../../auth/terminal-access';
 import { currentTerminal } from '../../auth/terminal-context';
 import { Contract } from '../../common/contract';
 import { ContractException, ERROR_CODE } from '../../common/errors';
+import { IdempotencyService } from '../../common/idempotency';
+import { runVersioned } from '../../common/master';
 import { setEtag } from '../../common/optimistic-lock';
+import { logisticsWriteActorOf } from '../logistics-write-actor';
 import { assertTerminalLogisticsScope } from '../terminal-access/terminal-logistics-scope';
-import { PickUnitService, PickUnitView } from './pick-unit.service';
+import { PickUnitRegister, PickUnitService, PickUnitView } from './pick-unit.service';
 
-/** 피킹 단위 조회 — PDA 피킹 화면(M-01-08)만 쓴다(사용자 승인 2026-12-30). */
+const REGISTER = 'POST /logistics/pick-units:register';
+
+/** 피킹 단위 조회 · 등록 — PDA 피킹 화면(M-01-08)만 쓴다(사용자 승인 2026-12-30). */
 @Controller('logistics')
 export class PickUnitController {
-  constructor(private readonly units: PickUnitService) {}
+  constructor(private readonly units: PickUnitService, private readonly idempotency: IdempotencyService) {}
 
   @Get('pick-units')
   @Contract('GET /logistics/pick-units')
@@ -21,6 +26,16 @@ export class PickUnitController {
     const { pickUnit, versionNo } = await this.units.get(warehouseOf(request), lotNo);
     setEtag(response, versionNo);
     return pickUnit;
+  }
+
+  @Post('pick-units\\:register')
+  @HttpCode(HttpStatus.OK)
+  @Contract(REGISTER)
+  @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
+  register(@Req() request: Request, @Res({ passthrough: true }) response: Response, @Body() body: PickUnitRegister): Promise<PickUnitView> {
+    const warehouseId = warehouseOf(request);
+    const actor = logisticsWriteActorOf(request, REGISTER);
+    return runVersioned<PickUnitView, 'pickUnit'>(this.idempotency, request, response, 'pickUnit', (version, tx) => this.units.register(tx, warehouseId, version, body, actor));
   }
 }
 
