@@ -96,7 +96,7 @@ export async function runVersioned<T, K extends string>(
   request: Request,
   response: Response,
   field: K,
-  work: (version: number) => Promise<{ versionNo: number } & Record<K, T>>,
+  work: (version: number, tx: Prisma.TransactionClient) => Promise<{ versionNo: number } & Record<K, T>>,
   conflictCode?: IdempotencyConflictCode,
   /** 멱등 기록 트랜잭션의 시간 — 일이 기본 5초를 넘을 수 있는 쓰기만 준다. */
   transactionOptions?: { timeout?: number; maxWait?: number },
@@ -111,7 +111,7 @@ export async function runVersioned<T, K extends string>(
     idempotency,
     request,
     HttpStatus.OK,
-    () => work(version),
+    (tx) => work(version, tx),
     conflictCode,
     undefined,
     transactionOptions,
