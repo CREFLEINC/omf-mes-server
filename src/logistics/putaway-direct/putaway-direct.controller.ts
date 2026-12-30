@@ -9,7 +9,8 @@ import { PagedResponse } from '../../common/pagination';
 import { logisticsWriteActorOf } from '../logistics-write-actor';
 import { assertTerminalLogisticsScope } from '../terminal-access/terminal-logistics-scope';
 import { LocationCheckView, PendingLotListItem, PendingLotLookup, PendingLotQuery, PutawayDirectQueryService } from './putaway-direct.query.service';
-import { PutawayDirectBody, PutawayDirectResult, PutawayDirectService, PutawayTemporaryBody } from './putaway-direct.service';
+import { PutawayDirectBody, PutawayDirectService, PutawayTemporaryBody } from './putaway-direct.service';
+import { PutawayDirectResult } from './putaway-lots';
 
 const PUTAWAY = 'POST /logistics/putaway-pending-lots/{lotId}:putaway';
 const PUTAWAY_TEMPORARY = 'POST /logistics/putaway-pending-lots/{lotId}:putaway-temporary';
