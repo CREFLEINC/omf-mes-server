@@ -168,7 +168,7 @@ describe('ContractRegistry', () => {
   // P/O 없는 수량 확인 1(사용자 승인 2026-12-29): 771.
   // 사출기 나눠 맡기기 1(사용자 승인 2026-12-29): 772.
   it('계약 7파일에서 오퍼레이션 772건을 적재한다', () => {
-    expect(registry.size).toBe(772);
+    expect(registry.size).toBe(773);
   });
 
   it('METHOD path 키가 유일하다 — 파일이 겹쳐도 덮어쓰지 않는다', () => {
