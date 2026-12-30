@@ -50,12 +50,12 @@ export async function recordInboundLotEvents(
   events: readonly { inboundLotId: bigint; summary: Prisma.InputJsonObject }[],
   at: Date,
 ): Promise<void> {
-  await tx.inbound_lot_event.createMany({
-    data: events.map((event) => ({
-      inbound_lot_id: event.inboundLotId, event_type_code: eventTypeCode, summary: event.summary, occurred_at: at,
-      actor_user_id: actor?.appUserId === undefined ? null : BigInt(actor.appUserId), actor_worker_id: actor?.workerId ?? null,
-    })),
-  });
+  const rows = events.map((event) => ({ inbound_lot_id: String(event.inboundLotId), summary: event.summary }));
+  await tx.$executeRaw`
+    INSERT INTO trace.inbound_lot_event (inbound_lot_id, event_type_code, summary, occurred_at, actor_user_id, actor_worker_id)
+    SELECT r.inbound_lot_id, ${eventTypeCode}, r.summary, ${at}::timestamptz,
+           ${actor?.appUserId === undefined ? null : BigInt(actor.appUserId)}::bigint, ${actor?.workerId ?? null}::bigint
+      FROM jsonb_to_recordset(${JSON.stringify(rows)}::jsonb) AS r(inbound_lot_id bigint, summary jsonb)`;
 }
 
 type LastRegistration = RegisteredLotSummary & { at: Date };

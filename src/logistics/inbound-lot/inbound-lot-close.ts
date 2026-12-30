@@ -239,14 +239,15 @@ async function writeAllocations(tx: Prisma.TransactionClient, plans: readonly Cl
   const rows = plans.flatMap((plan) => plan.allocation.allocations.map((row) => ({ ...row, lineId: plan.lot.inbound_receipt_line_id })));
   if (rows.length === 0) return;
   await tx.$executeRaw`
-    UPDATE logistics.purchase_order_line l SET received_qty = l.received_qty + a.qty, updated_by = ${by}::bigint
-      FROM unnest(${rows.map((row) => row.purchaseOrderLineId)}::bigint[], ${rows.map((row) => row.qty.toFixed())}::numeric[]) AS a(id, qty)
-     WHERE l.purchase_order_line_id = a.id`;
-  await tx.inbound_receipt_po_allocation.createMany({
-    data: rows.map((row) => ({
-      inbound_receipt_line_id: row.lineId, purchase_order_line_id: row.purchaseOrderLineId, allocated_qty: row.qty, created_by: by, updated_by: by,
-    })),
-  });
+    WITH a AS (
+      SELECT * FROM unnest(${rows.map((row) => row.lineId)}::bigint[], ${rows.map((row) => row.purchaseOrderLineId)}::bigint[],
+                           ${rows.map((row) => row.qty.toFixed())}::numeric[]) AS t(line_id, po_line_id, qty)
+    ), added AS (
+      UPDATE logistics.purchase_order_line l SET received_qty = l.received_qty + a.qty, updated_by = ${by}::bigint
+        FROM a WHERE l.purchase_order_line_id = a.po_line_id
+    )
+    INSERT INTO logistics.inbound_receipt_po_allocation (inbound_receipt_line_id, purchase_order_line_id, allocated_qty, created_by, updated_by)
+    SELECT line_id, po_line_id, qty, ${by}::bigint, ${by}::bigint FROM a`;
 }
 
 /**
@@ -260,17 +261,17 @@ async function createIqcRequests(tx: Prisma.TransactionClient, plans: readonly C
     const items = plans.filter((plan) => plan.target.effectiveDate === date).map((plan) => plan.lot.item_id);
     versions.set(date, await findInspectionPlanVersions(tx, 'IQC', items, date));
   }
-  const rows = await tx.inspection_request.createManyAndReturn({
-    data: plans.map(({ lot, target, facts }) => ({
-      inspection_request_no: target.iqcRequestNo as string, inspection_type_code: 'IQC',
-      inspection_plan_version_id: versions.get(target.effectiveDate)?.get(lot.item_id) ?? null,
-      target_type_code: 'INBOUND_LOT', target_id: lot.inbound_lot_id, inbound_lot_id: lot.inbound_lot_id, lot_id: null,
-      item_id: lot.item_id, target_qty: facts.receivedQty, uom_id: lot.uom_id,
-      status_code: facts.inspectionRequired ? 'REQUESTED' : 'SKIPPED', skip_basis_code: facts.inspectionRequired ? null : 'DEFAULT',
-      requested_at: at, created_by: by,
-    })),
-    select: { inspection_request_id: true, target_id: true },
-  });
+  const rows = await tx.$queryRaw<{ inspection_request_id: bigint; target_id: bigint }[]>`
+    INSERT INTO quality.inspection_request (inspection_request_no, inspection_type_code, inspection_plan_version_id, target_type_code, target_id,
+           inbound_lot_id, item_id, target_qty, uom_id, status_code, skip_basis_code, requested_at, created_by)
+    SELECT r.no, 'IQC', r.version_id, 'INBOUND_LOT', r.lot_id, r.lot_id, r.item_id, r.qty, r.uom_id,
+           CASE WHEN r.inspected THEN 'REQUESTED' ELSE 'SKIPPED' END, CASE WHEN r.inspected THEN NULL ELSE 'DEFAULT' END, ${at}::timestamptz, ${by}::bigint
+      FROM unnest(${plans.map((plan) => plan.target.iqcRequestNo)}::text[],
+                  ${plans.map(({ lot, target }) => versions.get(target.effectiveDate)?.get(lot.item_id) ?? null)}::bigint[],
+                  ${plans.map((plan) => plan.lot.inbound_lot_id)}::bigint[], ${plans.map((plan) => plan.lot.item_id)}::bigint[],
+                  ${plans.map((plan) => plan.facts.receivedQty.toFixed())}::numeric[], ${plans.map((plan) => plan.lot.uom_id)}::bigint[],
+                  ${plans.map((plan) => plan.facts.inspectionRequired)}::boolean[]) AS r(no, version_id, lot_id, item_id, qty, uom_id, inspected)
+    RETURNING inspection_request_id, target_id`;
   return new Map(rows.map((row) => [row.target_id, row.inspection_request_id]));
 }
 
