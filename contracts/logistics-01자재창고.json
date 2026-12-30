@@ -33389,6 +33389,7 @@
      "issueWorkDate",
      "itemCount",
      "pickedLotCount",
+     "waitingLotCount",
      "pickedItemCount",
      "stockAvailable",
      "toWarehouse",

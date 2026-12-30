@@ -137,13 +137,29 @@ describe('피킹 목록의 조건과 납기 순서 (e2e)', () => {
     expect(await names({ lineQ: `${PREFIX} 사출` })).toEqual(['plan9', 'noDue']);
   });
 
+  it('issueWaiting 은 다른 조건 · 건수와 함께 걸리고, 거짓이면 거르지 않는다', async () => {
+    expect(await names({ issueWaiting: true })).toEqual(['plan9']);
+    expect(await names({ issueWaiting: true, progress: 'WAITING', sort: 'due' })).toEqual([]);
+    expect(await names({ issueWaiting: true, waitingLotNo: '없는-LOT' })).toEqual([]);
+    expect(await names({ issueWaiting: false })).toEqual(await names({}));
+    expect((await list({ issueWaiting: true, withProgressCounts: true })).progressCounts).toMatchObject({ OPEN: 1, NOT_RECEIVED: 1 });
+
+    // 끝난 지시서는 집은 줄이 남아 있어도 출고 대기가 아니다.
+    await prisma.picking_order.update({ where: { picking_order_id: id.plan9 }, data: { status_code: 'CANCELLED' } });
+    try {
+      expect(await names({ issueWaiting: true })).toEqual([]);
+    } finally {
+      await prisma.picking_order.update({ where: { picking_order_id: id.plan9 }, data: { status_code: 'REGISTERED' } });
+    }
+  });
+
   it('정렬을 비우면 조건을 걸어도 지금 순서(긴급 먼저 · 나중에 만든 것 먼저)다', async () => {
     const before = await names({});
     expect(before).toEqual(['urgent12', 'shipment', 'cancelled', 'plan9', 'done15', 'due11', 'noDue', 'done8']);
     expect(await names({ q: PREFIX })).toEqual(before.filter((name) => name !== 'shipment'));
   });
 
-  type Body = { items: { pickingOrderId: number }[]; page: { total: number } };
+  type Body = { items: { pickingOrderId: number }[]; page: { total: number }; progressCounts?: Record<string, number> };
 
   async function list(query: Record<string, unknown>): Promise<Body> {
     const res = await request(app.getHttpServer()).get('/api/logistics/picking-orders')

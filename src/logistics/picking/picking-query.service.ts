@@ -27,6 +27,7 @@ import { pickedItemCounts } from './picked-item-count';
 import { NO_ITEM_RECEIPT, OrderReceipt, itemReceipts, orderReceipts, waitingReceipts } from './order-receipt';
 import { PickingProgressCounts, WaitingReceipts, needsReceipts, needsRequestOrder, orderedPickings, progressCountsOf, progressWhere } from './picking-list-order';
 import { pickedLotsByLine } from './picking-picked-lots';
+import { waitingLotCounts } from './picking-waiting-lots';
 import { completionOf } from './whole-lot/completion-record';
 import { LocationGuide, locationGuide } from './whole-lot/location-guide';
 import { PickableLot, exhaustedOf, pickableLots } from './whole-lot/lot-balances';
@@ -57,6 +58,9 @@ export interface PickingOrderQuery {
   /** 자재를 쓸 생산 라인의 코드 · 이름. */
   lineQ?: string;
   sort?: 'due';
+  /** PDA 출고 대기 — 집었지만 내지 않은 LOT 이 있는 지시서만 · 그 LOT 이 이 번호인 지시서만. */
+  issueWaiting?: unknown;
+  waitingLotNo?: string;
   page?: unknown;
   size?: unknown;
 }
@@ -76,7 +80,8 @@ export class PickingQueryService {
 
   async list(query: PickingOrderQuery, terminal?: TerminalListScope): Promise<PagedResponse<PickingOrderView> & { progressCounts?: PickingProgressCounts }> {
     const page = pageRequest({ page: number(query.page), size: number(query.size) });
-    const where = pickingOrderWhere(query, terminal);
+    const onlyWaiting = await this.issueWaitingWhere(query);
+    const where = { AND: [pickingOrderWhere(query, terminal), onlyWaiting] };
     const counting = query.withProgressCounts === true || query.withProgressCounts === 'true';
     const waiting: WaitingReceipts = counting || needsReceipts(query) ? await waitingReceipts(this.prisma) : new Map();
 
@@ -85,12 +90,20 @@ export class PickingQueryService {
       : await Promise.all([this.urgentFirst(where, page), this.prisma.picking_order.count({ where })]);
     const meta = await orderMeta(this.prisma, rows, await demandWorkOrders(this.prisma, requestIdsOf(rows)));
     const body = pagedResponse(rows.map((row) => pickingOrderView(row, meta(row))), total, page);
-    return counting ? { ...body, progressCounts: await this.progressCounts(query, waiting, terminal) } : body;
+    return counting ? { ...body, progressCounts: await this.progressCounts(query, waiting, onlyWaiting, terminal) } : body;
   }
 
-  private async progressCounts(query: PickingOrderQuery, waiting: WaitingReceipts, terminal?: TerminalListScope): Promise<PickingProgressCounts> {
+  private async issueWaitingWhere(query: PickingOrderQuery): Promise<Prisma.picking_orderWhereInput> {
+    if (query.issueWaiting !== true && query.issueWaiting !== 'true' && query.waitingLotNo === undefined) return {};
+    const counts = await waitingLotCounts(this.prisma, { lotNo: query.waitingLotNo });
+    return { picking_order_id: { in: [...counts.keys()] } };
+  }
+
+  private async progressCounts(
+    query: PickingOrderQuery, waiting: WaitingReceipts, onlyWaiting: Prisma.picking_orderWhereInput, terminal?: TerminalListScope,
+  ): Promise<PickingProgressCounts> {
     const all: PickingOrderQuery = { ...query, progress: 'NOT_RECEIVED', sort: undefined };
-    const rows = await orderedPickings(this.prisma, pickingOrderWhere(all, terminal), all, waiting, receivingWarehouseId(all));
+    const rows = await orderedPickings(this.prisma, { AND: [pickingOrderWhere(all, terminal), onlyWaiting] }, all, waiting, receivingWarehouseId(all));
     return progressCountsOf(this.prisma, rows);
   }
 
@@ -193,7 +206,7 @@ async function orderMeta(
   db: Prisma.TransactionClient, rows: readonly PickingOrderRow[], demand: DemandWorkOrders,
 ): Promise<(row: PickingOrderRow) => OrderMeta> {
   const requestIds = requestIdsOf(rows);
-  const [warehouses, requests, picked, empty, pickedItems, receipts] = await Promise.all([
+  const [warehouses, requests, picked, empty, pickedItems, receipts, waitingLots] = await Promise.all([
     db.warehouse.findMany({
       where: { warehouse_id: { in: [...new Set(rows.map((row) => row.warehouse_id))] } },
       select: { warehouse_id: true, warehouse_name: true },
@@ -228,6 +241,7 @@ async function orderMeta(
     ordersWithoutStock(db, rows),
     pickedItemCounts(db, rows),
     orderReceipts(db, rows.map((row) => row.picking_order_id)),
+    waitingLotCounts(db, { orderIds: rows.map((row) => row.picking_order_id) }),
   ]);
   const nameOf = new Map(warehouses.map((row) => [row.warehouse_id, row.warehouse_name]));
   const requestOf = new Map(requests.map((row) => [row.material_issue_request_id, row]));
@@ -242,6 +256,7 @@ async function orderMeta(
       ...workOrderPlan(request?.work_order ?? null, request?.demand_work_order ?? null),
       itemCount: new Set(request?.material_issue_request_line.map((line) => line.item_id) ?? []).size,
       pickedLotCount: new Set(picked.filter((line) => line.picking_order_id === row.picking_order_id).map((line) => line.lot_id)).size,
+      waitingLotCount: waitingLots.get(row.picking_order_id) ?? 0,
       pickedItemCount: pickedItems.get(row.picking_order_id) ?? 0,
       stockAvailable: !empty.has(row.picking_order_id),
       issueRequestNo: request?.issue_request_no ?? null,
