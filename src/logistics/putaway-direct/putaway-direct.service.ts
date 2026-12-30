@@ -2,18 +2,23 @@ import { HttpException, HttpStatus, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type { Request } from 'express';
 
-import { ContractException, ErrorItem } from '../../common/errors';
+import { ContractException, ERROR_CODE, ErrorItem, messageLocale } from '../../common/errors';
 import { IdempotencyContext, IdempotencyService } from '../../common/idempotency';
 import { idempotencyContextOf } from '../../common/master';
 import { InventoryPostingService } from '../../core/inventory-posting';
 import { NumberingService } from '../../core/numbering';
 import { OutboxService } from '../../core/outbox';
 import { PrismaService } from '../../prisma/prisma.service';
+import { bulkResultError } from '../bulk-result-error';
 import { LogisticsWriteActor } from '../logistics-write-actor';
 import { PutawayDirectQueryService } from './putaway-direct.query.service';
 import { PutawayDirectResult, PutawayLotsInput, PutawayLotsResult, PutawayTarget, placeOf, putawayLots, rejected } from './putaway-lots';
 
 export interface PutawayDirectBody { locationId: number; confirmUndesignated?: boolean; businessDate: string; occurredAt: string }
+/** 계약 `PutawayDirectBulk`. */
+export interface PutawayDirectBulkBody extends PutawayDirectBody { lots: { lotId: number }[] }
+/** 계약 `PutawayDirectBulkItem`. */
+export type PutawayDirectBulkItem = (PutawayDirectResult & { putAway: true }) | { lotId: number; putAway: false; error: { code: string; message: string } };
 export interface PutawayTemporaryBody { warehouseId: number; businessDate: string; occurredAt: string }
 
 const NUMBER_RETRY = 3;
@@ -40,6 +45,28 @@ export class PutawayDirectService {
 
   putawayTemporary(request: Request, lotId: number, body: PutawayTemporaryBody, actor: LogisticsWriteActor, plantId: bigint | null): Promise<PutawayDirectResult> {
     return this.write(request, BigInt(lotId), body, { kind: 'warehouse', warehouseId: BigInt(body.warehouseId) }, actor, plantId);
+  }
+
+  /** 여러 LOT 을 같은 위치에 — 적치할 수 없는 것만 까닭을 싣고 나머지는 한 번에 적치한다. */
+  async putawayMany(request: Request, body: PutawayDirectBulkBody, actor: LogisticsWriteActor, plantId: bigint | null): Promise<{ results: PutawayDirectBulkItem[] }> {
+    assertTimes(body);
+    assertDistinctLots(body.lots);
+    const context = idempotencyContextOf(request, HttpStatus.OK);
+    const replay = await this.idempotency.replayExisting<{ results: PutawayDirectBulkItem[] }>(context);
+    if (replay !== undefined) return replay.body;
+
+    const lotIds = body.lots.map((lot) => BigInt(lot.lotId));
+    const lots = await this.prisma.lot.findMany({ where: { lot_id: { in: lotIds } }, select: { lot_id: true, plant_id: true } });
+    const target: PutawayTarget = { kind: 'location', locationId: BigInt(body.locationId), confirmUndesignated: body.confirmUndesignated === true };
+    const locale = messageLocale(request.headers['accept-language']);
+    const input = { lotIds, target, businessDate: body.businessDate, occurredAt: body.occurredAt, actor, plantId };
+    return this.run(context, input, lots.map((lot) => ({ lotId: lot.lot_id, plantId: lot.plant_id })), ({ done, refused }) => ({
+      results: lotIds.map((lotId): PutawayDirectBulkItem => {
+        const refusal = refused.get(lotId);
+        if (refusal !== undefined) return { lotId: Number(lotId), putAway: false, error: bulkResultError(refusal, locale) };
+        return { ...(done.get(lotId) as PutawayDirectResult), putAway: true };
+      }),
+    }));
   }
 
   private async write(
@@ -95,6 +122,18 @@ function assertTimes(body: { businessDate: string; occurredAt: string }): void {
   const errors: ErrorItem[] = [];
   if (!/^\d{4}-\d{2}-\d{2}$/.test(body.businessDate)) errors.push({ scope: 'field', field: 'businessDate', code: 'INVALID', message: 'YYYY-MM-DD 형식입니다.' });
   if (Number.isNaN(Date.parse(body.occurredAt))) errors.push({ scope: 'field', field: 'occurredAt', code: 'INVALID', message: '시각 형식이 아닙니다.' });
+  if (errors.length > 0) throw new ContractException(HttpStatus.BAD_REQUEST, errors);
+}
+
+function assertDistinctLots(lots: PutawayDirectBulkBody['lots']): void {
+  const seen = new Set<number>();
+  const errors = lots.flatMap(({ lotId }, index): ErrorItem[] => {
+    if (!seen.has(lotId)) {
+      seen.add(lotId);
+      return [];
+    }
+    return [{ scope: 'field', field: `lots.${String(index)}.lotId`, code: ERROR_CODE.INVALID, message: '같은 LOT 을 두 번 실었습니다.' }];
+  });
   if (errors.length > 0) throw new ContractException(HttpStatus.BAD_REQUEST, errors);
 }
 

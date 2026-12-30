@@ -1,13 +1,14 @@
-import { HttpException, HttpStatus, Injectable } from '@nestjs/common';
+import { HttpStatus, Injectable } from '@nestjs/common';
 import type { Request } from 'express';
 
-import { ConflictException, ContractException, ERROR_CODE, ErrorItem, MessageLocale, messageLocale, translateMessage } from '../../common/errors';
+import { ContractException, ERROR_CODE, ErrorItem, MessageLocale, messageLocale } from '../../common/errors';
 import { IdempotencyService } from '../../common/idempotency';
 import { idempotencyContextOf } from '../../common/master';
 import { NumberingService } from '../../core/numbering';
 import { localDate } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
 import { assertInstant } from '../../trace/lot/lot-rules';
+import { bulkResultError } from '../bulk-result-error';
 import { LogisticsWriteActor } from '../logistics-write-actor';
 import { CloseInboundLotTarget, CloseInboundLotsResult, InboundLotCloseService, TRANSACTION_OPTIONS } from './inbound-lot-close';
 
@@ -89,15 +90,8 @@ function assertBody(body: InboundLotBulkCloseReceipt): void {
 function itemOf(id: bigint, { closed, rejected }: CloseInboundLotsResult, locale: MessageLocale): InboundLotBulkCloseItem {
   const inboundLotId = Number(id);
   const refusal = rejected.get(id);
-  if (refusal !== undefined) return { inboundLotId, closed: false, error: errorOf(refusal, locale) };
+  if (refusal !== undefined) return { inboundLotId, closed: false, error: bulkResultError(refusal, locale) };
   const done = closed.get(id);
   if (done === undefined) throw new Error(`입하 LOT ${String(id)} 의 마감 결과가 없다`);
   return { inboundLotId, closed: true, versionNo: done.versionNo, iqcRequestId: Number(done.iqcRequestId) };
-}
-
-/** 200 본문에 싣는 거절이라 오류 필터가 옮겨 주지 않는다 — 여기서 언어를 맞춘다. */
-function errorOf(refusal: HttpException, locale: MessageLocale): { code: string; message: string } {
-  if (refusal instanceof ConflictException) return { code: 'VERSION_CONFLICT', message: translateMessage(refusal.conflict.message, locale) };
-  if (refusal instanceof ContractException) return { code: refusal.errors[0].code, message: translateMessage(refusal.errors[0].message, locale) };
-  return { code: 'NOT_FOUND', message: translateMessage(refusal.message, locale) };
 }
