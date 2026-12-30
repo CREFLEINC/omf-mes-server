@@ -255,7 +255,7 @@ async function assertNoBags(tx: Prisma.TransactionClient, pickingLineId: bigint)
     },
     select: { lot_id: true },
   });
-  if (bag !== null) throw one(field('pickedQty', ERROR_CODE.INVALID, '소포장으로 나눈 자재는 수량을 줄일 수 없습니다. 소포장 빼기를 쓰세요.'));
+  if (bag !== null) throw one(field('pickedQty', ERROR_CODE.INVALID, '피킹할 때 나눈 자재는 수량을 줄일 수 없습니다. 나눈 LOT 을 골라 빼세요.'));
 }
 
 /** 누적 피킹 수량은 0 초과, 계획 수량 이하다. */

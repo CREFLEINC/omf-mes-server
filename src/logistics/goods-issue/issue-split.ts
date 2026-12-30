@@ -4,7 +4,7 @@ import { Prisma } from '@prisma/client';
 import { ContractException, ERROR_CODE, field } from '../../common/errors';
 import { InventoryPostingService } from '../../core/inventory-posting';
 import { GOODS_ISSUE_SPLIT_SOURCE, PICKING_SPLIT_SOURCE, lockLotSplitFamilies, splitLotsWithin } from '../../core/lot';
-import { ItemPackage, itemPackages } from '../../core/material-issue/package-rounding';
+import { RequestUnit, requestUnits } from '../../core/material-issue/package-rounding';
 
 type Tx = Prisma.TransactionClient;
 
@@ -68,11 +68,9 @@ interface PlannedPiece {
  * 출고 분할(피처 008 R-1~R-3) — 줄마다 분할 LOT 조각을 만들고, 분할 원장 한 건으로 출발 위치에서 부모 → 조각으로 재고를 옮긴다.
  * 돌려준 «라인 자리 → 조각들» 로 호출자가 출고 원장과 출고 라인을 쓴다.
  *
- * - 자재 LOT 에 소포장(LOT 봉지 → 없으면 품목 마스터 크기)이 있으면 전량·부분 모두 소포장 크기 조각 + 나머지 한 조각으로 나눈다.
- *   라벨이 실물 봉지와 맞아야 해서 LOT 에 적힌 봉지를 먼저 쓴다. 단, LOT 전체가 소포장 하나 이하인 전량 출고는 나눠도
- *   실물이 그대로라 나누지 않는다.
- * - 소포장이 없으면 부분 출고만 출고 수량 그대로 한 조각이다(전량은 나누지 않는다).
- * - 소포장 크기가 10 미만이면 소포장이 없는 것으로 본다 — 작은 소포장마다 라벨을 붙일 수 없다(사용자 결정 2026-12-21 · R5).
+ * - 자재 LOT 은 대차 적재 수량(품목) → 소포장(LOT 봉지 → 품목 크기) 순서로 먼저 있는 크기의 조각 + 나머지 한 조각으로 전량·부분 모두
+ *   나눈다(사용자 승인 2026-12-30). 단, LOT 전체가 한 조각 이하인 전량 출고는 나눠도 실물이 그대로라 나누지 않는다.
+ * - 둘 다 없으면 부분 출고만 출고 수량 그대로 한 조각이다(전량은 나누지 않는다).
  * - 피킹 때 나눈 봉지(`PICKING_SPLIT`)는 그 피킹 라인으로 낼 때 다시 나누지 않는다 — 스캔한 봉지 그대로 나간다(사용자 결정 2026-12-21).
  *   닫힌 피킹에서 선반에 남은 봉지를 다른 라인이 집어 일부만 내면 여느 LOT 처럼 나눈다.
  *
@@ -165,7 +163,7 @@ export async function planPieces(tx: Tx, input: IssueSplitInput): Promise<Map<nu
       where: { lot_id: { in: lotIds } },
       select: { lot_id: true, lot_type_code: true, source_type_code: true, source_id: true, uom_id: true, package_uom_id: true, qty_per_package: true },
     }),
-    itemPackages(tx, lines.map((line) => line.itemId), input.businessDate),
+    requestUnits(tx, lines.map((line) => line.itemId), input.businessDate),
   ]);
   const onHand = new Map(stock.map((row) => [row.lot_id, new Prisma.Decimal(row.on_hand)]));
   const lotOf = new Map(lots.map((lot) => [lot.lot_id, lot]));
@@ -194,7 +192,7 @@ export async function planPieces(tx: Tx, input: IssueSplitInput): Promise<Map<nu
         field(
           `lines[${index}].issueQty`,
           ERROR_CODE.RANGE,
-          `소포장(${bag.toString()}) 단위로 나누면 이 출고의 LOT 이 ${MAX_PIECES_PER_ISSUE.toLocaleString('en-US')}개를 넘습니다. 품목의 LOT 기본 크기·패키징 수량을 확인하거나 나눠서 출고하세요.`,
+          `${bag.toString()}씩 나누면 이 출고의 LOT 이 ${MAX_PIECES_PER_ISSUE.toLocaleString('en-US')}개를 넘습니다. 품목의 대차 적재 수량·소포장을 확인하거나 나눠서 출고하세요.`,
         ),
       ]);
     }
@@ -213,26 +211,20 @@ export interface BagLot {
   qty_per_package: Prisma.Decimal | null;
 }
 
-/**
- * 이보다 작은 소포장은 없는 것으로 본다(사용자 결정 2026-12-21) — 소포장이 작고 자주 많이 나가는 품목(나사·커버 등)은
- * 소포장마다 라벨을 붙일 수 없다. 이런 품목은 피킹 때 나누지 않고, 출고 때 낸 양을 한 LOT 으로 뗀다.
- */
-const MIN_BAG_SIZE = 10;
-
 export interface Bag { size: Prisma.Decimal; uomId: bigint | null }
 
-/** 소포장 크기와 그 단위 — 자재 LOT 만. LOT 에 적힌 봉지를 먼저 쓰고(라벨이 실물 봉지와 맞아야 한다), 없으면 품목 기본 크기. */
-export function packageOf(lot: BagLot | undefined, master: ItemPackage | undefined, uomId: bigint): Bag | null {
+/**
+ * 피킹 · 출고가 LOT 을 나누는 크기와 그 단위 — 자재 LOT 만(사용자 승인 2026-12-30). 대차로 나르는 품목은 대차 한 대, 아니면 소포장이다.
+ * 소포장은 LOT 에 적힌 봉지를 먼저 쓰고(라벨이 실물 봉지와 맞아야 한다), 없으면 품목 크기. 크기 1 은 소포장이 없다는 뜻으로 적은 값이다.
+ */
+export function bagOf(lot: BagLot | undefined, master: RequestUnit | undefined, uomId: bigint): Bag | null {
   if (lot?.lot_type_code !== MATERIAL_LOT) return null;
+  const item = master?.stockUomId === uomId ? master : null;
+  if (item?.cart === true) return { size: item.size, uomId: null };
   const fromLot = lot.uom_id === uomId && lot.qty_per_package != null && lot.qty_per_package.greaterThan(0);
-  const size = fromLot ? (lot.qty_per_package as Prisma.Decimal) : master?.stockUomId === uomId ? master.size : null;
-  return size === null ? null : { size, uomId: fromLot ? lot.package_uom_id : (master?.packageUomId ?? null) };
-}
-
-/** 나눌 소포장. */
-export function bagOf(lot: BagLot | undefined, master: ItemPackage | undefined, uomId: bigint): Bag | null {
-  const bag = packageOf(lot, master, uomId);
-  return bag === null || bag.size.lessThan(MIN_BAG_SIZE) ? null : bag;
+  const size = fromLot ? (lot.qty_per_package as Prisma.Decimal) : item?.size ?? null;
+  if (size === null || size.equals(1)) return null;
+  return { size, uomId: fromLot ? lot.package_uom_id : (item?.packageUomId ?? null) };
 }
 
 /** 소포장 크기 조각들 + 나머지 한 조각(소포장보다 작다). */

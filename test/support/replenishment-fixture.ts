@@ -159,6 +159,8 @@ export class ReplenishmentFixture extends MaterialIssueFixture {
       (o) => o.status_code === "REGISTERED",
     );
     const line = order.picking_line[0];
+    // 일부만 집으면 새 LOT 으로 나뉜다 — 그 LOT 으로만 낼 수 있다.
+    const piece = await this.db.lot.findFirst({ where: { source_type_code: "PICKING_SPLIT", source_id: line.picking_line_id }, select: { lot_id: true } });
     return request(this.nest.getHttpServer())
       .post("/api/logistics/goods-issues")
       .set("Cookie", this.cookie)
@@ -176,7 +178,7 @@ export class ReplenishmentFixture extends MaterialIssueFixture {
           {
             pickingLineId: Number(line.picking_line_id),
             itemId: Number(line.item_id),
-            lotId: Number(line.lot_id),
+            lotId: Number(piece?.lot_id ?? line.lot_id),
             issueQty: qty,
             uomId: Number(line.uom_id),
             sourceLocationId: Number(line.location_id),

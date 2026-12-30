@@ -58,13 +58,13 @@ export async function assertPickBagLines(
     const owner = ownerOf.get(line.lotId);
     if (owner === undefined || (line.pickingLineId != null && lineLotOf.get(line.pickingLineId) === line.lotId)) continue;
     if (owner !== line.pickingLineId) {
-      errors.push(field(`lines[${index}].lotId`, ERROR_CODE.INVALID, '이 출고 목록에 없는 소포장입니다. 라벨을 다시 확인하세요.'));
+      errors.push(field(`lines[${index}].lotId`, ERROR_CODE.INVALID, '이 출고 목록에 없는 LOT 입니다. 라벨을 다시 확인하세요.'));
       continue;
     }
     const stock = bagStock.get(line.lotId) ?? ZERO;
     // 재고가 없으면(이미 나간 봉지) 잔액 판정의 「재고가 없습니다」가 알린다.
     if (stock.greaterThan(0) && !stock.equals(line.issueQty)) {
-      errors.push(field(`lines[${index}].issueQty`, ERROR_CODE.RANGE, `소포장은 통째로만 출고할 수 있습니다. 출고 수량을 소포장 수량(${stock.toString()})과 같게 하세요.`));
+      errors.push(field(`lines[${index}].issueQty`, ERROR_CODE.RANGE, `피킹할 때 나눈 LOT 은 통째로만 출고할 수 있습니다. 출고 수량을 LOT 수량(${stock.toString()})과 같게 하세요.`));
     }
   }
 
@@ -76,7 +76,7 @@ export async function assertPickBagLines(
     const demanded = boxLines.reduce((sum, [, line]) => sum.plus(line.issueQty), ZERO);
     const outsideBags = pickingLine.picked_qty.minus(issuedOf.get(pickingLine.picking_line_id) ?? ZERO).minus(inBags);
     if (demanded.greaterThan(outsideBags)) {
-      errors.push(field(`lines[${boxLines[0][0]}].lotId`, ERROR_CODE.INVALID, '이 자재는 소포장으로 나눠 두었습니다. 소포장에 붙은 라벨을 스캔하세요.'));
+      errors.push(field(`lines[${boxLines[0][0]}].lotId`, ERROR_CODE.INVALID, '이 자재는 피킹할 때 새 번호로 나눠 두었습니다. 새로 붙인 라벨을 스캔하세요.'));
     }
   }
   if (errors.length > 0) throw new ContractException(HttpStatus.BAD_REQUEST, errors);

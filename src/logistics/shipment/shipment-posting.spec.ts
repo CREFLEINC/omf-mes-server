@@ -181,6 +181,7 @@ function fake(seed: Seed = {}): {
       },
     },
     putaway_task: { findMany: () => Promise.resolve([]) },
+    picking_line: { findMany: () => Promise.resolve([]) },
     inventory_transaction_line: {
       findMany: () =>
         Promise.resolve(
