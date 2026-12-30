@@ -44015,6 +44015,7 @@
     "required": [
      "locationId",
      "locationCode",
+     "locationAlias",
      "qty"
     ],
     "properties": {
@@ -44024,6 +44025,13 @@
      },
      "locationCode": {
       "type": "string"
+     },
+     "locationAlias": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "위치 별칭 — 없으면 null 이고 화면은 locationCode 를 보인다. 뜻은 `PickingOrder.toLocation.locationAlias` 와 같다. 근거: 클라이언트 요청(사용자 승인 2026-12-30)"
      },
      "qty": {
       "type": "number",
