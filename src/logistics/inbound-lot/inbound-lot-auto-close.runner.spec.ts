@@ -3,13 +3,8 @@ import { Logger } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { InboundLotAutoCloseRunner } from './inbound-lot-auto-close.runner';
 
-jest.mock('./inbound-lot-close', () => ({
-  ...jest.requireActual<object>('./inbound-lot-close'),
-  iqcRecordOf: jest.fn().mockResolvedValue(null),
-}));
-
 describe('InboundLotAutoCloseRunner — 회차 로그', () => {
-  const stale = (id: bigint) => ({ inbound_lot_id: id, plant_id: 5n, item_id: 9n, inbound_receipt_line: { inspection_required: false } });
+  const stale = (id: bigint) => ({ inbound_lot_id: id, plant_id: 5n });
 
   function runner(failing: Set<bigint>, lots = [stale(1n), stale(2n)]) {
     const prisma = {
