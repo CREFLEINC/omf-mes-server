@@ -110,7 +110,9 @@ describe('품목 단위 피킹 (e2e)', () => {
 
   it('재고 없이 낸 지시서에서 나중에 들어온 LOT 을 집는다', async () => {
     const order = await itemLevelOrder([{ item: 'Y', qty: 10 }]);
+    expect((await detailOf(order)).items[0]).toMatchObject({ noLotLeft: true, noStockQty: 10 });
     const lot = await fx.stock(mat, 'Y', 10);
+    expect((await detailOf(order)).items[0]).toMatchObject({ noLotLeft: false, noStockQty: 0 });
 
     const response = await pick(order, lot, 200);
 

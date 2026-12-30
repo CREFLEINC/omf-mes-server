@@ -2,7 +2,7 @@ import { Prisma } from '@prisma/client';
 
 import { PICKING_LINE_ISSUED_SQL } from '../../../core/material-issue/issued-out';
 import { transferCoverage } from '../../../core/material-issue/planned-stock';
-import { itemLevelShares } from '../../../core/material-issue/stock-cover';
+import { StockShare, itemLevelShares } from '../../../core/material-issue/stock-cover';
 import { INVENTORY_AVAILABLE, LOT_JUDGED_QUALITIES, LOT_NORMAL } from '../../../core/picking';
 
 const ZERO = new Prisma.Decimal(0);
@@ -14,18 +14,23 @@ type OrderRow = { picking_order_id: bigint; source_document_id: bigint; warehous
  * 품목 가운데 그 창고에 집을 수 있는 LOT(다른 열린 지시서가 집은 LOT 제외)이 하나도 없다. PDA 홈 배지는 이 지시서를 세지 않고,
  * 목록은 보이되 화면이 「재고 없음」으로 아래에 둔다. 남은 양 = 요청 − 같은 요청의 취소 아닌 지시서가 집은 양 − 받은 넘김·이관 예정 몫
  * (`forThisOrder` 에서 이 지시서가 집은 양을 뺀 것과 같다 — 집은 줄이 없는 지시서만 보므로).
+ * `known` — 부르는 쪽이 이미 나눈 재고(`rows` 의 창고 모두). 없으면 여기서 나눈다.
  */
-export async function ordersWithoutStock(db: Prisma.TransactionClient, rows: readonly OrderRow[]): Promise<Set<bigint>> {
-  const [wholeLot, itemLevel] = await Promise.all([wholeLotOrdersWithoutStock(db, rows), itemLevelOrdersWithoutStock(db, rows)]);
+export async function ordersWithoutStock(
+  db: Prisma.TransactionClient, rows: readonly OrderRow[], known?: ReadonlyMap<bigint, StockShare>,
+): Promise<Set<bigint>> {
+  const [wholeLot, itemLevel] = await Promise.all([wholeLotOrdersWithoutStock(db, rows), itemLevelOrdersWithoutStock(db, rows, known)]);
   return new Set([...wholeLot, ...itemLevel]);
 }
 
 /** 품목 단위 지시서 — 집은 것이 없고, 순서대로 나눈 재고(`itemLevelShares`)가 한 줄에도 오지 않았다(사용자 결정 2026-12-26). */
-async function itemLevelOrdersWithoutStock(db: Prisma.TransactionClient, rows: readonly OrderRow[]): Promise<Set<bigint>> {
+async function itemLevelOrdersWithoutStock(
+  db: Prisma.TransactionClient, rows: readonly OrderRow[], known?: ReadonlyMap<bigint, StockShare>,
+): Promise<Set<bigint>> {
   const open = rows.filter((row) => row.item_level && row.status_code === 'REGISTERED');
   if (open.length === 0) return new Set();
   const [shares, lines] = await Promise.all([
-    itemLevelShares(db, [...new Set(open.map((row) => row.warehouse_id))]),
+    known ?? itemLevelShares(db, [...new Set(open.map((row) => row.warehouse_id))]),
     db.material_issue_request_line.findMany({
       where: { material_issue_request_id: { in: open.map((row) => row.source_document_id) } },
       select: {
