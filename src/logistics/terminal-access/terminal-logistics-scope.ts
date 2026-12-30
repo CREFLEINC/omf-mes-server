@@ -250,6 +250,8 @@ export async function assertTerminalLogisticsScope(
       await Promise.all([putaway(p.putawayTaskId)]); break;
     // 지시 없는 적치(피처 009) — LOT·위치·창고의 공장은 서비스가 판정 코드(OTHER_PLANT)로 답한다. 아래 본문 자원 검사에서도 뺀다
     //   (다른 공장 위치를 401 이 아니라 400 OTHER_PLANT 로 돌려줘야 PDA 가 판정 문구를 보인다).
+    // LOT 이 단말 창고에 있는지는 서비스가 400 으로 답한다 — 창고 없는 단말은 컨트롤러가 401 로 막는다.
+    case 'GET /logistics/pick-units':
     case 'POST /logistics/putaway-pending-lots/{lotId}:putaway':
     case 'POST /logistics/putaway-pending-lots:putaway':
     case 'POST /logistics/putaway-pending-lots/{lotId}:putaway-temporary':

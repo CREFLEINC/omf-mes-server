@@ -339,6 +339,11 @@ export const LOGISTICS_VI: Readonly<Record<string, string>> = {
     'Phần hàng còn đang trên đường chuyển của phiếu xuất kho này đã được xử lý mất hàng hoặc trả về, hoặc đang chờ phê duyệt, nên không hủy được.',
   '지금은 취소할 수 없는 출고입니다.': 'Hiện không hủy được phiếu xuất kho này.',
 
+  // 포장 단위 조회(PDA 피킹)
+  '창고가 지정된 PDA 에서만 쓸 수 있습니다.': 'Chỉ dùng được trên PDA đã được gán kho.',
+  '이 창고에 없는 LOT 입니다. 라벨을 다시 확인하세요.': 'LOT này không có trong kho này. Hãy kiểm tra lại nhãn.',
+  '포장 단위는 자재에만 쓸 수 있습니다.': 'Đơn vị đóng gói chỉ dùng cho vật tư.',
+
   // P/O · 위치 조회
   '없는 P/O 입니다.': 'P/O không tồn tại.',
   'progress 는 OPEN 또는 COMPLETED 여야 합니다.': 'progress phải là OPEN hoặc COMPLETED.',

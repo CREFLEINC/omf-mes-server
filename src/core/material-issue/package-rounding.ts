@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client';
 
-import { loadStockUomTable } from '../bom/stock-uom';
+import { loadStockUomTable, type StockUomTable } from '../bom/stock-uom';
 import { materialLotDefaultsOf, packageSizeOf } from '../lot/material-lot-po-plan';
 
 type Reader = Parameters<typeof loadStockUomTable>[0];
@@ -29,8 +29,19 @@ export interface PackageFit {
   cartLoadQty: Prisma.Decimal | null;
 }
 
+type ItemPackageDefaults = Parameters<typeof materialLotDefaultsOf>[0]
+  & Pick<Prisma.itemGetPayload<object>, 'default_package_uom_id' | 'pick_package_qty' | 'pick_package_uom_id'>;
+
+/** 품목 하나의 소포장 — LOT 기본 크기로 나타낼 수 없는 크기는 PDA 가 바로 적은 칸(`pick_package_qty`)에 있다. */
+export function itemPackageOf(item: ItemPackageDefaults, table: StockUomTable): Pick<ItemPackage, 'size' | 'packageUomId'> | null {
+  const found = materialLotDefaultsOf(item, table);
+  const size = found.status === 'OK' ? packageSizeOf(found.defaults) : null;
+  if (size !== null) return { size, packageUomId: item.default_package_uom_id };
+  return item.pick_package_qty === null ? null : { size: item.pick_package_qty, packageUomId: item.pick_package_uom_id };
+}
+
 /**
- * 품목별 소포장 크기 = LOT 기본 크기(재고 단위) ÷ LOT 당 패키징 수량.
+ * 품목별 소포장 크기 = LOT 기본 크기(재고 단위) ÷ LOT 당 패키징 수량, 없으면 바로 적은 크기.
  * ⭐ 입하 자동 LOT 이 쓰는 계산(`materialLotDefaultsOf`·`packageSizeOf`)을 그대로 쓴다 — 두 곳의 크기가 갈리면 요청 수량과
  *    입하된 봉지가 어긋난다. 기본값이 없거나 딱 나누어떨어지지 않는 품목은 결과에 넣지 않는다.
  */
@@ -43,21 +54,22 @@ export async function itemPackages(
   const packages = new Map<bigint, ItemPackage>();
   if (ids.length === 0) return packages;
   const items = await db.item.findMany({
-    where: { item_id: { in: ids }, default_package_count: { gt: 0 }, item_type_code: { notIn: PRODUCED_ITEM_TYPES } },
+    where: {
+      item_id: { in: ids }, item_type_code: { notIn: PRODUCED_ITEM_TYPES },
+      OR: [{ default_package_count: { gt: 0 } }, { pick_package_qty: { gt: 0 } }],
+    },
     select: {
       item_id: true, default_lot_storage_uom_id: true, default_production_lot_size: true,
-      default_package_count: true, default_package_uom_id: true,
+      default_package_count: true, default_package_uom_id: true, pick_package_qty: true, pick_package_uom_id: true,
     },
   });
   if (items.length === 0) return packages;
   const table = await loadStockUomTable(db, items.map((item) => item.item_id), onDate);
   for (const item of items) {
-    const defaults = materialLotDefaultsOf(item, table);
-    if (defaults.status !== 'OK') continue;
-    const size = packageSizeOf(defaults.defaults);
+    const pack = itemPackageOf(item, table);
     const stockUomId = table.stockUomOf.get(item.item_id);
-    if (size === null || stockUomId === undefined) continue;
-    packages.set(item.item_id, { size, stockUomId, packageUomId: item.default_package_uom_id });
+    if (pack === null || stockUomId === undefined) continue;
+    packages.set(item.item_id, { ...pack, stockUomId });
   }
   return packages;
 }

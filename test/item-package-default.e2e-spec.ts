@@ -82,6 +82,16 @@ describe('피처 014 S1 — 품목 패키징 기본값 (e2e)', () => {
     expect(cleared.body).toMatchObject({ defaultPackageUomId: null, defaultPackageCount: null });
   });
 
+  it('패키징 수량을 넣으면 PDA 가 바로 적은 소포장 크기를 지우고, 비워 보내면 그대로 둔다', async () => {
+    await prisma.item.update({ where: { item_id: itemId }, data: { pick_package_qty: 30, pick_package_uom_id: roll } });
+    const direct = async () => (await prisma.item.findUniqueOrThrow({ where: { item_id: itemId } })).pick_package_qty?.toNumber() ?? null;
+    await put({ defaultPackageUomId: null, defaultPackageCount: null }, 200);
+    expect(await direct()).toBe(30);
+    await put({ defaultPackageUomId: Number(roll), defaultPackageCount: 10 }, 200);
+    expect(await direct()).toBeNull();
+    await put({ defaultPackageUomId: null, defaultPackageCount: null }, 200);
+  });
+
   it('대차 적재 수량을 저장하고, 안 보내면 그대로 두고, null 이면 지운다 — 소포장으로 나누어떨어지지 않아도 된다', async () => {
     await put({ defaultPackageUomId: Number(roll), defaultPackageCount: 20 }, 200);
     expect((await put({ cartLoadQty: 18 }, 200)).body).toMatchObject({ cartLoadQty: 18, defaultPackageCount: 20 });
