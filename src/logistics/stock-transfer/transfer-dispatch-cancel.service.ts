@@ -6,16 +6,15 @@ import { assertUpdated } from '../../common/optimistic-lock';
 import { DocumentStateService } from '../../core/document-state';
 import { InventoryPostingService } from '../../core/inventory-posting';
 import { PrismaService } from '../../prisma/prisma.service';
-import { HANDLED_RESOLUTION_STATUSES, StockTransferQueryService } from './stock-transfer-query.service';
+import { DISPATCH_CANCELABLE_TYPES, HANDLED_RESOLUTION_STATUSES, StockTransferQueryService } from './stock-transfer-query.service';
 import { StockTransferView } from './stock-transfer-view';
 
 const TYPE = 'STOCK_TRANSFER';
 const STATE_COLUMN = 'logistics.stock_transfer.status_code';
 const DISPATCH_CANCEL = 'transfer-dispatch-cancel';
-/** 공장간 반송은 반품 처분과 이어져 있어 뺀다. 위치 이동 · 불량 반출은 태어날 때 도착까지 끝나 있다. */
-const CANCELABLE_TYPE = 'NORMAL';
 
 interface LockedTransfer {
+  stock_transfer_no: string;
   transfer_type_code: string;
   status_code: string;
   received_at: Date | null;
@@ -44,20 +43,20 @@ export class TransferDispatchCancelService {
     await this.prisma.$transaction(async (tx) => {
       // 도착 · 분실/되돌림 처리와 같은 행을 잠근다 — 판정과 역처리 사이에 끼어들지 못한다.
       const [locked] = await tx.$queryRaw<LockedTransfer[]>`
-        SELECT transfer_type_code, status_code, received_at, version_no
+        SELECT stock_transfer_no, transfer_type_code, status_code, received_at, version_no
           FROM logistics.stock_transfer
          WHERE stock_transfer_id = ${stockTransferId}
            FOR UPDATE`;
       if (locked === undefined) throw new NotFoundException('없는 재고 이동입니다.');
-      if (locked.transfer_type_code !== CANCELABLE_TYPE) {
+      if (!DISPATCH_CANCELABLE_TYPES.includes(locked.transfer_type_code)) {
         throw new ContractException(HttpStatus.BAD_REQUEST, [
-          { scope: 'screen', code: ERROR_CODE.TYPE_NOT_CANCELABLE, message: '일반 재고 이동만 취소할 수 있습니다.' },
+          { scope: 'screen', code: ERROR_CODE.TYPE_NOT_CANCELABLE, message: '공장간 반송은 취소할 수 없습니다.' },
         ]);
       }
       if (locked.status_code === 'CANCELLED') throw blocked(ERROR_CODE.ALREADY_CANCELLED, '이미 취소한 이동입니다.');
       // 일부만 받은 이동도 `REGISTERED` 다 — 받았는지는 도착 시각이 말한다.
       if (locked.received_at !== null) {
-        throw blocked(ERROR_CODE.STATE_LOCKED, '받는 창고가 이미 받은 이동입니다. 받은 창고에서 다시 보내 주세요.');
+        throw blocked(ERROR_CODE.STATE_LOCKED, '수령이 완료된 재고 이동은 취소할 수 없습니다. 재고를 되돌리려면 수령 창고에서 다시 이동 처리해 주세요.');
       }
       const transition = this.documentState.assertTransition(STATE_COLUMN, DISPATCH_CANCEL, locked.status_code);
       const handled = await tx.in_transit_resolution.count({
@@ -79,7 +78,12 @@ export class TransferDispatchCancelService {
         },
       });
       const ledgers = await tx.inventory_transaction.findMany({
-        where: { source_document_type_code: TYPE, source_document_id: stockTransferId },
+        where: {
+          source_document_type_code: TYPE,
+          source_document_id: stockTransferId,
+          // 적치도 같은 판별자에 적치 작업 id 를 적어 id 가 겹친다 — 이 이동의 반출 · 도착 번호로만 찾는다(`document-progress-query.service.ts` 와 같다).
+          transaction_no: { in: [locked.stock_transfer_no, `${locked.stock_transfer_no}-A`] },
+        },
         select: { inventory_transaction_id: true, business_date: true },
       });
       // 받기 전 이동의 원장은 반출 하나다(도착이 둘째를 세운다) — 조용히 첫 행을 고르지 않는다.

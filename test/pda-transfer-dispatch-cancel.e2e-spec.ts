@@ -4,12 +4,15 @@
 import { INestApplication } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
+import { Prisma } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
+import { InventoryPostingService } from '../src/core/inventory-posting';
 import { IF_MAT_MOVE } from '../src/core/outbox';
+import { postPutaway } from '../src/logistics/putaway/putaway-posting';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { seedRoute } from './approval-request.fixture';
 import { ItemKey } from './support/material-issue-fixture';
@@ -52,6 +55,7 @@ describe('받기 전 재고 이동 반출 취소 (e2e)', () => {
     w.MAT = await fx.warehouse(fx.ids.p1, 'MAT', 'MATERIAL');
     w.PROD = await fx.warehouse(fx.ids.p1, 'PROD', 'PRODUCTION');
     w.FAR = await fx.warehouse(fx.ids.p2, 'FAR');
+    w.RW = await fx.warehouse(fx.ids.p1, 'RW', 'REWORK');
     workerId = (await prisma.worker.create({
       data: { worker_no: WORKER_NO, worker_name: '보낸 사람', business_unit_id: fx.ids.unit, plant_id: fx.ids.p1, status_code: 'EMPLOYED' },
     })).worker_id;
@@ -88,11 +92,16 @@ describe('받기 전 재고 이동 반출 취소 (e2e)', () => {
     test.set('Authorization', `Bearer ${pda[key].token}`).set('X-Worker-No', key === 'FAR' ? `${WORKER_NO}2` : WORKER_NO).set('Idempotency-Key', randomUUID());
 
   /** 보낸 창고 PDA 가 반출한다 — 버전은 PDA 가 실제로 받는 반출 응답의 것이다. */
-  async function send(from: string, to: string, item: ItemKey, qty: number, shelf: Place = w[from]): Promise<Sent> {
+  async function send(
+    from: string, to: string, item: ItemKey, qty: number, shelf: Place = w[from], as: { type?: string; defective?: boolean } = {},
+  ): Promise<Sent> {
     const lotId = await fx.stock(shelf, item, qty);
+    if (as.defective) {
+      await prisma.inventory_balance.updateMany({ where: { lot_id: lotId }, data: { quality_status_code: 'DEFECTIVE', inventory_status_code: 'ON_HOLD' } });
+    }
     const res = await byPda(http().post('/api/logistics/stock-transfers'), from)
       .send({
-        transferTypeCode: 'NORMAL', fromBusinessUnitId: Number(fx.ids.unit), toBusinessUnitId: Number(fx.ids.unit),
+        transferTypeCode: as.type ?? 'NORMAL', fromBusinessUnitId: Number(fx.ids.unit), toBusinessUnitId: Number(fx.ids.unit),
         fromWarehouseId: Number(w[from].warehouseId), toWarehouseId: Number(w[to].warehouseId), businessDate: DAY, occurredAt: new Date().toISOString(),
         lines: [{ itemId: Number(fx.items[item]), lotId: Number(lotId), requestedQty: qty, uomId: Number(fx.ids.uom), fromLocationId: Number(shelf.locationId), toLocationId: Number(w[to].locationId) }],
       })
@@ -274,6 +283,41 @@ describe('받기 전 재고 이동 반출 취소 (e2e)', () => {
       expect(lines).toEqual((await http().get(`/api/logistics/stock-transfers/${row.stockTransferId}/lines`).set('Cookie', fx.cookie).expect(200)).body.items);
     }
     expect(all.body.items.find((found: { stockTransferId: number }) => found.stockTransferId === mine.id)).toMatchObject({ cancelledByName: '보낸 사람' });
+  });
+
+  it('⭐ 불량 반출도 받기 전이면 목록에 나오고 취소된다 — 재고는 보낼 때의 품질 · 재고 상태로 돌아오고, 받은 뒤에는 취소하지 못한다(omf-all-around#544)', async () => {
+    const sent = await send('GEN', 'RW', 'X', 5, w.GEN, { type: 'DEFECT_RETURN', defective: true });
+    expect(await idsOf('GEN', 'dispatchCancelableOnly')).toContain(sent.id);
+
+    expect((await cancel(sent, 'GEN').expect(200)).body).toMatchObject({ transferTypeCode: 'DEFECT_RETURN', statusCode: 'CANCELLED' });
+    const back = await prisma.inventory_balance.findMany({ where: { lot_id: sent.lotId, on_hand_qty: { gt: 0 } } });
+    expect(back.map((row) => [row.location_id, row.quality_status_code, row.inventory_status_code, row.on_hand_qty.toNumber()]))
+      .toEqual([[w.GEN.locationId, 'DEFECTIVE', 'ON_HOLD', 5]]);
+
+    const received = await send('GEN', 'GEN2', 'X', 3, w.GEN, { type: 'DEFECT_RETURN' });
+    await arrive(received, 3, 'GEN2').expect(200);
+    expect(await idsOf('GEN', 'dispatchCancelableOnly')).not.toContain(received.id);
+    expect(codes(await cancel(received, 'GEN', await versionOf(received)).expect(409))).toEqual(['STATE_LOCKED']);
+  });
+
+  it('⭐ 적치 작업의 내부 번호가 이동과 같아도 이동의 반출만 되돌리고 적치 기록은 그대로다(omf-all-around#544)', async () => {
+    const sent = await send('GEN', 'GEN2', 'X', 5);
+    const putLot = await fx.stock(w.GEN, 'Y', 4);
+    const putawayTaskNo = `PT-${PREFIX}-1`;
+    await prisma.$transaction((tx) => postPutaway(tx, app.get(InventoryPostingService), {
+      businessDate: DAY, occurredAt: new Date(), plantId: Number(fx.ids.p1), putawayTaskId: sent.id, putawayTaskNo,
+      itemId: Number(fx.items.Y), lotId: Number(putLot), uomId: Number(fx.ids.uom), toWarehouseId: Number(w.GEN2.warehouseId), toLocationId: Number(w.GEN2.locationId), createdBy: undefined,
+      parts: [{
+        qty: new Prisma.Decimal(4),
+        origin: { warehouseId: Number(w.GEN.warehouseId), locationId: Number(w.GEN.locationId), qualityStatusCode: 'NORMAL', inventoryStatusCode: 'AVAILABLE', ownershipTypeCode: 'OWNED', ownerPartnerId: null },
+      }],
+    }));
+
+    await cancel(sent, 'GEN').expect(200);
+    expect(await stockOf(sent.lotId)).toEqual(['GEN AVAILABLE 5']);
+    expect(await stockOf(putLot)).toEqual(['GEN2 AVAILABLE 4']);
+    const putaway = await prisma.inventory_transaction.findFirstOrThrow({ where: { transaction_no: putawayTaskNo } });
+    expect(await prisma.inventory_transaction.count({ where: { reversal_of_transaction_id: putaway.inventory_transaction_id } })).toBe(0);
   });
 
   it('⭐ 취소한 이동과 남은 양을 모두 되돌린 이동은 받는 창고 PDA 의 도착 대기와 홈 건수에서 빠진다 — 일부만 되돌렸거나 분실 결재 중이면 남는다', async () => {
