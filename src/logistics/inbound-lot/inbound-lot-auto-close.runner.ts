@@ -6,7 +6,7 @@ import { NumberingService } from '../../core/numbering';
 import { SyncLease } from '../../integration/erp/sync-lease';
 import { localDate } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
-import { InboundLotCloseService, IqcRequestNoNeeded, iqcRecordOf } from './inbound-lot-close';
+import { InboundLotCloseService } from './inbound-lot-close';
 
 export const INBOUND_LOT_AUTO_CLOSE_LEASE = 'inbound-lot-auto-close';
 /** 60초 주기 — 공장 현지 0시가 지난 뒤 처음 회차에 닫는다(서버가 내려가 있었어도 따라잡는다). */
@@ -15,14 +15,11 @@ export const INBOUND_LOT_AUTO_CLOSE_TICK_MS = 60_000;
 export const INBOUND_LOT_AUTO_CLOSE_STARTUP_DELAY_MS = 10_000;
 /** 리스 연장 간격 — TTL(120초)보다 넉넉히 짧게(보충 러너와 같다). */
 const LEASE_EXTEND_MS = 30_000;
-const RETRY = 3;
 const TRANSACTION_OPTIONS = { timeout: 15_000, maxWait: 5_000 };
 
 interface StaleInboundLot {
   inbound_lot_id: bigint;
   plant_id: bigint;
-  item_id: bigint;
-  inbound_receipt_line: { inspection_required: boolean };
 }
 
 /**
@@ -82,7 +79,7 @@ export class InboundLotAutoCloseRunner implements OnApplicationBootstrap, OnAppl
       // 색인 ix_inbound_lot_auto_close(open_since_date) WHERE status_code = 'RECEIVING' 을 탄다.
       const stale = await this.prisma.inbound_lot.findMany({
         where: { plant_id: plant.plant_id, status_code: INBOUND_LOT_RECEIVING, open_since_date: { lt: dateOf(today) } },
-        select: { inbound_lot_id: true, plant_id: true, item_id: true, inbound_receipt_line: { select: { inspection_required: true } } },
+        select: { inbound_lot_id: true, plant_id: true },
         orderBy: { inbound_lot_id: 'asc' },
       });
       let plantClosed = 0;
@@ -110,22 +107,14 @@ export class InboundLotAutoCloseRunner implements OnApplicationBootstrap, OnAppl
   private async closeOne(lot: StaleInboundLot, today: string, now: Date): Promise<boolean> {
     try {
       // ⛔ IQC 요청 번호는 트랜잭션 «밖»에서(`close()`·받기와 같다). 쓰지 않으면 결번이다.
-      const needsNo = (await iqcRecordOf(this.prisma as unknown as Prisma.TransactionClient, lot.item_id, lot.inbound_receipt_line.inspection_required, today)) !== null;
-      let iqcRequestNo = needsNo ? await this.numbering.next('INSPECTION_REQUEST', lot.plant_id, today) : null;
-      for (let attempt = 1; ; attempt += 1) {
-        try {
-          return await this.prisma.$transaction(async (tx) => {
-            if (!(await lockStillStale(tx, lot.inbound_lot_id, today))) return false;
-            await this.closer.closeInboundLot(tx, {
-              inboundLotId: lot.inbound_lot_id, actor: null, auto: true, at: now, effectiveDate: today, iqcRequestNo,
-            });
-            return true;
-          }, TRANSACTION_OPTIONS);
-        } catch (error) {
-          if (attempt >= RETRY || !(error instanceof IqcRequestNoNeeded)) throw error;
-          iqcRequestNo = await this.numbering.next('INSPECTION_REQUEST', lot.plant_id, today);
-        }
-      }
+      const iqcRequestNo = await this.numbering.next('INSPECTION_REQUEST', lot.plant_id, today);
+      return await this.prisma.$transaction(async (tx) => {
+        if (!(await lockStillStale(tx, lot.inbound_lot_id, today))) return false;
+        await this.closer.closeInboundLot(tx, {
+          inboundLotId: lot.inbound_lot_id, actor: null, auto: true, at: now, effectiveDate: today, iqcRequestNo,
+        });
+        return true;
+      }, TRANSACTION_OPTIONS);
     } catch (error) {
       this.logger.warn(`날짜 자동 마감 실패 — 입하 LOT ${String(lot.inbound_lot_id)}: ${messageOf(error).slice(0, 1000)}`);
       return false;
