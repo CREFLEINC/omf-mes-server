@@ -756,6 +756,25 @@ describe('피처 009 — 적치 지시 없는 구매 입고 적치 (e2e)', () =>
       expect(await prisma.goods_receipt_line.count({ where: { lot_id: { in: lots.map(BigInt) } } })).toBe(0);
     });
 
+    it('창고가 지정된 PDA 는 다른 창고 위치에 적치하지 못한다 — 불량 LOT 은 불량창고에 둔다', async () => {
+      const [first, second] = (await passed(ids.s1, ids.x, 2)).map((lot) => lot.lotId);
+      const defective = await legacy('BULK-DEF-W', 'DEFECTIVE');
+      const onB = `Bearer ${await terminalToken('MOBILE', ids.p1, ids.b)}`;
+      const [R1, D1, B] = [ids.R1, ids.D1, ids.BWHOLE].map((id) => ({ locationId: Number(id) }));
+
+      const checked = await asMobile(request(app.getHttpServer()).get(`${LIST}/${String(first)}/location-check`).query({ locationCode: codes.R1 }))
+        .set('Authorization', onB).expect(200);
+      expect(checked.body).toMatchObject({ verdictCode: 'OTHER_WAREHOUSE' });
+      const single = await putaway(first, { ...R1, confirmUndesignated: true }).set('Authorization', onB).expect(400);
+      expect(single.body.errors).toEqual([expect.objectContaining({ code: 'OTHER_WAREHOUSE' })]);
+      const refused = await results(many([first, second], R1).set('Authorization', onB));
+      expect(refused.map((item) => item.error?.code)).toEqual(['OTHER_WAREHOUSE', 'OTHER_WAREHOUSE']);
+
+      await putaway(first, B).set('Authorization', onB).expect(201);
+      expect((await results(many([second], B).set('Authorization', onB)))[0].putAway).toBe(true);
+      expect((await results(many([defective], D1).set('Authorization', onB)))[0].putAway).toBe(true);
+    });
+
     it('계정으로도 여러 LOT 을 적치한다 — 권한은 M-01-05', async () => {
       const lots = (await passed(ids.s1, ids.x, 2)).map((lot) => ({ lotId: lot.lotId }));
       const send = (user: string) => request(app.getHttpServer()).post(`${LIST}:putaway`).set('Cookie', user).set('Idempotency-Key', idempotencyKey(fx))

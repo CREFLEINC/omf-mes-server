@@ -9,7 +9,7 @@ import { PUTAWAY_STAGING, WAREHOUSE_WHOLE } from '../../common/master';
  */
 export type VerdictCode =
   | 'DESIGNATED' | 'UNDESIGNATED' | 'NOT_FOUND' | 'INACTIVE' | 'OTHER_PLANT' | 'STAGING' | 'NOT_LEAF'
-  | 'DEFECT_LOT_NEEDS_DEFECT_WAREHOUSE' | 'NORMAL_LOT_IN_DEFECT_WAREHOUSE' | 'RESTRICTED_LOCATION';
+  | 'DEFECT_LOT_NEEDS_DEFECT_WAREHOUSE' | 'NORMAL_LOT_IN_DEFECT_WAREHOUSE' | 'OTHER_WAREHOUSE' | 'RESTRICTED_LOCATION';
 
 export const VERDICT_MESSAGES: Readonly<Record<VerdictCode, string>> = {
   DESIGNATED: '지정 위치입니다.',
@@ -21,10 +21,15 @@ export const VERDICT_MESSAGES: Readonly<Record<VerdictCode, string>> = {
   NOT_LEAF: '구역·랙이 아니라 맨 아래 위치를 스캔하세요.',
   DEFECT_LOT_NEEDS_DEFECT_WAREHOUSE: '불량 LOT 은 불량창고에만 둘 수 있습니다.',
   NORMAL_LOT_IN_DEFECT_WAREHOUSE: '정상 LOT 은 불량창고에 둘 수 없습니다.',
+  OTHER_WAREHOUSE: '이 기기에 지정되지 않은 창고의 위치입니다.',
   RESTRICTED_LOCATION: '이 위치는 지정 품목만 받습니다.',
 };
 
-export interface VerdictLot { plantId: bigint; itemId: bigint; defective: boolean }
+export interface VerdictLot {
+  plantId: bigint; itemId: bigint; defective: boolean;
+  /** 적치하는 단말에 지정된 창고 전부 — 비었거나 단말이 아니면 창고를 가리지 않는다. */
+  terminalWarehouseIds?: readonly bigint[];
+}
 
 export interface VerdictLocation {
   locationId: bigint; locationCode: string; isActive: boolean;
@@ -50,6 +55,8 @@ export function verdictOf(location: VerdictLocation | null, lot: VerdictLot): Ve
   if (location.hasActiveChild) return 'NOT_LEAF';
   const defect = defectRuleVerdict(location.isDefect, lot.defective);
   if (defect !== null) return defect;
+  // PDA 는 자기 창고에만 적치한다. 불량 LOT 은 어느 PDA 로든 불량창고에 둔다(사용자 결정 2026-12-30).
+  if (!lot.defective && lot.terminalWarehouseIds?.length && !lot.terminalWarehouseIds.includes(location.warehouseId)) return 'OTHER_WAREHOUSE';
   const designated = location.designatedItemIds.includes(lot.itemId);
   if (location.itemRestricted && !designated) return 'RESTRICTED_LOCATION';
   if (designated) return 'DESIGNATED';

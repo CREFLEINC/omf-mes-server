@@ -23,6 +23,10 @@ describe('위치 판정 표 (research R-5)', () => {
     expect(verdictOf({ ...base, isDefect: true }, { ...lot, defective: true })).toBe('DESIGNATED');
   });
   it('7 정상 LOT 은 불량창고 금지', () => expect(at({ isDefect: true })).toBe('NORMAL_LOT_IN_DEFECT_WAREHOUSE'));
+  it('단말에 지정되지 않은 창고 → OTHER_WAREHOUSE, 지정된 창고 여럿은 모두 받고 지정이 없으면 가리지 않는다', () => {
+    const on = (terminalWarehouseIds: bigint[], defective = false) => verdictOf({ ...base, isDefect: defective }, { ...lot, defective, terminalWarehouseIds });
+    expect([on([3n]), on([3n, 2n]), on([]), on([3n], true)]).toEqual(['OTHER_WAREHOUSE', 'DESIGNATED', 'DESIGNATED', 'DESIGNATED']);
+  });
   it('US2-8 7a 「지정 품목만 받기」 켜진 위치에 지정 밖 품목 → RESTRICTED_LOCATION, 지정 품목이면 DESIGNATED', () => {
     expect(at({ itemRestricted: true, designatedItemIds: [11n] })).toBe('RESTRICTED_LOCATION');
     expect(at({ itemRestricted: true, designatedItemIds: [10n, 11n] })).toBe('DESIGNATED');

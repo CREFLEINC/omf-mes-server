@@ -73,10 +73,10 @@ export class PutawayDirectQueryService {
     return { ...head, eligible: true, lot: pendingLotView(facts), ...designations };
   }
 
-  async locationCheck(plantId: bigint | null, lotId: number, locationCode: string): Promise<LocationCheckView> {
+  async locationCheck(plantId: bigint | null, lotId: number, locationCode: string, terminalWarehouseIds?: readonly bigint[]): Promise<LocationCheckView> {
     const facts = await this.pendingFacts(plantId, BigInt(lotId));
     const location = await loadVerdictLocation(this.prisma, { locationCode });
-    const verdictCode = verdictOf(location, { plantId: facts.plantId, itemId: facts.itemId, defective: facts.statusCode === 'DEFECTIVE' });
+    const verdictCode = verdictOf(location, { plantId: facts.plantId, itemId: facts.itemId, defective: facts.statusCode === 'DEFECTIVE', terminalWarehouseIds });
     if (location === null) return { verdictCode, locationCode, message: VERDICT_MESSAGES[verdictCode], designationAddable: false };
     const path = (await locationPaths(this.prisma, [location.locationId])).get(location.locationId);
     return {

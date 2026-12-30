@@ -49,7 +49,7 @@ export class PutawayDirectController {
   locationCheck(
     @Req() request: Request, @Param('lotId', ParseIntPipe) lotId: number, @Query('locationCode') locationCode: string,
   ): Promise<LocationCheckView> {
-    return this.queries.locationCheck(plantOf(request, undefined), lotId, locationCode);
+    return this.queries.locationCheck(plantOf(request, undefined), lotId, locationCode, currentTerminal(request)?.assignedWarehouseIds);
   }
 
   @Post('putaway-pending-lots/:lotId\\:putaway')
