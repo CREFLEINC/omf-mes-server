@@ -18,6 +18,7 @@ import { TOKEN_TYPE } from '../src/auth/session-resolver.service';
 import { PERMISSIONS } from '../src/common/permissions/permissions';
 import { localDate } from '../src/planning/production-plan/plan-window';
 import { InboundLotCloseService } from '../src/logistics/inbound-lot/inbound-lot-close';
+import { PutawayPendingNotifier } from '../src/core/lot';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { createItemInspectionPlan } from './support/item-inspection-plan-fixture';
 import {
@@ -32,9 +33,12 @@ const YESTERDAY = localDate(new Date(Date.now() - 24 * 3600 * 1000), TZ);
 const WORKER_NO = `${PREFIX}-W1`;
 const LOTS = '/api/logistics/inbound-lots';
 const closePath = (id: number): string => `${LOTS}/${String(id)}:close-receipt`;
+const BULK_CLOSE = `${LOTS}:close-receipt`;
 const reopenPath = (id: number): string => `${LOTS}/${String(id)}:reopen-receipt`;
 
 const CONTRACT = JSON.parse(readFileSync(join(__dirname, '../contracts/logistics-01자재창고.json'), 'utf8')) as object;
+const BULK_LIMIT = (CONTRACT as { components: { schemas: { InboundLotBulkCloseReceipt: { properties: { inboundLots: { maxItems: number } } } } } })
+  .components.schemas.InboundLotBulkCloseReceipt.properties.inboundLots.maxItems;
 const ajv = new Ajv2020({ strict: false, allErrors: true });
 addFormats(ajv);
 for (const format of ['int64', 'int32', 'double', 'float', 'binary', 'password']) ajv.addFormat(format, true);
@@ -46,6 +50,17 @@ const schemaOf = (path: string, method: string, status: number): ValidateFunctio
 function expectShape(validate: ValidateFunction, body: unknown): void {
   validate(body);
   expect(validate.errors ?? []).toEqual([]);
+}
+
+/** DB 를 부를 때마다 센다 — 모델 호출과 원시 SQL 모두. */
+function counted<T extends object>(target: T, onCall: () => void): T {
+  return new Proxy(target, {
+    get(object, name) {
+      const value: unknown = Reflect.get(object, name);
+      if (typeof value === 'function') return (...args: unknown[]) => { onCall(); return (value as (...a: unknown[]) => unknown).apply(object, args); };
+      return typeof value === 'object' && value !== null ? counted(value, onCall) : value;
+    },
+  });
 }
 
 type Row = { inboundLotId: number; statusCode: string; reopenable: boolean; reopenReasonCode: string | null; reopenBlockerCode: string | null; reopened: boolean };
@@ -558,6 +573,100 @@ describe('피처 005 S5 — 입하 마감·자동 배정·마감 취소 (e2e)', 
     expect(Number((await requestOf(response?.body as ClosedInboundLot)).target_qty)).toBe(8);
   });
 
+  it('여러 건 마감 API — 보낸 순서대로 건별 결과(베트남어 까닭)를 주고, 같은 키로 다시 보내면 처음 결과 그대로다', async () => {
+    const order = await makeOrder(ids.supplierB1, ids.itemA, '2026-11-01', [{ ordered: 5 }]);
+    const already = await closedLot(ids.supplierB1, ids.itemN);
+    const inspected = await opened(ids.supplierB1, ids.itemA);
+    const changed = await opened(ids.supplierB1, ids.itemO);
+    const skipped = await opened(ids.supplierB2, ids.itemN);
+    const body = { occurredAt: `${DAY}T05:00:00.000Z`, inboundLots: [
+      { ...changed, versionNo: 99 }, inspected, { inboundLotId: already.inboundLotId, versionNo: already.versionNo }, skipped,
+    ] };
+    const key = idempotencyKey(fx);
+    const send = () => mobilePost(BULK_CLOSE).set('Idempotency-Key', key).set('Accept-Language', 'vi').send(body).expect(200);
+    const first = await send();
+    expectShape(schemaOf('/logistics/inbound-lots:close-receipt', 'post', 200), first.body);
+    expect(first.body.results).toEqual([
+      { inboundLotId: changed.inboundLotId, closed: false, error: { code: 'VERSION_CONFLICT', message: 'Người dùng khác đã lưu trước. Hãy tải nội dung mới nhất rồi lưu lại.' } },
+      { inboundLotId: inspected.inboundLotId, closed: true, versionNo: inspected.versionNo + 1, iqcRequestId: expect.any(Number) },
+      { inboundLotId: already.inboundLotId, closed: false, error: { code: 'STATE_LOCKED', message: 'Chỉ chốt được LOT nhập hàng ở trạng thái «Đang nhập hàng».' } },
+      { inboundLotId: skipped.inboundLotId, closed: true, versionNo: skipped.versionNo + 1, iqcRequestId: expect.any(Number) },
+    ]);
+    const row = await prisma.inbound_lot.findUniqueOrThrow({ where: { inbound_lot_id: BigInt(inspected.inboundLotId) } });
+    expect(row).toMatchObject({ status_code: 'RECEIVED', closed_automatically: false, received_closed_by: ids.worker });
+    const audits = await prisma.audit_event.findMany({
+      where: { target_type_code: 'INBOUND_LOT', event_type_code: 'RECEIPT_CLOSED', target_id: { in: [inspected, skipped, changed].map((lot) => BigInt(lot.inboundLotId)) } },
+    });
+    expect(audits.map((audit) => Number(audit.target_id)).sort()).toEqual([inspected.inboundLotId, skipped.inboundLotId].sort());
+    expect(audits[0]).toMatchObject({ correlation_id: key, before_value: null, after_value: expect.objectContaining({ workerNo: WORKER_NO, workerId: String(ids.worker) }) });
+
+    expect((await send()).body).toEqual(first.body);
+    expect(await receivedOf(order.lineIds[0])).toBe(5);
+    expect(await prisma.inspection_request.count({ where: { inbound_lot_id: { in: [row.inbound_lot_id, BigInt(skipped.inboundLotId)] } } })).toBe(2);
+  });
+
+  it('여러 건 마감 API — 저장하다 오류가 나면 하나도 마감되지 않고, 같은 키로 다시 보내면 모두 마감된다', async () => {
+    const lots = [await opened(ids.supplierB3, ids.itemA), await opened(ids.supplierB3, ids.itemN)];
+    const key = idempotencyKey(fx);
+    const send = () => mobilePost(BULK_CLOSE).set('Idempotency-Key', key).send({ occurredAt: `${DAY}T05:00:00.000Z`, inboundLots: lots });
+    const broken = jest.spyOn(app.get(PutawayPendingNotifier), 'inboundLots').mockRejectedValueOnce(new Error('시험 — 저장 오류'));
+    await send().expect(500);
+    broken.mockRestore();
+    expect(await statusesOf(lots)).toEqual(['RECEIVING', 'RECEIVING']);
+    expect(await prisma.inspection_request.count({ where: { inbound_lot_id: { in: lots.map((lot) => BigInt(lot.inboundLotId)) } } })).toBe(0);
+    await send().expect(200);
+    expect(await statusesOf(lots)).toEqual(['RECEIVED', 'RECEIVED']);
+  });
+
+  it('여러 건 마감 API — 빈 목록 · 중복 · 한도 초과는 400, 권한 · 사번 · 단말 공장이 안 맞으면 아무것도 마감하지 않는다', async () => {
+    const lot = await opened(ids.supplierB4, ids.itemA);
+    const missing = { inboundLotId: 999_999_999, versionNo: 1 };
+    const body = (inboundLots: object[]) => ({ occurredAt: `${DAY}T05:00:00.000Z`, inboundLots });
+    await mobilePost(BULK_CLOSE).send(body([])).expect(400);
+    await mobilePost(BULK_CLOSE).send(body([lot, lot])).expect(400);
+    await webPost(BULK_CLOSE).send(body(Array.from({ length: BULK_LIMIT + 1 }, (_, index) => ({ inboundLotId: index + 1, versionNo: 1 })))).expect(400);
+    await sessionPost(BULK_CLOSE, narrowCookie).send(body([lot])).expect(403);
+    await request(app.getHttpServer()).post(BULK_CLOSE).set('Authorization', `Bearer ${mobileToken}`).set('Idempotency-Key', idempotencyKey(fx)).send(body([lot])).expect(401);
+    await mobilePost(BULK_CLOSE).send(body([lot, missing])).expect(401);
+    expect(await statusesOf([lot])).toEqual(['RECEIVING']);
+    const byAccount = await sessionPost(BULK_CLOSE, receiverCookie).send(body([missing, lot])).expect(200);
+    expect(byAccount.body.results).toEqual([
+      { inboundLotId: missing.inboundLotId, closed: false, error: { code: 'NOT_FOUND', message: '없는 입하 LOT 입니다.' } },
+      expect.objectContaining({ inboundLotId: lot.inboundLotId, closed: true }),
+    ]);
+  });
+
+  it('같은 P/O 의 품목들을 두 PDA 가 엇갈린 순서로 동시에 마감해도 한 번씩만 마감된다', async () => {
+    for (const supplier of [ids.supplierB5, ids.supplierB6]) {
+      const order = await makeOrder(supplier, ids.itemA, '2026-11-01', [{ ordered: 5 }]);
+      const lots = [await opened(supplier, ids.itemA), await opened(supplier, ids.itemN), await opened(supplier, ids.itemO)];
+      const send = (inboundLots: object[]) => mobilePost(BULK_CLOSE).send({ occurredAt: `${DAY}T05:00:00.000Z`, inboundLots }).expect(200);
+      const responses = await Promise.all([send(lots.slice(0, 2)), send([...lots].reverse())]);
+      const results = responses.flatMap((response) => response.body.results as { inboundLotId: number; closed: boolean }[]);
+      expect(results.filter((row) => row.closed).map((row) => row.inboundLotId).sort()).toEqual(lots.map((lot) => lot.inboundLotId).sort());
+      expect(await receivedOf(order.lineIds[0])).toBe(5);
+    }
+  });
+
+  it('입하 LOT 이 늘어도 마감의 DB 호출 수는 그대로다', async () => {
+    const counts: number[] = [];
+    for (const suppliers of [[ids.supplierH2], [ids.supplierH1, ids.supplierH3, ids.supplierB1, ids.supplierB2]]) {
+      const lots: Awaited<ReturnType<typeof opened>>[] = [];
+      for (const supplier of suppliers) {
+        await makeOrder(supplier, ids.itemA, '2026-11-01', [{ ordered: 5 }]);
+        await makeOrder(supplier, ids.itemN, '2026-11-01', [{ ordered: 5 }]);
+        lots.push(await opened(supplier, ids.itemA), await opened(supplier, ids.itemN));
+      }
+      let calls = 0;
+      const targets = lots.map((lot) => ({ inboundLotId: BigInt(lot.inboundLotId), effectiveDate: DAY, iqcRequestNo: `${PREFIX}-IRQ-C${String(lot.inboundLotId)}` }));
+      const { closed } = await prisma.$transaction((tx) => app.get(InboundLotCloseService).closeInboundLots(
+        counted(tx, () => { calls += 1; }), { actor: { workerId: ids.worker }, auto: false, at: new Date(), lots: targets }));
+      expect(closed.size).toBe(lots.length);
+      counts.push(calls);
+    }
+    expect(counts[1]).toBe(counts[0]);
+  });
+
   // ── 도우미 ─────────────────────────────────────────────────────
 
   function get(path: string): request.Test {
@@ -578,6 +687,16 @@ describe('피처 005 S5 — 입하 마감·자동 배정·마감 취소 (e2e)', 
 
   function mobilePost(path: string): request.Test {
     return terminalAuth(mobileToken, WORKER_NO)(request(app.getHttpServer()).post(path)).set('Idempotency-Key', idempotencyKey(fx));
+  }
+
+  async function opened(supplier: bigint, item: bigint): Promise<{ inboundLotId: number; versionNo: number }> {
+    const { inboundLot } = await issueAndReceive(fx, batch(supplier, item, 1, 5));
+    return { inboundLotId: inboundLot.inboundLotId, versionNo: await versionOf(inboundLot.inboundLotId) };
+  }
+
+  async function statusesOf(lots: { inboundLotId: number }[]): Promise<string[]> {
+    const rows = await prisma.inbound_lot.findMany({ where: { inbound_lot_id: { in: lots.map((lot) => BigInt(lot.inboundLotId)) } } });
+    return rows.map((row) => row.status_code);
   }
 
   async function versionOf(inboundLotId: number): Promise<number> {
@@ -721,7 +840,7 @@ describe('피처 005 S5 — 입하 마감·자동 배정·마감 취소 (e2e)', 
       data: { inspection_plan_id: plan.inspection_plan_id, plan_version: 1, effective_from: new Date('2026-01-01T00:00:00.000Z'),
         sampling_method_code: 'FULL', inspection_frequency_code: 'EVERY_LOT', status_code: 'CONFIRMED' },
     });
-    for (const code of ['S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z', 'Z2', 'Z3', 'Z4', 'Z5', 'R', 'Q', 'P', 'O', 'N', 'M', 'L1', 'L2', 'L3', 'K1', 'K2', 'K3', 'H1', 'H2', 'H3', 'H4']) {
+    for (const code of ['S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z', 'Z2', 'Z3', 'Z4', 'Z5', 'R', 'Q', 'P', 'O', 'N', 'M', 'L1', 'L2', 'L3', 'K1', 'K2', 'K3', 'H1', 'H2', 'H3', 'B1', 'B2', 'B3', 'B4', 'B5', 'B6']) {
       ids[`supplier${code}`] = (await prisma.partner.create({ data: { partner_code: `${PREFIX}-${code}`, partner_name: `${PREFIX} 공급사 ${code}` } })).partner_id;
     }
     ids.worker = (await prisma.worker.create({

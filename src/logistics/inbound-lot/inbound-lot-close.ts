@@ -79,7 +79,7 @@ interface ClosePlan {
 export class IqcRequestNoNeeded extends Error {}
 
 const RECEIVED = 'RECEIVED';
-const TRANSACTION_OPTIONS = { timeout: 15_000, maxWait: 5_000 };
+export const TRANSACTION_OPTIONS = { timeout: 15_000, maxWait: 5_000 };
 
 /**
  * 입하 마감 코어(R-5a) — 수동(`:close-receipt`)·날짜 자동 마감(받기 때 확인 · S6 러너)이 같은 코어를 쓴다.

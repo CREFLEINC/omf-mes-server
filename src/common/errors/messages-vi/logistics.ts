@@ -10,6 +10,7 @@ export const LOGISTICS_VI: Readonly<Record<string, string>> = {
 
   // 입하 LOT — 받기 · 해제 · 마감 · 마감 취소
   '없는 입하 LOT 입니다.': 'LOT nhập hàng không tồn tại.',
+  '같은 입하 LOT 을 두 번 실었습니다.': 'Một LOT nhập hàng bị gửi hai lần.',
   '같은 LOT 을 한 요청에 두 번 실었습니다.': 'Cùng một LOT được gửi hai lần trong một yêu cầu.',
   '같은 LOT 을 두 번 실었습니다.': 'Cùng một LOT được gửi hai lần.',
   '사전부착 LOT 번호 형식이 올바르지 않습니다.': 'Số LOT dán sẵn không đúng định dạng.',

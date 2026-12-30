@@ -16,6 +16,7 @@ import {
   InboundLotAllocationCandidateView, InboundLotAllocationService, InboundLotPoAllocationReplace,
 } from './inbound-lot-allocation.service';
 import { InboundLotCloseReceipt, InboundLotCloseService, InboundLotClosedView } from './inbound-lot-close';
+import { InboundLotBulkCloseReceipt, InboundLotBulkClosedView, InboundLotCloseBulkService } from './inbound-lot-close-bulk';
 import { InboundLotFinalize, InboundLotFinalizeService, InboundLotUnallocatedConfirm } from './inbound-lot-finalize.service';
 import { InboundLotDetailView, InboundLotQuery, InboundLotQueryService } from './inbound-lot-query.service';
 import { InboundLotReopenReceipt, InboundLotReopenService } from './inbound-lot-reopen.service';
@@ -30,6 +31,7 @@ const RECEIVE = 'POST /logistics/inbound-lots:receive';
 const UNREGISTER = 'POST /logistics/inbound-lots/{inboundLotId}:unregister-lots';
 const SUPPLIER_LOT_NO = 'PATCH /logistics/inbound-lots/{inboundLotId}/lots/supplier-lot-no';
 const CLOSE_RECEIPT = 'POST /logistics/inbound-lots/{inboundLotId}:close-receipt';
+const BULK_CLOSE_RECEIPT = 'POST /logistics/inbound-lots:close-receipt';
 const REOPEN_RECEIPT = 'POST /logistics/inbound-lots/{inboundLotId}:reopen-receipt';
 const SPLIT_LOTS = 'POST /logistics/inbound-lots/{inboundLotId}:split-lots';
 const FINALIZE = 'POST /logistics/inbound-lots/{inboundLotId}:finalize';
@@ -43,6 +45,7 @@ export class InboundLotController {
     private readonly lots: InboundLotLotsService,
     private readonly queries: InboundLotQueryService,
     private readonly closer: InboundLotCloseService,
+    private readonly bulkCloser: InboundLotCloseBulkService,
     private readonly reopener: InboundLotReopenService,
     private readonly splitter: InboundLotSplitService,
     private readonly allocations: InboundLotAllocationService,
@@ -111,6 +114,14 @@ export class InboundLotController {
     @Body() body: InboundLotCloseReceipt,
   ): Promise<InboundLotClosedView> {
     return this.closer.close(request, inboundLotId, body, logisticsWriteActorOf(request, CLOSE_RECEIPT));
+  }
+
+  @Post('inbound-lots\\:close-receipt')
+  @HttpCode(HttpStatus.OK)
+  @Contract(BULK_CLOSE_RECEIPT)
+  @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
+  bulkCloseReceipt(@Req() request: Request, @Body() body: InboundLotBulkCloseReceipt): Promise<InboundLotBulkClosedView> {
+    return this.bulkCloser.close(request, body, logisticsWriteActorOf(request, BULK_CLOSE_RECEIPT));
   }
 
   @Post('inbound-lots/:inboundLotId\\:reopen-receipt')
