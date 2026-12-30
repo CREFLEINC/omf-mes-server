@@ -42,6 +42,22 @@ export async function recordInboundLotEvent(
   });
 }
 
+/** 한 사람이 한 번에 한 같은 일 — 입하 LOT 마다 한 줄. */
+export async function recordInboundLotEvents(
+  tx: Prisma.TransactionClient,
+  eventTypeCode: InboundLotEventCode,
+  actor: InboundLotActor | null,
+  events: readonly { inboundLotId: bigint; summary: Prisma.InputJsonObject }[],
+  at: Date,
+): Promise<void> {
+  await tx.inbound_lot_event.createMany({
+    data: events.map((event) => ({
+      inbound_lot_id: event.inboundLotId, event_type_code: eventTypeCode, summary: event.summary, occurred_at: at,
+      actor_user_id: actor?.appUserId === undefined ? null : BigInt(actor.appUserId), actor_worker_id: actor?.workerId ?? null,
+    })),
+  });
+}
+
 type LastRegistration = RegisteredLotSummary & { at: Date };
 
 /** 이 입하 LOT 의 받기 이벤트들에서 LOT 마다 «마지막» 등록 줄과 그 시각. */

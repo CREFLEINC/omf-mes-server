@@ -17,6 +17,7 @@ import { SESSION_COOKIE } from '../src/auth/session-cookie';
 import { TOKEN_TYPE } from '../src/auth/session-resolver.service';
 import { PERMISSIONS } from '../src/common/permissions/permissions';
 import { localDate } from '../src/planning/production-plan/plan-window';
+import { InboundLotCloseService } from '../src/logistics/inbound-lot/inbound-lot-close';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { createItemInspectionPlan } from './support/item-inspection-plan-fixture';
 import {
@@ -497,6 +498,66 @@ describe('피처 005 S5 — 입하 마감·자동 배정·마감 취소 (e2e)', 
     expect(closed.unallocatedQty).toBe(0);
   });
 
+  it('여러 건 — 없는 것 · 버전이 다른 것 · 이미 마감된 것만 거절하고, 나머지는 자기 P/O 라인에 배정해 마감한다', async () => {
+    const order = await makeOrder(ids.supplierH1, ids.itemA, '2026-11-01', [{ ordered: 4 }]);
+    const line = await prisma.purchase_order_line.create({
+      data: { purchase_order_id: order.orderId, line_no: 2, item_id: ids.itemN, uom_id: ids.ea, ordered_qty: 50, received_qty: 1, tolerance_over_qty: 0 },
+    });
+    const inspected = (await issueAndReceive(fx, batch(ids.supplierH1, ids.itemA, 2, 5))).inboundLot;
+    const skipped = (await issueAndReceive(fx, batch(ids.supplierH1, ids.itemN, 1, 7))).inboundLot;
+    const changed = (await issueAndReceive(fx, batch(ids.supplierH2, ids.itemA, 1, 5))).inboundLot;
+    const already = await closedLot(ids.supplierH2, ids.itemN);
+    const target = async (id: number, no: string, versionNo?: number) => ({
+      inboundLotId: BigInt(id), versionNo: versionNo ?? await versionOf(id), effectiveDate: DAY, iqcRequestNo: `${PREFIX}-IRQ-${no}`,
+    });
+    const targets = [
+      await target(inspected.inboundLotId, '1'), await target(skipped.inboundLotId, '2'), await target(changed.inboundLotId, '3', 99),
+      await target(already.inboundLotId, '4'), { inboundLotId: 999_999_999n, versionNo: 1, effectiveDate: DAY, iqcRequestNo: `${PREFIX}-IRQ-5` },
+    ];
+    const { closed, rejected } = await prisma.$transaction((tx) => app.get(InboundLotCloseService)
+      .closeInboundLots(tx, { actor: { workerId: ids.worker }, auto: false, at: new Date(), lots: targets }));
+
+    expect([...rejected].map(([id, error]) => [Number(id), error.getStatus()]).sort()).toEqual(
+      [[changed.inboundLotId, 409], [already.inboundLotId, 409], [999_999_999, 404]].sort());
+    expect([...closed.keys()].map(Number).sort()).toEqual([inspected.inboundLotId, skipped.inboundLotId].sort());
+    expect(await versionOf(inspected.inboundLotId)).toBe(closed.get(BigInt(inspected.inboundLotId))?.versionNo);
+    expect([await receivedOf(order.lineIds[0]), await receivedOf(line.purchase_order_line_id)]).toEqual([4, 8]);
+    expect((await prisma.inbound_lot.findUniqueOrThrow({ where: { inbound_lot_id: BigInt(changed.inboundLotId) } })).status_code).toBe('RECEIVING');
+    const requests = await prisma.inspection_request.findMany({
+      where: { inspection_request_id: { in: [...closed.values()].map((row) => row.iqcRequestId) } }, orderBy: { inspection_request_no: 'asc' },
+    });
+    expect(requests.map((row) => [Number(row.inbound_lot_id), row.status_code, Number(row.target_qty)])).toEqual([
+      [inspected.inboundLotId, 'REQUESTED', 10], [skipped.inboundLotId, 'SKIPPED', 7],
+    ]);
+    const events = await prisma.inbound_lot_event.findMany({
+      where: { inbound_lot_id: { in: [...closed.keys()] }, event_type_code: 'RECEIPT_CLOSED' }, orderBy: { inbound_lot_id: 'asc' },
+    });
+    expect(events.map((row) => row.summary)).toEqual([
+      expect.objectContaining({ lotCount: 2, qty: '10', unallocatedQty: '6', allocations: [{ purchaseOrderLineId: String(order.lineIds[0]), qty: '4' }] }),
+      expect.objectContaining({ lotCount: 1, qty: '7', unallocatedQty: '0', allocations: [{ purchaseOrderLineId: String(line.purchase_order_line_id), qty: '7' }] }),
+    ]);
+    // 적치 대기 알림은 검사하지 않는 입하 LOT 만, IQC 알림은 검사할 입하만.
+    expect((await prisma.notification_event.findMany({ where: { event_type_code: 'PUTAWAY_PENDING', aggregate_id: { in: [...closed.keys()] } } }))
+      .map((row) => Number(row.aggregate_id))).toEqual([skipped.inboundLotId]);
+  });
+
+  it('받기가 잡고 있던 입하 LOT 을 기다렸다 마감하면 그사이 더해진 수량까지 넣는다', async () => {
+    const { inboundLot } = await issueAndReceive(fx, batch(ids.supplierH3, ids.itemA, 1, 5));
+    const versionNo = await versionOf(inboundLot.inboundLotId);
+    const lineId = (await lineOf(inboundLot.inboundLotId)).inbound_receipt_line_id;
+    let closing: Promise<request.Response> | undefined;
+    await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT 1 FROM trace.inbound_lot WHERE inbound_lot_id = ${BigInt(inboundLot.inboundLotId)} FOR UPDATE`;
+      closing = mobilePost(closePath(inboundLot.inboundLotId)).send({ versionNo, occurredAt: `${DAY}T05:00:00.000Z` }).then((response) => response);
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      await tx.inbound_receipt_line.update({ where: { inbound_receipt_line_id: lineId }, data: { received_qty: { increment: 3 } } });
+    });
+    const response = await closing;
+    expect(response?.status).toBe(200);
+    expect(response?.body).toMatchObject({ receivedQty: 8, unallocatedQty: 8 });
+    expect(Number((await requestOf(response?.body as ClosedInboundLot)).target_qty)).toBe(8);
+  });
+
   // ── 도우미 ─────────────────────────────────────────────────────
 
   function get(path: string): request.Test {
@@ -660,7 +721,7 @@ describe('피처 005 S5 — 입하 마감·자동 배정·마감 취소 (e2e)', 
       data: { inspection_plan_id: plan.inspection_plan_id, plan_version: 1, effective_from: new Date('2026-01-01T00:00:00.000Z'),
         sampling_method_code: 'FULL', inspection_frequency_code: 'EVERY_LOT', status_code: 'CONFIRMED' },
     });
-    for (const code of ['S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z', 'Z2', 'Z3', 'Z4', 'Z5', 'R', 'Q', 'P', 'O', 'N', 'M', 'L1', 'L2', 'L3', 'K1', 'K2', 'K3']) {
+    for (const code of ['S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z', 'Z2', 'Z3', 'Z4', 'Z5', 'R', 'Q', 'P', 'O', 'N', 'M', 'L1', 'L2', 'L3', 'K1', 'K2', 'K3', 'H1', 'H2', 'H3', 'H4']) {
       ids[`supplier${code}`] = (await prisma.partner.create({ data: { partner_code: `${PREFIX}-${code}`, partner_name: `${PREFIX} 공급사 ${code}` } })).partner_id;
     }
     ids.worker = (await prisma.worker.create({
