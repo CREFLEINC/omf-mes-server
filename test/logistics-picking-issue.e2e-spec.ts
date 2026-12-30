@@ -1171,6 +1171,17 @@ describe('피킹 출고가 원천 전표를 닫고 기출고를 올린다 (PICK-
       expect(detail.lotRemainingQty).toBe(box.on_hand_qty.toNumber() - box.picked_qty.toNumber());
     });
 
+    /** 출고 대기 목록에서 이 지시서의 대기 LOT 수 — 목록에 없으면 null. 상세가 세는 수와 같아야 한다. */
+    async function waitingLots(orderId: bigint, query: Record<string, string>): Promise<number | null> {
+      const res = await request(app.getHttpServer()).get('/api/logistics/picking-orders').query({ size: 200, ...query }).set('Cookie', cookie).expect(200);
+      const row = (res.body.items as { pickingOrderId: number; waitingLotCount: number }[]).find((item) => item.pickingOrderId === Number(orderId));
+      if (row === undefined) return null;
+      const lots = (await detailLine(orderId)).pickedLots;
+      expect(row.waitingLotCount).toBe(lots.filter((lot) => lot.qty > lot.issuedQty).length);
+      return row.waitingLotCount;
+    }
+    const lotNoOf = async (lotId: bigint): Promise<string> => (await prisma.lot.findUniqueOrThrow({ where: { lot_id: lotId } })).lot_no;
+
     it('되돌린(폐번) 소포장은 pickedLots 에 없다', async () => {
       const { order, lines: [line] } = await releaseAndPick(100);
       const [kept, undone] = await pickBags(line, [30, 30]);
@@ -1242,6 +1253,40 @@ describe('피킹 출고가 원천 전표를 닫고 기출고를 올린다 (PICK-
         expect(await prisma.inventory_transaction.count({
           where: { transaction_type_code: 'LOT_SPLIT', source_document_type_code: 'PICKING_LINE', source_document_id: line },
         })).toBe(1);
+      }));
+
+      it('출고 대기 — 나눈 LOT 을 내거나 빼면 대기 LOT 수가 줄고, LOT 번호로는 아직 안 낸 LOT 만 찾는다', async () => withLotBag(25, 100, async () => {
+        const { order, lines: [line] } = await releaseAndPick(100, 0);
+        await pickLine(order, line, 75).expect(200);
+        const [first, second, third] = await bagsOf(line);
+        expect(await waitingLots(order, { issueWaiting: 'true' })).toBe(3);
+        // 집은 것을 모두 나눈 원래 LOT 은 이 지시서의 출고 대기가 아니다.
+        expect(await waitingLots(order, { waitingLotNo: await lotNoOf(ids.lot) })).toBeNull();
+
+        await issueLots(order, [{ pickingLineId: line, lotId: second.lot_id, qty: 25 }]).expect(201);
+        expect(await waitingLots(order, { waitingLotNo: first.lot_no })).toBe(2);
+        expect(await waitingLots(order, { waitingLotNo: second.lot_no })).toBeNull();
+
+        await request(app.getHttpServer()).post(`/api/logistics/picking-orders/${String(order)}/lines/${String(line)}:unpick-lots`)
+          .set('Cookie', cookie).set('Idempotency-Key', randomUUID()).set('X-Worker-No', `${PREFIX}-WK`)
+          .send({ lotIds: [Number(third.lot_id)], businessDate: BUSINESS_DATE, occurredAt: OCCURRED_AT }).expect(200);
+        expect(await waitingLots(order, { waitingLotNo: third.lot_no })).toBeNull();
+        expect(await waitingLots(order, {})).toBe(1);
+
+        await issueLots(order, [{ pickingLineId: line, lotId: first.lot_id, qty: 25 }]).expect(201);
+        expect(await waitingLots(order, { issueWaiting: 'true' })).toBeNull();
+      }));
+
+      it('출고 대기 — 나누지 않고 집은 LOT 은 출고 때 나눠 일부만 내도 남은 양이 있는 동안 원래 번호로 찾는다', async () => withLotBag(100, 100, async () => {
+        const { order, lines: [line] } = await releaseAndPick(100, 0);
+        await pickLine(order, line, 100).expect(200);
+        const box = await lotNoOf(ids.lot);
+
+        await issueLots(order, [{ pickingLineId: line, lotId: ids.lot, qty: 40 }]).expect(201);
+        expect(await waitingLots(order, { issueWaiting: 'true', waitingLotNo: box })).toBe(1);
+
+        await issueLots(order, [{ pickingLineId: line, lotId: ids.lot, qty: 60 }]).expect(201);
+        expect(await waitingLots(order, { waitingLotNo: box })).toBeNull();
       }));
 
       it('더 집으면 늘어난 양만 더 나눈다 — 60 에서 80 으로 늘리면 20 하나가 더 생긴다', async () => withLotBag(25, 100, async () => {
