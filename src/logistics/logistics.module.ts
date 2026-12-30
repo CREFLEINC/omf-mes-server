@@ -121,6 +121,8 @@ import { InboundStageCountController } from './purchase-order/inbound-stage-coun
 import { PurchaseOrderQueryService } from './purchase-order/purchase-order-query.service';
 import { PurchaseOrderLineListController } from './purchase-order/purchase-order-line-list.controller';
 import { PurchaseOrderLineListService } from './purchase-order/purchase-order-line-list.service';
+import { PurchaseOrderRemainingItemsController } from './purchase-order/purchase-order-remaining-items.controller';
+import { PurchaseOrderRemainingItemsService } from './purchase-order/purchase-order-remaining-items.service';
 import { PurchaseOrderController } from './purchase-order/purchase-order.controller';
 import { PurchaseOrderService } from './purchase-order/purchase-order.service';
 import { RecycleEntryController } from './recycle-entry/recycle-entry.controller';
@@ -224,6 +226,7 @@ import { TransferDispatchCancelService } from './stock-transfer/transfer-dispatc
     PutawayRecordController,
     PurchaseOrderController,
     PurchaseOrderLineListController,
+    PurchaseOrderRemainingItemsController,
     InboundStageCountController,
     SalesOrderController,
     ShipmentRequestController,
@@ -371,6 +374,7 @@ import { TransferDispatchCancelService } from './stock-transfer/transfer-dispatc
     PurchaseOrderService,
     PurchaseOrderQueryService,
     PurchaseOrderLineListService,
+    PurchaseOrderRemainingItemsService,
     InboundProgressService,
     SalesOrderQueryService,
     ShipmentLotPickService,

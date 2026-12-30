@@ -74,13 +74,14 @@ describe('생산에 모자란 자재 — 실제로 받은 LOT (e2e)', () => {
     await prisma.routing.deleteMany({ where: routing });
   }
 
-  /** 라벨 발행 · 입하 두 목록의 모자란 양 — 품목이 하나라 모든 줄이 같은 값이다. */
+  /** 라벨 발행 · 입하 두 목록과 입하 품목 합계의 모자란 양 — 품목이 하나라 모든 줄이 같은 값이다. */
   async function shortage(): Promise<[number, string | null]> {
     const rows: { shortageQty: number; shortageDate: string | null }[] = [];
     // 처음 만든 발주(1000)만 본다 — 라벨 발행 목록은 발주를 골라야 하고, 다 받은 발주는 줄이 없다.
-    const { purchase_order_id: orderId } = await prisma.purchase_order.findFirstOrThrow({ where: { plant_id: fx.ids.plant }, orderBy: { purchase_order_id: 'asc' } });
-    for (const path of ['material-lot-purchase-order-lines', 'purchase-order-lines']) {
-      const { items } = (await fx.http.get(`/api/logistics/${path}?plantId=${String(fx.ids.plant)}&purchaseOrderId=${String(orderId)}`).set('Cookie', fx.cookie).expect(200)).body as { items: typeof rows };
+    const { purchase_order_id: orderId, supplier_id: supplierId } = await prisma.purchase_order.findFirstOrThrow({ where: { plant_id: fx.ids.plant }, orderBy: { purchase_order_id: 'asc' } });
+    for (const path of ['material-lot-purchase-order-lines', 'purchase-order-lines', 'purchase-order-lines:remaining-items']) {
+      const supplier = path.endsWith(':remaining-items') ? `&supplierId=${String(supplierId)}` : '';
+      const { items } = (await fx.http.get(`/api/logistics/${path}?plantId=${String(fx.ids.plant)}&purchaseOrderId=${String(orderId)}${supplier}`).set('Cookie', fx.cookie).expect(200)).body as { items: typeof rows };
       expect(items.length).toBeGreaterThan(0);
       rows.push(...items);
     }

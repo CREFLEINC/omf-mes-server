@@ -116,6 +116,7 @@ export async function assertTerminalLogisticsScope(
     case 'GET /logistics/inbound-lots':
     case 'GET /logistics/inbound-receipts':
     case 'GET /logistics/purchase-order-lines':
+    case 'GET /logistics/purchase-order-lines:remaining-items':
     case 'GET /logistics/purchase-orders':
     case 'GET /logistics/putaway-tasks':
     case 'GET /logistics/putaway-pending-lots':
