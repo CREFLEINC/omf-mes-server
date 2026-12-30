@@ -11,6 +11,15 @@ interface ReceiptLines {
   lines: readonly { lotId: number; receiptQty: number }[];
 }
 
+/** 재공창고 자체는 입고 창고가 아니다 — 입고 창고가 재공창고면 거절을 돌려준다. */
+export async function inProcessWarehouseRefusal(tx: Prisma.TransactionClient, warehouseId: bigint): Promise<ContractException | null> {
+  const warehouse = await tx.warehouse.findUnique({ where: { warehouse_id: warehouseId }, select: { warehouse_type_code: true } });
+  if (warehouse?.warehouse_type_code !== IN_PROCESS_WAREHOUSE) return null;
+  return new ContractException(HttpStatus.BAD_REQUEST, [
+    field('warehouseId', ERROR_CODE.INVALID, '재공창고에는 입고할 수 없습니다 — 재공 재고는 생산 실적이 잡습니다.'),
+  ]);
+}
+
 /**
  * 입고 줄마다의 출발 끝 — 재공 W/O 가 만든 생산 LOT 은 재공에서 꺼내 옮긴다(사용자 결정 2026-12-08 · 사람이 창고에 넣는 순간
  * 재공을 떠난다). 재공과 무관한 LOT 줄은 undefined 다 — 지금처럼 「들어왔다」로 전기한다.
@@ -19,12 +28,8 @@ interface ReceiptLines {
  * ⛔ 전기 트랜잭션 안에서 부른다 — 재공 잔액 행을 잠근 채 판정한다.
  */
 export async function inProcessSourcesWithin(tx: Prisma.TransactionClient, input: ReceiptLines): Promise<(PostingEndpoint | undefined)[]> {
-  const warehouse = await tx.warehouse.findUnique({ where: { warehouse_id: BigInt(input.warehouseId) }, select: { warehouse_type_code: true } });
-  if (warehouse?.warehouse_type_code === IN_PROCESS_WAREHOUSE) {
-    throw new ContractException(HttpStatus.BAD_REQUEST, [
-      field('warehouseId', ERROR_CODE.INVALID, '재공창고에는 입고할 수 없습니다 — 재공 재고는 생산 실적이 잡습니다.'),
-    ]);
-  }
+  const refusal = await inProcessWarehouseRefusal(tx, BigInt(input.warehouseId));
+  if (refusal !== null) throw refusal;
   const lots = await tx.lot.findMany({
     where: { lot_id: { in: input.lines.map((line) => BigInt(line.lotId)) }, source_type_code: WORK_ORDER_LOT_SOURCE },
     select: { lot_id: true, source_id: true },

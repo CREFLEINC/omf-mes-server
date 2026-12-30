@@ -16,7 +16,7 @@ const INBOUND_LOT_SOURCE = 'INBOUND_RECEIPT_LINE';
 /** 선별의 선별을 따라가는 깊이 — `inboundLineOfLot` 과 같다. */
 const MAX_DEPTH = 10;
 /** 입하 LOT 의 ERP 전송 방식 — 새 흐름은 최종 마감 때 입하 LOT 당 한 번(R-25). */
-const NEW_FLOW = 'ON_FINALIZE';
+export const NEW_FLOW = 'ON_FINALIZE';
 /** 입고 취소 묶음의 대상 — 그 입고로 보낸 행마다 취소 행(C)이 간다. */
 export const RECEIPT_CANCEL_TARGET = 'GOODS_RECEIPT_CANCEL';
 

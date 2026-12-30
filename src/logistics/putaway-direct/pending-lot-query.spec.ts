@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 import { PendingLotFacts, pendingReasonOf } from './pending-lot-query';
 
 /** research R-3 — 적치 대기 조건 (a)~(f) 와 숨김 이유 코드 8개. */
-const closed = { inboundLotId: 3n, inboundLotNo: 'IL-1', statusCode: 'RECEIVED', closedAt: new Date() };
+const closed = { inboundLotId: 3n, inboundLotNo: 'IL-1', statusCode: 'RECEIVED', closedAt: new Date(), erpSendModeCode: 'ON_FINALIZE' };
 const facts: PendingLotFacts = {
   lotId: 1n, lotNo: 'L-1', plantId: 1n, itemId: 10n, itemCode: 'X', itemName: 'X', itemTypeCode: 'RAW_MATERIAL', uomId: 1n, uomCode: 'EA',
   statusCode: 'NORMAL', inboundLineId: 7n, inboundCancelled: false, inboundLot: closed,
