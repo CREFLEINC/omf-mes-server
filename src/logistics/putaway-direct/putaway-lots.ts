@@ -27,7 +27,7 @@ export interface PutawayDirectResult {
 }
 
 /** 어디에 어떻게 — 적치는 스캔한 위치, 임시 적치는 고른 창고의 「창고 전체」. */
-export type PutawayTarget = { kind: 'location'; locationId: bigint; confirmUndesignated: boolean } | { kind: 'warehouse'; warehouseId: bigint };
+export type PutawayTarget = { kind: 'location'; locationId: bigint; confirmUndesignated: boolean; terminalWarehouseIds?: readonly bigint[] } | { kind: 'warehouse'; warehouseId: bigint };
 
 export interface PutawayLotsInput {
   /** LOT → 뽑아 둔 입고 번호(채번은 트랜잭션 밖). 거절된 LOT 의 번호는 결번이 된다. */
@@ -105,7 +105,7 @@ export async function placeOf(db: Tx, target: PutawayTarget): Promise<{ location
   return {
     location,
     judge: (facts) => {
-      const mode = target.kind === 'location' ? locationMode(location, facts, target.confirmUndesignated) : warehouseMode(location, facts);
+      const mode = target.kind === 'location' ? locationMode(location, facts, target) : warehouseMode(location, facts);
       return typeof mode === 'string' && inProcess !== null ? inProcess : mode;
     },
   };
@@ -124,9 +124,11 @@ function warehouseMode(location: VerdictLocation | null, facts: PendingLotFacts)
   return verdict === null ? 'TEMPORARY' : rejected(verdict, 'warehouseId');
 }
 
-function locationMode(location: VerdictLocation | null, facts: PendingLotFacts, confirmed: boolean): PutawayModeCode | ContractException {
-  const verdict = verdictOf(location, { plantId: facts.plantId, itemId: facts.itemId, defective: facts.statusCode === 'DEFECTIVE' });
-  if (verdict === 'DESIGNATED' || (verdict === 'UNDESIGNATED' && confirmed)) return verdict;
+function locationMode(location: VerdictLocation | null, facts: PendingLotFacts, target: Extract<PutawayTarget, { kind: 'location' }>): PutawayModeCode | ContractException {
+  const verdict = verdictOf(location, {
+    plantId: facts.plantId, itemId: facts.itemId, defective: facts.statusCode === 'DEFECTIVE', terminalWarehouseIds: target.terminalWarehouseIds,
+  });
+  if (verdict === 'DESIGNATED' || (verdict === 'UNDESIGNATED' && target.confirmUndesignated)) return verdict;
   if (verdict !== 'UNDESIGNATED') return rejected(verdict, 'locationId');
   return new ContractException(HttpStatus.CONFLICT, [{ scope: 'field', field: 'confirmUndesignated', code: 'UNDESIGNATED_NEEDS_CONFIRM', message: VERDICT_MESSAGES.UNDESIGNATED }]);
 }

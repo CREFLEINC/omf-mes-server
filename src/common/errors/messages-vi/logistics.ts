@@ -74,6 +74,7 @@ export const LOGISTICS_VI: Readonly<Record<string, string>> = {
   '불량 LOT 은 불량창고에만 둘 수 있습니다.': 'LOT lỗi chỉ được để ở kho hàng lỗi.',
   '불량 LOT 은 불량창고·재작업창고로만 옮길 수 있습니다. ({0})': 'LOT lỗi chỉ chuyển được vào kho hàng lỗi hoặc kho sửa lại. ({0})',
   '정상 LOT 은 불량창고에 둘 수 없습니다.': 'LOT bình thường không được để ở kho hàng lỗi.',
+  '이 기기에 지정되지 않은 창고의 위치입니다.': 'Vị trí này thuộc kho chưa được gán cho máy này.',
   '입하 마감 전인 LOT 입니다.': 'LOT này chưa chốt nhập hàng.',
   'IQC 판정 전(검사 대기·보류)인 LOT 입니다.': 'LOT này chưa có đánh giá IQC (chờ kiểm tra hoặc tạm giữ).',
   '이미 적치된 LOT 입니다.': 'LOT này đã được cất rồi.',

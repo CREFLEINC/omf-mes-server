@@ -18643,7 +18643,7 @@
       }
      },
      "400": {
-      "description": "검증 실패 또는 막힌 위치·창고 — code 가 판정 코드(PutawayLocationVerdict: NOT_FOUND · INACTIVE · OTHER_PLANT · STAGING · NOT_LEAF · DEFECT_LOT_NEEDS_DEFECT_WAREHOUSE · NORMAL_LOT_IN_DEFECT_WAREHOUSE · RESTRICTED_LOCATION)",
+      "description": "검증 실패 또는 막힌 위치·창고 — code 가 판정 코드(PutawayLocationVerdict: NOT_FOUND · INACTIVE · OTHER_PLANT · STAGING · NOT_LEAF · DEFECT_LOT_NEEDS_DEFECT_WAREHOUSE · NORMAL_LOT_IN_DEFECT_WAREHOUSE · OTHER_WAREHOUSE · RESTRICTED_LOCATION)",
       "content": {
        "application/json": {
         "schema": {
@@ -41403,9 +41403,10 @@
      "NOT_LEAF",
      "DEFECT_LOT_NEEDS_DEFECT_WAREHOUSE",
      "NORMAL_LOT_IN_DEFECT_WAREHOUSE",
+     "OTHER_WAREHOUSE",
      "RESTRICTED_LOCATION"
     ],
-    "description": "위치 판정(위에서부터 처음 맞는 것) — 없음 · 꺼짐(위치·창고) · 다른 공장 · 적치 대기 자리 · 맨 아래 아님 · 불량 LOT 인데 일반 창고 · 정상 LOT 인데 불량창고 · 「지정 품목만 받기」 위치에 지정 밖 품목 · 이 품목이 지정된 위치(또는 위치를 나누지 않은 창고의 「창고 전체」)면 DESIGNATED · 그 밖(지정 없는 위치·다른 품목만 지정된 위치·나뉜 창고의 「창고 전체」)은 UNDESIGNATED. 품목 지정은 안내다(2026-11-18 결정). 근거: 피처 009 적치 지시 없는 구매 입고 적치 · omf-all-around#294"
+    "description": "위치 판정(위에서부터 처음 맞는 것) — 없음 · 꺼짐(위치·창고) · 다른 공장 · 적치 대기 자리 · 맨 아래 아님 · 불량 LOT 인데 일반 창고 · 정상 LOT 인데 불량창고 · 단말에 지정되지 않은 창고(적치·위치 확인을 부른 단말에 지정된 창고가 있을 때만 — 여러 개면 그 모두를 받는다. 불량 LOT 과 계정 세션은 보지 않는다 · 사용자 결정 2026-12-30) · 「지정 품목만 받기」 위치에 지정 밖 품목 · 이 품목이 지정된 위치(또는 위치를 나누지 않은 창고의 「창고 전체」)면 DESIGNATED · 그 밖(지정 없는 위치·다른 품목만 지정된 위치·나뉜 창고의 「창고 전체」)은 UNDESIGNATED. 품목 지정은 안내다(2026-11-18 결정). 근거: 피처 009 적치 지시 없는 구매 입고 적치 · omf-all-around#294"
    },
    "PutawayLocationCheck": {
     "type": "object",

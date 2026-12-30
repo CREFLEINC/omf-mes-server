@@ -2,6 +2,7 @@ import { HttpException, HttpStatus, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type { Request } from 'express';
 
+import { currentTerminal } from '../../auth/terminal-context';
 import { ContractException, ERROR_CODE, ErrorItem, messageLocale } from '../../common/errors';
 import { IdempotencyContext, IdempotencyService } from '../../common/idempotency';
 import { idempotencyContextOf } from '../../common/master';
@@ -39,8 +40,7 @@ export class PutawayDirectService {
   ) {}
 
   putaway(request: Request, lotId: number, body: PutawayDirectBody, actor: LogisticsWriteActor, plantId: bigint | null): Promise<PutawayDirectResult> {
-    const target: PutawayTarget = { kind: 'location', locationId: BigInt(body.locationId), confirmUndesignated: body.confirmUndesignated === true };
-    return this.write(request, BigInt(lotId), body, target, actor, plantId);
+    return this.write(request, BigInt(lotId), body, locationTarget(request, body), actor, plantId);
   }
 
   putawayTemporary(request: Request, lotId: number, body: PutawayTemporaryBody, actor: LogisticsWriteActor, plantId: bigint | null): Promise<PutawayDirectResult> {
@@ -57,9 +57,8 @@ export class PutawayDirectService {
 
     const lotIds = body.lots.map((lot) => BigInt(lot.lotId));
     const lots = await this.prisma.lot.findMany({ where: { lot_id: { in: lotIds } }, select: { lot_id: true, plant_id: true } });
-    const target: PutawayTarget = { kind: 'location', locationId: BigInt(body.locationId), confirmUndesignated: body.confirmUndesignated === true };
     const locale = messageLocale(request.headers['accept-language']);
-    const input = { lotIds, target, businessDate: body.businessDate, occurredAt: body.occurredAt, actor, plantId };
+    const input = { lotIds, target: locationTarget(request, body), businessDate: body.businessDate, occurredAt: body.occurredAt, actor, plantId };
     return this.run(context, input, lots.map((lot) => ({ lotId: lot.lot_id, plantId: lot.plant_id })), ({ done, refused }) => ({
       results: lotIds.map((lotId): PutawayDirectBulkItem => {
         const refusal = refused.get(lotId);
@@ -116,6 +115,13 @@ function restricted(error: unknown): unknown {
   if (!(error instanceof ContractException)) return error;
   const items = (error.getResponse() as { errors?: ErrorItem[] }).errors ?? [];
   return items.some((item) => item.code === CORE_RESTRICTED) ? rejected('RESTRICTED_LOCATION', 'locationId') : error;
+}
+
+function locationTarget(request: Request, body: PutawayDirectBody): PutawayTarget {
+  return {
+    kind: 'location', locationId: BigInt(body.locationId), confirmUndesignated: body.confirmUndesignated === true,
+    terminalWarehouseIds: currentTerminal(request)?.assignedWarehouseIds,
+  };
 }
 
 function assertTimes(body: { businessDate: string; occurredAt: string }): void {
