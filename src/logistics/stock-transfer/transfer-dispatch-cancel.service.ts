@@ -56,7 +56,7 @@ export class TransferDispatchCancelService {
       if (locked.status_code === 'CANCELLED') throw blocked(ERROR_CODE.ALREADY_CANCELLED, '이미 취소한 이동입니다.');
       // 일부만 받은 이동도 `REGISTERED` 다 — 받았는지는 도착 시각이 말한다.
       if (locked.received_at !== null) {
-        throw blocked(ERROR_CODE.STATE_LOCKED, '받는 창고가 이미 받은 이동입니다. 받은 창고에서 다시 보내 주세요.');
+        throw blocked(ERROR_CODE.STATE_LOCKED, '수령이 완료된 재고 이동은 취소할 수 없습니다. 재고를 되돌리려면 수령 창고에서 다시 이동 처리해 주세요.');
       }
       const transition = this.documentState.assertTransition(STATE_COLUMN, DISPATCH_CANCEL, locked.status_code);
       const handled = await tx.in_transit_resolution.count({
