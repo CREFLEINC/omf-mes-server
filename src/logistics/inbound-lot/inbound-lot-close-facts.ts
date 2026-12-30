@@ -39,27 +39,15 @@ export async function lockForClose(tx: Tx, inboundLotIds: readonly bigint[]): Pr
 
 /** ⛔ 잠근 «뒤» 다른 문장으로 읽는다 — 잠금과 한 문장이면 기다리는 동안 받기가 더한 수량을 놓친다. */
 export async function closeFactsOf(tx: Tx, lots: readonly LockedForClose[]): Promise<Map<bigint, CloseFacts>> {
-  const [lines, counts] = await Promise.all([
-    tx.inbound_receipt_line.findMany({
-      where: { inbound_receipt_line_id: { in: lots.map((lot) => lot.inbound_receipt_line_id) } },
-      select: {
-        inbound_receipt_line_id: true, received_qty: true, inspection_required: true,
-        inbound_receipt: { select: { inbound_receipt_id: true, inbound_receipt_no: true } },
-      },
-    }),
-    tx.lot.groupBy({ by: ['inbound_lot_id'], where: { inbound_lot_id: { in: lots.map((lot) => lot.inbound_lot_id) } }, _count: { _all: true } }),
-  ]);
-  const lineOf = new Map(lines.map((line) => [line.inbound_receipt_line_id, line]));
-  const countOf = new Map(counts.map((row) => [row.inbound_lot_id, row._count._all]));
-  return new Map(lots.map((lot) => {
-    const line = lineOf.get(lot.inbound_receipt_line_id);
-    if (line === undefined) throw new Error(`입하 LOT ${String(lot.inbound_lot_id)} 의 입하 줄이 없다`);
-    return [lot.inbound_lot_id, {
-      receivedQty: line.received_qty, inspectionRequired: line.inspection_required,
-      inboundReceiptId: line.inbound_receipt.inbound_receipt_id, inboundReceiptNo: line.inbound_receipt.inbound_receipt_no,
-      lotCount: countOf.get(lot.inbound_lot_id) ?? 0,
-    }];
-  }));
+  const rows = await tx.$queryRaw<(CloseFacts & { inboundLotId: bigint })[]>`
+    SELECT il.inbound_lot_id AS "inboundLotId", rl.received_qty AS "receivedQty", rl.inspection_required AS "inspectionRequired",
+           r.inbound_receipt_id AS "inboundReceiptId", r.inbound_receipt_no AS "inboundReceiptNo",
+           (SELECT count(*) FROM trace.lot l WHERE l.inbound_lot_id = il.inbound_lot_id)::int AS "lotCount"
+      FROM trace.inbound_lot il
+      JOIN logistics.inbound_receipt_line rl ON rl.inbound_receipt_line_id = il.inbound_receipt_line_id
+      JOIN logistics.inbound_receipt r ON r.inbound_receipt_id = rl.inbound_receipt_id
+     WHERE il.inbound_lot_id = ANY(${lots.map((lot) => lot.inbound_lot_id)}::bigint[])`;
+  return new Map(rows.map(({ inboundLotId, ...facts }) => [inboundLotId, facts]));
 }
 
 /**
@@ -108,6 +96,7 @@ export async function plannedQtyByLot(tx: Tx, lots: readonly LockedForClose[]): 
  * 후보가 되지 않는다.
  */
 export async function lockCandidates(tx: Tx, lots: readonly LockedForClose[]): Promise<Map<bigint, AllocationCandidate[]>> {
+  const lotIds = lots.map((lot) => lot.inbound_lot_id);
   const parents = await tx.$queryRaw<{ purchase_order_id: bigint }[]>`
     SELECT po.purchase_order_id
       FROM logistics.purchase_order po
@@ -115,32 +104,24 @@ export async function lockCandidates(tx: Tx, lots: readonly LockedForClose[]): P
        AND EXISTS (SELECT 1 FROM logistics.purchase_order_line l
                      JOIN trace.inbound_lot il ON il.item_id = l.item_id AND il.uom_id = l.uom_id
                     WHERE l.purchase_order_id = po.purchase_order_id AND l.cancelled_at IS NULL
-                      AND il.inbound_lot_id = ANY(${lots.map((lot) => lot.inbound_lot_id)}::bigint[])
+                      AND il.inbound_lot_id = ANY(${lotIds}::bigint[])
                       AND il.plant_id = po.plant_id AND il.supplier_id = po.supplier_id)
      ORDER BY po.purchase_order_id
        FOR UPDATE OF po`;
   const candidates = new Map<bigint, AllocationCandidate[]>();
   if (parents.length === 0) return candidates;
-  const lines = await tx.purchase_order_line.findMany({
-    where: {
-      purchase_order_id: { in: parents.map((row) => row.purchase_order_id) },
-      item_id: { in: lots.map((lot) => lot.item_id) }, cancelled_at: null,
-    },
-    select: {
-      purchase_order_line_id: true, line_no: true, ordered_qty: true, tolerance_over_qty: true, received_qty: true, item_id: true, uom_id: true,
-      purchase_order: { select: { order_date: true, purchase_order_no: true, plant_id: true, supplier_id: true } },
-    },
-  });
-  const lotOf = new Map(lots.map((lot) => [[lot.plant_id, lot.supplier_id, lot.item_id, lot.uom_id].join(':'), lot.inbound_lot_id]));
-  for (const row of lines) {
-    const po = row.purchase_order;
-    const lotId = lotOf.get([po.plant_id, po.supplier_id, row.item_id, row.uom_id].join(':'));
-    if (lotId === undefined) continue;
-    candidates.set(lotId, [...(candidates.get(lotId) ?? []), {
-      purchaseOrderLineId: row.purchase_order_line_id, lineNo: row.line_no,
-      orderDate: po.order_date.toISOString().slice(0, 10), purchaseOrderNo: po.purchase_order_no,
-      orderedQty: row.ordered_qty, toleranceOverQty: row.tolerance_over_qty, receivedQty: row.received_qty,
-    }]);
+  const lines = await tx.$queryRaw<(AllocationCandidate & { inboundLotId: bigint })[]>`
+    SELECT il.inbound_lot_id AS "inboundLotId", l.purchase_order_line_id AS "purchaseOrderLineId", l.line_no AS "lineNo",
+           po.order_date::text AS "orderDate", po.purchase_order_no AS "purchaseOrderNo",
+           l.ordered_qty AS "orderedQty", l.tolerance_over_qty AS "toleranceOverQty", l.received_qty AS "receivedQty"
+      FROM logistics.purchase_order po
+      JOIN logistics.purchase_order_line l ON l.purchase_order_id = po.purchase_order_id AND l.cancelled_at IS NULL
+      JOIN trace.inbound_lot il ON il.plant_id = po.plant_id AND il.supplier_id = po.supplier_id AND il.item_id = l.item_id AND il.uom_id = l.uom_id
+     WHERE po.purchase_order_id = ANY(${parents.map((row) => row.purchase_order_id)}::bigint[]) AND il.inbound_lot_id = ANY(${lotIds}::bigint[])`;
+  for (const { inboundLotId, ...candidate } of lines) {
+    const own = candidates.get(inboundLotId);
+    if (own === undefined) candidates.set(inboundLotId, [candidate]);
+    else own.push(candidate);
   }
   return candidates;
 }

@@ -42,7 +42,12 @@ export async function recordTerminalWorkerAudits(
   const inputs = targets.map((target) => ({ ...target, actor }));
   inputs.forEach(assertBounded);
   await assertActiveActor(tx, actor);
-  await tx.audit_event.createMany({ data: inputs.map(auditRow) });
+  // 줄마다 값을 하나씩 묶는 `createMany` 는 수백 줄에서 이 한 문장의 몇 배가 걸린다(실측 2026-12-30).
+  await tx.$executeRaw`
+    INSERT INTO audit.audit_event (occurred_at, target_type_code, target_id, event_type_code, before_value, after_value, terminal_id, correlation_id)
+    SELECT ${new Date()}::timestamptz, r.target_type_code, r.target_id, r.event_type_code, r.before_value, r.after_value, ${actor.terminalId}::bigint, ${actor.correlationId}
+      FROM jsonb_to_recordset(${JSON.stringify(inputs.map((input) => ({ ...auditRow(input), target_id: String(input.targetId), terminal_id: undefined })))}::jsonb)
+        AS r(target_type_code text, target_id bigint, event_type_code text, before_value jsonb, after_value jsonb)`;
 }
 
 function assertBounded(input: TerminalWorkerAuditInput): void {

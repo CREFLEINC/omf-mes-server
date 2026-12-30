@@ -53,20 +53,20 @@ describe('terminal worker audit', () => {
 
   it('여러 대상은 작업자·단말을 한 번만 확인하고 한 번에 쓴다 — 하나라도 잘못되면 쓰지 않는다', async () => {
     const { tx, worker, terminal } = transaction();
-    const createMany = jest.fn();
-    Object.assign(tx.audit_event, { createMany });
+    const insert = jest.fn();
+    Object.assign(tx, { $executeRaw: insert });
     const targets = [
       { targetTypeCode: 'INBOUND_LOT', targetId: 1n, eventTypeCode: 'RECEIPT_CLOSED' },
       { targetTypeCode: 'INSPECTION_REQUEST', targetId: 2n, eventTypeCode: 'CREATED' },
     ];
     await recordTerminalWorkerAudits(tx, actor, targets);
-    expect([worker, terminal, createMany].map((fn) => fn.mock.calls.length)).toEqual([1, 1, 1]);
-    expect((createMany.mock.calls[0][0] as { data: object[] }).data).toEqual([
-      expect.objectContaining({ target_type_code: 'INBOUND_LOT', target_id: 1n, event_type_code: 'RECEIPT_CLOSED', correlation_id: 'fr005-audit-1' }),
-      expect.objectContaining({ target_type_code: 'INSPECTION_REQUEST', target_id: 2n, event_type_code: 'CREATED' }),
+    expect([worker, terminal, insert].map((fn) => fn.mock.calls.length)).toEqual([1, 1, 1]);
+    expect(JSON.parse(insert.mock.calls[0].at(-1) as string)).toEqual([
+      expect.objectContaining({ target_type_code: 'INBOUND_LOT', target_id: '1', event_type_code: 'RECEIPT_CLOSED' }),
+      expect.objectContaining({ target_type_code: 'INSPECTION_REQUEST', target_id: '2', event_type_code: 'CREATED' }),
     ]);
     await expect(recordTerminalWorkerAudits(tx, actor, [...targets, { targetTypeCode: 'INBOUND_LOT', targetId: 0n }]))
       .rejects.toMatchObject({ status: 401 });
-    expect(createMany).toHaveBeenCalledTimes(1);
+    expect(insert).toHaveBeenCalledTimes(1);
   });
 });
