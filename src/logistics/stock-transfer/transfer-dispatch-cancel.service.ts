@@ -14,6 +14,7 @@ const STATE_COLUMN = 'logistics.stock_transfer.status_code';
 const DISPATCH_CANCEL = 'transfer-dispatch-cancel';
 
 interface LockedTransfer {
+  stock_transfer_no: string;
   transfer_type_code: string;
   status_code: string;
   received_at: Date | null;
@@ -42,7 +43,7 @@ export class TransferDispatchCancelService {
     await this.prisma.$transaction(async (tx) => {
       // 도착 · 분실/되돌림 처리와 같은 행을 잠근다 — 판정과 역처리 사이에 끼어들지 못한다.
       const [locked] = await tx.$queryRaw<LockedTransfer[]>`
-        SELECT transfer_type_code, status_code, received_at, version_no
+        SELECT stock_transfer_no, transfer_type_code, status_code, received_at, version_no
           FROM logistics.stock_transfer
          WHERE stock_transfer_id = ${stockTransferId}
            FOR UPDATE`;
@@ -77,7 +78,12 @@ export class TransferDispatchCancelService {
         },
       });
       const ledgers = await tx.inventory_transaction.findMany({
-        where: { source_document_type_code: TYPE, source_document_id: stockTransferId },
+        where: {
+          source_document_type_code: TYPE,
+          source_document_id: stockTransferId,
+          // 적치도 같은 판별자에 적치 작업 id 를 적어 id 가 겹친다 — 이 이동의 반출 · 도착 번호로만 찾는다(`document-progress-query.service.ts` 와 같다).
+          transaction_no: { in: [locked.stock_transfer_no, `${locked.stock_transfer_no}-A`] },
+        },
         select: { inventory_transaction_id: true, business_date: true },
       });
       // 받기 전 이동의 원장은 반출 하나다(도착이 둘째를 세운다) — 조용히 첫 행을 고르지 않는다.

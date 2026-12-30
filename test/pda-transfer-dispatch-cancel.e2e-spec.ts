@@ -4,12 +4,15 @@
 import { INestApplication } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
+import { Prisma } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
+import { InventoryPostingService } from '../src/core/inventory-posting';
 import { IF_MAT_MOVE } from '../src/core/outbox';
+import { postPutaway } from '../src/logistics/putaway/putaway-posting';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { seedRoute } from './approval-request.fixture';
 import { ItemKey } from './support/material-issue-fixture';
@@ -295,6 +298,26 @@ describe('받기 전 재고 이동 반출 취소 (e2e)', () => {
     await arrive(received, 3, 'GEN2').expect(200);
     expect(await idsOf('GEN', 'dispatchCancelableOnly')).not.toContain(received.id);
     expect(codes(await cancel(received, 'GEN', await versionOf(received)).expect(409))).toEqual(['STATE_LOCKED']);
+  });
+
+  it('⭐ 적치 작업의 내부 번호가 이동과 같아도 이동의 반출만 되돌리고 적치 기록은 그대로다(omf-all-around#544)', async () => {
+    const sent = await send('GEN', 'GEN2', 'X', 5);
+    const putLot = await fx.stock(w.GEN, 'Y', 4);
+    const putawayTaskNo = `PT-${PREFIX}-1`;
+    await prisma.$transaction((tx) => postPutaway(tx, app.get(InventoryPostingService), {
+      businessDate: DAY, occurredAt: new Date(), plantId: Number(fx.ids.p1), putawayTaskId: sent.id, putawayTaskNo,
+      itemId: Number(fx.items.Y), lotId: Number(putLot), uomId: Number(fx.ids.uom), toWarehouseId: Number(w.GEN2.warehouseId), toLocationId: Number(w.GEN2.locationId), createdBy: undefined,
+      parts: [{
+        qty: new Prisma.Decimal(4),
+        origin: { warehouseId: Number(w.GEN.warehouseId), locationId: Number(w.GEN.locationId), qualityStatusCode: 'NORMAL', inventoryStatusCode: 'AVAILABLE', ownershipTypeCode: 'OWNED', ownerPartnerId: null },
+      }],
+    }));
+
+    await cancel(sent, 'GEN').expect(200);
+    expect(await stockOf(sent.lotId)).toEqual(['GEN AVAILABLE 5']);
+    expect(await stockOf(putLot)).toEqual(['GEN2 AVAILABLE 4']);
+    const putaway = await prisma.inventory_transaction.findFirstOrThrow({ where: { transaction_no: putawayTaskNo } });
+    expect(await prisma.inventory_transaction.count({ where: { reversal_of_transaction_id: putaway.inventory_transaction_id } })).toBe(0);
   });
 
   it('⭐ 취소한 이동과 남은 양을 모두 되돌린 이동은 받는 창고 PDA 의 도착 대기와 홈 건수에서 빠진다 — 일부만 되돌렸거나 분실 결재 중이면 남는다', async () => {
