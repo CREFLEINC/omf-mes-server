@@ -6,14 +6,12 @@ import { assertUpdated } from '../../common/optimistic-lock';
 import { DocumentStateService } from '../../core/document-state';
 import { InventoryPostingService } from '../../core/inventory-posting';
 import { PrismaService } from '../../prisma/prisma.service';
-import { HANDLED_RESOLUTION_STATUSES, StockTransferQueryService } from './stock-transfer-query.service';
+import { DISPATCH_CANCELABLE_TYPES, HANDLED_RESOLUTION_STATUSES, StockTransferQueryService } from './stock-transfer-query.service';
 import { StockTransferView } from './stock-transfer-view';
 
 const TYPE = 'STOCK_TRANSFER';
 const STATE_COLUMN = 'logistics.stock_transfer.status_code';
 const DISPATCH_CANCEL = 'transfer-dispatch-cancel';
-/** 공장간 반송은 반품 처분과 이어져 있어 뺀다. 위치 이동 · 불량 반출은 태어날 때 도착까지 끝나 있다. */
-const CANCELABLE_TYPE = 'NORMAL';
 
 interface LockedTransfer {
   transfer_type_code: string;
@@ -49,9 +47,9 @@ export class TransferDispatchCancelService {
          WHERE stock_transfer_id = ${stockTransferId}
            FOR UPDATE`;
       if (locked === undefined) throw new NotFoundException('없는 재고 이동입니다.');
-      if (locked.transfer_type_code !== CANCELABLE_TYPE) {
+      if (!DISPATCH_CANCELABLE_TYPES.includes(locked.transfer_type_code)) {
         throw new ContractException(HttpStatus.BAD_REQUEST, [
-          { scope: 'screen', code: ERROR_CODE.TYPE_NOT_CANCELABLE, message: '일반 재고 이동만 취소할 수 있습니다.' },
+          { scope: 'screen', code: ERROR_CODE.TYPE_NOT_CANCELABLE, message: '공장간 반송은 취소할 수 없습니다.' },
         ]);
       }
       if (locked.status_code === 'CANCELLED') throw blocked(ERROR_CODE.ALREADY_CANCELLED, '이미 취소한 이동입니다.');

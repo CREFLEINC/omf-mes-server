@@ -170,9 +170,15 @@ function terminalSide(terminal: TerminalListScope, sent: boolean): Prisma.stock_
 /** 이동 중에서 이미 빠졌거나 빠질 양 — 반려된 처리는 다시 남은 양이다(`movement-difference-target.ts`). */
 export const HANDLED_RESOLUTION_STATUSES = ['DONE', 'PENDING_APPROVAL'];
 
+/**
+ * 받기 전에 반출을 취소할 수 있는 유형. 공장간 반송은 반품 처분과 이어져 있어 뺀다. 위치 이동 · 재고 재등록도 이 유형들을 쓰지만
+ * 태어날 때 도착까지 끝나 있어 도착 시각이 거른다.
+ */
+export const DISPATCH_CANCELABLE_TYPES = ['NORMAL', 'DEFECT_RETURN'];
+
 /** `:cancel` 이 받는 조건과 같다(`transfer-dispatch-cancel.service.ts`). */
 const DISPATCH_CANCELABLE: Prisma.stock_transferWhereInput = {
-  transfer_type_code: 'NORMAL',
+  transfer_type_code: { in: DISPATCH_CANCELABLE_TYPES },
   status_code: 'REGISTERED',
   shipped_at: { not: null },
   received_at: null,
