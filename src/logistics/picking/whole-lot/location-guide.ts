@@ -9,6 +9,7 @@ const ZERO = new Prisma.Decimal(0);
 export interface GuideLocation {
   locationId: number;
   locationCode: string;
+  locationAlias: string | null;
   qty: number;
 }
 
@@ -50,17 +51,21 @@ export async function locationGuide(
     demands,
   });
   const drafts = allocation.orders.flatMap((o) => o.lines);
-  const codes = new Map((await db.location.findMany({
-    where: { location_id: { in: [...new Set(drafts.map((d) => d.locationId))] } }, select: { location_id: true, location_code: true },
-  })).map((row) => [row.location_id, row.location_code]));
+  const placeOf = new Map((await db.location.findMany({
+    where: { location_id: { in: [...new Set(drafts.map((d) => d.locationId))] } }, select: { location_id: true, location_code: true, alias_name: true },
+  })).map((row) => [row.location_id, row]));
   const issueQty = new Map<bigint, Prisma.Decimal>();
   const locations = new Map<bigint, GuideLocation[]>();
   for (const draft of drafts) {
     issueQty.set(draft.itemId, (issueQty.get(draft.itemId) ?? ZERO).plus(draft.plannedQty));
     const places = locations.get(draft.itemId) ?? [];
     const same = places.find((place) => place.locationId === Number(draft.locationId));
-    if (same === undefined) places.push({ locationId: Number(draft.locationId), locationCode: codes.get(draft.locationId) ?? '', qty: draft.plannedQty.toNumber() });
-    else same.qty = new Prisma.Decimal(same.qty).plus(draft.plannedQty).toNumber();
+    const place = placeOf.get(draft.locationId);
+    if (same === undefined) {
+      places.push({
+        locationId: Number(draft.locationId), locationCode: place?.location_code ?? '', locationAlias: place?.alias_name ?? null, qty: draft.plannedQty.toNumber(),
+      });
+    } else same.qty = new Prisma.Decimal(same.qty).plus(draft.plannedQty).toNumber();
     locations.set(draft.itemId, places);
   }
   return { issueQty, locations };
