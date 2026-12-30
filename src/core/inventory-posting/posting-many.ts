@@ -13,6 +13,9 @@ type Receipt = PostingLine & { to: PostingEndpoint };
 
 const keyOf = (idempotencyKey: string, businessDate: string) => `${idempotencyKey}|${businessDate}`;
 
+const balanceKey = (line: Receipt) => [line.to.warehouseId, line.to.locationId, line.itemId, line.lotId ?? 0, line.to.qualityStatusCode,
+  line.to.inventoryStatusCode, line.ownershipTypeCode, line.ownerPartnerId ?? 0].join('|');
+
 /**
  * 모든 줄이 받기만 하고, 멱등 키와 잔액 행이 건끼리도 겹치지 않는가 — 그래야 건마다 `post()` 한 결과와 순서 없이 같다.
  * 내보내는 줄은 음수 판정이, 같은 행을 두 번 받는 줄은 전기 뒤 잔량이 앞선 건에 달린다.
@@ -26,9 +29,7 @@ export function receivesOnlyOnce(inputs: readonly PostingInput[]): boolean {
     keys.add(key);
     for (const line of input.lines) {
       if (line.from !== undefined || line.to === undefined) return false;
-      const { warehouseId, locationId, qualityStatusCode, inventoryStatusCode } = line.to;
-      const balance = [warehouseId, locationId, line.itemId, line.lotId ?? 0, qualityStatusCode, inventoryStatusCode,
-        line.ownershipTypeCode, line.ownerPartnerId ?? 0].join('|');
+      const balance = balanceKey(line as Receipt);
       if (balances.has(balance)) return false;
       balances.add(balance);
     }
@@ -78,25 +79,12 @@ export async function postReceipts(tx: Tx, outbox: OutboxService, inputs: readon
   const after = await receive(tx, receipts.map((line, i) => ({ line, org: orgOf(line), at: at[i] })));
   await assertOpenLocations(tx, receipts);
   let index = 0;
-  await tx.inventory_transaction_line.createMany({
-    data: fresh.flatMap((input) => (input.lines as Receipt[]).map((line, lineIndex) => ({
-      inventory_transaction_id: idOf(input),
-      business_date: new Date(input.businessDate),
-      line_no: lineIndex + 1,
-      item_id: line.itemId,
-      ...(line.lotId === undefined ? {} : { lot_id: line.lotId }),
-      qty: line.qty,
-      uom_id: line.uomId,
-      to_warehouse_id: line.to.warehouseId,
-      to_location_id: line.to.locationId,
-      to_quality_status_code: line.to.qualityStatusCode,
-      to_inventory_status_code: line.to.inventoryStatusCode,
-      ownership_type_code: line.ownershipTypeCode,
-      ...(line.ownerPartnerId === undefined ? {} : { owner_partner_id: line.ownerPartnerId }),
-      to_qty_after_transaction: after[index++],
-      ...(input.createdBy === undefined ? {} : { created_by: input.createdBy }),
-    }))),
-  });
+  await insertLines(tx, fresh.flatMap((input) => (input.lines as Receipt[]).map((line, lineIndex) => ({
+    transaction_id: String(idOf(input)), business_date: input.businessDate, line_no: lineIndex + 1,
+    item_id: line.itemId, lot_id: line.lotId ?? null, qty: String(line.qty), uom_id: line.uomId,
+    warehouse_id: line.to.warehouseId, location_id: line.to.locationId, quality: line.to.qualityStatusCode, inventory: line.to.inventoryStatusCode,
+    ownership: line.ownershipTypeCode, owner_id: line.ownerPartnerId ?? null, after: String(after[index++]), created_by: input.createdBy ?? null,
+  }))));
   for (const input of fresh) {
     await enqueueStockSend(tx, outbox, {
       id: idOf(input), businessDate: input.businessDate, typeCode: input.transactionTypeCode,
@@ -143,43 +131,52 @@ async function orgAxes(tx: Tx, lines: readonly Receipt[]): Promise<Map<bigint, O
   }]));
 }
 
+/** 줄마다 값을 하나씩 묶는 `createMany` 는 줄이 많을수록 몇 배 느리다(실측 2026-12-30) — 한 값으로 넘긴다. */
+async function insertLines(tx: Tx, lines: readonly object[]): Promise<void> {
+  if (lines.length === 0) return;
+  await tx.$executeRaw`
+    INSERT INTO inventory.inventory_transaction_line
+      (inventory_transaction_id, business_date, line_no, item_id, lot_id, qty, uom_id, to_warehouse_id, to_location_id,
+       to_quality_status_code, to_inventory_status_code, ownership_type_code, owner_partner_id, to_qty_after_transaction, created_by)
+    SELECT transaction_id, business_date, line_no, item_id, lot_id, qty, uom_id, warehouse_id, location_id,
+           quality, inventory, ownership, owner_id, after, created_by
+      FROM jsonb_to_recordset(${JSON.stringify(lines)}::jsonb)
+        AS r(transaction_id bigint, business_date date, line_no int, item_id bigint, lot_id bigint, qty numeric, uom_id bigint, warehouse_id bigint,
+             location_id bigint, quality text, inventory text, ownership text, owner_id bigint, after numeric, created_by bigint)`;
+}
+
 /**
- * `moveBalances()` 의 두 걸음(0 행 만들기 → 더하기)을 줄 전부에 한 번씩 — 트리거가 «최종» 값을 보게 하는 까닭도 같다.
- * 칸마다 배열 하나로 넘겨 바인드 수가 줄 수와 상관없다. 돌려주는 값은 줄 순서의 전기 뒤 잔량이다.
+ * 줄 전부의 잔액을 한 문장으로 더한다. `moveBalances()` 가 두 걸음인 까닭은 빼는 줄이다 — 받는 줄은 더할 양이 늘 양수라 트리거가
+ * 넣기 전의 값을 봐도 막지 않는다. 새 행의 `version_no` 2 는 두 걸음(0 행 만들기 → 더하기)이 남기는 값이다.
+ * 칸마다 배열 하나로 넘겨 바인드 수가 줄 수와 상관없다. ⛔ 빈 LOT · 소유자는 0 으로 넘긴다(`balance-moves.ts` `unnested`).
+ * 돌려주는 값은 줄 순서의 전기 뒤 잔량이다.
  */
 async function receive(tx: Tx, rows: { line: Receipt; org: OrgAxis; at: Date }[]): Promise<Prisma.Decimal[]> {
   if (rows.length === 0) return [];
-  const text = (pick: (row: (typeof rows)[number]) => bigint | number | string | null | undefined) =>
-    rows.map((row) => { const value = pick(row); return value === null || value === undefined ? null : String(value); });
-  const values = Prisma.sql`unnest(
-      ${text((r) => r.org.legalEntityId)}::bigint[], ${text((r) => r.org.businessUnitId)}::bigint[],
-      ${text((r) => r.org.plantId)}::bigint[], ${text((r) => r.line.to.warehouseId)}::bigint[],
-      ${text((r) => r.line.to.locationId)}::bigint[], ${text((r) => r.line.itemId)}::bigint[],
-      ${text((r) => r.line.lotId)}::bigint[], ${text((r) => r.line.to.qualityStatusCode)}::text[],
-      ${text((r) => r.line.to.inventoryStatusCode)}::text[], ${text((r) => r.line.ownershipTypeCode)}::text[],
-      ${text((r) => r.line.ownerPartnerId)}::bigint[], ${text((r) => r.line.uomId)}::bigint[],
-      ${text((r) => r.line.qty)}::numeric[], ${text((r) => r.at.toISOString())}::timestamptz[]
-    ) WITH ORDINALITY AS v(le, bu, plant, wh, loc, item, lot, quality, status, ownership, owner, uom, qty, at, ord)`;
-  await tx.$executeRaw`
-    INSERT INTO inventory.inventory_balance
-      (legal_entity_id, business_unit_id, plant_id, warehouse_id, location_id, item_id, lot_id,
-       quality_status_code, inventory_status_code, ownership_type_code, owner_partner_id, on_hand_qty, uom_id)
-    SELECT le, bu, plant, wh, loc, item, lot, quality, status, ownership, owner, 0, uom FROM ${values}
+  const text = (pick: (row: (typeof rows)[number]) => bigint | number | string) => rows.map((row) => String(pick(row)));
+  const moved = await tx.$queryRaw<BalanceRow[]>`
+    INSERT INTO inventory.inventory_balance AS b
+      (legal_entity_id, business_unit_id, plant_id, warehouse_id, location_id, item_id, lot_id, quality_status_code, inventory_status_code,
+       ownership_type_code, owner_partner_id, on_hand_qty, uom_id, last_transaction_at, version_no)
+    SELECT le, bu, plant, wh, loc, item, NULLIF(lot, 0::bigint), quality, status, ownership, NULLIF(owner, 0::bigint), qty, uom, at, 2
+      FROM unnest(
+        ${text((r) => r.org.legalEntityId)}::bigint[], ${text((r) => r.org.businessUnitId)}::bigint[],
+        ${text((r) => r.org.plantId)}::bigint[], ${text((r) => r.line.to.warehouseId)}::bigint[],
+        ${text((r) => r.line.to.locationId)}::bigint[], ${text((r) => r.line.itemId)}::bigint[],
+        ${text((r) => r.line.lotId ?? 0)}::bigint[], ${text((r) => r.line.to.qualityStatusCode)}::text[],
+        ${text((r) => r.line.to.inventoryStatusCode)}::text[], ${text((r) => r.line.ownershipTypeCode)}::text[],
+        ${text((r) => r.line.ownerPartnerId ?? 0)}::bigint[], ${text((r) => r.line.uomId)}::bigint[],
+        ${text((r) => r.line.qty)}::numeric[], ${text((r) => r.at.toISOString())}::timestamptz[]
+      ) AS v(le, bu, plant, wh, loc, item, lot, quality, status, ownership, owner, uom, qty, at)
     ON CONFLICT (legal_entity_id, business_unit_id, plant_id, warehouse_id, location_id, item_id,
                  COALESCE(lot_id, 0::bigint), quality_status_code, inventory_status_code,
                  ownership_type_code, COALESCE(owner_partner_id, 0::bigint))
-    DO NOTHING`;
-  const updated = await tx.$queryRaw<{ ord: bigint; on_hand_qty: Prisma.Decimal }[]>`
-    UPDATE inventory.inventory_balance b
-       SET on_hand_qty = b.on_hand_qty + v.qty, last_transaction_at = v.at, version_no = b.version_no + 1
-      FROM ${values}
-     WHERE b.legal_entity_id = v.le AND b.business_unit_id = v.bu AND b.plant_id = v.plant
-       AND b.warehouse_id = v.wh AND b.location_id = v.loc AND b.item_id = v.item
-       AND COALESCE(b.lot_id, 0::bigint) = COALESCE(v.lot, 0::bigint)
-       AND b.quality_status_code = v.quality AND b.inventory_status_code = v.status
-       AND b.ownership_type_code = v.ownership
-       AND COALESCE(b.owner_partner_id, 0::bigint) = COALESCE(v.owner, 0::bigint)
-    RETURNING v.ord, b.on_hand_qty`;
-  const after = new Map(updated.map((row) => [Number(row.ord), row.on_hand_qty]));
-  return rows.map((_, i) => after.get(i + 1) as Prisma.Decimal);
+    DO UPDATE SET on_hand_qty = b.on_hand_qty + EXCLUDED.on_hand_qty, last_transaction_at = EXCLUDED.last_transaction_at, version_no = b.version_no + 1
+    RETURNING concat_ws('|', b.warehouse_id, b.location_id, b.item_id, COALESCE(b.lot_id, 0), b.quality_status_code, b.inventory_status_code,
+                        b.ownership_type_code, COALESCE(b.owner_partner_id, 0)) AS key, b.on_hand_qty`;
+  const after = new Map(moved.map((row) => [row.key, row.on_hand_qty]));
+  return rows.map((row) => after.get(balanceKey(row.line)) as Prisma.Decimal);
 }
+
+/** `key` 는 `balanceKey` 와 같은 글자다 — 한 묶음의 잔액 행은 겹치지 않는다(`receivesOnlyOnce`). */
+interface BalanceRow { key: string; on_hand_qty: Prisma.Decimal }
