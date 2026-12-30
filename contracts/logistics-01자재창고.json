@@ -7133,6 +7133,23 @@
       "description": "due = 수령이 늦은 것(receiptLateDays 가 1 이상)이 많이 늦은 순으로 맨 앞이고(omf-mes-client#3140 · 사용자 결정 2026-12-28), 그 밖은 끝나지 않은 것이 앞이고 그 안은 긴급 먼저, 납기가 이른 순 · 끝난 것은 뒤에 납기가 늦은 순. 납기가 없으면 저마다 맨 뒤다. 비우면 지금 순서(끝나지 않은 긴급 먼저, 나중에 만든 것 먼저)"
      },
      {
+      "name": "issueWaiting",
+      "in": "query",
+      "schema": {
+       "type": "boolean"
+      },
+      "description": "참이면 출고 대기 LOT 이 있는 지시서만 — 집었지만 아직 출고하지 않은 LOT 이 하나라도 있다(waitingLotCount 가 1 이상). progress=PICKING 은 집은 적이 있는 것이라 집은 것을 모두 출고한 지시서도 든다. 거짓이거나 비우면 거르지 않는다. 다른 조건과 함께 보내면 모두 건다. 근거: 사용자 승인 2026-12-30(피킹 라벨 규칙 · 포장 단위 등록 · 출고 대기 조회)"
+     },
+     {
+      "name": "waitingLotNo",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "maxLength": 100
+      },
+      "description": "이 LOT 이 출고 대기인 지시서만 — 라벨을 스캔해 찾는다. LOT 번호 전체가 같아야 한다. 피킹 때 나눈 LOT 과 나누지 않고 집은 LOT 을 모두 찾고, 여러 지시서가 나눠 집었으면 모두 준다. 집은 것을 모두 나눈 원래 LOT · 이미 출고한 LOT · 없는 LOT 이면 빈 목록이다. 근거: 사용자 승인 2026-12-30(피킹 라벨 규칙 · 포장 단위 등록 · 출고 대기 조회)"
+     },
+     {
       "name": "withProgressCounts",
       "in": "query",
       "schema": {
@@ -18277,6 +18294,184 @@
        "application/json": {
         "schema": {
          "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/logistics/pick-units": {
+   "get": {
+    "x-screens": [
+     "M-01-08"
+    ],
+    "tags": [
+     "logistics"
+    ],
+    "summary": "LOT 의 피킹 단위",
+    "description": "스캔한 자재 LOT 에 지금 쓰일 포장 단위와 품목에 등록된 값. PDA 만 부른다. 단말에 지정된 창고에 재고가 있는 자재 LOT 만 본다(창고 없는 단말은 401). 피킹 상세의 cartLoadQty 는 요청을 만들 때의 값이라 방금 등록한 값은 여기서 읽는다. 근거: 사용자 승인 2026-12-30(피킹 라벨 규칙 · 포장 단위 등록 · 출고 대기 조회)",
+    "parameters": [
+     {
+      "name": "lotNo",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 100
+      },
+      "description": "스캔한 LOT 번호 전체"
+     }
+    ],
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "피킹 단위",
+      "headers": {
+       "ETag": {
+        "description": "품목의 version_no — 등록(POST /logistics/pick-units:register)의 If-Match 에 그대로 담는다",
+        "schema": {
+         "type": "string"
+        }
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PickUnit"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "없는 LOT · 자재가 아닌 LOT · 이 창고에 재고가 없는 LOT",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — 창고가 지정된 PDA 가 아니다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/logistics/pick-units:register": {
+   "post": {
+    "x-screens": [
+     "M-01-08"
+    ],
+    "tags": [
+     "logistics"
+    ],
+    "summary": "포장 단위 등록 · 수정",
+    "description": "PDA 작업자가 피킹하면서 품목의 소포장이나 대차 적재 수량을 등록하거나 고친다. 품목 기본값에 저장해 다음 피킹부터 쓴다 — 품목은 공장이 함께 쓰므로 모든 공장에 적용되고, 다음 출고 요청의 수량 올림에도 쓰인다. 이미 만든 요청 수량 · 이미 나눈 LOT · 다른 LOT 에 적힌 소포장은 바꾸지 않는다. 소포장이면 스캔한 LOT 에도 적용한다 — LOT 수량이 새 크기로 나누어떨어지면 LOT 에 적고, 아니면 LOT 의 소포장을 비워 품목 값을 쓰게 한다. 품목의 LOT 기본 크기는 바꾸지 않는다. 대차 적재 수량이 있는 품목에 소포장을 등록해도 피킹은 대차를 먼저 쓴다. 누가 · 언제 · 어떤 값에서 어떤 값으로 바꿨는지 남긴다. 근거: 사용자 승인 2026-12-30(피킹 라벨 규칙 · 포장 단위 등록 · 출고 대기 조회)",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/IdempotencyKey"
+     },
+     {
+      "$ref": "#/components/parameters/IfMatchVersion"
+     },
+     {
+      "$ref": "#/components/parameters/WorkerNo"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PickUnitRegister"
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "등록됨 — 등록한 뒤의 피킹 단위",
+      "headers": {
+       "ETag": {
+        "description": "품목의 version_no — 등록(POST /logistics/pick-units:register)의 If-Match 에 그대로 담는다",
+        "schema": {
+         "type": "string"
+        }
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PickUnit"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패 — 없는 LOT · 자재가 아닌 LOT · 이 창고에 재고가 없는 LOT · 없는 단위 · 소포장인데 단위가 없음 · 대차인데 단위를 보냄",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — 창고가 지정된 PDA 와 작업자 사번이 필요하다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "저장 충돌 — 화면을 연 뒤 품목이 바뀌었다. 다시 읽어 오면 풀린다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ConflictResponse"
         }
        }
       }
@@ -33353,6 +33548,12 @@
       "description": "집은 LOT 수 — 집은 양이 있는 줄의 LOT 수(0 이면 「피킹 0건」). 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374",
       "example": 0
      },
+     "waitingLotCount": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "출고 대기 LOT 수 — 집었지만 아직 출고하지 않은 LOT 의 수. 상세 lines[].pickedLots 가운데 qty 가 issuedQty 보다 큰 것의 수와 같다. 끝나거나 취소된 지시서는 0. pickedLotCount 는 피킹 때 나눈 LOT 을 세지 않는다. 근거: 사용자 승인 2026-12-30(피킹 라벨 규칙 · 포장 단위 등록 · 출고 대기 조회)",
+      "example": 3
+     },
      "pickedItemCount": {
       "type": "integer",
       "minimum": 0,
@@ -46511,6 +46712,164 @@
      "requestedItemCount": {
       "type": "integer",
       "description": "요청한 자재 줄 수"
+     }
+    }
+   },
+   "PickUnit": {
+    "type": "object",
+    "required": [
+     "lotId",
+     "lotNo",
+     "itemId",
+     "uomCode",
+     "unitCode",
+     "unitQty",
+     "packageUomId",
+     "packageUomCode",
+     "lotPackageQty",
+     "itemPackageQty",
+     "itemPackageUomId",
+     "itemPackageUomCode",
+     "itemCartLoadQty"
+    ],
+    "description": "스캔한 LOT 에 쓰일 포장 단위. 수량은 모두 재고 단위다. 근거: 사용자 승인 2026-12-30(피킹 라벨 규칙 · 포장 단위 등록 · 출고 대기 조회)",
+    "properties": {
+     "lotId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "lotNo": {
+      "type": "string",
+      "example": "X-L1"
+     },
+     "itemId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "uomCode": {
+      "type": "string",
+      "description": "재고 단위",
+      "example": "EA"
+     },
+     "unitCode": {
+      "type": "string",
+      "enum": [
+       "CART",
+       "PACKAGE",
+       "NONE"
+      ],
+      "description": "대차 적재 수량(품목) → 소포장(LOT 에 적힌 것 → 품목 기본값) → 없음 순서로 먼저 있는 것. 크기가 1인 소포장은 없는 것으로 본다",
+      "example": "PACKAGE"
+     },
+     "unitQty": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "exclusiveMinimum": 0,
+      "description": "그 단위 하나의 수량. NONE 이면 null",
+      "example": 100
+     },
+     "packageUomId": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64",
+      "description": "쓰일 소포장의 단위. PACKAGE 가 아니면 null",
+      "example": 1001
+     },
+     "packageUomCode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "쓰일 소포장의 단위 코드. PACKAGE 가 아니면 null",
+      "example": "BAG"
+     },
+     "lotPackageQty": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "exclusiveMinimum": 0,
+      "description": "LOT 에 적힌 소포장 크기. 없으면 null",
+      "example": 100
+     },
+     "itemPackageQty": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "exclusiveMinimum": 0,
+      "description": "품목에 등록된 소포장 크기. 없으면 null",
+      "example": 100
+     },
+     "itemPackageUomId": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64",
+      "description": "품목에 등록된 소포장의 단위",
+      "example": 1001
+     },
+     "itemPackageUomCode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "품목에 등록된 소포장의 단위 코드",
+      "example": "BAG"
+     },
+     "itemCartLoadQty": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "exclusiveMinimum": 0,
+      "description": "품목에 등록된 대차 적재 수량. 없으면 null",
+      "example": 24
+     }
+    }
+   },
+   "PickUnitRegister": {
+    "type": "object",
+    "required": [
+     "lotId",
+     "unitCode",
+     "qty"
+    ],
+    "description": "포장 단위 등록 본문. 근거: 사용자 승인 2026-12-30(피킹 라벨 규칙 · 포장 단위 등록 · 출고 대기 조회)",
+    "properties": {
+     "lotId": {
+      "type": "integer",
+      "format": "int64",
+      "description": "스캔한 LOT(GET /logistics/pick-units 의 lotId). 품목은 이 LOT 에서 정한다",
+      "example": 1001
+     },
+     "unitCode": {
+      "type": "string",
+      "enum": [
+       "CART",
+       "PACKAGE"
+      ],
+      "description": "CART = 대차 적재 수량 · PACKAGE = 소포장",
+      "example": "PACKAGE"
+     },
+     "qty": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "description": "그 단위 하나의 수량(재고 단위). 소포장을 1로 넣으면 소포장이 없는 것으로 본다",
+      "example": 100
+     },
+     "packageUomId": {
+      "type": "integer",
+      "format": "int64",
+      "description": "소포장 단위(GET /mdm/uoms). PACKAGE 면 필수이고 CART 면 보내지 않는다",
+      "example": 1001
      }
     }
    },
