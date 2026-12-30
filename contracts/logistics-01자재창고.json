@@ -43947,7 +43947,7 @@
       "items": {
        "$ref": "#/components/schemas/DemandWorkOrder"
       },
-      "description": "품목 단위 지시서(pickingOrder.itemLevel)만 — 이 자재를 쓸 W/O. 집기 전에는 피킹 줄이 없어 품목에 싣는다. 정하는 규칙은 `PickingOrder.demandWorkOrders` 와 같다. 근거: 사용자 결정 2026-12-26"
+      "description": "품목 단위 지시서(pickingOrder.itemLevel)만 — 이 자재를 쓸 W/O. `pickingOrder.demandWorkOrders` 와 같으면 이 칸을 싣지 않는다 — 칸이 없으면 지시서의 값을 쓴다. 집기 전에는 피킹 줄이 없어 품목에 싣는다. 정하는 규칙은 `PickingOrder.demandWorkOrders` 와 같다. 근거: 사용자 결정 2026-12-26 · 2026-12-30(반복 빼기)"
      },
      "issuedQty": {
       "type": [
@@ -44015,6 +44015,7 @@
     "required": [
      "locationId",
      "locationCode",
+     "locationAlias",
      "qty"
     ],
     "properties": {
@@ -44024,6 +44025,13 @@
      },
      "locationCode": {
       "type": "string"
+     },
+     "locationAlias": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "위치 별칭 — 없으면 null 이고 화면은 locationCode 를 보인다. 뜻은 `PickingOrder.toLocation.locationAlias` 와 같다. 근거: 클라이언트 요청(사용자 승인 2026-12-30)"
      },
      "qty": {
       "type": "number",

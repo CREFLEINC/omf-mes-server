@@ -12,7 +12,7 @@ import { WholeLotFixture } from './support/whole-lot-fixture';
 
 const PREFIX = `WLG${randomUUID().slice(0, 6)}`;
 
-type Item = { plannedIssueQty: number; remainingQty: number; locations: { locationId: number; locationCode: string; qty: number }[] };
+type Item = { plannedIssueQty: number; remainingQty: number; locations: { locationId: number; locationCode: string; locationAlias: string | null; qty: number }[] };
 
 describe('통째 지시서 위치 안내·집을 재고 있음 (e2e)', () => {
   let app: INestApplication;
@@ -41,12 +41,13 @@ describe('통째 지시서 위치 안내·집을 재고 있음 (e2e)', () => {
     await fx.lot(s.l1, 'X', 30, '2026-10-02T00:00:00Z');
     await fx.lot(s.l2, 'X', 100, '2026-10-03T00:00:00Z');
     await fx.lot(s.l2, 'X', 100, '2026-10-04T00:00:00Z');
+    await prisma.location.update({ where: { location_id: s.l1.locationId }, data: { alias_name: '안내A열' } });
     const { orderId } = await fx.released(s.lineId, 'X50', 3);
 
     const before = await item(orderId);
     expect(before.locations).toEqual([
-      { locationId: Number(s.l1.locationId), locationCode: expect.any(String), qty: 130 },
-      { locationId: Number(s.l2.locationId), locationCode: expect.any(String), qty: 100 },
+      { locationId: Number(s.l1.locationId), locationCode: expect.any(String), locationAlias: '안내A열', qty: 130 },
+      { locationId: Number(s.l2.locationId), locationCode: expect.any(String), locationAlias: null, qty: 100 },
     ]);
     const preview = (await fx.preview(orderId).expect(200)).body;
     expect(before.plannedIssueQty).toBe(230);
