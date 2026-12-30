@@ -212,6 +212,8 @@ export class ItemService {
           ...optional('default_production_lot_size', lotSize),
           ...optional('default_package_uom_id', input.defaultPackageUomId),
           ...optional('default_package_count', input.defaultPackageCount),
+          // 관리웹에서 패키징 수량을 넣으면 PDA 가 바로 적은 소포장 크기는 옛 값이다.
+          ...(input.defaultPackageCount == null ? {} : { pick_package_qty: null, pick_package_uom_id: null }),
           ...optional('cart_load_qty', input.cartLoadQty),
           ...optional('name_ko', input.nameKo),
           ...optional('name_vi', input.nameVi),

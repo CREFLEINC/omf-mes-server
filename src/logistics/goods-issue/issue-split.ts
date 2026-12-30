@@ -219,15 +219,20 @@ export interface BagLot {
  */
 const MIN_BAG_SIZE = 10;
 
+export interface Bag { size: Prisma.Decimal; uomId: bigint | null }
+
 /** 소포장 크기와 그 단위 — 자재 LOT 만. LOT 에 적힌 봉지를 먼저 쓰고(라벨이 실물 봉지와 맞아야 한다), 없으면 품목 기본 크기. */
-export function bagOf(
-  lot: BagLot | undefined, master: ItemPackage | undefined, uomId: bigint,
-): { size: Prisma.Decimal; uomId: bigint | null } | null {
+export function packageOf(lot: BagLot | undefined, master: ItemPackage | undefined, uomId: bigint): Bag | null {
   if (lot?.lot_type_code !== MATERIAL_LOT) return null;
   const fromLot = lot.uom_id === uomId && lot.qty_per_package != null && lot.qty_per_package.greaterThan(0);
   const size = fromLot ? (lot.qty_per_package as Prisma.Decimal) : master?.stockUomId === uomId ? master.size : null;
-  if (size === null || size.lessThan(MIN_BAG_SIZE)) return null;
-  return { size, uomId: fromLot ? lot.package_uom_id : (master?.packageUomId ?? null) };
+  return size === null ? null : { size, uomId: fromLot ? lot.package_uom_id : (master?.packageUomId ?? null) };
+}
+
+/** 나눌 소포장. */
+export function bagOf(lot: BagLot | undefined, master: ItemPackage | undefined, uomId: bigint): Bag | null {
+  const bag = packageOf(lot, master, uomId);
+  return bag === null || bag.size.lessThan(MIN_BAG_SIZE) ? null : bag;
 }
 
 /** 소포장 크기 조각들 + 나머지 한 조각(소포장보다 작다). */
