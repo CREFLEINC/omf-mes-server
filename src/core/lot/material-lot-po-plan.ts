@@ -167,8 +167,16 @@ function sameLotRuns(lots: readonly PlannedLot[]): { lot: PlannedLot; count: num
 
 /** (공장·공급사·품목) 트랜잭션 자물쇠 — 같은 트랜잭션이 다시 잡아도 막히지 않아, 호출자가 먼저 잡고 미출력 수를 세도 된다. */
 export async function lockMaterialLotPlanWithin(tx: Tx, combo: { plantId: number; supplierId: number; itemId: number }): Promise<void> {
-  const key = `material-lot-po-plan:${String(combo.plantId)}:${String(combo.supplierId)}:${String(combo.itemId)}`;
-  await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))::text`;
+  await lockMaterialLotPlansWithin(tx, [combo]);
+}
+
+/** 여러 조합을 한 번에 — 키 순으로 잡아 조합이 겹치는 두 묶음이 서로 막지 않는다. */
+export async function lockMaterialLotPlansWithin(
+  tx: Tx, combos: readonly { plantId: number | bigint; supplierId: number | bigint; itemId: number | bigint }[],
+): Promise<void> {
+  const keys = [...new Set(combos.map((combo) =>
+    `material-lot-po-plan:${String(combo.plantId)}:${String(combo.supplierId)}:${String(combo.itemId)}`))].sort();
+  await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(k.key, 0))::text FROM unnest(${keys}::text[]) WITH ORDINALITY AS k(key, n) ORDER BY k.n`;
 }
 
 /** 기본값이 없어도(`NO_DEFAULT`·`NO_CONVERSION`) `lots` 가 있다 — 라인마다 LOT 하나. */

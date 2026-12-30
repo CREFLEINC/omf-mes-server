@@ -75,7 +75,7 @@ describe('reviseMaterialLotWithin', () => {
     await reviseMaterialLotWithin(client, 10n, revision());
     const sqls = (client.$queryRaw as jest.Mock).mock.calls.map(([strings]: [TemplateStringsArray]) => strings.join('?'));
     expect(sqls[0]).toContain('pg_advisory_xact_lock');
-    expect((client.$queryRaw as jest.Mock).mock.calls[0]).toContain('material-lot-po-plan:3:5:7');
+    expect((client.$queryRaw as jest.Mock).mock.calls[0]).toContainEqual(['material-lot-po-plan:3:5:7']);
     expect(sqls[1]).toContain('FOR UPDATE');
   });
 });

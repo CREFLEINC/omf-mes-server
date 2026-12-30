@@ -64,6 +64,13 @@ export interface HandoverEmitInput {
   repeatable?: boolean;
 }
 
+/** 한 요청이 같은 공장·종류로 세운 인계 알림 한 건 — 대상은 묶음 안에서 겹치지 않는다. */
+export type HandoverBatchItem = Pick<HandoverEmitInput, 'aggregateId' | 'values'>;
+
+export interface HandoverBatchInput extends Pick<HandoverEmitInput, 'alertTypeCode' | 'plantId' | 'aggregateTypeCode' | 'occurredAt'> {
+  items: readonly HandoverBatchItem[];
+}
+
 interface WriteInput {
   eventCode: string;
   title: string;
@@ -161,6 +168,31 @@ export class NotificationEmitter {
   }
 
   /**
+   * 인계 알림 여러 건을 한 번에 쓴다 — 건마다 `emitHandover` 를 부르면 왕복이 건수만큼 는다. 언제나 다시 알린다(`repeatable`) —
+   * 앞선 알림을 보지 않는다. 쓰다 실패하면 이 묶음의 알림이 모두 빠지고 업무는 이어 간다.
+   */
+  async emitHandoverBatch(tx: Tx, input: HandoverBatchInput): Promise<void> {
+    if (input.items.length === 0) return;
+    const type = handoverAlertType(input.alertTypeCode);
+    if (type === undefined) throw new Error(`인계 작업 종류 목록에 없는 코드입니다: ${input.alertTypeCode}`);
+    await this.guarded(tx, `${input.alertTypeCode} ${input.aggregateTypeCode} ${input.items.length}건`, async () => {
+      const decision = await this.decideHandover(tx, input);
+      const writes = input.items.map((item): WriteInput => ({
+        eventCode: input.alertTypeCode, title: type.name, aggregateTypeCode: input.aggregateTypeCode, aggregateId: item.aggregateId,
+        occurredAt: input.occurredAt, departmentId: null, values: item.values, priority: HANDOVER_PRIORITY, ...decision,
+      }));
+      const events = await tx.notification_event.createManyAndReturn({
+        data: writes.map(eventRow), select: { notification_event_id: true, aggregate_id: true },
+      });
+      if (decision.skipReason !== null) return;
+      const eventIdOf = new Map(events.map((event) => [event.aggregate_id, event.notification_event_id]));
+      const written = writes.map((write) => ({ eventId: eventIdOf.get(write.aggregateId) as bigint, input: write }));
+      await tx.notification.createMany({ data: written.flatMap((row) => noticeRows(row.eventId, row.input)) });
+      await this.queueZalo(tx, written);
+    }, undefined);
+  }
+
+  /**
    * 인계 알림 일을 SAVEPOINT 안에서 돌린다 — 실패하면 그 일만 되돌리고 `fallback` 을 낸다. 업무 트랜잭션은 이어 간다(SC-005).
    * 알림 값 모으기(대상 조회)도 이 안에서 한다 — 거기서 실패해도 업무를 실패시키지 않는다(FR-003). 겹쳐 불러도 된다.
    */
@@ -207,7 +239,7 @@ export class NotificationEmitter {
   /** 설정 없음·꺼짐 → `EVENT_DISABLED`, 활성 담당자 0 → `NO_RECIPIENTS` — 기존 건너뜀 값 그대로(FR-024). */
   private async decideHandover(
     tx: Tx,
-    input: HandoverEmitInput,
+    input: Pick<HandoverEmitInput, 'plantId' | 'alertTypeCode'>,
   ): Promise<{ skipReason: SkipReason | null; recipients: Recipient[]; zaloEnabled: boolean }> {
     const skip = (skipReason: SkipReason) => ({ skipReason, recipients: [], zaloEnabled: false });
     const setting = await tx.handover_alert_setting.findUnique({
@@ -226,41 +258,14 @@ export class NotificationEmitter {
 
   /** 사건·알림센터 알림·Zalo 대기 쓰기 — `emit`·`emitHandover` 가 함께 쓴다(수신자 판정만 다르다). */
   private async write(tx: Tx, input: WriteInput): Promise<EmitResult> {
-    const { skipReason, recipients, zaloEnabled } = input;
-    const created = await tx.notification_event.create({
-      data: {
-        event_type_code: input.eventCode,
-        aggregate_type_code: input.aggregateTypeCode,
-        aggregate_id: input.aggregateId,
-        occurred_at: input.occurredAt,
-        department_id: input.departmentId,
-        dispatch_status_code: skipReason === null ? 'NOTIFIED' : 'SKIPPED',
-        skip_reason_code: skipReason,
-        payload: {
-          ...input.refs,
-          ...input.values,
-          // 번호가 없어 Zalo 건을 만들지 않은 수신자 수 — 건이 없어 발송 이력(W-CO-13)이 따로 셀 수 없다(data-model §5).
-          ...(zaloEnabled ? { zaloSkippedNoPhone: recipients.filter((r) => r.phone_number === null).length } : {}),
-        } as Prisma.InputJsonObject,
-      },
-      select: { notification_event_id: true },
-    });
+    const { skipReason, recipients } = input;
+    const created = await tx.notification_event.create({ data: eventRow(input), select: { notification_event_id: true } });
     const eventId = created.notification_event_id;
     if (skipReason !== null) return { notificationEventId: eventId, skipReason, notificationCount: 0, zaloCount: 0 };
 
-    const message = notificationMessage(input.eventCode, input.values, input.occurredAt);
-    await tx.notification.createMany({
-      data: recipients.map((recipient) => ({
-        notification_event_id: eventId,
-        recipient_user_id: recipient.app_user_id,
-        title: input.title,
-        message,
-      })),
-    });
-    // 번호가 없는 수신자는 건을 만들지 않는다 — 알림센터는 이미 받았다(data-model §5).
-    const zaloTargets = zaloEnabled ? recipients.filter((r) => r.phone_number !== null) : [];
-    if (zaloTargets.length > 0) await this.queueZalo(tx, eventId, input, zaloTargets);
-    return { notificationEventId: eventId, skipReason: null, notificationCount: recipients.length, zaloCount: zaloTargets.length };
+    await tx.notification.createMany({ data: noticeRows(eventId, input) });
+    const zaloCount = await this.queueZalo(tx, [{ eventId, input }]);
+    return { notificationEventId: eventId, skipReason: null, notificationCount: recipients.length, zaloCount };
   }
 
   /** 알리지 않는 이유를 앞에서부터 본다. 비활성 수신자는 빼고 센다. */
@@ -301,24 +306,23 @@ export class NotificationEmitter {
    * `tracking_id` 가 `zd-{id}` 라 id 를 먼저 뽑는다 — 식별 칸이 `BY DEFAULT` 라 명시 id 를 받는다.
    * 템플릿 ID·연결 상태는 여기서 보지 않는다 — 러너가 보낼 때 판정해 건의 실패로 남긴다.
    */
-  private async queueZalo(tx: Tx, eventId: bigint, input: WriteInput, targets: Recipient[]): Promise<void> {
+  private async queueZalo(tx: Tx, written: readonly { eventId: bigint; input: WriteInput }[]): Promise<number> {
+    const targets = written.flatMap(({ eventId, input }) => zaloTargetsOf(input).map((target) => ({ eventId, input, target })));
+    if (targets.length === 0) return 0;
     const connection = await tx.zalo_connection.findUnique({
       where: { zalo_connection_id: ZALO_CONNECTION_ID },
       select: { param_max_length: true },
     });
-    const data = templateData(
-      input.eventCode,
-      input.values,
-      input.occurredAt,
-      connection?.param_max_length ?? DEFAULT_PARAM_MAX_LENGTH,
-      input.zaloValues,
-    );
+    const maxLength = connection?.param_max_length ?? DEFAULT_PARAM_MAX_LENGTH;
+    const dataOf = new Map(written.map(({ eventId, input }) => [
+      eventId, templateData(input.eventCode, input.values, input.occurredAt, maxLength, input.zaloValues),
+    ]));
     const ids = await tx.$queryRaw<{ id: bigint }[]>(Prisma.sql`
       SELECT nextval(pg_get_serial_sequence('app.zalo_delivery', 'zalo_delivery_id')) AS id
         FROM generate_series(1, ${targets.length}::int)
     `);
     await tx.zalo_delivery.createMany({
-      data: targets.map((target, index) => ({
+      data: targets.map(({ eventId, input, target }, index) => ({
         zalo_delivery_id: ids[index].id,
         notification_event_id: eventId,
         recipient_user_id: target.app_user_id,
@@ -326,12 +330,46 @@ export class NotificationEmitter {
         phone_number: target.phone_number as string,
         event_type_code: input.eventCode,
         department_id: input.departmentId,
-        template_data: data,
+        template_data: dataOf.get(eventId) as Prisma.InputJsonObject,
         tracking_id: `zd-${ids[index].id}`,
         expires_at: new Date(input.occurredAt.getTime() + ZALO_TTL_MS),
         priority: input.priority,
         ...(input.zaloNotBefore === undefined ? {} : { next_attempt_at: input.zaloNotBefore }),
       })),
     });
+    return targets.length;
   }
+}
+
+function eventRow(input: WriteInput): Prisma.notification_eventCreateManyInput {
+  return {
+    event_type_code: input.eventCode,
+    aggregate_type_code: input.aggregateTypeCode,
+    aggregate_id: input.aggregateId,
+    occurred_at: input.occurredAt,
+    department_id: input.departmentId,
+    dispatch_status_code: input.skipReason === null ? 'NOTIFIED' : 'SKIPPED',
+    skip_reason_code: input.skipReason,
+    payload: {
+      ...input.refs,
+      ...input.values,
+      // 번호가 없어 Zalo 건을 만들지 않은 수신자 수 — 건이 없어 발송 이력(W-CO-13)이 따로 셀 수 없다(data-model §5).
+      ...(input.zaloEnabled ? { zaloSkippedNoPhone: input.recipients.filter((r) => r.phone_number === null).length } : {}),
+    } as Prisma.InputJsonObject,
+  };
+}
+
+function noticeRows(eventId: bigint, input: WriteInput): Prisma.notificationCreateManyInput[] {
+  const message = notificationMessage(input.eventCode, input.values, input.occurredAt);
+  return input.recipients.map((recipient) => ({
+    notification_event_id: eventId,
+    recipient_user_id: recipient.app_user_id,
+    title: input.title,
+    message,
+  }));
+}
+
+/** 번호가 없는 수신자는 건을 만들지 않는다 — 알림센터는 이미 받았다(data-model §5). */
+function zaloTargetsOf(input: WriteInput): Recipient[] {
+  return input.zaloEnabled ? input.recipients.filter((r) => r.phone_number !== null) : [];
 }

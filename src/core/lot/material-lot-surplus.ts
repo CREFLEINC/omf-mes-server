@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 import { LotLifecycleService } from './lot-lifecycle.service';
 import { PREISSUED_LIFECYCLE, type Tx } from './lot-registry.service';
 import { voidMaterialLotsWithin } from './lot-registry-batch';
-import { lockMaterialLotPlanWithin } from './material-lot-po-plan';
+import { lockMaterialLotPlansWithin } from './material-lot-po-plan';
 
 export interface SurplusLine {
   purchaseOrderLineId: bigint;
@@ -27,8 +27,10 @@ const ZERO = new Prisma.Decimal(0);
  */
 export function surplusLotIds(lines: readonly SurplusLine[], lots: readonly SurplusLot[]): bigint[] {
   const picked: bigint[] = [];
+  const lotsByLine = new Map<bigint, SurplusLot[]>();
+  for (const lot of lots) lotsByLine.set(lot.purchaseOrderLineId, [...(lotsByLine.get(lot.purchaseOrderLineId) ?? []), lot]);
   for (const line of lines) {
-    const own = lots.filter((lot) => lot.purchaseOrderLineId === line.purchaseOrderLineId);
+    const own = lotsByLine.get(line.purchaseOrderLineId) ?? [];
     const remaining = Prisma.Decimal.max(ZERO, line.orderedQty.minus(line.receivedQty));
     let surplus = own.reduce((sum, lot) => sum.plus(lot.qty), ZERO).minus(remaining);
     for (const lot of own) {
@@ -53,8 +55,21 @@ export async function voidSurplusUnprintedLotsWithin(
   lineIds: readonly bigint[],
   at: Date,
 ): Promise<bigint[]> {
-  if (lineIds.length === 0) return [];
-  await lockMaterialLotPlanWithin(tx, { plantId: Number(combo.plantId), supplierId: Number(combo.supplierId), itemId: Number(combo.itemId) });
+  const voided = await voidSurplusLotsOfCombosWithin(tx, lifecycle, [{ ...combo, lineIds }], at);
+  return [...voided.values()].flat();
+}
+
+/** 조합 여럿을 한 번에 — 폐기한 LOT 을 P/O 라인마다 낸다. P/O 라인은 조합 하나에만 속한다. */
+export async function voidSurplusLotsOfCombosWithin(
+  tx: Tx,
+  lifecycle: LotLifecycleService,
+  combos: readonly { plantId: bigint; supplierId: bigint; itemId: bigint; lineIds: readonly bigint[] }[],
+  at: Date,
+): Promise<Map<bigint, bigint[]>> {
+  const allocated = combos.filter((combo) => combo.lineIds.length > 0);
+  const lineIds = allocated.flatMap((combo) => combo.lineIds);
+  if (lineIds.length === 0) return new Map();
+  await lockMaterialLotPlansWithin(tx, allocated);
   const ids = Prisma.join(lineIds.map((id) => Prisma.sql`${id}::bigint`));
   const [lines, lots] = await Promise.all([
     tx.$queryRaw<{ purchase_order_line_id: bigint; ordered_qty: Prisma.Decimal; received_qty: Prisma.Decimal }[]>`
@@ -75,7 +90,12 @@ export async function voidSurplusUnprintedLotsWithin(
     lines.map((row) => ({ purchaseOrderLineId: row.purchase_order_line_id, orderedQty: row.ordered_qty, receivedQty: row.received_qty })),
     lots.map((row) => ({ purchaseOrderLineId: row.purchase_order_line_id, lotId: row.lot_id, qty: row.initial_qty, unprinted: row.unprinted })),
   );
-  if (picked.length === 0) return [];
-  const outcomes = await voidMaterialLotsWithin(tx, lifecycle, picked, at);
-  return outcomes.filter((row) => row.voided).map((row) => row.lotId);
+  if (picked.length === 0) return new Map();
+  const lineOf = new Map(lots.map((row) => [row.lot_id, row.purchase_order_line_id]));
+  const voided = new Map<bigint, bigint[]>();
+  for (const { lotId, voided: done } of await voidMaterialLotsWithin(tx, lifecycle, picked, at)) {
+    const lineId = lineOf.get(lotId);
+    if (done && lineId !== undefined) voided.set(lineId, [...(voided.get(lineId) ?? []), lotId]);
+  }
+  return voided;
 }
