@@ -945,7 +945,7 @@ describe('피킹 출고가 원천 전표를 닫고 기출고를 올린다 (PICK-
     });
 
     it('소포장 조각이 상한 2,000 이면 된다 — LOT 하나가 봉지 800개인 품목이 막히던 자리', async () => {
-      // 소포장 10 = LOT 기본 크기 100 ÷ 패키징 10 → 20000 은 2,000 조각(10 미만 소포장은 나누지 않는다 · 사용자 결정 2026-12-21).
+      // 소포장 10 = LOT 기본 크기 100 ÷ 패키징 10 → 20000 은 2,000 조각.
       await prisma.item.update({
         where: { item_id: ids.item },
         data: { default_production_lot_size: 100, default_lot_storage_uom_id: ids.uom, default_package_count: 10, default_package_uom_id: ids.uom },
@@ -1228,6 +1228,15 @@ describe('피킹 출고가 원천 전표를 닫고 기출고를 올린다 (PICK-
         }
       }
 
+      async function withCart(cartLoadQty: number, run: () => Promise<void>): Promise<void> {
+        await prisma.item.update({ where: { item_id: ids.item }, data: { cart_load_qty: cartLoadQty } });
+        try {
+          await run();
+        } finally {
+          await prisma.item.update({ where: { item_id: ids.item }, data: { cart_load_qty: null } });
+        }
+      }
+
       function pickLine(orderId: bigint, lineId: bigint, pickedQty: number): request.Test {
         return request(app.getHttpServer())
           .post(`/api/logistics/picking-orders/${String(orderId)}/lines/${String(lineId)}:pick`)
@@ -1309,16 +1318,44 @@ describe('피킹 출고가 원천 전표를 닫고 기출고를 올린다 (PICK-
         expect(await bagAtSource(ids.lot)).toEqual({ onHand: 20, picked: 20 });
       }));
 
-      it('소포장이 10 미만이면 나누지 않는다 — 출고 때 낸 양을 한 LOT 으로 떼어 여러 번에 낸다 (사용자 결정 2026-12-21)', async () => withLotBag(5, 100, async () => {
+      it('소포장이 10 보다 작아도 소포장마다 나눈다', async () => withLotBag(5, 100, async () => {
         const { order, lines: [line] } = await releaseAndPick(100, 0);
+        const res = await pickLine(order, line, 12).expect(200);
+        expect(shape(res.body.pickedLots).map(([qty]) => qty)).toEqual([5, 5, 2]);
+      }));
 
+      it('대차로 나르는 품목은 소포장이 있어도 대차마다 나눈다 — 나머지도 새 번호 하나이고 소포장 정보는 없다', async () => withLotBag(25, 100, async () => withCart(24, async () => {
+        const { order, lines: [line] } = await releaseAndPick(100, 0);
+        const res = await pickLine(order, line, 50).expect(200);
+        expect(shape(res.body.pickedLots)).toEqual([[24, Number(ids.lot)], [24, Number(ids.lot)], [2, Number(ids.lot)]]);
+        expect((await bagsOf(line)).map((lot) => lot.qty_per_package)).toEqual([null, null, null]);
+      })));
+
+      it('대차 한 대보다 작은 LOT 을 다 집으면 원래 번호를 쓰고, 일부만 집으면 새 번호를 준다', async () => withLotBag(5, 20, async () => withCart(24, async () => {
+        const { order, lines: [line] } = await releaseAndPick(100, 0);
+        const some = await pickLine(order, line, 12).expect(200);
+        expect(shape(some.body.pickedLots)).toEqual([[12, Number(ids.lot)]]);
+        // 남은 8 을 다 집으면 원래 LOT 에 남은 것 전부라 나누지 않는다.
+        const all = await pickLine(order, line, 20).expect(200);
+        expect(shape(all.body.pickedLots)).toEqual([[8, null], [12, Number(ids.lot)]]);
+      })));
+
+      it('대차도 소포장도 없으면(소포장 크기 1 포함) 집은 양 전체가 새 번호 하나이고, 그 번호로 통째로만 낸다', async () => withLotBag(1, 100, async () => {
+        const { order, lines: [line] } = await releaseAndPick(100, 0);
         const res = await pickLine(order, line, 60).expect(200);
+        expect(shape(res.body.pickedLots)).toEqual([[60, Number(ids.lot)]]);
 
-        expect(shape(res.body.pickedLots)).toEqual([[60, null]]);
-        expect(await bagsOf(line)).toHaveLength(0);
-        expect((await issue(order, [line], 40).expect(201)).body.lines).toEqual([expect.objectContaining({ issueQty: 40, splitFromLotId: Number(ids.lot) })]);
-        await issue(order, [line], 20).expect(201);
+        const [piece] = await bagsOf(line);
+        const partial = await issueLots(order, [{ pickingLineId: line, lotId: piece.lot_id, qty: 40 }]).expect(400);
+        expect(partial.body.errors[0].message).toBe('피킹할 때 나눈 LOT 은 통째로만 출고할 수 있습니다. 출고 수량을 LOT 수량(60)과 같게 하세요.');
+        await issueLots(order, [{ pickingLineId: line, lotId: piece.lot_id, qty: 60 }]).expect(201);
         expect(await bagAtSource(ids.lot)).toEqual({ onHand: 40, picked: 0 });
+      }));
+
+      it('대차도 소포장도 없는 LOT 을 모두 집으면 원래 번호 그대로다', async () => withLotBag(1, 100, async () => {
+        const { order, lines: [line] } = await releaseAndPick(100, 0);
+        const res = await pickLine(order, line, 100).expect(200);
+        expect(shape(res.body.pickedLots)).toEqual([[100, null]]);
       }));
 
       describe('선반 재고가 모자라면 남은 양과 원인 하나를 알려 준다 (사용자 결정 2026-12-21)', () => {
@@ -1436,7 +1473,7 @@ describe('피킹 출고가 원천 전표를 닫고 기출고를 올린다 (PICK-
         const res = await pickLine(order, line, 20010).expect(400);
 
         expect(res.body.errors).toEqual([expect.objectContaining({
-          field: 'pickedQty', code: 'RANGE', message: '소포장(10)으로 나누면 2,000개가 넘습니다. 한 번에 집는 양을 줄여서 여러 번에 집으세요.',
+          field: 'pickedQty', code: 'RANGE', message: '10씩 나누면 2,000개가 넘습니다. 한 번에 집는 양을 줄여서 여러 번에 집으세요.',
         })]);
         expect(await bagsOf(line)).toHaveLength(0);
       }));

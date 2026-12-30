@@ -322,7 +322,14 @@ export async function postIssue(
   }
   await writeIssuedPieces(tx, header.goodsIssueId, lines, piecesOf, ledger, appUserId);
 
-  await settlePutawayTasks(tx, lines.map((line) => ({ lotId: line.lotId, locationId: line.sourceLocationId })), appUserId);
+  // 피킹 때 나눈 LOT 이 나가도 적치 지시는 원래 LOT(피킹 라인의 LOT)에 있다.
+  const pickedFrom = await tx.picking_line.findMany({
+    where: { picking_line_id: { in: lines.flatMap((line) => line.pickingLineId ?? []) } }, select: { lot_id: true, location_id: true },
+  });
+  await settlePutawayTasks(tx, [
+    ...lines.map((line) => ({ lotId: line.lotId, locationId: line.sourceLocationId })),
+    ...pickedFrom.map((line) => ({ lotId: line.lot_id, locationId: line.location_id })),
+  ], appUserId);
 }
 
 /**

@@ -182,9 +182,9 @@ describe('생산 창고 LOT 통째 — 표시·추천 (e2e)', () => {
     // 줄 피킹 지시서도 품목 요약을 싣는다(창고 POP P-06-05 · 사용자 결정 2026-12-25) — 위치 안내와 완료 기록은 통째 지시서만이다.
     expect(detail.body.items).toEqual([expect.objectContaining({ itemId: Number(fx.items.X), requestedQty: 50, pickedQty: 0, plannedIssueQty: 100, locations: [] })]);
     expect(detail.body.completion).toBeUndefined();
-    await fx.as(fx.http().post(`/api/logistics/picking-orders/${order.picking_order_id}/lines/${line.picking_line_id}:pick`).set('Idempotency-Key', randomUUID()), fx.pda)
+    const picked = await fx.as(fx.http().post(`/api/logistics/picking-orders/${order.picking_order_id}/lines/${line.picking_line_id}:pick`).set('Idempotency-Key', randomUUID()), fx.pda)
       .send({ pickedQty: 40, lotId: Number(a.lotId), businessDate: fx.today, occurredAt: new Date().toISOString() }).expect(200);
-    await fx.as(fx.http().post('/api/logistics/goods-issues').set('Idempotency-Key', randomUUID()), fx.pda).send(issueBody(order, line, 40)).expect(201);
+    await fx.as(fx.http().post('/api/logistics/goods-issues').set('Idempotency-Key', randomUUID()), fx.pda).send(issueBody(order, { ...line, lot_id: BigInt(picked.body.pickedLots[0].lotId) }, 40)).expect(201);
     const issued = await prisma.goods_issue_line.findFirstOrThrow({ where: { picking_line_id: line.picking_line_id } });
     expect(issued.lot_id).not.toBe(a.lotId);
     expect(workOrderId).toBeDefined();

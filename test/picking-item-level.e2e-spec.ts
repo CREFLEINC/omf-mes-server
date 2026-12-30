@@ -74,7 +74,7 @@ describe('품목 단위 피킹 (e2e)', () => {
 
     const second = await pick(order, large, 200);
     expect(second.body.lines.map((line: { pickedQty: number }) => line.pickedQty)).toEqual([30, 70]);
-    expect(await balance(large)).toEqual({ onHand: 200, picked: 70, available: 130 });
+    expect(await balance(large)).toEqual({ onHand: 130, picked: 0, available: 130 });
 
     const refused = await pick(order, large, 409);
     expect(refused.body).toMatchObject({ code: 'NO_REMAINING_NEED' });
@@ -93,7 +93,7 @@ describe('품목 단위 피킹 (e2e)', () => {
     expect(overStock.body.errors).toEqual([expect.objectContaining({ field: 'qty', code: 'NEGATIVE_BALANCE' })]);
     const overNeed = await pick(order, lot, 400, { qty: 66 });
     expect(overNeed.body.errors).toEqual([expect.objectContaining({ field: 'qty', code: 'RANGE', message: '남은 수량(65)보다 많이 집을 수 없습니다.' })]);
-    expect(await balance(lot)).toMatchObject({ picked: 35 });
+    expect(await balance(lot)).toMatchObject({ onHand: 25, picked: 0 });
     expect((await linesOf(order)).map((line) => [line.planned_qty.toNumber(), line.picked_qty.toNumber()])).toEqual([[35, 35]]);
   });
 
@@ -105,7 +105,7 @@ describe('품목 단위 피킹 (e2e)', () => {
 
     await expectOnceAfterFailure(prisma, () => send(`picking-orders/${order}:pick-item`, body).set('Idempotency-Key', key), 200, () => balance(lot));
 
-    expect(await balance(lot)).toMatchObject({ picked: 20 });
+    expect(await balance(lot)).toMatchObject({ onHand: 40, picked: 0 });
   });
 
   it('재고 없이 낸 지시서에서 나중에 들어온 LOT 을 집는다', async () => {
@@ -155,7 +155,7 @@ describe('품목 단위 피킹 (e2e)', () => {
     const order = await itemLevelOrder([{ item: 'X', qty: 20 }]);
     const [line] = (await pick(order, lot, 200)).body.lines;
 
-    const unpicked = await post(`${order}/lines/${line.pickingLineId}:unpick-lots`, { lotIds: [Number(lot)] }).expect(200);
+    const unpicked = await post(`${order}/lines/${line.pickingLineId}:unpick-lots`, { lotIds: [line.pickedLots[0].lotId] }).expect(200);
 
     expect(unpicked.body).toMatchObject({ pickingLineId: line.pickingLineId, pickedQty: 0 });
     const detail = await detailOf(order);
@@ -165,7 +165,7 @@ describe('품목 단위 피킹 (e2e)', () => {
     expect((await pick(order, lot, 200)).body.lines).toEqual([expect.objectContaining({ pickingLineId: line.pickingLineId, plannedQty: 20, pickedQty: 20 })]);
   });
 
-  it('소포장이 있는 자재는 대차 적재 수량이 있어도 소포장 LOT 으로 나누어 집고, 다시 찍으면 이어서 나눈다', async () => {
+  it('대차 적재 수량이 있는 자재는 소포장이 있어도 대차마다 나누어 집고, 다시 찍으면 이어서 나눈다', async () => {
     await prisma.item.update({ where: { item_id: fx.items.W }, data: { default_production_lot_size: 100, default_lot_storage_uom_id: fx.ids.uom, default_package_uom_id: fx.ids.uom, default_package_count: 10, cart_load_qty: 24 } });
     const lot = await fx.stock(mat, 'W', 100);
     const order = await itemLevelOrder([{ item: 'W', qty: 50 }]);
@@ -174,7 +174,7 @@ describe('품목 단위 피킹 (e2e)', () => {
     const [line] = (await pick(order, lot, 200)).body.lines;
 
     expect(line).toMatchObject({ plannedQty: 50, pickedQty: 50, lotId: Number(lot) });
-    expect(line.pickedLots.map((bag: { qty: number }) => bag.qty)).toEqual([10, 10, 10, 10, 10]);
+    expect(line.pickedLots.map((bag: { qty: number }) => bag.qty)).toEqual([20, 24, 6]);
     expect(await balance(lot)).toEqual({ onHand: 50, picked: 0, available: 50 });
   });
 
@@ -369,14 +369,14 @@ describe('품목 단위 피킹 (e2e)', () => {
 
   /** 아직 나가지 않은 집은 LOT 을 모두 출고한다. */
   async function issue(picked: request.Response): Promise<{ goodsIssueId: number }> {
-    type Line = { pickingLineId: number; itemId: number; uomId: number; locationId: number; pickedQty: number; issuedQty: number; lotId: number };
-    const lines = (picked.body.lines as Line[]).filter((line) => line.pickedQty > line.issuedQty);
+    type Line = { pickingLineId: number; itemId: number; uomId: number; locationId: number; pickedLots: { lotId: number; qty: number; issuedQty: number }[] };
+    const lines = (picked.body.lines as Line[]).flatMap((line) => line.pickedLots.filter((lot) => lot.qty > lot.issuedQty).map((lot) => ({ line, lot })));
     const res = await send('goods-issues', {
       ...moments(),
       issueTypeCode: 'PRODUCTION', sourceDocumentTypeCode: 'PICKING_ORDER', sourceDocumentId: picked.body.pickingOrder.pickingOrderId,
       sourceWarehouseId: Number(mat.warehouseId), issuedAt: new Date().toISOString(), postImmediately: true,
-      lines: lines.map((line) => ({
-        pickingLineId: line.pickingLineId, itemId: line.itemId, lotId: line.lotId, issueQty: line.pickedQty - line.issuedQty, uomId: line.uomId, sourceLocationId: line.locationId,
+      lines: lines.map(({ line, lot }) => ({
+        pickingLineId: line.pickingLineId, itemId: line.itemId, lotId: lot.lotId, issueQty: lot.qty - lot.issuedQty, uomId: line.uomId, sourceLocationId: line.locationId,
       })),
     }).expect(201);
     return res.body.goodsIssue;

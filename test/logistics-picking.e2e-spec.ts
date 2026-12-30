@@ -620,23 +620,24 @@ describe('피킹 지시 조회 2건 — 목록 · 상세 (e2e)', () => {
 
   it(':pick 이 balance 의 picked 를 올리고 available 을 내린다', async () => {
     const lotId = await makeLot('2027-04-30');
-    await stock(lotId);
+    // LOT 을 통째로 집어야 새 LOT 으로 나누지 않고 이 잔액에 집힘이 걸린다.
+    await stock(lotId, 10);
     const seeded = await insertPickingOrder([{ lotId }]);
 
-    await pick(seeded, 0, { pickedQty: 4 }).expect(200);
+    await pick(seeded, 0, { pickedQty: 10 }).expect(200);
 
     // ⭐ 코어의 중첩 `Prisma.sql`(`dimensionWhere`)이 실제 PG 에서 도는 첫 실증이다 —
     //    뷰 응답이 아니라 잔액 행을 되읽어 단언한다(리뷰 245 인계).
     const after = await balanceOf(lotId);
-    expect(after.picked_qty.toNumber()).toBe(4);
-    expect(Number(after.available_qty)).toBe(96);
-    expect(after.on_hand_qty.toNumber()).toBe(100);
+    expect(after.picked_qty.toNumber()).toBe(10);
+    expect(Number(after.available_qty)).toBe(0);
+    expect(after.on_hand_qty.toNumber()).toBe(10);
 
     // Δ<0 도 같은 길이다 — 줄이면 가용이 돌아온다.
     await pick(seeded, 0, { pickedQty: 1 }).expect(200);
     const reduced = await balanceOf(lotId);
     expect(reduced.picked_qty.toNumber()).toBe(1);
-    expect(Number(reduced.available_qty)).toBe(99);
+    expect(Number(reduced.available_qty)).toBe(9);
   });
 
   it('예약을 문 라인은 reserved 에서 picked 로 옮긴다', async () => {
@@ -745,14 +746,14 @@ describe('피킹 지시 조회 2건 — 목록 · 상세 (e2e)', () => {
    */
   it('M2 마디 — 피킹한 뒤 출고를 전기하면 picked 가 0 이고 on_hand 가 준다', async () => {
     const lotId = await makeLot('2027-11-30');
-    await stock(lotId);
+    await stock(lotId, 10);
     const seeded = await insertPickingOrder([{ lotId }]);
 
     await pick(seeded, 0, { pickedQty: 10 }).expect(200);
     const picked = await balanceOf(lotId);
     expect(picked.picked_qty.toNumber()).toBe(10);
     // 피킹분은 가용에서 빠져 있다 — 그대로 출고하면 손검사가 400 을 낸다(§3-5).
-    expect(Number(picked.available_qty)).toBe(90);
+    expect(Number(picked.available_qty)).toBe(0);
 
     const issued = await request(app.getHttpServer())
       .post('/api/logistics/goods-issues')
@@ -784,8 +785,8 @@ describe('피킹 지시 조회 2건 — 목록 · 상세 (e2e)', () => {
     const after = await balanceOf(lotId);
     // 소진이 손검사 «앞»에서 돌아 정상 출고가 400 이 되지 않았다(R-6).
     expect(after.picked_qty.toNumber()).toBe(0);
-    expect(after.on_hand_qty.toNumber()).toBe(90);
-    expect(Number(after.available_qty)).toBe(90);
+    expect(after.on_hand_qty.toNumber()).toBe(0);
+    expect(Number(after.available_qty)).toBe(0);
   });
 
   it('다른 LOT을 스캔해 피킹·출고하면 실제 LOT만 차감되고 계획 LOT은 보존된다', async () => {
@@ -796,10 +797,9 @@ describe('피킹 지시 조회 2건 — 목록 · 상세 (e2e)', () => {
     const seeded = await insertPickingOrder([{ lotId: plannedLot }]);
 
     await pick(seeded, 0, { pickedQty: 10, lotId }).expect(200);
-    const picked = await balanceOf(lotId);
-    expect(picked.picked_qty.toNumber()).toBe(10);
-    // 피킹분은 가용에서 빠져 있다 — 그대로 출고하면 손검사가 400 을 낸다(§3-5).
-    expect(Number(picked.available_qty)).toBe(90);
+    // 일부만 집어 새 LOT 으로 나뉘었다 — 그 LOT 으로 낸다.
+    const piece = await prisma.lot.findFirstOrThrow({ where: { source_type_code: 'PICKING_SPLIT', source_id: BigInt(seeded.pickingLineIds[0]) } });
+    expect((await balanceOf(Number(piece.lot_id))).picked_qty.toNumber()).toBe(10);
 
     const issued = await request(app.getHttpServer())
       .post('/api/logistics/goods-issues')
@@ -818,7 +818,7 @@ describe('피킹 지시 조회 2건 — 목록 · 상세 (e2e)', () => {
           {
             pickingLineId: seeded.pickingLineIds[0],
             itemId,
-            lotId,
+            lotId: Number(piece.lot_id),
             issueQty: 10,
             uomId,
             sourceLocationId: locationId,
@@ -829,7 +829,6 @@ describe('피킹 지시 조회 2건 — 목록 · 상세 (e2e)', () => {
     expect(issued.body.goodsIssue.statusCode).toBe('POSTED');
 
     const after = await balanceOf(lotId);
-    // 소진이 손검사 «앞»에서 돌아 정상 출고가 400 이 되지 않았다(R-6).
     expect(after.picked_qty.toNumber()).toBe(0);
     expect(after.on_hand_qty.toNumber()).toBe(90);
     expect(Number(after.available_qty)).toBe(90);
@@ -869,8 +868,8 @@ describe('피킹 지시 조회 2건 — 목록 · 상세 (e2e)', () => {
     expect(response.body.pickedQty).toBe(3);
     const lines = await prisma.picking_line.findMany({ where: { picking_order_id: BigInt(seeded.pickingOrderId) }, orderBy: { line_no: 'asc' } });
     expect(lines.map(l => [Number(l.lot_id), l.planned_qty.toNumber(), l.picked_qty.toNumber()])).toEqual([[firstLot, 4, 4], [nextLot, 6, 3]]);
-    expect((await balanceOf(firstLot)).picked_qty.toNumber()).toBe(4);
-    expect((await balanceOf(nextLot)).picked_qty.toNumber()).toBe(3);
+    expect((await balanceOf(firstLot)).on_hand_qty.toNumber()).toBe(96);
+    expect((await balanceOf(nextLot)).on_hand_qty.toNumber()).toBe(97);
   });
 
   it('대체 LOT 재고가 모자라면 기존 피킹·계획과 잔액을 모두 보존한다', async () => {

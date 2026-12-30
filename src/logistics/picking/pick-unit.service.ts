@@ -9,7 +9,7 @@ import { materialLotDefaultsOf } from '../../core/lot/material-lot-po-plan';
 import { PRODUCED_ITEM_TYPES, itemPackageOf } from '../../core/material-issue/package-rounding';
 import { siteToday } from '../../planning/routing/routing.service';
 import { PrismaService } from '../../prisma/prisma.service';
-import { packageOf } from '../goods-issue/issue-split';
+import { bagOf } from '../goods-issue/issue-split';
 import type { LogisticsWriteActor } from '../logistics-write-actor';
 
 type Tx = Prisma.TransactionClient;
@@ -153,8 +153,9 @@ const isCount = (count: Prisma.Decimal): boolean => count.isInteger() && count.g
 async function viewOf(db: Tx, lot: LotRow): Promise<{ pickUnit: PickUnitView; versionNo: number }> {
   const { item } = lot;
   const stored = itemPackageOf(item, await loadStockUomTable(db, [item.item_id], siteToday()));
-  const pack = packageOf(lot, stored === null ? undefined : { ...stored, stockUomId: item.base_uom_id }, item.base_uom_id);
-  const used = item.cart_load_qty === null && pack !== null && !pack.size.equals(1) ? pack : null;
+  const stockUomId = item.base_uom_id;
+  const cart = item.cart_load_qty;
+  const used = bagOf(lot, cart !== null ? { size: cart, stockUomId, packageUomId: null, cart: true } : stored === null ? undefined : { ...stored, stockUomId }, stockUomId);
   const uoms = await db.uom.findMany({
     where: { uom_id: { in: [used?.uomId, stored?.packageUomId].filter((id) => id != null) } }, select: { uom_id: true, uom_code: true },
   });
@@ -163,13 +164,13 @@ async function viewOf(db: Tx, lot: LotRow): Promise<{ pickUnit: PickUnitView; ve
     versionNo: item.version_no,
     pickUnit: {
       lotId: Number(lot.lot_id), lotNo: lot.lot_no, itemId: Number(item.item_id), uomCode: item.uom.uom_code,
-      unitCode: item.cart_load_qty !== null ? 'CART' : used === null ? 'NONE' : 'PACKAGE',
-      unitQty: (item.cart_load_qty ?? used?.size)?.toNumber() ?? null,
+      unitCode: cart !== null ? 'CART' : used === null ? 'NONE' : 'PACKAGE',
+      unitQty: used?.size.toNumber() ?? null,
       packageUomId: used?.uomId == null ? null : Number(used.uomId), packageUomCode: codeOf(used?.uomId),
       lotPackageQty: lot.uom_id === item.base_uom_id ? lot.qty_per_package?.toNumber() ?? null : null,
       itemPackageQty: stored?.size.toNumber() ?? null,
       itemPackageUomId: stored?.packageUomId == null ? null : Number(stored.packageUomId), itemPackageUomCode: codeOf(stored?.packageUomId),
-      itemCartLoadQty: item.cart_load_qty?.toNumber() ?? null,
+      itemCartLoadQty: cart?.toNumber() ?? null,
     },
   };
 }

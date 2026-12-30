@@ -143,6 +143,7 @@ function fake(seed: Seed = {}) {
     },
     // 적치 지시 정리(12-13 S-2)는 e2e 가 본다 — 남은 잔액을 다시 읽어야 판정된다.
     putaway_task: { findMany: async () => [] },
+    picking_line: { findMany: async () => [] },
     $queryRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
       raws.push({ sql: strings.join('?'), values });
       if (strings.join('').includes('FROM trace.lot')) {

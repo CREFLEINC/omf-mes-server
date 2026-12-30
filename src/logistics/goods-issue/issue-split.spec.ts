@@ -1,10 +1,10 @@
 import { Prisma } from '@prisma/client';
 
-import { itemPackages } from '../../core/material-issue/package-rounding';
+import { requestUnits } from '../../core/material-issue/package-rounding';
 import { goodsIssueLineView, type GoodsIssueLineRow } from './goods-issue-view';
 import { bagPieces, planPieces, type IssueSplitInput } from './issue-split';
 
-jest.mock('../../core/material-issue/package-rounding', () => ({ itemPackages: jest.fn() }));
+jest.mock('../../core/material-issue/package-rounding', () => ({ requestUnits: jest.fn() }));
 
 const d = (value: number) => new Prisma.Decimal(value);
 const nums = (pieces: Prisma.Decimal[]) => pieces.map((piece) => piece.toNumber());
@@ -34,7 +34,7 @@ describe('출고 분할 계획', () => {
 
   /** LOT 재고 `onHand` 중 `issueQty` 를 낼 때의 계획. `bag` 은 LOT 봉지 크기, `master` 는 품목 소포장 크기. */
   async function plan(opts: { onHand: number; issueQty: number; bag?: number; master?: number; source?: string; sourceId?: bigint; pickingLineId?: bigint }) {
-    jest.mocked(itemPackages).mockResolvedValue(
+    jest.mocked(requestUnits).mockResolvedValue(
       new Map(opts.master === undefined ? [] : [[ITEM, { size: d(opts.master), stockUomId: UOM, packageUomId: 9n }]]),
     );
     const tx = {

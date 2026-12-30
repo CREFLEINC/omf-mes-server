@@ -221,25 +221,25 @@ export const LOGISTICS_VI: Readonly<Record<string, string>> = {
   '보류된 LOT 은 생산 투입 출고할 수 없습니다.': 'LOT đang tạm giữ thì không xuất kho cho sản xuất được.',
   '정상이 아닌 LOT 은 생산 투입 출고할 수 없습니다(현재 상태: {0}).':
     'LOT không ở trạng thái bình thường thì không xuất kho cho sản xuất được (trạng thái hiện tại: {0}).',
-  '소포장({0}) 단위로 나누면 이 출고의 LOT 이 {1}개를 넘습니다. 품목의 LOT 기본 크기·패키징 수량을 확인하거나 나눠서 출고하세요.':
-    'Nếu chia theo gói nhỏ ({0}) thì lần xuất kho này có hơn {1} LOT. Hãy kiểm tra cỡ LOT mặc định và số lượng đóng gói của mặt hàng, hoặc chia ra nhiều lần xuất kho.',
-  // 피킹 때 나눈 소포장 출고(사용자 결정 2026-12-21)
-  '이 출고 목록에 없는 소포장입니다. 라벨을 다시 확인하세요.':
-    'Gói nhỏ này không có trong danh sách xuất kho này. Hãy kiểm tra lại nhãn.',
-  '소포장은 통째로만 출고할 수 있습니다. 출고 수량을 소포장 수량({0})과 같게 하세요.':
-    'Gói nhỏ chỉ xuất kho được nguyên gói. Hãy để số lượng xuất bằng số lượng của gói nhỏ ({0}).',
-  '이 자재는 소포장으로 나눠 두었습니다. 소포장에 붙은 라벨을 스캔하세요.':
-    'Vật tư này đã được chia thành gói nhỏ. Hãy quét nhãn dán trên gói nhỏ.',
+  '{0}씩 나누면 이 출고의 LOT 이 {1}개를 넘습니다. 품목의 대차 적재 수량·소포장을 확인하거나 나눠서 출고하세요.':
+    'Nếu chia mỗi LOT {0} thì lần xuất kho này có hơn {1} LOT. Hãy kiểm tra số lượng xếp lên xe đẩy và gói nhỏ của mặt hàng, hoặc chia ra nhiều lần xuất kho.',
+  // 피킹 때 나눈 LOT 출고(사용자 결정 2026-12-21 · 2026-12-30)
+  '이 출고 목록에 없는 LOT 입니다. 라벨을 다시 확인하세요.':
+    'LOT này không có trong danh sách xuất kho này. Hãy kiểm tra lại nhãn.',
+  '피킹할 때 나눈 LOT 은 통째로만 출고할 수 있습니다. 출고 수량을 LOT 수량({0})과 같게 하세요.':
+    'LOT đã chia khi lấy hàng chỉ xuất kho được nguyên LOT. Hãy để số lượng xuất bằng số lượng của LOT ({0}).',
+  '이 자재는 피킹할 때 새 번호로 나눠 두었습니다. 새로 붙인 라벨을 스캔하세요.':
+    'Vật tư này đã được chia sang số LOT mới khi lấy hàng. Hãy quét nhãn mới dán.',
   // 소포장 빼기(사용자 결정 2026-12-21) — 잘못 집은 것을 출고 전에 바로잡는다
   '이 줄에서 집은 자재가 아닙니다. 라벨을 다시 확인하세요.': 'Đây không phải vật tư đã lấy ở dòng này. Hãy kiểm tra lại nhãn.',
   '이미 출고한 자재는 뺄 수 없습니다.': 'Vật tư đã xuất kho thì không bỏ ra được.',
   '확정 전 출고에 들어 있는 자재는 뺄 수 없습니다. 그 출고에서 먼저 지우세요.':
     'Vật tư đang nằm trong phiếu xuất kho chưa xác nhận thì không bỏ ra được. Hãy xóa khỏi phiếu xuất kho đó trước.',
   '생산 창고 W/O 출고 지시서는 집기 취소로 빼세요.': 'Với phiếu xuất kho W/O của kho sản xuất, hãy bỏ ra bằng hủy lấy.',
-  '소포장으로 나눈 자재는 수량을 줄일 수 없습니다. 소포장 빼기를 쓰세요.':
-    'Vật tư đã chia thành gói nhỏ thì không giảm số lượng được. Hãy dùng chức năng bỏ gói nhỏ.',
-  '소포장({0})으로 나누면 {1}개가 넘습니다. 한 번에 집는 양을 줄여서 여러 번에 집으세요.':
-    'Chia theo gói nhỏ ({0}) sẽ vượt quá {1} gói. Hãy giảm số lượng lấy mỗi lần và lấy làm nhiều lần.',
+  '피킹할 때 나눈 자재는 수량을 줄일 수 없습니다. 나눈 LOT 을 골라 빼세요.':
+    'Vật tư đã chia khi lấy hàng thì không giảm số lượng được. Hãy chọn LOT đã chia để bỏ ra.',
+  '{0}씩 나누면 {1}개가 넘습니다. 한 번에 집는 양을 줄여서 여러 번에 집으세요.':
+    'Nếu chia mỗi LOT {0} thì sẽ vượt quá {1} LOT. Hãy giảm số lượng lấy mỗi lần và lấy làm nhiều lần.',
   // 선반 재고가 모자랄 때(사용자 결정 2026-12-21) — 원인 문장은 앞 두 문장의 마지막 값 자리에 들어가 따로 번역된다.
   '선반 재고가 모자랍니다. {0} 위치의 LOT {1}에서 {2}만큼 집으려 했지만 남은 양은 {3}입니다. {4}':
     'Tồn kho trên kệ không đủ. Định lấy {2} từ LOT {1} ở vị trí {0} nhưng chỉ còn {3}. {4}',

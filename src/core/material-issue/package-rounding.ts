@@ -45,7 +45,7 @@ export function itemPackageOf(item: ItemPackageDefaults, table: StockUomTable): 
  * ⭐ 입하 자동 LOT 이 쓰는 계산(`materialLotDefaultsOf`·`packageSizeOf`)을 그대로 쓴다 — 두 곳의 크기가 갈리면 요청 수량과
  *    입하된 봉지가 어긋난다. 기본값이 없거나 딱 나누어떨어지지 않는 품목은 결과에 넣지 않는다.
  */
-export async function itemPackages(
+async function itemPackages(
   db: Reader & Pick<Prisma.TransactionClient, 'item'>,
   itemIds: readonly bigint[],
   onDate: string,
@@ -76,7 +76,7 @@ export async function itemPackages(
 
 /**
  * 품목별 요청 단위 — 대차 적재 수량이 있으면 그 수량, 없으면 소포장(사용자 결정 2026-12-28).
- * ⛔ 피킹·출고의 LOT 분할은 `itemPackages` 를 쓴다 — 대차 수량이 섞이면 라벨과 LOT 이 봉지와 다르게 나뉜다.
+ * 피킹·출고의 LOT 분할도 이것을 쓴다(`bagOf` · 사용자 승인 2026-12-30) — 대차마다 라벨이 하나다.
  */
 export async function requestUnits(
   db: Parameters<typeof itemPackages>[0],

@@ -500,10 +500,12 @@ describe('재고 이동 조회 (e2e)', () => {
 
     await callPick(seeded, 4).expect(200);
 
+    // LOT 이 다른 위치에도 남아 있어 집은 4 가 새 LOT 으로 나뉜다.
     const balance = await prisma.inventory_balance.findFirstOrThrow({
-      where: { lot_id: lot, location_id: location2Id, inventory_status_code: 'AVAILABLE' },
+      where: { lot: { lot_relation_lot_relation_target_lot_idTolot: { some: { source_lot_id: lot } } }, location_id: location2Id, inventory_status_code: 'AVAILABLE' },
     });
     expect(balance.picked_qty.toNumber()).toBe(4);
+    expect(await onHand(lot, location2Id, 'AVAILABLE')).toBe(0);
   });
 
   it('⭐ 도착한 위치에서 같은 LOT 을 출고 확정한다', async () => {
@@ -1575,6 +1577,7 @@ describe('재고 이동 조회 (e2e)', () => {
       DELETE FROM inventory.inventory_balance
        WHERE warehouse_id IN (SELECT warehouse_id FROM mdm.warehouse WHERE warehouse_code LIKE '${PREFIX}%')`);
     await prisma.$executeRawUnsafe(`DELETE FROM mdm.worker WHERE worker_no LIKE '${PREFIX}%'`);
+    await prisma.$executeRawUnsafe(`DELETE FROM trace.lot_relation WHERE source_lot_id IN (SELECT lot_id FROM trace.lot WHERE lot_no LIKE '${PREFIX}%')`);
     await prisma.$executeRawUnsafe(`DELETE FROM trace.lot WHERE lot_no LIKE '${PREFIX}%'`);
     await prisma.$executeRawUnsafe(`DELETE FROM mdm.location WHERE location_code LIKE '${PREFIX}%'`);
     await prisma.$executeRawUnsafe(`DELETE FROM mdm.warehouse WHERE warehouse_code LIKE '${PREFIX}%'`);

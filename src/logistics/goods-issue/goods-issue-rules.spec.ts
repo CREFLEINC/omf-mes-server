@@ -326,6 +326,7 @@ function serviceStub(seed: Seed = {}) {
     },
     location: { findUniqueOrThrow: async () => ({ warehouse_id: BigInt(WAREHOUSE) }) },
     putaway_task: { findMany: async () => [] },
+    picking_line: { findMany: async () => [] },
     inventory_transaction_line: {
       findMany: async () => posted[0].lines.map((_, i) => ({ inventory_transaction_line_id: BigInt(i) })),
     },
