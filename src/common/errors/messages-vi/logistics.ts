@@ -306,9 +306,10 @@ export const LOGISTICS_VI: Readonly<Record<string, string>> = {
   '지금 작업 창고에서 보낸 이동만 취소할 수 있습니다.': 'Chỉ hủy được phiếu chuyển kho đã gửi từ kho làm việc hiện tại.',
   '창고가 지정된 기기에서만 취소할 이동을 볼 수 있습니다.': 'Chỉ máy đã gán kho mới xem được phiếu chuyển kho cần hủy.',
   'PDA 에서만 반출을 취소할 수 있습니다.': 'Chỉ hủy xuất chuyển kho được trên PDA.',
-  '일반 재고 이동만 취소할 수 있습니다.': 'Chỉ hủy được phiếu chuyển kho thông thường.',
+  '공장간 반송은 취소할 수 없습니다.': 'Không thể hủy lượt trả hàng giữa các nhà máy.',
   '이미 취소한 이동입니다.': 'Phiếu chuyển kho này đã hủy rồi.',
-  '받는 창고가 이미 받은 이동입니다. 받은 창고에서 다시 보내 주세요.': 'Kho nhận đã nhận phiếu chuyển kho này rồi. Hãy nhờ kho nhận gửi lại.',
+  '수령이 완료된 재고 이동은 취소할 수 없습니다. 재고를 되돌리려면 수령 창고에서 다시 이동 처리해 주세요.':
+    'Lượt chuyển kho đã nhận xong thì không hủy được. Để hoàn lại tồn kho, hãy chuyển lại từ kho nhận.',
   '분실 · 되돌림으로 처리했거나 결재 중인 이동은 취소할 수 없습니다.': 'Không hủy được phiếu chuyển kho đã xử lý mất hàng · trả lại hoặc đang chờ phê duyệt.',
   '보낸 창고가 취소한 이동입니다. 받을 수 없습니다.': 'Kho gửi đã hủy phiếu chuyển kho này. Không nhận được.',
   '보낸 창고가 취소한 이동입니다.': 'Kho gửi đã hủy phiếu chuyển kho này.',
