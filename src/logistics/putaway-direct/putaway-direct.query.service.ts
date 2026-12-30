@@ -87,8 +87,8 @@ export class PutawayDirectQueryService {
   }
 
   /** 적치 대기 LOT 의 판정 재료 — 아니면 404(없음)·409(이유 코드). */
-  async pendingFacts(plantId: bigint | null, lotId: bigint, db: PutawayDirectDb = this.prisma): Promise<PendingLotFacts> {
-    const { pending, refused } = await this.pendingLots(plantId, [lotId], db);
+  async pendingFacts(plantId: bigint | null, lotId: bigint): Promise<PendingLotFacts> {
+    const { pending, refused } = await this.pendingLots(plantId, [lotId]);
     const refusal = refused.get(lotId);
     if (refusal !== undefined) throw refusal;
     return pending[0];
