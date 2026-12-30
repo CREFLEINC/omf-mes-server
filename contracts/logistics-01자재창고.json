@@ -8062,6 +8062,113 @@
     }
    }
   },
+  "/logistics/purchase-order-lines:remaining-items": {
+   "get": {
+    "tags": [
+     "logistics"
+    ],
+    "summary": "입하 예정 — 공급사의 남은 품목 합계",
+    "description": "PDA 입하 예정(M-01-01)에서 공급사 하나를 고르면 그 공급사 P/O 의 남은 수량을 품목 · 단위마다 합쳐 한 번에 준다. 남은 라인의 기준과 조건의 뜻은 GET /logistics/purchase-order-lines 의 openOnly=true 와 같고, 조건은 세 목록에 똑같이 걸린다. 쪽 나눔 없음. 남은 라인이 없으면 세 목록이 모두 빈다. 단말은 PDA(MOBILE)만, 자기 공장만 — 단말 창고로는 거르지 않는다. 근거: 사용자 승인 2026-12-30",
+    "parameters": [
+     {
+      "name": "plantId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64",
+       "minimum": 1
+      },
+      "description": "공장",
+      "required": true
+     },
+     {
+      "name": "supplierId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64",
+       "minimum": 1
+      },
+      "description": "공급사",
+      "required": true
+     },
+     {
+      "name": "purchaseOrderId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64",
+       "minimum": 1
+      },
+      "description": "이 P/O 의 라인만"
+     },
+     {
+      "name": "expectedReceiptDateFrom",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "format": "date"
+      },
+      "description": "납기(헤더 expectedReceiptDate) 시작 — 포함"
+     },
+     {
+      "name": "expectedReceiptDateTo",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "format": "date"
+      },
+      "description": "납기 끝 — 포함"
+     },
+     {
+      "name": "overdueOnly",
+      "in": "query",
+      "schema": {
+       "type": "boolean",
+       "default": false
+      },
+      "description": "납기가 그 공장 현지 오늘보다 앞인 라인만. 납기 없는 발주는 지연이 아니다"
+     }
+    ],
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "남은 품목 합계",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PurchaseOrderRemainingItems"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패. 고쳐야 풀린다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — omf_session 쿠키가 없거나 유효하지 않다. 단말은 PDA(MOBILE)가 아니거나 다른 공장의 plantId 를 보냈다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/logistics/purchase-orders/{purchaseOrderId}": {
    "parameters": [
     {
@@ -34085,6 +34192,109 @@
       "$ref": "#/components/schemas/MaterialShortageFields"
      }
     ]
+   },
+   "PurchaseOrderRemainingItems": {
+    "type": "object",
+    "required": [
+     "items",
+     "purchaseOrders",
+     "erpStorageLocationCodes"
+    ],
+    "properties": {
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/PurchaseOrderRemainingItem"
+      },
+      "description": "납기(없으면 뒤) → 발주번호 → 라인번호 순으로 처음 나온 차례"
+     },
+     "purchaseOrders": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/PurchaseOrderRemainingItemCount"
+      },
+      "description": "남은 라인이 있는 P/O 만. 납기(없으면 뒤) → 발주번호 순"
+     },
+     "erpStorageLocationCodes": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "남은 라인의 ERP 입고창고(SL_CD), 중복 없이. 창고가 없는 라인(MES 에서 만든 P/O)은 나타나지 않는다",
+      "example": [
+       "S530"
+      ]
+     }
+    }
+   },
+   "PurchaseOrderRemainingItem": {
+    "description": "품목 · 단위 하나의 남은 수량. 같은 품목이라도 단위가 다르면 줄이 나뉜다 — 그때 모자란 양은 두 줄에 같은 값이 실린다",
+    "allOf": [
+     {
+      "type": "object",
+      "required": [
+       "itemId",
+       "itemCode",
+       "itemName",
+       "uomId",
+       "uomCode",
+       "remainingQty"
+      ],
+      "properties": {
+       "itemId": {
+        "type": "integer",
+        "format": "int64",
+        "example": 1001
+       },
+       "itemCode": {
+        "type": "string",
+        "example": "RM-001"
+       },
+       "itemName": {
+        "type": "string",
+        "example": "판재"
+       },
+       "uomId": {
+        "type": "integer",
+        "format": "int64",
+        "example": 1001
+       },
+       "uomCode": {
+        "type": "string",
+        "example": "KG"
+       },
+       "remainingQty": {
+        "type": "number",
+        "minimum": 0,
+        "description": "남은 라인의 발주 − 누적 입하를 더한 값. 0 인 품목은 싣지 않는다",
+        "example": 160
+       }
+      }
+     },
+     {
+      "$ref": "#/components/schemas/MaterialShortageFields"
+     }
+    ]
+   },
+   "PurchaseOrderRemainingItemCount": {
+    "type": "object",
+    "required": [
+     "purchaseOrderId",
+     "remainingItemCount"
+    ],
+    "properties": {
+     "purchaseOrderId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "remainingItemCount": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "남은 품목 수 — 같은 품목 · 단위는 여러 라인이어도 1",
+      "example": 3
+     }
+    }
    },
    "ReceivingInboundLot": {
     "type": "object",
