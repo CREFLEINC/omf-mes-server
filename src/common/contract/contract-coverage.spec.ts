@@ -240,7 +240,8 @@ describe('계약 커버리지', () => {
     // 사출 필요량 표 GET /planning/part-requirements(사용자 승인 2026-12-29): 769 → 770.
     // P/O 없는 수량 확인 POST /logistics/inbound-lots/{inboundLotId}:confirm-unallocated(사용자 승인 2026-12-29): 770 → 771.
     // 사출기 나눠 맡기기 POST /planning/part-requirements:distribute(사용자 승인 2026-12-29): 771 → 772.
-    expect(registry.size).toBe(773);
+    // 입하 예정 남은 품목 합계 GET /logistics/purchase-order-lines:remaining-items(사용자 승인 2026-12-30): 773 → 774.
+    expect(registry.size).toBe(774);
     expect(implemented).toBeLessThanOrEqual(registry.size);
   });
 });
