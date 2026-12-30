@@ -27,6 +27,7 @@ import { InboundLotController } from './inbound-lot/inbound-lot.controller';
 import { INBOUND_LOT_AUTO_CLOSE_LEASE, InboundLotAutoCloseRunner } from './inbound-lot/inbound-lot-auto-close.runner';
 import { INBOUND_LOT_AUTO_FINALIZE_LEASE, InboundLotAutoFinalizeRunner } from './inbound-lot/inbound-lot-auto-finalize.runner';
 import { InboundLotCloseService } from './inbound-lot/inbound-lot-close';
+import { InboundLotCloseBulkService } from './inbound-lot/inbound-lot-close-bulk';
 import { InboundLotReopenService } from './inbound-lot/inbound-lot-reopen.service';
 import { InboundLotAllocationService } from './inbound-lot/inbound-lot-allocation.service';
 import { InboundLotReplacementService } from './inbound-lot/inbound-lot-replacement.service';
@@ -256,6 +257,7 @@ import { TransferDispatchCancelService } from './stock-transfer/transfer-dispatc
     InboundLotLotsService,
     InboundLotQueryService,
     InboundLotCloseService,
+    InboundLotCloseBulkService,
     InboundLotReopenService,
     InboundLotSplitService,
     InboundLotAllocationService,

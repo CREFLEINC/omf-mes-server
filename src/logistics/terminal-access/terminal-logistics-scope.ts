@@ -165,6 +165,11 @@ export async function assertTerminalLogisticsScope(
     case 'PATCH /logistics/inbound-lots/{inboundLotId}/lots/supplier-lot-no': await inboundLot(p.inboundLotId); break;
     // 본문에 공장이 없다(단말 공장) — `lots[].lotId` 는 아래 본문 자원 검사가 공장을 본다.
     case 'POST /logistics/inbound-lots:receive': break;
+    case 'POST /logistics/inbound-lots:close-receipt': {
+      const lotIds = new Set((Array.isArray(b.inboundLots) ? b.inboundLots : []).map((row) => id(object(row).inboundLotId)));
+      if (await prisma.inbound_lot.count({ where: { inbound_lot_id: { in: [...lotIds] }, plant_id: plant } }) !== lotIds.size) throw denied();
+      break;
+    }
     case 'GET /logistics/material-issue-requests':
     case 'GET /logistics/material-issue-requests/free-stock':
     case 'POST /logistics/replenishment-requests':
