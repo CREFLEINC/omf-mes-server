@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client';
 
 import { ContractException } from '../../common/errors';
-import { inspectionPlanMissing, resolveInspectionPlanVersion } from './inspection-plan-version';
+import { findInspectionPlanVersions, inspectionPlanMissing, resolveInspectionPlanVersion } from './inspection-plan-version';
 
 type Row = { id: bigint; plan?: bigint; version?: number };
 
@@ -57,5 +57,17 @@ describe('inspectionPlanMissing — 기준 없는 품목은 생략 (omf-all-arou
     ['둘 이상이면 거짓(없는 것이 아니다)', new Map([[10, [1n, 3n]]]), false],
   ])('%s', async (_label, byItem, expected) => {
     await expect(inspectionPlanMissing(stub(byItem).tx, 'IQC', 10, '2026-10-16')).resolves.toBe(expected);
+  });
+});
+
+describe('findInspectionPlanVersions — 품목 여럿을 한 번에', () => {
+  it('품목마다 하나로 정해진 버전만 낸다 — 한 기준은 최신 버전, 기준이 둘이거나 없는 품목은 맵에 없다', async () => {
+    const row = (item: bigint, plan: bigint, version: number, id: bigint) =>
+      ({ inspection_plan_version_id: id, inspection_plan_id: plan, plan_version: version, inspection_plan: { item_id: item } });
+    const findMany = jest.fn().mockResolvedValue([row(10n, 1n, 1, 100n), row(10n, 1n, 2, 101n), row(20n, 2n, 1, 200n), row(20n, 3n, 1, 300n)]);
+    const tx = { inspection_plan_version: { findMany } } as unknown as Prisma.TransactionClient;
+
+    await expect(findInspectionPlanVersions(tx, 'IQC', [10n, 20n, 30n, 10n], '2026-10-16')).resolves.toEqual(new Map([[10n, 101n]]));
+    expect(findMany).toHaveBeenCalledTimes(1);
   });
 });

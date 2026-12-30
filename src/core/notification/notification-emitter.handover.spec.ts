@@ -22,6 +22,12 @@ function fake(seed: { existing?: boolean; setting?: { is_enabled: boolean; zalo_
         written.events.push(a.data);
         return { notification_event_id: 901n };
       },
+      createManyAndReturn: async (a: Args) => {
+        if (seed.failOn === 'event') throw new Error('주입한 실패');
+        written.events.push(...a.data);
+        // 넣은 순서와 다르게 돌려준다 — 대상으로 짝지어야 한다.
+        return a.data.map((row: Args) => ({ notification_event_id: 900n + row.aggregate_id, aggregate_id: row.aggregate_id })).reverse();
+      },
     },
     handover_alert_setting: {
       findUnique: async (a: Args) => {
@@ -151,5 +157,37 @@ describe('NotificationEmitter.emitHandover', () => {
     await emitter.emitHandover(tx, input());
 
     expect(written.sql).toEqual(['SAVEPOINT handover_alert', 'RELEASE SAVEPOINT handover_alert']);
+  });
+});
+
+describe('NotificationEmitter.emitHandoverBatch', () => {
+  const emitter = new NotificationEmitter();
+  const batch = {
+    alertTypeCode: 'PUTAWAY_PENDING', plantId: 5n, aggregateTypeCode: 'INBOUND_LOT' as const, occurredAt: OCCURRED,
+    items: [1n, 2n].map((aggregateId) => ({ aggregateId, values: { inbound_lot_no: `IL-${aggregateId}`, item: '자재', lot_count: 1, actor: '작업자' } })),
+  };
+
+  it('설정은 한 번만 읽고, 알림센터·Zalo 가 자기 사건의 번호와 문구를 갖는다', async () => {
+    const { tx, written } = fake({ setting: { is_enabled: true, zalo_enabled: true, users: [PHONE, NO_PHONE] } });
+    await emitter.emitHandoverBatch(tx, batch);
+
+    expect(written.settingWhere).toHaveLength(1);
+    expect(written.notifications.map((row) => [row.notification_event_id, row.recipient_user_id, row.message.split(' ')[0]])).toEqual([
+      [901n, 1n, 'IL-1'], [901n, 2n, 'IL-1'], [902n, 1n, 'IL-2'], [902n, 2n, 'IL-2'],
+    ]);
+    expect(written.deliveries.map((row) => [row.notification_event_id, row.tracking_id, row.template_data.inbound_lot_no])).toEqual([
+      [901n, 'zd-700', 'IL-1'], [902n, 'zd-701', 'IL-2'],
+    ]);
+  });
+
+  it('꺼져 있으면 사건마다 SKIPPED 만 남고, 쓰다 실패하면 던지지 않고 되돌린다', async () => {
+    const off = fake({ setting: null });
+    await emitter.emitHandoverBatch(off.tx, batch);
+    expect(off.written.events.map((row) => row.skip_reason_code)).toEqual(['EVENT_DISABLED', 'EVENT_DISABLED']);
+    expect(off.written.notifications).toEqual([]);
+
+    const broken = fake({ failOn: 'event', setting: { is_enabled: true, zalo_enabled: true, users: [PHONE] } });
+    await expect(emitter.emitHandoverBatch(broken.tx, batch)).resolves.toBeUndefined();
+    expect(broken.written.sql).toEqual(['SAVEPOINT handover_alert', 'ROLLBACK TO SAVEPOINT handover_alert']);
   });
 });

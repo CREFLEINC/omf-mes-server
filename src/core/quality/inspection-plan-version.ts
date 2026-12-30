@@ -53,6 +53,25 @@ export async function findInspectionPlanVersion(
   return plans.length === 1 ? plans[0] : null;
 }
 
+/** `findInspectionPlanVersion` 을 품목 여럿에 한 번에 — 하나로 정해지지 않는 품목은 맵에 없다. */
+export async function findInspectionPlanVersions(
+  tx: Prisma.TransactionClient,
+  inspectionTypeCode: string,
+  itemIds: readonly bigint[],
+  effectiveDate: string,
+): Promise<Map<bigint, bigint>> {
+  const rows = await tx.inspection_plan_version.findMany({
+    where: validPlanWhere(inspectionTypeCode, { in: [...new Set(itemIds)] }, effectiveDate),
+    select: { ...PLAN_VERSION_SELECT, inspection_plan: { select: { item_id: true } } },
+  });
+  const byItem = new Map<bigint, bigint[]>();
+  for (const row of latestPerPlan(rows)) {
+    const itemId = row.inspection_plan.item_id as bigint;
+    byItem.set(itemId, [...(byItem.get(itemId) ?? []), row.inspection_plan_version_id]);
+  }
+  return new Map([...byItem].flatMap(([itemId, versions]) => (versions.length === 1 ? [[itemId, versions[0]] as const] : [])));
+}
+
 /**
  * 출하(OQC)용 — 품목 전용 기준이 없으면 `null`(그 의뢰는 생략 · omf-all-around#366), 하나면 그 버전, 둘 이상이면 400 이다.
  */
@@ -148,22 +167,24 @@ async function candidatePlanVersions(
   itemId: number,
   effectiveDate: string,
 ): Promise<bigint[]> {
+  const rows = await tx.inspection_plan_version.findMany({
+    where: validPlanWhere(inspectionTypeCode, itemId, effectiveDate),
+    select: PLAN_VERSION_SELECT,
+  });
+  return latestPerPlan(rows).map((plan) => plan.inspection_plan_version_id);
+}
+
+const PLAN_VERSION_SELECT = { inspection_plan_version_id: true, inspection_plan_id: true, plan_version: true } as const;
+
+/** 품목 전용 기준만 본다 — 「전 품목 공통」 기준(품목 칸이 빈 기준)은 쓰지 않는다(omf-all-around#366). */
+function validPlanWhere(
+  inspectionTypeCode: string, itemId: number | { in: bigint[] }, effectiveDate: string,
+): Prisma.inspection_plan_versionWhereInput {
   const date = day('businessDate', effectiveDate);
-  const find = (planItemId: number | null) =>
-    tx.inspection_plan_version.findMany({
-      where: {
-        status_code: 'CONFIRMED',
-        effective_from: { lte: date },
-        OR: [{ effective_to: null }, { effective_to: { gte: date } }],
-        inspection_plan: {
-          item_id: planItemId,
-          inspection_type_code: inspectionTypeCode,
-          is_active: true,
-        },
-      },
-      select: { inspection_plan_version_id: true, inspection_plan_id: true, plan_version: true },
-    }).then(latestPerPlan);
-  // 품목 전용 기준만 본다 — 「전 품목 공통」 기준(품목 칸이 빈 기준)은 쓰지 않는다(omf-all-around#366).
-  const plans = await find(itemId);
-  return plans.map((plan) => plan.inspection_plan_version_id);
+  return {
+    status_code: 'CONFIRMED',
+    effective_from: { lte: date },
+    OR: [{ effective_to: null }, { effective_to: { gte: date } }],
+    inspection_plan: { item_id: itemId, inspection_type_code: inspectionTypeCode, is_active: true },
+  };
 }

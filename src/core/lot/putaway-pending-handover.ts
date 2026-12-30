@@ -22,21 +22,36 @@ export class PutawayPendingNotifier {
   constructor(private readonly emitter: NotificationEmitter) {}
 
   async inboundLot(tx: Tx, inboundLotId: bigint, actor: PutawayPendingActor): Promise<void> {
-    await this.emitter.guarded(tx, `PUTAWAY_PENDING INBOUND_LOT ${inboundLotId}`, async () => {
-      const inbound = await tx.inbound_lot.findUniqueOrThrow({
-        where: { inbound_lot_id: inboundLotId },
-        select: { inbound_lot_no: true, plant_id: true, item: { select: { item_code: true, item_name: true } } },
+    await this.inboundLots(tx, [inboundLotId], actor);
+  }
+
+  /** 여러 입하 LOT — 적치할 LOT 이 없는 입하 LOT 은 빠진다. 알림 담당자가 공장마다라 공장별로 낸다. */
+  async inboundLots(tx: Tx, inboundLotIds: readonly bigint[], actor: PutawayPendingActor): Promise<void> {
+    if (inboundLotIds.length === 0) return;
+    await this.emitter.guarded(tx, `PUTAWAY_PENDING INBOUND_LOT ${inboundLotIds.join(',').slice(0, 200)}`, async () => {
+      const counts = await tx.lot.groupBy({
+        by: ['inbound_lot_id'], where: { inbound_lot_id: { in: [...inboundLotIds] }, status_code: { in: PUTTABLE } }, _count: { _all: true },
       });
-      const lotCount = await tx.lot.count({ where: { inbound_lot_id: inboundLotId, status_code: { in: PUTTABLE } } });
-      if (lotCount === 0) return;
-      await this.emitter.emitHandover(tx, {
-        alertTypeCode: 'PUTAWAY_PENDING', plantId: inbound.plant_id, aggregateTypeCode: 'INBOUND_LOT', aggregateId: inboundLotId,
-        occurredAt: new Date(), repeatable: true,
-        values: {
-          inbound_lot_no: inbound.inbound_lot_no, item: `${inbound.item.item_code} ${inbound.item.item_name}`,
-          lot_count: lotCount, actor: await actorName(tx, actor),
-        },
+      if (counts.length === 0) return;
+      const countOf = new Map(counts.map((row) => [row.inbound_lot_id, row._count._all]));
+      const inbounds = await tx.inbound_lot.findMany({
+        where: { inbound_lot_id: { in: counts.map((row) => row.inbound_lot_id as bigint) } },
+        select: { inbound_lot_id: true, inbound_lot_no: true, plant_id: true, item: { select: { item_code: true, item_name: true } } },
+        orderBy: { inbound_lot_id: 'asc' },
       });
+      const name = await actorName(tx, actor);
+      for (const plantId of new Set(inbounds.map((row) => row.plant_id))) {
+        await this.emitter.emitHandoverBatch(tx, {
+          alertTypeCode: 'PUTAWAY_PENDING', plantId, aggregateTypeCode: 'INBOUND_LOT', occurredAt: new Date(),
+          items: inbounds.filter((row) => row.plant_id === plantId).map((row) => ({
+            aggregateId: row.inbound_lot_id,
+            values: {
+              inbound_lot_no: row.inbound_lot_no, item: `${row.item.item_code} ${row.item.item_name}`,
+              lot_count: countOf.get(row.inbound_lot_id), actor: name,
+            },
+          })),
+        });
+      }
     }, undefined);
   }
 
