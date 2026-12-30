@@ -64,6 +64,11 @@ export function assertUpdated(
   }
 }
 
+/** 던지지 않고 건별 결과로 모으는 자리(여러 건 쓰기)가 쓴다 — `assertUpdated` 와 같은 오류다. */
+export function versionConflict(): ConflictException {
+  return new ConflictException('user', MESSAGE.user);
+}
+
 const MESSAGE: Record<ConflictCause, string> = {
   user: '다른 사용자가 먼저 저장했습니다. 다시 불러온 뒤 저장하세요.',
   erpSync: '기간계 재동기화가 같은 자료를 갱신했습니다. 다시 불러온 뒤 저장하세요.',

@@ -1,7 +1,7 @@
 export {
   ETAG_HEADER,
   IF_MATCH_HEADER,
-  assertUpdated,
+  assertUpdated, versionConflict,
   ifMatchVersion,
   parseIfMatch,
   rememberIfMatch,
