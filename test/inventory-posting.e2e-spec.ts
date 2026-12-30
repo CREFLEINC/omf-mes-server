@@ -504,6 +504,19 @@ describe('재고 posting (실 DB)', () => {
       expect(Number((await lineOf(results[1].inventoryTransactionId)).to_qty_after_transaction)).toBe(4);
     });
 
+    it('postMany 가 만들고 더한 잔고 행은 post 가 만들고 더한 것과 같다', async () => {
+      const [one, many] = [await makeEndpoint(businessUnitId, BigInt(plantId), 'ROW1', 'NORMAL'), await makeEndpoint(businessUnitId, BigInt(plantId), 'ROWN', 'NORMAL')];
+      const rowOf = (to: PostingEndpoint) => prisma.inventory_balance.findFirstOrThrow({
+        where: { location_id: BigInt(to.locationId), item_id: BigInt(itemId) },
+        select: { version_no: true, on_hand_qty: true, available_qty: true, last_transaction_at: true, uom_id: true, lot_id: true, owner_partner_id: true },
+      });
+      for (const qty of [4, 3]) {
+        await run(receipt(one, qty));
+        await runMany([receipt(many, qty), receipt(hereB, 1)]);
+        expect(await rowOf(many)).toEqual(await rowOf(one));
+      }
+    });
+
     it('이미 전기된 멱등 키는 건너뛰고 alreadyPosted 로 돌려준다', async () => {
       const first = receipt(hereB, 2);
       const done = await run(first);

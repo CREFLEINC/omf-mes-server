@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client';
 
-import { InventoryPostingService } from '../../core/inventory-posting';
+import { InventoryPostingService, PostingEndpoint, PostingInput } from '../../core/inventory-posting';
 import { erpProductOrders } from '../../core/lot';
 import { inProcessSourcesWithin } from './in-process-source';
 import { assertProducedQtyWithin } from './produced-qty-limit';
@@ -23,7 +23,7 @@ import { assertProducedQtyWithin } from './produced-qty-limit';
 /** 원장 한 줄의 «성격». 계약이 넷으로 닫았다 — 늘리려면 계약을 고친다. */
 const SOURCE_DOCUMENT_TYPE = 'GOODS_RECEIPT';
 /** 생성과 전기가 같은 순간이라 `REGISTERED` 로 머무는 자리가 없다. */
-const POSTED = 'POSTED';
+export const POSTED = 'POSTED';
 const PUTAWAY_PENDING = 'PENDING';
 const PRODUCT_RECEIPT = 'PRODUCT';
 /**
@@ -131,37 +131,9 @@ export async function postReceipt(
   }
 
   // ⛔ 재고를 바꾸는 유일한 길이다 — 도메인이 `inventory_balance` 를 직접 쓰지 않는다.
-  //    전표 번호를 그대로 원장 번호로 쓴다: 채번이 하나면 두 표를 사람이 맞대 볼 수 있다.
   const posted = await posting.post(tx, {
-    businessDate: input.businessDate,
-    // ⛔ 영업일은 클라이언트가 보낸 값이다(C-8). `occurredAt` 은 그것과 «다른» 축 —
-    //    실제로 일어난 시각이라 입고 일시를 그대로 쓴다.
-    occurredAt: new Date(input.receiptDatetime),
-    transactionTypeCode: SOURCE_DOCUMENT_TYPE,
-    transactionNo: receiptNo,
-    statusCode: POSTED,
-    plantId: input.plantId,
-    sourceDocumentTypeCode: SOURCE_DOCUMENT_TYPE,
-    sourceDocumentId: Number(receipt.goods_receipt_id),
-    idempotencyKey: `${SOURCE_DOCUMENT_TYPE}:${receiptNo}`,
-    createdBy: appUserId,
+    ...postingInputOf(input, receipt.goods_receipt_id, receiptNo, appUserId, sources),
     ...((await awayFromErpWarehouse(tx, input)) ? { erpMove: true } : {}),
-    // 도착지만 있고 출발지가 없다 — 그것이 「들어왔다」의 표현이다(원장은 유형 표를 두지 않는다).
-    // 재공에 있던 LOT 만 출발지(재공)가 있다 — 「재공에서 창고로 옮겼다」.
-    lines: input.lines.map((line, index) => ({
-      ...(sources[index] === undefined ? {} : { from: sources[index] }),
-      itemId: line.itemId,
-      lotId: line.lotId,
-      qty: line.receiptQty,
-      uomId: line.uomId,
-      to: {
-        warehouseId: input.warehouseId,
-        locationId: line.destinationLocationId,
-        qualityStatusCode: line.qualityStatusCode,
-        inventoryStatusCode: line.inventoryStatusCode,
-      },
-      ownershipTypeCode: OWNERSHIP,
-    })),
   });
 
   // posting 은 라인을 받은 «순서»대로 `line_no` 를 매긴다 — 그래서 자리로 짝지을 수 있다.
@@ -195,6 +167,43 @@ export async function postReceipt(
   }
 
   return receipt.goods_receipt_id;
+}
+
+/** 입고 한 건의 원장 전기 — 한 건(`postReceipt`)과 여러 건(`receipt-posting-many.ts`)이 같은 모양으로 남긴다. */
+export function postingInputOf(
+  input: GoodsReceiptCreate, goodsReceiptId: bigint, receiptNo: string, appUserId: number | undefined, sources: readonly (PostingEndpoint | undefined)[] = [],
+): PostingInput {
+  return {
+    businessDate: input.businessDate,
+    // ⛔ 영업일은 클라이언트가 보낸 값이다(C-8). `occurredAt` 은 그것과 «다른» 축 —
+    //    실제로 일어난 시각이라 입고 일시를 그대로 쓴다.
+    occurredAt: new Date(input.receiptDatetime),
+    transactionTypeCode: SOURCE_DOCUMENT_TYPE,
+    // 전표 번호를 그대로 원장 번호로 쓴다: 채번이 하나면 두 표를 사람이 맞대 볼 수 있다.
+    transactionNo: receiptNo,
+    statusCode: POSTED,
+    plantId: input.plantId,
+    sourceDocumentTypeCode: SOURCE_DOCUMENT_TYPE,
+    sourceDocumentId: Number(goodsReceiptId),
+    idempotencyKey: `${SOURCE_DOCUMENT_TYPE}:${receiptNo}`,
+    createdBy: appUserId,
+    // 도착지만 있고 출발지가 없다 — 그것이 「들어왔다」의 표현이다(원장은 유형 표를 두지 않는다).
+    // 재공에 있던 LOT 만 출발지(재공)가 있다 — 「재공에서 창고로 옮겼다」.
+    lines: input.lines.map((line, index) => ({
+      ...(sources[index] === undefined ? {} : { from: sources[index] }),
+      itemId: line.itemId,
+      lotId: line.lotId,
+      qty: line.receiptQty,
+      uomId: line.uomId,
+      to: {
+        warehouseId: input.warehouseId,
+        locationId: line.destinationLocationId,
+        qualityStatusCode: line.qualityStatusCode,
+        inventoryStatusCode: line.inventoryStatusCode,
+      },
+      ownershipTypeCode: OWNERSHIP,
+    })),
+  };
 }
 
 /**

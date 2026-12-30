@@ -638,6 +638,152 @@ describe('피처 009 — 적치 지시 없는 구매 입고 적치 (e2e)', () =>
     expect(counts.putaway).toBe(pending + tasks);
   });
 
+  // ── 여러 LOT 을 한 번에(client 요청 2026-12-30) ──────────────────
+
+  describe('여러 LOT 적치', () => {
+    type BulkItem = Partial<PutawayResult> & { lotId: number; putAway: boolean; error?: { code: string; message: string } };
+    const legacy = async (tag: string, status = 'NORMAL', plant = ids.p1) => Number((await directLot(plant, tag, 'INBOUND_RECEIPT_LINE', status, ids.x)).lotId);
+
+    function many(lotIds: number[], body: Record<string, unknown>, key = idempotencyKey(fx)): request.Test {
+      return asMobile(request(app.getHttpServer()).post(`${LIST}:putaway`)).set('Idempotency-Key', key)
+        .send({ businessDate: DAY, occurredAt: AT, lots: lotIds.map((lotId) => ({ lotId })), ...body });
+    }
+    const results = async (test: request.Test) => (await test.expect(200)).body.results as BulkItem[];
+
+    /** LOT 하나의 적치가 남긴 것 — 행마다 다를 수밖에 없는 id · 번호 · 기록한 시각은 뺀다. */
+    async function traceOf(lotId: number) {
+      const lot = BigInt(lotId);
+      const receipt = await prisma.goods_receipt.findFirstOrThrow({ where: { goods_receipt_line: { some: { lot_id: lot } } }, include: { goods_receipt_line: true } });
+      const ledger = await prisma.inventory_transaction_line.findMany({ where: { lot_id: lot }, include: { inventory_transaction: true } });
+      const strip = (row: object) => Object.fromEntries(Object.entries(row).filter(([, value]) => typeof value !== 'object' || value === null || value instanceof Date || 'toFixed' in value)
+        .filter(([key]) => !/^(lot_id|goods_receipt_id|goods_receipt_no|goods_receipt_line_id|inbound_receipt_line_id|source_document_id|inventory_transaction_id|inventory_transaction_line_id|inventory_balance_id|transaction_no|idempotency_key|created_at|updated_at|recorded_at)$/.test(key))
+        .map(([key, value]) => [key, typeof value === 'bigint' ? String(value) : value]));
+      const id = receipt.goods_receipt_id;
+      expect(receipt.goods_receipt_line.map((line) => line.inventory_transaction_line_id)).toEqual(ledger.map((line) => line.inventory_transaction_line_id));
+      expect(ledger.map((line) => line.inventory_transaction.source_document_id)).toEqual([id]);
+      return {
+        receipt: strip(receipt), lines: receipt.goods_receipt_line.map(strip),
+        ledger: ledger.map((line) => [strip(line), strip(line.inventory_transaction)]),
+        balances: (await prisma.inventory_balance.findMany({ where: { lot_id: lot } })).map(strip),
+        audits: (await prisma.audit_event.findMany({ where: { target_type_code: 'GOODS_RECEIPT', target_id: id } })).map((row) => [row.event_type_code, (row.after_value as { workerId: string }).workerId, row.terminal_id]),
+        erp: await prisma.integration_message.count({ where: { message_key: `IF-GR-SEND:${receipt.goods_receipt_no}` } }),
+      };
+    }
+
+    it('한 건씩 적치한 것과 같은 입고·원장·재고·작업자 기록·ERP 전송을 LOT 마다 남긴다', async () => {
+      const lots = (await passed(ids.s1, ids.x, 4)).map((lot) => lot.lotId);
+      const old = [await legacy('BULK-OLD1'), await legacy('BULK-OLD2'), await legacy('BULK-OLD3')];
+      const R1 = { locationId: Number(ids.R1) };
+      const one = (await putaway(lots[0], R1).expect(201)).body as PutawayResult;
+      await putaway(old[0], R1).expect(201);
+
+      const sent = [old[1], lots[3], lots[1], lots[2], old[2]];
+      const items = await results(many(sent, R1));
+
+      expect(items.map((item) => item.lotId)).toEqual(sent);
+      expect(items[1]).toEqual({ ...one, putAway: true, lotId: lots[3], lotNo: items[1].lotNo, goodsReceiptId: items[1].goodsReceiptId, goodsReceiptNo: items[1].goodsReceiptNo });
+      expect(new Set(items.map((item) => item.goodsReceiptNo)).size).toBe(5);
+      const [newFlow, oldFlow] = [await traceOf(lots[0]), await traceOf(old[0])];
+      expect([newFlow.erp, oldFlow.erp]).toEqual([0, 1]);
+      for (const lot of [lots[1], lots[2], lots[3]]) expect(await traceOf(lot)).toEqual(newFlow);
+      for (const lot of [old[1], old[2]]) expect(await traceOf(lot)).toEqual(oldFlow);
+    });
+
+    it('적치할 수 없는 LOT 만 까닭과 함께 거절하고 나머지는 적치한다', async () => {
+      const [good, done] = (await passed(ids.s1, ids.x, 2)).map((lot) => lot.lotId);
+      const [waiting] = await closedLots(ids.s1, ids.x, 1);
+      const [defective, other] = [await legacy('BULK-DEF', 'DEFECTIVE'), await legacy('BULK-P2', 'NORMAL', ids.p2)];
+      const R1 = { locationId: Number(ids.R1) };
+      await putaway(done, R1).expect(201);
+      const sent = [done, waiting.lotId, good, defective, other, 999999999];
+
+      const items = await results(many(sent, R1).set('Accept-Language', 'vi'));
+
+      expect(items.map((item) => [item.lotId, item.putAway, item.error?.code])).toEqual([
+        [done, false, 'ALREADY_PUT_AWAY'], [waiting.lotId, false, 'INSPECTION'], [good, true, undefined],
+        [defective, false, 'DEFECT_LOT_NEEDS_DEFECT_WAREHOUSE'], [other, false, 'OTHER_PLANT'], [999999999, false, 'NOT_FOUND'],
+      ]);
+      for (const item of items.filter((row) => !row.putAway)) expect(item.error?.message.replace(/ \(.*\)$/, '')).not.toMatch(/[가-힣]/);
+      expect(await prisma.goods_receipt_line.count({ where: { lot_id: { in: [waiting.lotId, defective, other].map(BigInt) } } })).toBe(0);
+      expect((await results(many([done, defective], R1))).map((item) => item.putAway)).toEqual([false, false]);
+    });
+
+    it('미지정 위치 — 확인이 없으면 LOT 마다 거절하고, 확인하면 품목 지정을 한 번 더한다', async () => {
+      const lots = (await passed(ids.s1, ids.x, 3)).map((lot) => lot.lotId);
+      const R4 = { locationId: Number(ids.R4) };
+      try {
+        expect((await results(many(lots, R4))).map((item) => item.error?.code)).toEqual(Array(3).fill('UNDESIGNATED_NEEDS_CONFIRM'));
+        expect(await itemsOf(ids.R4)).toEqual([]);
+        const items = await results(many(lots, { ...R4, confirmUndesignated: true }));
+        expect(items.map((item) => [item.putawayModeCode, item.itemDesignationAdded])).toEqual(Array(3).fill(['UNDESIGNATED', true]));
+        expect(await itemsOf(ids.R4)).toEqual([ids.x]);
+      } finally {
+        await prisma.location_item.deleteMany({ where: { location_id: ids.R4, item_id: ids.x } });
+      }
+    });
+
+    it('같은 키로 다시 보내면 처음 결과를 주고, LOT 이 겹치는 묶음을 동시에 보내도 입고는 LOT 마다 한 번이다', async () => {
+      const lots = (await passed(ids.s1, ids.x, 12)).map((lot) => lot.lotId);
+      const R1 = { locationId: Number(ids.R1) };
+      const key = idempotencyKey(fx);
+      const first = await results(many(lots.slice(0, 2), R1, key));
+      expect(await results(many(lots.slice(0, 2), R1, key))).toEqual(first);
+
+      const rest = lots.slice(2);
+      const responses = await Promise.all([rest, [...rest].reverse(), rest.slice(3), [...rest].reverse()].map((sent) => results(many(sent, R1))));
+      for (const lot of rest) expect(responses.flat().filter((item) => item.lotId === lot && item.putAway)).toHaveLength(1);
+      const receipts = await prisma.goods_receipt_line.groupBy({ by: ['lot_id'], where: { lot_id: { in: lots.map(BigInt) } }, _count: true });
+      expect(receipts.map((row) => row._count)).toEqual(Array(12).fill(1));
+    });
+
+    it('한 번에 적치한 LOT 하나만 입고 취소할 수 있다 — 나머지 재고는 그대로다', async () => {
+      const lots = (await passed(ids.s1, ids.x, 2)).map((lot) => lot.lotId);
+      const [first] = await results(many(lots, { locationId: Number(ids.R1) }));
+      const id = BigInt(first.goodsReceiptId as number);
+      const { version_no: version } = await prisma.goods_receipt.update({ where: { goods_receipt_id: id }, data: { status_code: 'CANCEL_REQUESTED' } });
+      await app.get(DocumentCancelExecuteService).cancel('GOODS_RECEIPT', id, version, Number(ids.user));
+
+      const balances = await prisma.inventory_balance.findMany({ where: { lot_id: { in: lots.map(BigInt) } }, orderBy: { lot_id: 'asc' } });
+      expect(balances.map((row) => [Number(row.lot_id), Number(row.on_hand_qty)]).sort()).toEqual([[lots[0], 0], [lots[1], 10]].sort());
+    });
+
+    it('같은 LOT 을 두 번 싣거나 한도를 넘기면 400 이고 하나도 적치하지 않는다', async () => {
+      const lots = (await passed(ids.s1, ids.x, 2)).map((lot) => lot.lotId);
+      const R1 = { locationId: Number(ids.R1) };
+      const twice = await many([lots[0], lots[1], lots[0]], R1).expect(400);
+      expect(twice.body.errors).toEqual([expect.objectContaining({ field: 'lots.2.lotId', code: 'INVALID' })]);
+      await many([...lots, ...Array.from({ length: 999 }, (_, i) => 900000000 + i)], R1).expect(400);
+      expect(await prisma.goods_receipt_line.count({ where: { lot_id: { in: lots.map(BigInt) } } })).toBe(0);
+    });
+
+    it('창고가 지정된 PDA 는 다른 창고 위치에 적치하지 못한다 — 불량 LOT 은 불량창고에 둔다', async () => {
+      const [first, second] = (await passed(ids.s1, ids.x, 2)).map((lot) => lot.lotId);
+      const defective = await legacy('BULK-DEF-W', 'DEFECTIVE');
+      const onB = `Bearer ${await terminalToken('MOBILE', ids.p1, ids.b)}`;
+      const [R1, D1, B] = [ids.R1, ids.D1, ids.BWHOLE].map((id) => ({ locationId: Number(id) }));
+
+      const checked = await asMobile(request(app.getHttpServer()).get(`${LIST}/${String(first)}/location-check`).query({ locationCode: codes.R1 }))
+        .set('Authorization', onB).expect(200);
+      expect(checked.body).toMatchObject({ verdictCode: 'OTHER_WAREHOUSE' });
+      const single = await putaway(first, { ...R1, confirmUndesignated: true }).set('Authorization', onB).expect(400);
+      expect(single.body.errors).toEqual([expect.objectContaining({ code: 'OTHER_WAREHOUSE' })]);
+      const refused = await results(many([first, second], R1).set('Authorization', onB));
+      expect(refused.map((item) => item.error?.code)).toEqual(['OTHER_WAREHOUSE', 'OTHER_WAREHOUSE']);
+
+      await putaway(first, B).set('Authorization', onB).expect(201);
+      expect((await results(many([second], B).set('Authorization', onB)))[0].putAway).toBe(true);
+      expect((await results(many([defective], D1).set('Authorization', onB)))[0].putAway).toBe(true);
+    });
+
+    it('계정으로도 여러 LOT 을 적치한다 — 권한은 M-01-05', async () => {
+      const lots = (await passed(ids.s1, ids.x, 2)).map((lot) => ({ lotId: lot.lotId }));
+      const send = (user: string) => request(app.getHttpServer()).post(`${LIST}:putaway`).set('Cookie', user).set('Idempotency-Key', idempotencyKey(fx))
+        .send({ businessDate: DAY, occurredAt: AT, locationId: Number(ids.R1), lots });
+      await send(users.m0107).expect(403);
+      expect((await results(send(users.m0105))).map((item) => item.putAway)).toEqual([true, true]);
+    });
+  });
+
   // ── 도우미 ─────────────────────────────────────────────────────
 
   async function purchaseOrder(supplier: bigint, item: bigint, qty: number): Promise<bigint> {

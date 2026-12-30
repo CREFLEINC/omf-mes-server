@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpStatus, Param, ParseIntPipe, Post, Query, Req } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpStatus, Param, ParseIntPipe, Post, Query, Req } from '@nestjs/common';
 import type { Request } from 'express';
 
 import { TerminalAccess } from '../../auth/terminal-access';
@@ -9,9 +9,11 @@ import { PagedResponse } from '../../common/pagination';
 import { logisticsWriteActorOf } from '../logistics-write-actor';
 import { assertTerminalLogisticsScope } from '../terminal-access/terminal-logistics-scope';
 import { LocationCheckView, PendingLotListItem, PendingLotLookup, PendingLotQuery, PutawayDirectQueryService } from './putaway-direct.query.service';
-import { PutawayDirectBody, PutawayDirectResult, PutawayDirectService, PutawayTemporaryBody } from './putaway-direct.service';
+import { PutawayDirectBody, PutawayDirectBulkBody, PutawayDirectBulkItem, PutawayDirectService, PutawayTemporaryBody } from './putaway-direct.service';
+import { PutawayDirectResult } from './putaway-lots';
 
 const PUTAWAY = 'POST /logistics/putaway-pending-lots/{lotId}:putaway';
+const PUTAWAY_MANY = 'POST /logistics/putaway-pending-lots:putaway';
 const PUTAWAY_TEMPORARY = 'POST /logistics/putaway-pending-lots/{lotId}:putaway-temporary';
 
 /**
@@ -47,7 +49,7 @@ export class PutawayDirectController {
   locationCheck(
     @Req() request: Request, @Param('lotId', ParseIntPipe) lotId: number, @Query('locationCode') locationCode: string,
   ): Promise<LocationCheckView> {
-    return this.queries.locationCheck(plantOf(request, undefined), lotId, locationCode);
+    return this.queries.locationCheck(plantOf(request, undefined), lotId, locationCode, currentTerminal(request)?.assignedWarehouseIds);
   }
 
   @Post('putaway-pending-lots/:lotId\\:putaway')
@@ -55,6 +57,14 @@ export class PutawayDirectController {
   @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
   putaway(@Req() request: Request, @Param('lotId', ParseIntPipe) lotId: number, @Body() body: PutawayDirectBody): Promise<PutawayDirectResult> {
     return this.writes.putaway(request, lotId, body, logisticsWriteActorOf(request, PUTAWAY), plantOf(request, undefined));
+  }
+
+  @Post('putaway-pending-lots\\:putaway')
+  @HttpCode(HttpStatus.OK)
+  @Contract(PUTAWAY_MANY)
+  @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
+  putawayMany(@Req() request: Request, @Body() body: PutawayDirectBulkBody): Promise<{ results: PutawayDirectBulkItem[] }> {
+    return this.writes.putawayMany(request, body, logisticsWriteActorOf(request, PUTAWAY_MANY), plantOf(request, undefined));
   }
 
   @Post('putaway-pending-lots/:lotId\\:putaway-temporary')

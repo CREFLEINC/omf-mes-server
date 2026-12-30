@@ -34,7 +34,7 @@ export interface PendingLotFacts {
   statusCode: string;
   inboundLineId: bigint | null;
   inboundCancelled: boolean;
-  inboundLot: { inboundLotId: bigint; inboundLotNo: string; statusCode: string; closedAt: Date | null } | null;
+  inboundLot: { inboundLotId: bigint; inboundLotNo: string; statusCode: string; closedAt: Date | null; erpSendModeCode: string } | null;
   supplierName: string | null;
   receivableQty: Prisma.Decimal;
   liveReceipt: { goodsReceiptLineId: bigint } | null;
@@ -67,7 +67,7 @@ export async function pendingLotFacts(db: Db, lotIds: readonly bigint[], { suppl
       select: {
         lot_id: true, lot_no: true, plant_id: true, item_id: true, uom_id: true, status_code: true, source_type_code: true, source_id: true,
         item: { select: { item_code: true, item_name: true, item_type_code: true } }, uom: { select: { uom_code: true } },
-        inbound_lot: { select: { inbound_lot_id: true, inbound_lot_no: true, status_code: true, received_closed_at: true, supplier: { select: { partner_name: true } } } },
+        inbound_lot: { select: { inbound_lot_id: true, inbound_lot_no: true, status_code: true, received_closed_at: true, erp_send_mode_code: true, supplier: { select: { partner_name: true } } } },
       },
     }),
     receivableQtyOf(db, ids),
@@ -89,7 +89,7 @@ export async function pendingLotFacts(db: Db, lotIds: readonly bigint[], { suppl
       uomId: lot.uom_id, uomCode: lot.uom.uom_code, statusCode: lot.status_code, inboundLineId, inboundCancelled: false,
       inboundLot: lot.inbound_lot === null ? null : {
         inboundLotId: lot.inbound_lot.inbound_lot_id, inboundLotNo: lot.inbound_lot.inbound_lot_no,
-        statusCode: lot.inbound_lot.status_code, closedAt: lot.inbound_lot.received_closed_at,
+        statusCode: lot.inbound_lot.status_code, closedAt: lot.inbound_lot.received_closed_at, erpSendModeCode: lot.inbound_lot.erp_send_mode_code,
       },
       supplierName: lot.inbound_lot?.supplier.partner_name ?? (inboundLineId === null || !supplier ? null : await supplierOfLine(db, inboundLineId)),
       receivableQty: receivable.get(lot.lot_id) ?? new Prisma.Decimal(0),
