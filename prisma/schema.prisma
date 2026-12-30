@@ -2325,6 +2325,8 @@ model item {
   default_package_uom_id                               BigInt?
   default_package_count                                Int?
   cart_load_qty                                        Decimal?                             @db.Decimal(20, 6)
+  pick_package_qty                                     Decimal?                             @db.Decimal(20, 6)
+  pick_package_uom_id                                  BigInt?
   operation_policy                                     operation_policy[]
   outbound_item_setting                                outbound_item_setting[]
   inventory_adjustment_line                            inventory_adjustment_line[]
@@ -2351,6 +2353,7 @@ model item {
   uom                                                  uom                                  @relation(fields: [base_uom_id], references: [uom_id], onDelete: NoAction, onUpdate: NoAction)
   uom_item_default_lot_storage_uom_idTouom             uom?                                 @relation("item_default_lot_storage_uom_idTouom", fields: [default_lot_storage_uom_id], references: [uom_id], onDelete: NoAction, onUpdate: NoAction)
   default_package_uom                                  uom?                                 @relation("item_default_package_uom_idTouom", fields: [default_package_uom_id], references: [uom_id], onDelete: NoAction, onUpdate: NoAction)
+  pick_package_uom                                     uom?                                 @relation("item_pick_package_uom_idTouom", fields: [pick_package_uom_id], references: [uom_id], onDelete: NoAction, onUpdate: NoAction)
   item_bu_item_map_item_bu_item_map_from_item_idToitem item_bu_item_map[]                   @relation("item_bu_item_map_from_item_idToitem")
   item_bu_item_map_item_bu_item_map_to_item_idToitem   item_bu_item_map[]                   @relation("item_bu_item_map_to_item_idToitem")
   item_external_code                                   item_external_code[]
@@ -2963,6 +2966,7 @@ model uom {
   item                                                          item[]
   item_item_default_lot_storage_uom_idTouom                     item[]                               @relation("item_default_lot_storage_uom_idTouom")
   item_default_package_uom                                      item[]                               @relation("item_default_package_uom_idTouom")
+  item_pick_package_uom                                         item[]                               @relation("item_pick_package_uom_idTouom")
   item_uom_conversion_item_uom_conversion_from_uom_idTouom      item_uom_conversion[]                @relation("item_uom_conversion_from_uom_idTouom")
   item_uom_conversion_item_uom_conversion_to_uom_idTouom        item_uom_conversion[]                @relation("item_uom_conversion_to_uom_idTouom")
   location                                                      location[]
