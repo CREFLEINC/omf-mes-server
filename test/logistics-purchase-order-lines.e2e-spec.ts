@@ -11,6 +11,7 @@ import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { SESSION_COOKIE } from '../src/auth/session-cookie';
+import { PurchaseOrderRemainingItemsService } from '../src/logistics/purchase-order/purchase-order-remaining-items.service';
 import { PrismaService } from '../src/prisma/prisma.service';
 
 const PREFIX = 'E2E-POLINES';
@@ -268,6 +269,92 @@ describe('입하 예정 — 구매발주 라인 목록 (e2e)', () => {
     });
   });
 
+  // 자기 발주를 더 만들므로 맨 뒤에 둔다 — 앞의 목록 시험은 공장의 발주를 모두 센다.
+  describe('공급사의 남은 품목 합계 :remaining-items', () => {
+    interface Remaining {
+      items: { itemId: number; itemCode: string; uomId: number; remainingQty: number; shortageQty: number }[];
+      purchaseOrders: { purchaseOrderId: number; remainingItemCount: number }[];
+      erpStorageLocationCodes: string[];
+    }
+    const own: Record<string, bigint> = {};
+    const query = (extra: Record<string, string> = {}): Record<string, string> => ({ plantId: ids.plant.toString(), supplierId: own.supplier.toString(), ...extra });
+    const remaining = async (extra: Record<string, string> = {}): Promise<Remaining> =>
+      (await request(app.getHttpServer()).get(`${PATH}:remaining-items`).query(query(extra)).set('Cookie', cookie).expect(200)).body as Remaining;
+    const totals = (rows: { itemId: number; uomId: number; remainingQty: number }[]): [string, number][] => {
+      const sums = new Map<string, number>();
+      for (const row of rows) sums.set(`${row.itemId}:${row.uomId}`, (sums.get(`${row.itemId}:${row.uomId}`) ?? 0) + row.remainingQty);
+      return [...sums];
+    };
+
+    beforeAll(async () => {
+      own.supplier = (await prisma.partner.create({ data: { partner_code: `${PREFIX}-SUP3`, partner_name: `${PREFIX} 공급사3` } })).partner_id;
+      own.soon = await order('G', SOON, 'REGISTERED', own.supplier, null, [
+        { qty: '10', item: ids.item2, warehouse: 'S530' },
+        { qty: '5.5', received: '2', warehouse: 'S540' },
+        { qty: '4', uom: uoms[1].uom_id, warehouse: 'S530' },
+        { qty: '9', cancelled: true, warehouse: 'S999' },
+        { qty: '6', received: '6', item: ids.item2, warehouse: 'S999' },
+      ]);
+      own.past = await order('H', PAST, 'REGISTERED', own.supplier, null, [{ qty: '7', warehouse: 'S530' }, { qty: '1' }]);
+      own.undated = await order('I', null, 'REGISTERED', own.supplier, null, [{ qty: '2', item: ids.item2 }]);
+      await order('J', PAST, 'CLOSED', own.supplier, null, [{ qty: '100', warehouse: 'S999' }]);
+      await order('K', PAST, 'CANCELLED', own.supplier, null, [{ qty: '100', warehouse: 'S999' }]);
+    });
+
+    it('⭐ 품목 · 단위마다 더하고, 납기 순으로 처음 나온 차례로 준다 — P/O 마다 남은 품목 수와 입고창고도 함께', async () => {
+      const body = await remaining();
+      const [first, second] = uoms.map((uom) => Number(uom.uom_id));
+      expect(body.items.map((item) => [item.itemCode, item.uomId, item.remainingQty, item.shortageQty])).toEqual([
+        [`${PREFIX}-IT1`, first, 11.5, 0],
+        [`${PREFIX}-IT2`, first, 12, 0],
+        [`${PREFIX}-IT1`, second, 4, 0],
+      ]);
+      expect(body.purchaseOrders).toEqual([
+        { purchaseOrderId: Number(own.past), remainingItemCount: 1 },
+        { purchaseOrderId: Number(own.soon), remainingItemCount: 3 },
+        { purchaseOrderId: Number(own.undated), remainingItemCount: 1 },
+      ]);
+      expect(body.erpStorageLocationCodes).toEqual(['S530', 'S540']);
+    });
+
+    it('⭐ 어느 조건이든 라인 목록을 다 받아 더한 값 · 차례와 같다', async () => {
+      const conditions: Record<string, string>[] = [
+        {}, { overdueOnly: 'true' }, { overdueOnly: 'false' }, { expectedReceiptDateFrom: SOON }, { expectedReceiptDateTo: SOON },
+        { expectedReceiptDateFrom: PAST, expectedReceiptDateTo: PAST }, { purchaseOrderId: own.soon.toString() },
+      ];
+      for (const condition of conditions) {
+        const lines = (await list({ supplierId: own.supplier.toString(), ...condition })).items as unknown as { itemId: number; uomId: number; remainingQty: number; purchaseOrderId: number }[];
+        const body = await remaining(condition);
+        expect(lines.length).toBeGreaterThan(0);
+        expect([condition, totals(body.items)]).toEqual([condition, totals(lines)]);
+        expect(body.purchaseOrders.map((row) => row.purchaseOrderId)).toEqual([...new Set(lines.map((line) => line.purchaseOrderId))]);
+      }
+    });
+
+    it('⭐ 납기 지남은 공장 현지 날짜가 바뀐 때부터다', async () => {
+      const at = async (now: string): Promise<number> =>
+        (await app.get(PurchaseOrderRemainingItemsService).get({ plantId: Number(ids.plant), supplierId: Number(own.supplier), overdueOnly: true }, new Date(now))).items.length;
+      expect(await at('2000-01-10T16:59:59Z')).toBe(0);
+      expect(await at('2000-01-10T17:00:00Z')).toBe(1);
+    });
+
+    it('남은 것이 없으면 세 목록이 모두 빈다', async () => {
+      expect(await remaining({ expectedReceiptDateFrom: LATER })).toEqual({ items: [], purchaseOrders: [], erpStorageLocationCodes: [] });
+    });
+
+    it('⛔ 단말은 PDA 만, 자기 공장만 읽는다', async () => {
+      const status = async (type: string, extra: Record<string, string> = {}): Promise<number> => {
+        const code = `${PREFIX}-R-${type}`;
+        const terminal = await prisma.terminal.upsert({
+          where: { terminal_code: code }, update: {}, create: { terminal_code: code, plant_id: ids.plant, terminal_type_code: type, status_code: 'RUNNING' },
+        });
+        const token = app.get(JwtService).sign({ sub: Number(terminal.terminal_id), typ: 'terminal', tv: terminal.token_version });
+        return (await request(app.getHttpServer()).get(`${PATH}:remaining-items`).query(query(extra)).set('Authorization', `Bearer ${token}`)).status;
+      };
+      expect([await status('MOBILE'), await status('MOBILE', { plantId: '999999999' }), await status('POP')]).toEqual([200, 401, 401]);
+    });
+  });
+
   async function fixtures(): Promise<void> {
     ids.user = (
       await prisma.app_user.create({ data: { login_id: `${PREFIX}-USER`, user_name: PREFIX, status_code: 'EMPLOYED' } })
@@ -334,7 +421,7 @@ describe('입하 예정 — 구매발주 라인 목록 (e2e)', () => {
     status: string,
     supplier: bigint,
     erpNo: string | null,
-    lines: { qty: string; received?: string; cancelled?: boolean; item?: bigint; uom?: bigint }[],
+    lines: { qty: string; received?: string; cancelled?: boolean; item?: bigint; uom?: bigint; warehouse?: string }[],
     plant = ids.plant,
   ): Promise<bigint> {
     const created = await prisma.purchase_order.create({
@@ -354,6 +441,7 @@ describe('입하 예정 — 구매발주 라인 목록 (e2e)', () => {
             uom_id: line.uom ?? ids.uom,
             ordered_qty: new Prisma.Decimal(line.qty),
             received_qty: new Prisma.Decimal(line.received ?? '0'),
+            erp_storage_location_code: line.warehouse,
             cancelled_at: line.cancelled ? new Date('2026-10-10T00:00:00.000Z') : null,
           })),
         },
