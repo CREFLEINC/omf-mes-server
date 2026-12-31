@@ -344,6 +344,10 @@ export const LOGISTICS_VI: Readonly<Record<string, string>> = {
   '이 창고에 없는 LOT 입니다. 라벨을 다시 확인하세요.': 'LOT này không có trong kho này. Hãy kiểm tra lại nhãn.',
   '포장 단위는 자재에만 쓸 수 있습니다.': 'Đơn vị đóng gói chỉ dùng cho vật tư.',
   '소포장 단위를 고르세요.': 'Hãy chọn đơn vị của gói nhỏ.',
+  '없는 대차입니다.': 'Xe đẩy không tồn tại.',
+  '이미 출고한 대차입니다.': 'Xe đẩy này đã xuất kho rồi.',
+  '못 쓰는 대차 라벨입니다. 라벨을 떼고 새 라벨을 붙이세요.': 'Nhãn xe đẩy này không còn dùng được. Hãy gỡ ra và dán nhãn mới.',
+  '실은 자재가 없는 대차입니다.': 'Xe đẩy không có vật tư.',
   '대차에는 소포장 단위를 넣지 않습니다.': 'Với xe đẩy thì không nhập đơn vị của gói nhỏ.',
   '수량은 소수 6자리까지 넣을 수 있습니다. 다시 확인하세요.': 'Số lượng chỉ nhập được tối đa 6 chữ số thập phân. Hãy kiểm tra lại.',
 
