@@ -78,6 +78,7 @@ export type DocumentIssueTargetFacts =
       lotId: bigint;
       goodsIssueStatusCode: string;
     }
+  | { targetTypeCode: "PICKING_CART"; targetId: bigint; voided: boolean; printable: boolean }
   | { targetTypeCode: "MOLD"; targetId: bigint }
   | { targetTypeCode: "LOCATION"; targetId: bigint }
   | { targetTypeCode: "EQUIPMENT"; targetId: bigint }
@@ -179,6 +180,9 @@ export function qualifyDocumentIssueTarget(
             "전기된 출고 라인만 발행할 수 있습니다.",
           );
         sourceLotId = facts.lotId;
+      } else if (facts.targetTypeCode === "PICKING_CART") {
+        if (facts.voided) failTarget(target, ERROR_CODE.STATE_LOCKED, "못 쓰게 된 대차입니다. 라벨 목록을 새로 고치세요.");
+        if (!facts.printable) failTarget(target, ERROR_CODE.STATE_LOCKED, "아직 덜 찬 대차입니다. PDA 에서 대차를 마감한 뒤 라벨을 찍으세요.");
       }
       break;
     case "CERTIFICATE_OF_ANALYSIS":
@@ -249,7 +253,7 @@ function assertSupportedPair(
     Record<DocumentIssueDocumentType, readonly DocumentTargetType[]>
   > = {
     MATERIAL_LOT_LABEL: ["LOT"],
-    GOODS_ISSUE_QR: ["GOODS_ISSUE_LINE"],
+    GOODS_ISSUE_QR: ["GOODS_ISSUE_LINE", "PICKING_CART"],
     PRODUCTION_LOT_LABEL: ["LOT"],
     IDENTIFICATION_TAG: ["SERIAL_NUMBER"],
     CERTIFICATE_OF_ANALYSIS: ["INSPECTION_RESULT"],

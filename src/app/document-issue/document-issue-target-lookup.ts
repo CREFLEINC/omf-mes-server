@@ -4,6 +4,7 @@ export const DOCUMENT_TARGET_TYPES = [
   'LOT',
   'SERIAL_NUMBER',
   'GOODS_ISSUE_LINE',
+  'PICKING_CART',
   'MOLD',
   'LOCATION',
   'INSPECTION_RESULT',
@@ -36,7 +37,7 @@ export async function loadDocumentIssueTargets(
         .map((row) => row.target_id),
     ),
   ];
-  const [lots, serials, issueLines, molds, locations, inspections, equipments] =
+  const [lots, serials, issueLines, molds, locations, inspections, equipments, carts] =
     await Promise.all([
       tx.lot.findMany({
         where: { lot_id: { in: ids('LOT') } },
@@ -70,6 +71,10 @@ export async function loadDocumentIssueTargets(
         where: { equipment_id: { in: ids('EQUIPMENT') } },
         select: { equipment_id: true, equipment_name: true },
       }),
+      tx.picking_cart.findMany({
+        where: { picking_cart_id: { in: ids('PICKING_CART') } },
+        select: { picking_cart_id: true, cart_no: true, picking_order: { select: { picking_order_no: true } } },
+      }),
     ]);
 
   const targets: TargetLookup = new Map();
@@ -92,6 +97,9 @@ export async function loadDocumentIssueTargets(
       `${row.goods_issue.goods_issue_no} #${row.line_no}`,
       'P-01-02',
     ),
+  );
+  carts.forEach((row) =>
+    add('PICKING_CART', row.picking_cart_id, `${row.picking_order.picking_order_no} #${row.cart_no}`, 'P-01-02'),
   );
   molds.forEach((row) => add('MOLD', row.mold_id, row.mold_name, 'W-05-13'));
   equipments.forEach((row) => add('EQUIPMENT', row.equipment_id, row.equipment_name, 'W-05-12'));

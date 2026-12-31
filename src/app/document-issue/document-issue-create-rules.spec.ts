@@ -17,7 +17,7 @@ type DocumentType = DocumentIssueView["documentTypeCode"];
 
 const PAIRS: ReadonlyArray<[DocumentType, readonly DocumentTargetType[]]> = [
   ["MATERIAL_LOT_LABEL", ["LOT"]],
-  ["GOODS_ISSUE_QR", ["GOODS_ISSUE_LINE"]],
+  ["GOODS_ISSUE_QR", ["GOODS_ISSUE_LINE", "PICKING_CART"]],
   ["PRODUCTION_LOT_LABEL", ["LOT"]],
   ["IDENTIFICATION_TAG", ["SERIAL_NUMBER"]],
   ["CERTIFICATE_OF_ANALYSIS", ["INSPECTION_RESULT"]],
@@ -27,7 +27,7 @@ const PAIRS: ReadonlyArray<[DocumentType, readonly DocumentTargetType[]]> = [
 ];
 
 describe("발행 요청 규칙 (I-27 C1)", () => {
-  it("8개 문서와 7개 대상의 짝을 정확히 닫는다", () => {
+  it("8개 문서와 8개 대상의 짝을 정확히 닫는다", () => {
     for (const [documentTypeCode, allowed] of PAIRS) {
       for (const targetTypeCode of DOCUMENT_TARGET_TYPES) {
         const run = () =>

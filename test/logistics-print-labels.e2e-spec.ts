@@ -133,7 +133,7 @@ describe('출고 LOT 라벨 통합 목록 (e2e)', () => {
     const body = await list();
     expect(keys(body)).toEqual(NEWEST);
     expect(body.items.map((row) => row.kind)).toEqual(['DIRECT', 'BUNDLE', 'DIRECT', ...Array(6).fill('SPLIT')]);
-    expect([body.page.total, body.kindCounts, body.otherStateTotal]).toEqual([9, { split: 6, bundle: 1, direct: 2 }, null]);
+    expect([body.page.total, body.kindCounts, body.otherStateTotal]).toEqual([9, { split: 6, bundle: 1, cart: 0, direct: 2 }, null]);
     expect(keys(await list({ sort: 'OLDEST' }))).toEqual(['D3S', 'D3', 'S1', 'S2', 'S10', 'BOX', 'D1', 'BUNDLE', 'D2']);
   });
 
@@ -141,7 +141,7 @@ describe('출고 LOT 라벨 통합 목록 (e2e)', () => {
     const pages = await Promise.all([1, 2, 3].map((page) => list({ page, size: 4 })));
     expect(pages.flatMap(keys)).toEqual(NEWEST);
     expect(pages.map((body) => [body.page.total, body.kindCounts.split])).toEqual(Array(3).fill([9, 6]));
-    expect(await list({ page: 9, size: 4 })).toMatchObject({ items: [], page: { total: 9 }, kindCounts: { split: 6, bundle: 1, direct: 2 } });
+    expect(await list({ page: 9, size: 4 })).toMatchObject({ items: [], page: { total: 9 }, kindCounts: { split: 6, bundle: 1, cart: 0, direct: 2 } });
   });
 
   it('위치순은 도착 창고나 위치 코드 순서이고 없는 줄은 맨 뒤다', async () => {
@@ -150,14 +150,14 @@ describe('출고 LOT 라벨 통합 목록 (e2e)', () => {
   });
 
   it('종류로 좁혀도 종류별 건수는 그대로고, 등록 묶음 번호는 직접 등록에만 걸린다', async () => {
-    expect(await list({ kind: 'BUNDLE' })).toMatchObject({ page: { total: 1 }, kindCounts: { split: 6, bundle: 1, direct: 2 } });
-    expect(await list({ batchNo: `${name}-R-D1` })).toMatchObject({ page: { total: 8 }, kindCounts: { split: 6, bundle: 1, direct: 1 } });
+    expect(await list({ kind: 'BUNDLE' })).toMatchObject({ page: { total: 1 }, kindCounts: { split: 6, bundle: 1, cart: 0, direct: 2 } });
+    expect(await list({ batchNo: `${name}-R-D1` })).toMatchObject({ page: { total: 8 }, kindCounts: { split: 6, bundle: 1, cart: 0, direct: 1 } });
   });
 
   it('기간은 공장 현지 날짜로 양 끝을 넣어 거르고 종류별 건수에도 걸린다', async () => {
     expect(keys(await list({ dateFrom: '2026-12-04', dateTo: '2026-12-05' }))).toEqual(['BUNDLE']);
     expect(keys(await list({ dateFrom: '2026-12-06' }))).toEqual(['D2']);
-    expect((await list({ dateTo: '2026-12-02' })).kindCounts).toEqual({ split: 6, bundle: 0, direct: 0 });
+    expect((await list({ dateTo: '2026-12-02' })).kindCounts).toEqual({ split: 6, bundle: 0, cart: 0, direct: 0 });
   });
 
   it('글자를 종류마다의 칸에서 찾는다', async () => {
@@ -219,11 +219,11 @@ describe('출고 LOT 라벨 통합 목록 (e2e)', () => {
   it('창고 없는 단말은 라벨 공정이 있을 때 직접 등록만 본다', async () => {
     const line = await fx.terminal(`${name}-LINE`, 'POP', fx.ids.plant, null);
     const seen = async (): Promise<Listing> => (await get({ q: name, warehouseId: Number(warehouse) }, line).expect(200)).body as Listing;
-    expect(await seen()).toMatchObject({ items: [], page: { total: 0 }, kindCounts: { split: 0, bundle: 0, direct: 0 } });
+    expect(await seen()).toMatchObject({ items: [], page: { total: 0 }, kindCounts: { split: 0, bundle: 0, cart: 0, direct: 0 } });
     await prisma.terminal_process.create({ data: { terminal_id: line.terminalId, process_id: fx.ids.process, can_print_label: true } });
     // 분할 줄을 못 보는 단말에는 봉지를 떼어 낸 직접 등록 LOT 도 직접 등록 줄로 남는다.
     const body = await seen();
-    expect(body.kindCounts).toEqual({ split: 0, bundle: 0, direct: 1 });
+    expect(body.kindCounts).toEqual({ split: 0, bundle: 0, cart: 0, direct: 1 });
     expect(keys((await get({ code: `${name}-D3` }, line).expect(200)).body as Listing)).toEqual(['D3']);
   });
 

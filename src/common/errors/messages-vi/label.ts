@@ -7,6 +7,8 @@ export const LABEL_VI: Readonly<Record<string, string>> = {
   '자재 LOT 라벨을 발행할 수 없는 상태입니다.': 'Ở trạng thái này không phát hành được nhãn LOT vật tư.',
   '폐기된 LOT은 라벨을 발행할 수 없습니다.': 'Không phát hành được nhãn cho LOT đã hủy.',
   '실적이 반영된 생산 LOT만 발행할 수 있습니다.': 'Chỉ phát hành được cho LOT sản xuất đã có kết quả.',
+  '못 쓰게 된 대차입니다. 라벨 목록을 새로 고치세요.': 'Xe đẩy này không còn dùng được. Hãy tải lại danh sách nhãn.',
+  '아직 덜 찬 대차입니다. PDA 에서 대차를 마감한 뒤 라벨을 찍으세요.': 'Xe đẩy chưa đầy. Hãy chốt xe đẩy trên PDA rồi in nhãn.',
   '전기된 출고 라인만 발행할 수 있습니다.': 'Chỉ phát hành được cho dòng xuất kho đã ghi sổ.',
   '확정된 검사 결과만 성적서를 발행할 수 있습니다.': 'Chỉ phát hành được giấy chứng nhận cho kết quả kiểm tra đã xác nhận.',
   '개체별 발행 자격 원천이 확정되지 않았습니다.': 'Chưa xác định được nguồn điều kiện phát hành cho từng đối tượng.',
