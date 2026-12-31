@@ -26,7 +26,7 @@ CREATE UNIQUE INDEX uq_picking_cart_goods_issue ON logistics.picking_cart (goods
 
 COMMENT ON TABLE logistics.picking_cart IS '피킹한 자재를 싣는 대차 한 대 — 라벨 한 장이고 출고 한 건이다';
 COMMENT ON COLUMN logistics.picking_cart.cart_no IS '피킹 지시 안의 대차 번호. 1 부터';
-COMMENT ON COLUMN logistics.picking_cart.cart_load_qty IS '한 대에 싣는 수량 — 만들 때의 요청 줄 cart_load_qty';
+COMMENT ON COLUMN logistics.picking_cart.cart_load_qty IS '한 대에 싣는 수량 — 만들 때의 품목 대차 적재 수량';
 COMMENT ON COLUMN logistics.picking_cart.closed_at IS '덜 찬 채로 그만 싣기로 한 시각(PDA 「이대로 대차 마감」)';
 COMMENT ON COLUMN logistics.picking_cart.void_reason_code IS '라벨을 못 쓰게 된 이유 — UNPICKED 라벨을 찍은 뒤 자재를 뺐다 · REQUEST_CLOSED 출고 요청이 닫혔다';
 COMMENT ON COLUMN logistics.picking_cart.goods_issue_id IS '이 대차를 내보낸 출고. 출고를 취소하면 비운다 — 같은 라벨로 다시 출고한다';
