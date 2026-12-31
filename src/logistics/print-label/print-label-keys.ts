@@ -25,7 +25,7 @@ export interface LabelKindFilter {
 }
 
 const NO_LABELS = Prisma.sql`
-  SELECT ''::text AS kind, 0 AS kind_order, 0::bigint AS id, false AS unprinted, now() AS at, ''::text AS place, 0::bigint AS line_order, 0 AS row_order, ''::text AS lot_no, ''::text AS found_text WHERE false`;
+  SELECT ''::text AS kind, 0 AS kind_order, 0::bigint AS id, false AS unprinted, now() AS at, ''::text AS place, 0::bigint AS line_order, 0 AS row_order, ''::text AS lot_no, ''::text AS found_text, ''::text AS group_key, 0::numeric AS qty WHERE false`;
 
 const TRUE = Prisma.sql`true`;
 export const anyLabels = TRUE;
@@ -62,6 +62,7 @@ export const bundlesWithLot = (lotNo: string): LabelKindFilter => ({
 
 /**
  * 네 라벨을 한 줄 모양으로 — kind · id(LOT · 묶음 라벨 줄 · 대차) · at(기간과 시간순이 보는 시각) · place · found_text(검색 대상을 줄바꿈으로 이은 글).
+ * group_key 는 함께 나눈 소포장끼리 같다(소포장이 아니면 없다) — `split-family.ts` 의 familyKey 와 같은 기준이다.
  * at 은 미발행이면 나눈 · 출고한 · 대차에 실은 · 등록한 시각, 발행함이면 마지막 발행 시각이다.
  */
 export function printLabelKeysSql(scope: LabelScope, from: LabelKindFilter): Prisma.Sql {
@@ -73,7 +74,9 @@ export function printLabelKeysSql(scope: LabelScope, from: LabelKindFilter): Pri
     parts.push(Prisma.sql`
       SELECT 'SPLIT', 0, s.lot_id, COALESCE(s.unprinted, false), CASE WHEN s.unprinted THEN s.split_at ELSE s.last_issued_at END,
              s.warehouse_code::text, COALESCE(s.goods_issue_line_id, s.picking_line_id), s.kind_order, s.lot_no::text,
-             concat_ws(E'\\n', s.lot_no, s.parent_lot_no, COALESCE(s.goods_issue_no, s.picking_order_no), s.item_code, s.item_name)
+             concat_ws(E'\\n', s.lot_no, s.parent_lot_no, COALESCE(s.goods_issue_no, s.picking_order_no), s.item_code, s.item_name),
+             CASE s.row_kind WHEN 'SPLIT' THEN format('%s|%s|%s', s.goods_issue_id, CASE WHEN s.goods_issue_id IS NULL THEN s.picking_order_id END, COALESCE(s.parent_lot_id, s.lot_id)) END,
+             s.label_qty
         FROM (${splitLabelRowsSql(scope.plantId, warehouses, null, from.split)}) s`);
   }
   if (from.bundle !== undefined && shows('BUNDLE')) {
@@ -82,7 +85,7 @@ export function printLabelKeysSql(scope: LabelScope, from: LabelKindFilter): Pri
              b.warehouse_code::text, b.goods_issue_id, b.label_line_no, NULL,
              concat_ws(E'\\n', concat_ws('|', 'OMF-GIB', b.label_line_id, b.goods_issue_no, b.label_line_no), b.goods_issue_no, b.item_code, b.item_name,
                (SELECT string_agg(bl.lot_no, E'\\n') FROM logistics.goods_issue_line gil JOIN trace.lot bl ON bl.lot_id = gil.lot_id
-                 WHERE gil.goods_issue_id = b.goods_issue_id AND gil.item_id = b.item_id AND gil.uom_id = b.uom_id))
+                 WHERE gil.goods_issue_id = b.goods_issue_id AND gil.item_id = b.item_id AND gil.uom_id = b.uom_id)), NULL, NULL
         FROM (${bundleLabelRowsSql(scope.plantId, warehouses)}) b
        WHERE ${from.bundle}`);
   }
@@ -92,7 +95,7 @@ export function printLabelKeysSql(scope: LabelScope, from: LabelKindFilter): Pri
       SELECT 'CART', 3, x.picking_cart_id, x.unprinted, CASE WHEN x.unprinted THEN x.changed_at ELSE x.last_issued_at END,
              x.warehouse_code::text, x.picking_order_id, x.cart_no, NULL,
              concat_ws(E'\\n', concat_ws('|', 'OMF-CART', x.picking_cart_id, x.picking_order_no, x.cart_no), x.picking_order_no, x.item_code, x.item_name,
-               (SELECT string_agg(l.lot_no, E'\\n') FROM logistics.picking_cart_lot cl JOIN trace.lot l ON l.lot_id = cl.lot_id WHERE cl.picking_cart_id = x.picking_cart_id))
+               (SELECT string_agg(l.lot_no, E'\\n') FROM logistics.picking_cart_lot cl JOIN trace.lot l ON l.lot_id = cl.lot_id WHERE cl.picking_cart_id = x.picking_cart_id)), NULL, NULL
         FROM (${cartRowsSql(Prisma.sql`c.voided_at IS NULL AND sw.plant_id = ${scope.plantId} ${own}`)}) x
        WHERE x.printable AND ${from.cart}`);
   }
@@ -100,7 +103,7 @@ export function printLabelKeysSql(scope: LabelScope, from: LabelKindFilter): Pri
     parts.push(Prisma.sql`
       SELECT 'DIRECT', 2, r.lot_id, r.unprinted, CASE WHEN r.unprinted THEN r.posted_at ELSE r.last_issued_at END,
              r.location_code::text, NULL, 0, r.lot_no::text,
-             concat_ws(E'\\n', r.lot_no, r.item_code, r.item_name, r.registration_no, r.location_code, r.location_alias_name)
+             concat_ws(E'\\n', r.lot_no, r.item_code, r.item_name, r.registration_no, r.location_code, r.location_alias_name), NULL, NULL
         FROM (SELECT d.*, (d.issue_count IS NULL OR d.last_outcome IS NOT DISTINCT FROM 'FAILED') AS unprinted
                 FROM (${directLabelRowsSql(scope.plantId, directFilters(scope, from.direct))}) d) r
        ${shows('SPLIT') ? Prisma.sql`WHERE r.lot_id NOT IN (SELECT s.lot_id FROM (${splitLabelRowsSql(scope.plantId, warehouses, null, dividedDirectLots(scope.plantId))}) s)` : Prisma.empty}`);

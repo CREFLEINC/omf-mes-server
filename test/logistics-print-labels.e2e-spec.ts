@@ -20,8 +20,8 @@ const SPEC = '0.5Tx120x80';
 
 interface Item { item: { itemSpec: string | null } }
 interface Label {
-  kind: string; labelState: string; splitNo: number | null; siblingLotIds: number[];
-  split: (Item & { lotId: number; lotNo: string }) | null; bundle: (Item & { labelLineId: number; labelLineNo: number; goodsIssueNo: string }) | null; direct: (Item & { lotId: number; lotNo: string }) | null;
+  kind: string; labelState: string; splitNo: number | null; siblingLotIds: number[]; groupQty: number | null;
+  split: (Item & { lotId: number; lotNo: string; qty: number }) | null; bundle: (Item & { labelLineId: number; labelLineNo: number; goodsIssueNo: string }) | null; direct: (Item & { lotId: number; lotNo: string }) | null;
 }
 interface Listing { items: Label[]; page: { total: number }; kindCounts: { split: number; bundle: number; direct: number }; otherStateTotal: number | null }
 
@@ -44,6 +44,10 @@ describe('출고 LOT 라벨 통합 목록 (e2e)', () => {
     return body as Listing;
   };
   const keys = (body: Listing): string[] => body.items.map((row) => (row.bundle === null ? (row.split ?? row.direct)?.lotNo.slice(name.length + 1) ?? '' : 'BUNDLE'));
+
+  const ids = (...names: string[]): number[] => names.map((each) => Number(lots[each]));
+  /** 묶어 본 줄 — [대표 LOT, 봉지 번호, 묶인 봉지, 수량 합]. */
+  const groups = (body: Listing) => body.items.flatMap((row) => (row.split === null ? [] : [[row.split.lotNo.slice(name.length + 1), row.splitNo, row.siblingLotIds, row.groupQty]]));
 
   const lot = async (key: string, created: string, over: { parent?: string; source?: [string, bigint] } = {}): Promise<bigint> => {
     const { lotId } = await fx.lot('A', { parentLotId: over.parent === undefined ? undefined : lots[over.parent], source: over.source });
@@ -182,9 +186,26 @@ describe('출고 LOT 라벨 통합 목록 (e2e)', () => {
     expect(await scanned(`${name}-S`)).toEqual([]);
   });
 
+  it('묶어 보면 함께 나눈 봉지가 한 줄이고 남은 원래 LOT 은 따로다 — 건수와 쪽은 묶은 줄로, 종류별 건수는 라벨 수로 센다', async () => {
+    const flat = await list();
+    const qty = (...names: string[]): number => flat.items.reduce((sum, row) => sum + (ids(...names).includes(row.split?.lotId ?? 0) ? row.split?.qty ?? 0 : 0), 0);
+    const body = await list({ groupSplits: true });
+    expect(keys(body)).toEqual(['D2', 'BUNDLE', 'D1', 'S1', 'BOX', 'D3S', 'D3']);
+    expect(groups(body)).toEqual([
+      ['S1', null, ids('S1', 'S2', 'S10'), qty('S1', 'S2', 'S10')], ['BOX', 4, ids('BOX'), qty('BOX')], ['D3S', 1, ids('D3S'), qty('D3S')], ['D3', 2, ids('D3'), qty('D3')],
+    ]);
+    expect([body.page.total, body.kindCounts]).toEqual([7, { split: 6, bundle: 1, cart: 0, direct: 2 }]);
+    expect(keys(await list({ groupSplits: true, page: 2, size: 4 }))).toEqual(['BOX', 'D3S', 'D3']);
+  });
+
+  it('검색에 맞는 봉지만 묶고, 스캔한 코드나 LOT 을 정해 찾으면 묶지 않는다', async () => {
+    expect(groups(await list({ groupSplits: true, q: `${name}-S1` })).map((row) => row.slice(0, 3))).toEqual([['S1', null, ids('S1', 'S10')]]);
+    expect(groups(await list({ groupSplits: true, code: `${name}-S2` }))).toEqual([['S2', 2, ids('S1', 'S2', 'S10'), null]]);
+    expect(keys(await list({ groupSplits: true, lotIds: ids('S1', 'S2').join(',') }))).toEqual(['S1', 'S2']);
+  });
+
   it('찍은 라벨은 찍은 날로 거르고, 봉지 번호는 바뀌지 않으며 함께 고를 봉지는 상태가 같은 것만이다', async () => {
     const numbers = (body: Listing) => Object.fromEntries(body.items.flatMap((row) => (row.split === null ? [] : [[row.split.lotNo.slice(name.length + 1), [row.splitNo, row.siblingLotIds]]])));
-    const ids = (...names: string[]): number[] => names.map((each) => Number(lots[each]));
     expect(numbers(await list({ q: `${name}-BOX` }))).toEqual({
       S1: [1, ids('S1', 'S2', 'S10')], S2: [2, ids('S1', 'S2', 'S10')], S10: [3, ids('S1', 'S2', 'S10')], BOX: [4, ids('BOX')],
     });
@@ -214,6 +235,9 @@ describe('출고 LOT 라벨 통합 목록 (e2e)', () => {
     expect(await other({ otherDateFrom: '2026-12-20', otherDateTo: '2026-12-21' })).toBe(3);
     expect(await other({ otherDateFrom: '2026-12-20', otherDateTo: '2026-12-20', kind: 'DIRECT' })).toBe(1);
     expect(await other({ labelState: 'PRINTED', dateFrom: '2026-12-20' })).toBe(6);
+    // 찍은 S1 은 빠지고 남은 S2 · S10 이 한 줄이다.
+    expect(await other({ labelState: 'PRINTED', dateFrom: '2026-12-20', groupSplits: true })).toBe(5);
+    expect(groups(await list({ groupSplits: true, q: `${name}-S` })).map((row) => row.slice(0, 3))).toEqual([['S2', null, ids('S2', 'S10')]]);
   });
 
   it('창고 없는 단말은 라벨 공정이 있을 때 직접 등록만 본다', async () => {
@@ -241,5 +265,17 @@ describe('출고 LOT 라벨 통합 목록 (e2e)', () => {
       await stock(key, '01');
     }
     expect(keys(await list({ q: `${name}-E` }))).toEqual(['E9', 'E10']);
+  });
+
+  it('묶은 줄은 최신순이면 가장 늦은 봉지, 오래된 순이면 가장 이른 봉지의 시각에 놓이고 기간에 맞는 봉지만 든다', async () => {
+    await lot('K', '2026-11-01T00:00:00Z');
+    await divide('K', ['K1', 'K2'], '2026-12-08T03:00:00Z');
+    await prisma.lot.update({ where: { lot_id: lots.K2 }, data: { created_at: new Date('2026-12-10T03:00:00Z') } });
+    await register('KD', '2026-12-09T03:00:00Z');
+    await stock('KD', '01');
+    const seen = async (query: object): Promise<string[]> => keys(await list({ q: `${name}-K`, groupSplits: true, ...query }));
+    expect(await seen({ sort: 'NEWEST' })).toEqual(['K1', 'KD']);
+    expect(await seen({ sort: 'OLDEST' })).toEqual(['K1', 'KD']);
+    expect(await seen({ dateFrom: '2026-12-10' })).toEqual(['K2']);
   });
 });

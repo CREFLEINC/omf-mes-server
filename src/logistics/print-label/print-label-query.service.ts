@@ -25,11 +25,14 @@ export interface PrintLabelQuery {
   otherDateFrom?: string; otherDateTo?: string;
   batchNo?: string;
   q?: string; code?: string; lotIds?: number[];
+  /** 함께 나눈 소포장을 한 줄로 묶는다. */
+  groupSplits?: boolean;
   sort?: LabelSort;
   page?: number; size?: number;
 }
 
 type LabelSort = 'NEWEST' | 'OLDEST' | 'PLACE';
+interface Layout { sort: LabelSort; grouped: boolean }
 
 /** 계약 `PrintLabel` — split · bundle · cart · direct 중 kind 의 것만 차 있다. */
 export interface PrintLabelView {
@@ -38,6 +41,7 @@ export interface PrintLabelView {
   split: SplitMaterialLotView | null;
   splitNo: number | null;
   siblingLotIds: number[];
+  groupQty: number | null;
   bundle: GoodsIssueBundleView | null;
   cart: PickingCartView | null;
   direct: DirectRegistrationLotView | null;
@@ -48,11 +52,12 @@ export interface PrintLabelList extends PagedResponse<PrintLabelView> {
   otherStateTotal: number | null;
 }
 
-interface KeyRow { split: bigint; bundle: bigint; cart: bigint; direct: bigint; total: bigint; kind: LabelKind | null; id: bigint | null; n: bigint | null }
+interface KeyRow { split: bigint; bundle: bigint; cart: bigint; direct: bigint; total: bigint; kind: LabelKind | null; id: bigint | null; ids: bigint[] | null; qty: Prisma.Decimal | null; n: bigint | null }
 
 /** 「발행함」의 기본 폭 — 분할 LOT 라벨 목록과 같다. */
 const PRINTED_DEFAULT_DAYS = 7;
-const TIES = Prisma.sql`kind_order, line_order NULLS LAST, row_order, length(lot_no), lot_no, id`;
+const BY_LOT_NO = Prisma.sql`length(lot_no), lot_no, id`;
+const TIES = Prisma.sql`kind_order, line_order NULLS LAST, row_order, ${BY_LOT_NO}`;
 const ORDERS: Record<LabelSort, Prisma.Sql> = {
   NEWEST: Prisma.sql`at DESC, ${TIES}`,
   OLDEST: Prisma.sql`at ASC, ${TIES}`,
@@ -69,9 +74,9 @@ export class PrintLabelQueryService {
     const code = query.code?.trim() ?? '';
     const exact = code !== '' || query.lotIds !== undefined;
     const scope = await this.scope(exact ? { ...query, batchNo: undefined } : query, terminal);
-    const order = ORDERS[query.sort ?? 'NEWEST'];
+    const layout: Layout = { sort: query.sort ?? 'NEWEST', grouped: query.groupSplits === true && !exact };
     const search = query.q?.trim() ?? '';
-    const keys = (from: LabelKindFilter, hit: Prisma.Sql): Promise<KeyRow[]> => this.keys(scope, from, hit, order, page);
+    const keys = (from: LabelKindFilter, hit: Prisma.Sql): Promise<KeyRow[]> => this.keys(scope, from, hit, layout, page);
     let found: KeyRow[];
     let otherStateTotal: number | null = null;
     if (query.lotIds !== undefined) found = await keys({ split: Prisma.sql`SELECT unnest(${query.lotIds.map(BigInt)}::bigint[]) AS lot_id` }, anyLabels);
@@ -86,26 +91,29 @@ export class PrintLabelQueryService {
       const [rows, others] = await Promise.all([
         keys(labelsInState(scope, state, windowOf(state, query.dateFrom, query.dateTo, timezone, now)), hit),
         search === '' ? null
-          : this.keys(scope, labelsInState(scope, other, windowOf(other, query.otherDateFrom, query.otherDateTo, timezone, now)), hit, order, { take: 0, skip: 0 }),
+          : this.keys(scope, labelsInState(scope, other, windowOf(other, query.otherDateFrom, query.otherDateTo, timezone, now)), hit, layout, { take: 0, skip: 0 }),
       ]);
       found = rows;
       otherStateTotal = others === null ? null : Number(others[0].total);
     }
     const [counts] = found;
     return {
-      ...pagedResponse(await this.views(scope, found), Number(counts.total), page),
+      ...pagedResponse(await this.views(scope, found, layout.grouped), Number(counts.total), page),
       kindCounts: { split: Number(counts.split), bundle: Number(counts.bundle), cart: Number(counts.cart), direct: Number(counts.direct) },
       otherStateTotal,
     };
   }
 
-  private keys(scope: LabelScope, from: LabelKindFilter, hit: Prisma.Sql, order: Prisma.Sql, page: { take: number; skip: number }): Promise<KeyRow[]> {
+  private keys(scope: LabelScope, from: LabelKindFilter, hit: Prisma.Sql, { sort, grouped }: Layout, page: { take: number; skip: number }): Promise<KeyRow[]> {
     return this.prisma.$queryRaw<KeyRow[]>`
-      WITH label AS MATERIALIZED (${printLabelKeysSql(scope, from)}), hit AS (SELECT * FROM label WHERE ${hit})
+      WITH label AS MATERIALIZED (${printLabelKeysSql(scope, from)}), hit AS (SELECT * FROM label WHERE ${hit}), line AS (
+        SELECT kind, kind_order, ${sort === 'OLDEST' ? Prisma.sql`MIN(at)` : Prisma.sql`MAX(at)`} AS at, MIN(place) AS place, MIN(line_order) AS line_order, MIN(row_order) AS row_order,
+               (array_agg(lot_no ORDER BY ${BY_LOT_NO}))[1] AS lot_no, (array_agg(id ORDER BY ${BY_LOT_NO}))[1] AS id, array_agg(id ORDER BY ${BY_LOT_NO}) AS ids, SUM(qty) AS qty
+          FROM hit GROUP BY kind, kind_order, ${grouped ? Prisma.sql`COALESCE(group_key, id::text)` : Prisma.sql`id`})
       SELECT c.*, p.*
         FROM (SELECT COUNT(*) FILTER (WHERE kind = 'SPLIT') AS split, COUNT(*) FILTER (WHERE kind = 'BUNDLE') AS bundle,
-                     COUNT(*) FILTER (WHERE kind = 'CART') AS cart, COUNT(*) FILTER (WHERE kind = 'DIRECT') AS direct, (SELECT COUNT(*) FROM hit) AS total FROM label) c
-        LEFT JOIN (SELECT kind, id, ROW_NUMBER() OVER (ORDER BY ${order}) AS n FROM hit
+                     COUNT(*) FILTER (WHERE kind = 'CART') AS cart, COUNT(*) FILTER (WHERE kind = 'DIRECT') AS direct, (SELECT COUNT(*) FROM line) AS total FROM label) c
+        LEFT JOIN (SELECT kind, id, ids, qty, ROW_NUMBER() OVER (ORDER BY ${ORDERS[sort]}) AS n FROM line
                     ORDER BY n LIMIT ${page.take} OFFSET ${page.skip}) p ON true
        ORDER BY p.n`;
   }
@@ -123,19 +131,25 @@ export class PrintLabelQueryService {
     };
   }
 
-  private async views(scope: LabelScope, keys: readonly KeyRow[]): Promise<PrintLabelView[]> {
+  private async views(scope: LabelScope, keys: readonly KeyRow[], grouped: boolean): Promise<PrintLabelView[]> {
     const idsOf = (kind: LabelKind): bigint[] => keys.flatMap((key) => (key.kind === kind && key.id !== null ? [key.id] : []));
-    const views = new Map((await Promise.all([this.splits(scope, idsOf('SPLIT')), this.bundles(scope, idsOf('BUNDLE')), this.carts(idsOf('CART')), this.directs(scope, idsOf('DIRECT'))]))
+    const numbered = keys.flatMap((key) => (key.kind === 'SPLIT' && key.ids?.length === 1 ? key.ids : []));
+    const views = new Map((await Promise.all([this.splits(scope, idsOf('SPLIT'), numbered), this.bundles(scope, idsOf('BUNDLE')), this.carts(idsOf('CART')), this.directs(scope, idsOf('DIRECT'))]))
       .flatMap((each) => [...each]));
-    return keys.flatMap((key) => views.get(`${key.kind}:${key.id}`) ?? []);
+    return keys.flatMap((key) => {
+      const view = views.get(`${key.kind}:${key.id}`);
+      if (view === undefined) return [];
+      if (!grouped || key.kind !== 'SPLIT' || key.ids === null) return [view];
+      return [{ ...view, splitNo: key.ids.length > 1 ? null : view.splitNo, siblingLotIds: key.ids.map(Number), groupQty: Number(key.qty) }];
+    });
   }
 
-  private async splits(scope: LabelScope, ids: readonly bigint[]): Promise<[string, PrintLabelView][]> {
+  private async splits(scope: LabelScope, ids: readonly bigint[], numbered: readonly bigint[]): Promise<[string, PrintLabelView][]> {
     if (ids.length === 0) return [];
-    // 함께 나눈 봉지까지 읽는다 — 몇 번째 봉지인지는 쪽 밖이나 이미 찍은 봉지까지 세어야 바뀌지 않는다.
+    // 함께 나눈 봉지까지 읽는다 — 몇 번째 봉지인지는 쪽 밖이나 이미 찍은 봉지까지 세어야 바뀌지 않는다. 묶은 줄은 번호가 없어 읽지 않는다.
     const family = Prisma.sql`
-      WITH root AS (SELECT unnest(ARRAY[l.lot_id, l.parent_lot_id]) AS lot_id FROM trace.lot l WHERE l.lot_id = ANY(${ids}::bigint[]))
-      SELECT lot_id FROM root WHERE lot_id IS NOT NULL
+      WITH root AS (SELECT unnest(ARRAY[l.lot_id, l.parent_lot_id]) AS lot_id FROM trace.lot l WHERE l.lot_id = ANY(${numbered}::bigint[]))
+      SELECT unnest(${ids}::bigint[]) AS lot_id UNION SELECT lot_id FROM root WHERE lot_id IS NOT NULL
       UNION SELECT c.lot_id FROM trace.lot c JOIN root ON root.lot_id = c.parent_lot_id WHERE c.source_type_code IN (${Prisma.join(MATERIAL_SPLIT_SOURCES)})`;
     const all = await this.prisma.$queryRaw<SplitLabelRow[]>(splitLabelRowsSql(scope.plantId, warehouseIds(scope), null, family));
     const wanted = new Set(ids);
@@ -173,7 +187,7 @@ export class PrintLabelQueryService {
 const warehouseIds = ({ warehouseId }: LabelScope): bigint[] => (warehouseId === null ? [] : [warehouseId]);
 
 function blank(kind: LabelKind, unprinted: boolean): PrintLabelView {
-  return { kind, labelState: unprinted ? 'UNPRINTED' : 'PRINTED', split: null, splitNo: null, siblingLotIds: [], bundle: null, cart: null, direct: null };
+  return { kind, labelState: unprinted ? 'UNPRINTED' : 'PRINTED', split: null, splitNo: null, siblingLotIds: [], groupQty: null, bundle: null, cart: null, direct: null };
 }
 
 /** 공장 현지 날짜(양 끝 포함) — 「발행함」은 찍은 만큼 쌓이므로 시작을 안 보내면 끝에서 7일이다. */
