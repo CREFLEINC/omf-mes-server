@@ -24,7 +24,7 @@ export interface TransactionLineQuery {
  * LOT 재편 — 같은 위치에서 한 LOT 이 줄고 다른 LOT 이 그만큼 느는 거래라 품목 수량은 그대로다.
  * 품목의 들고 남을 보는 화면에는 잡음이어서 `excludeLotRestructure` 로 뺀다. 새 재편 거래 유형이 생기면 여기에 더한다.
  */
-const LOT_RESTRUCTURE_TYPES = ['LOT_SPLIT', 'LOT_MERGE', 'LOT_EXCHANGE'];
+export const LOT_RESTRUCTURE_TYPES = ['LOT_SPLIT', 'LOT_MERGE', 'LOT_EXCHANGE'];
 
 /** 한쪽 끝 — 계약 `InventoryTransactionLineEnd` 와 같은 모양으로 SQL 이 묶어 내린다. */
 interface End {
