@@ -447,10 +447,45 @@ describe('재고 실사 조회·생성 (e2e)', () => {
     expect(location2.counted_qty.toNumber()).toBe(8);
   });
 
-  it('PLANNED 실사의 신규 현장 라인은 현재 장부 0과 계정 없는 작업자를 보존하며 진행중으로 옮긴다', async () => {
-    const lotId = Number(
-      (await prisma.lot.findFirstOrThrow({ where: { lot_no: `${PREFIX}-LOT` } })).lot_id,
-    );
+  it.each([
+    ['WAITING', 'PRODUCT', 'LOT_WAITING'],
+    ['VOIDED', 'PRODUCT', 'LOT_VOIDED'],
+    [null, 'PRODUCT', 'ITEM_TYPE_NOT_ALLOWED'],
+    [null, 'MATERIAL', 'LOT_NO_STOCK'],
+    [null, 'MATERIAL', 'LOT_IN_OTHER_WAREHOUSE'],
+  ] as const)('계획 밖 LOT을 %s · %s 조건에서 %s로 거절한다', async (lifecycle, type, code) => {
+    const other = code === 'LOT_IN_OTHER_WAREHOUSE';
+    const lot = await prisma.lot.findUniqueOrThrow({ where: { lot_id: negativeLotId } });
+    const where = { warehouse_id: BigInt(warehouseId) };
+    const countedAt = '2026-09-09T10:14:00.000Z';
+    try {
+      await prisma.lot.update({ where: { lot_id: negativeLotId }, data: { lifecycle_status_code: lifecycle } });
+      await prisma.warehouse.update({ where, data: { warehouse_type_code: type } });
+      const response = await putLines(plannedId, {
+        locationId: location2Id, businessDate: '2026-09-09', occurredAt: countedAt,
+        lines: [{
+          locationId: location2Id, itemId: other ? itemId : Number(negativeItemId),
+          lotId: other ? Number((await prisma.lot.findFirstOrThrow({ where: { lot_no: `${PREFIX}-LOT` } })).lot_id)
+            : Number(negativeLotId),
+          countedQty: 0, uomId: Number(uomId), countedAt,
+        }],
+      }, randomUUID()).expect(400);
+      expect(response.body.errors).toEqual([expect.objectContaining({ field: 'lines.0.lotId', code })]);
+      if (other) expect(response.body.otherWarehouseIds).toEqual([openWarehouseId]);
+      else expect(response.body).not.toHaveProperty('otherWarehouseIds');
+    } finally {
+      await prisma.warehouse.update({ where, data: { warehouse_type_code: 'RAW' } });
+      await prisma.lot.update({ where: { lot_id: negativeLotId }, data: { lifecycle_status_code: lot.lifecycle_status_code } });
+    }
+  });
+
+  it('같은 창고 다른 위치에만 재고가 있는 LOT을 추가하고 작업자와 장부 0을 보존한다', async () => {
+    await prisma.inventory_balance.create({ data: {
+      legal_entity_id: legalEntityId, business_unit_id: businessUnitId, plant_id: plantId,
+      warehouse_id: warehouseId, location_id: location1Id, item_id: negativeItemId, lot_id: negativeLotId,
+      quality_status_code: 'NORMAL', inventory_status_code: 'AVAILABLE', ownership_type_code: 'OWNED',
+      on_hand_qty: 1, uom_id: uomId,
+    } });
     const response = await putLines(
       plannedId,
       {
@@ -460,8 +495,8 @@ describe('재고 실사 조회·생성 (e2e)', () => {
         lines: [
           {
             locationId: location2Id,
-            itemId,
-            lotId,
+            itemId: Number(negativeItemId),
+            lotId: Number(negativeLotId),
             countedQty: 0,
             uomId: Number(uomId),
             countedAt: '2026-09-09T10:14:00.000Z',
@@ -517,7 +552,7 @@ describe('재고 실사 조회·생성 (e2e)', () => {
     ]);
   });
 
-  it('블라인드는 저장한 줄의 수량을 바꿔 다시 저장해도 차이 사유를 요구하지 않는다(#393)', async () => {
+  it('다른 창고에도 재고가 있는 기존 블라인드 줄은 차이 사유 없이 수량을 수정한다', async () => {
     const base = {
       locationId: location1Id,
       businessDate: '2026-09-09',

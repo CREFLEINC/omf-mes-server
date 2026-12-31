@@ -1543,11 +1543,30 @@
       }
      },
      "400": {
-      "description": "검증 실패. 고쳐야 풀린다",
+      "description": "검증 실패. 같은 실사의 어느 위치에도 기존 줄이 없는 LOT만 검사한다. 다음 순서로 첫 사유 하나를 errors[0]에 담는다(scope=field, field=lines.{i}.lotId). 수명주기 WAITING은 LOT_WAITING, VOIDED는 LOT_VOIDED. 품목 유형이 창고 handledItemTypeCodes에 없으면 ITEM_TYPE_NOT_ALLOWED(목록이 비면 MATERIAL·PRODUCTION은 RAW_MATERIAL·SUBSIDIARY_MATERIAL, PRODUCT는 FINISHED·MERCHANDISE만 허용하고 그 밖은 유형 검사 생략). 공장과 관계없이 다른 창고에 on_hand_qty > 0인 행이 있으면 LOT_IN_OTHER_WAREHOUSE, 어디에도 없으면 LOT_NO_STOCK. 같은 창고의 다른 위치에만 재고가 있어도 허용한다.",
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/ErrorResponse"
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/ErrorResponse"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "otherWarehouseIds": {
+             "description": "LOT_IN_OTHER_WAREHOUSE일 때만 내려주는 해당 LOT의 다른 재고 창고 ID 목록(오름차순).",
+             "type": "array",
+             "minItems": 1,
+             "uniqueItems": true,
+             "items": {
+              "type": "integer",
+              "format": "int64"
+             }
+            }
+           }
+          }
+         ]
         }
        }
       }
