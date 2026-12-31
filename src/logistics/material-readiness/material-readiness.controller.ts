@@ -1,10 +1,10 @@
-import { Body, Controller, Get, HttpStatus, Post, Query, Req } from '@nestjs/common';
+import { Body, Controller, Get, HttpStatus, Post, Query, Req, UnauthorizedException } from '@nestjs/common';
 import type { Request } from 'express';
 
+import { currentSession } from '../../auth/session-resolver.service';
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
 import { runCreateIdempotent } from '../../common/master';
-import { userOf } from '../replenishment/replenishment-item.controller';
 import { MaterialReadinessRequestService, ReadinessRequestBody, ReadinessRequestCreated } from './material-readiness-request.service';
 import { MaterialReadinessQueryService, ReadinessQuery } from './material-readiness-query.service';
 
@@ -35,4 +35,10 @@ export class MaterialReadinessController {
     const appUserId = userOf(request);
     return runCreateIdempotent(this.idempotency, request, HttpStatus.CREATED, (transact) => this.requests.create(body, appUserId, transact));
   }
+}
+
+function userOf(request: Request): number {
+  const session = currentSession(request);
+  if (session === undefined) throw new UnauthorizedException('세션이 없습니다.');
+  return session.userId;
 }

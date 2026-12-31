@@ -13,8 +13,8 @@ import { NumberingService } from '../src/core/numbering';
 import { PickingHandoverNotifier } from '../src/core/picking';
 import { localDate } from '../src/planning/production-plan/plan-window';
 import { PrismaService } from '../src/prisma/prisma.service';
-import { ReleaseMaterialRequest } from '../src/production/work-order/release-material-request';
-import { ReleasedWorkOrderRequests } from '../src/production/work-order/released-work-order-requests';
+import { ReleaseMaterialRequest } from '../src/logistics/material-readiness/release-material-request';
+import { ReleasedWorkOrderRequests } from '../src/logistics/material-readiness/released-work-order-requests';
 import { ITEMS } from './support/material-issue-fixture';
 import { ReplenishmentFixture } from './support/replenishment-fixture';
 

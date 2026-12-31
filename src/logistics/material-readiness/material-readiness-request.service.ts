@@ -12,7 +12,6 @@ import { PickingHandoverNotifier } from '../../core/picking';
 import { localDate } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
 import { requestSources } from '../../core/material-issue/replenishment-source';
-import { throwIfAny } from '../replenishment/replenishment-rules';
 import { assertRange } from './material-readiness-query.service';
 import { ReadinessLine, readinessLines } from './readiness-allocation';
 
@@ -161,7 +160,7 @@ export class MaterialReadinessRequestService {
       groups.set(groupKey, group);
       return 0;
     });
-    throwIfAny(errors);
+    if (errors.length > 0) throw new ContractException(HttpStatus.BAD_REQUEST, errors);
     return [...groups.values()];
   }
 }

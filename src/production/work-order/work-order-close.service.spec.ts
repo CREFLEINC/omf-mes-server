@@ -6,7 +6,7 @@ import { DocumentStateService } from '../../core/document-state';
 import { LotLifecycleService, LotMoveInput } from '../../core/lot';
 import { OutboxEnqueueInput, OutboxService } from '../../core/outbox';
 import { PrismaService } from '../../prisma/prisma.service';
-import { ReleaseMaterialRequest } from './release-material-request';
+import { MaterialRequestHook } from './material-request-hook';
 import { WorkOrderCancelService } from './work-order-cancel.service';
 import { WorkOrderCloseService } from './work-order-close.service';
 import { ACTIVE_RESULT_WHERE } from './work-order-progress';
@@ -132,7 +132,7 @@ function stub(options: {
   const plans = { within: () => Promise.resolve([]), usedUpWithin: () => Promise.resolve([]), repickReceivers: () => Promise.resolve() } as unknown as TransferPlanSettleService;
   return {
     close: new WorkOrderCloseService(prisma, documentState, lots, outbox, { notify: () => Promise.resolve() } as unknown as WorkOrderNotifier, plans),
-    cancel: new WorkOrderCancelService(prisma, documentState, lots, plans, { afterCancel: () => Promise.resolve() } as unknown as ReleaseMaterialRequest),
+    cancel: new WorkOrderCancelService(prisma, documentState, lots, plans, { afterCancel: () => Promise.resolve() } as unknown as MaterialRequestHook),
     updates,
     creates,
     resultWheres,

@@ -8,11 +8,12 @@ import { arrivalLocationId } from '../../core/material-issue/production-warehous
 import { ReplenishmentCreator, ReplenishmentLine, sourceGroups } from '../../core/material-issue/replenishment-create';
 import { NumberingService } from '../../core/numbering';
 import { PickingHandoverNotifier } from '../../core/picking';
-import { ReadinessLine, readinessLines } from '../../logistics/material-readiness/readiness-allocation';
+import { ReadinessLine, readinessLines } from './readiness-allocation';
 import { requestSources } from '../../core/material-issue/replenishment-source';
 import { localDate } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
-import { lockWorkOrder } from './work-order-write.service';
+import { MaterialRequestHook } from '../../production/work-order/material-request-hook';
+import { lockWorkOrder } from '../../production/work-order/work-order-write.service';
 
 const ZERO = new Prisma.Decimal(0);
 
@@ -27,7 +28,7 @@ interface Short { warehouseId: bigint; itemId: bigint; qty: Prisma.Decimal }
  * 같이 `requestSources` 가 고른다. 도착 기한과 긴급은 `arrivalDeadline` 이 정한다.
  */
 @Injectable()
-export class ReleaseMaterialRequest {
+export class ReleaseMaterialRequest implements MaterialRequestHook {
   private readonly creator: ReplenishmentCreator;
 
   constructor(

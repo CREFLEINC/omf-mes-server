@@ -5,7 +5,7 @@ import { PickingHandoverNotifier } from '../../core/picking';
 import { localDate } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ReleaseMaterialRequest } from './release-material-request';
-import { RELEASED_WORK_ORDERS, misplacedLines, moveMisplacedLines } from './request-line-mover';
+import { RELEASED_WORK_ORDERS, misplacedLines, moveMisplacedLines } from '../../production/work-order/request-line-mover';
 
 /** 이미 배포한 W/O 의 자재 요청 정리 — `src/cli/request-released-work-orders.ts` 가 부른다. W/O 하나가 실패해도 나머지는 한다. */
 export class ReleasedWorkOrderRequests {
