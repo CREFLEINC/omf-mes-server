@@ -119,9 +119,10 @@ BEGIN
   PERFORM pg_temp.mark('maintenance.tool_usage','work_order_id IS NOT NULL');
   PERFORM pg_temp.mark('app.notice','target_work_order_id IS NOT NULL');
   PERFORM pg_temp.mark('app.notice_acknowledgement',$p$pg_temp.hit('NOTICE',notice_id)$p$);
-  PERFORM pg_temp.mark('logistics.material_issue_request',$p$request_type_code='WORK_ORDER' OR work_order_id IS NOT NULL OR demand_work_order_id IS NOT NULL
+  PERFORM pg_temp.mark('logistics.material_issue_request',$p$request_type_code IN ('WORK_ORDER','REPLENISHMENT') OR work_order_id IS NOT NULL OR demand_work_order_id IS NOT NULL
     OR material_issue_request_id IN (SELECT material_issue_request_id FROM production.work_order_transfer_plan)
     OR material_issue_request_id IN (SELECT material_issue_request_id FROM logistics.material_issue_request_line JOIN logistics.material_issue_request_line_demand USING(material_issue_request_line_id))$p$);
+  PERFORM pg_temp.mark('logistics.replenishment_run_line',$p$pg_temp.hit('MATERIAL_ISSUE_REQUEST',material_issue_request_id)$p$);
   PERFORM pg_temp.mark('production.work_order_transfer_plan');
   PERFORM pg_temp.mark('logistics.material_issue_request_line',$p$pg_temp.hit('MATERIAL_ISSUE_REQUEST',material_issue_request_id)$p$);
   PERFORM pg_temp.mark('logistics.material_issue_request_line_demand',$p$pg_temp.hit('MATERIAL_ISSUE_REQUEST_LINE',material_issue_request_line_id)$p$);

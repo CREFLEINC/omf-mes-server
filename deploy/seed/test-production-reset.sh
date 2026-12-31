@@ -43,7 +43,53 @@ FROM inventory.inventory_transaction t CROSS JOIN inventory.inventory_balance b
 WHERE t.transaction_no='RESET-2199' AND b.available_qty>1 AND b.lot_id IS NOT NULL ORDER BY b.inventory_balance_id LIMIT 1;
 UPDATE inventory.inventory_balance SET on_hand_qty=on_hand_qty-1 WHERE inventory_balance_id=
  (SELECT min(inventory_balance_id) FROM inventory.inventory_balance WHERE available_qty>1 AND lot_id IS NOT NULL);
+
+-- 작업지시 없이 전기된 자동 보충 요청. 예약은 모두 소진됐지만 피킹 수량은 남아 있다.
+SELECT item_id,lot_id,uom_id,warehouse_id,location_id FROM inventory.inventory_balance
+WHERE available_qty>1 AND lot_id IS NOT NULL AND location_id IS NOT NULL
+ORDER BY inventory_balance_id LIMIT 1 \gset
+SELECT warehouse_id AS dest_wh,location_id AS dest_loc FROM mdm.location
+WHERE warehouse_id<>:warehouse_id ORDER BY location_id LIMIT 1 \gset
+INSERT INTO logistics.replenishment_run (warehouse_id,run_date,status_code,checked_item_count,created_request_count)
+VALUES (:dest_wh,DATE '2199-01-01','DONE',1,1) RETURNING replenishment_run_id AS run_id \gset
+INSERT INTO logistics.material_issue_request
+(issue_request_no,request_type_code,replenishment_origin_code,replenishment_run_id,source_warehouse_id,destination_location_id,status_code)
+VALUES ('RESET-2206','REPLENISHMENT','AUTO',:run_id,:warehouse_id,:dest_loc,'POSTED')
+RETURNING material_issue_request_id AS request_id \gset
+INSERT INTO logistics.replenishment_run_line (replenishment_run_id,item_id,result_code,usable_qty,requested_qty,material_issue_request_id)
+VALUES (:run_id,:item_id,'CREATED',0,1,:request_id);
+INSERT INTO logistics.material_issue_request_line (material_issue_request_id,line_no,item_id,requested_qty,issued_qty,uom_id)
+VALUES (:request_id,1,:item_id,1,1,:uom_id) RETURNING material_issue_request_line_id AS request_line_id \gset
+INSERT INTO logistics.picking_order
+(picking_order_no,picking_type_code,source_document_type_code,source_document_id,warehouse_id,status_code)
+VALUES ('RESET-2206','PRODUCTION','MATERIAL_ISSUE_REQUEST',:request_id,:warehouse_id,'COMPLETED')
+RETURNING picking_order_id AS pick_id \gset
+INSERT INTO inventory.inventory_reservation
+(reservation_no,reservation_type_code,source_document_type_code,source_document_id,item_id,lot_id,warehouse_id,location_id,
+ reserved_qty,consumed_qty,uom_id,status_code)
+VALUES ('RESET-2206','PICKING','PICKING_ORDER',:pick_id,:item_id,:lot_id,:warehouse_id,:location_id,1,1,:uom_id,'CONSUMED')
+RETURNING inventory_reservation_id AS reservation_id \gset
+INSERT INTO logistics.picking_line
+(picking_order_id,line_no,item_id,lot_id,location_id,planned_qty,picked_qty,uom_id,inventory_reservation_id,status_code,material_issue_request_line_id)
+VALUES (:pick_id,1,:item_id,:lot_id,:location_id,1,1,:uom_id,:reservation_id,'PICKED',:request_line_id)
+RETURNING picking_line_id AS pick_line_id \gset
+INSERT INTO logistics.goods_issue
+(goods_issue_no,issue_type_code,source_document_type_code,source_document_id,source_warehouse_id,destination_type_code,destination_id,issued_at,status_code)
+VALUES ('RESET-2206','PRODUCTION','MATERIAL_ISSUE_REQUEST',:request_id,:warehouse_id,'LOCATION',:dest_loc,now(),'POSTED')
+RETURNING goods_issue_id AS issue_id \gset
+INSERT INTO logistics.goods_issue_line (goods_issue_id,line_no,picking_line_id,item_id,lot_id,issue_qty,uom_id,source_location_id)
+VALUES (:issue_id,1,:pick_line_id,:item_id,:lot_id,1,:uom_id,:location_id);
 SQL
+replenishment_snapshot() {
+  sql -c "SELECT
+    (SELECT count(*) FROM logistics.material_issue_request WHERE issue_request_no='RESET-2206'),
+    (SELECT count(*) FROM logistics.picking_order WHERE picking_order_no='RESET-2206'),
+    (SELECT count(*) FROM inventory.inventory_reservation WHERE reservation_no='RESET-2206'),
+    (SELECT count(*) FROM logistics.goods_issue WHERE goods_issue_no='RESET-2206'),
+    (SELECT count(*) FROM logistics.replenishment_run WHERE run_date=DATE '2199-01-01'),
+    (SELECT count(*) FROM logistics.replenishment_run_line JOIN logistics.replenishment_run USING(replenishment_run_id)
+      WHERE run_date=DATE '2199-01-01')"
+}
 snapshot() {
   sql -c "SELECT count(*), (SELECT sum(on_hand_qty) FROM inventory.inventory_balance b)
           FROM planning.production_plan WHERE plan_no='RESET-2199'"
@@ -53,7 +99,9 @@ before=$(snapshot)
 [[ $before == '1|'?* ]]
 sql -v apply=false < reset-production.sql
 [[ $(snapshot) == "$before" ]]
+[[ $(replenishment_snapshot) == '1|1|1|1|1|1' ]]
 sql -v apply=true < reset-production.sql
+[[ $(replenishment_snapshot) == '0|0|0|0|1|0' ]]
 [[ $(snapshot) == "0|$(sql -c "SELECT ${before#*|}::numeric + 1")" ]]
 
 # 기존 투입 시험이 끝난 뒤 별도로 분할 부모의 잔량을 기록한다.
