@@ -166,6 +166,8 @@ describe('묶음 라벨 목록 (e2e)', () => {
       const box = await fx.lot('A');
       await label(box.lotId, 1, new Date(Date.now() - 60_000));
       const arrived = await send([{ lotId: box.lotId, qty: 5 }]);
+      // 출고 시각은 이 PC 의 시계, 나눈 시각은 DB 의 시계다 — 몇 ms 차이로 순서가 뒤집히지 않게 벌린다.
+      await prisma.goods_issue.update({ where: { goods_issue_id: arrived.id }, data: { issued_at: new Date(Date.now() - 30_000) } });
       await stock(box.lotId, 3, { warehouse_id: fx.ids.g, location_id: fx.ids.s01 });
       await fx.lot('A', { parentLotId: box.lotId, source: ['GOODS_ISSUE_SPLIT', BigInt(arrived.lineIds[0])] });
       await label(box.lotId, 2, new Date(Date.now() + 60_000), '용지 걸림');
