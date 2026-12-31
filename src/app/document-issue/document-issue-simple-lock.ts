@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client";
 
+import { CART_PRINTABLE } from "../../core/material-issue/picking-cart";
 import {
   DocumentIssueTargetFacts,
   PreparedDocumentIssueTarget,
@@ -43,6 +44,7 @@ export async function lockSimpleDocumentIssueTargets(
   await lockMolds(tx, idsOf(targets, "MOLD"), facts);
   await lockLocations(tx, idsOf(targets, "LOCATION"), facts);
   await lockEquipments(tx, idsOf(targets, "EQUIPMENT"), facts);
+  await lockCarts(tx, idsOf(targets, "PICKING_CART"), facts);
   return facts;
 }
 
@@ -146,6 +148,24 @@ async function lockEquipments(
     facts.set(targetKey("EQUIPMENT", row.target_id), {
       targetTypeCode: "EQUIPMENT",
       targetId: row.target_id,
+    }),
+  );
+}
+
+/** 피킹 · 피킹 취소와 같은 행을 잠근다 — 찍는 동안 실린 자재가 바뀌면 라벨이 실물과 달라진다. 판정은 잠근 뒤에 읽는다. */
+async function lockCarts(tx: Tx, ids: bigint[], facts: FactsByTarget): Promise<void> {
+  if (ids.length === 0) return;
+  await tx.$queryRaw(Prisma.sql`
+    SELECT picking_cart_id FROM logistics.picking_cart WHERE picking_cart_id IN (${joinedIds(ids)}) ORDER BY picking_cart_id FOR UPDATE`);
+  const rows = await tx.$queryRaw<(IdRow & { voided: boolean; printable: boolean })[]>(Prisma.sql`
+    SELECT c.picking_cart_id AS target_id, c.voided_at IS NOT NULL AS voided, ${CART_PRINTABLE} AS printable
+      FROM logistics.picking_cart c WHERE c.picking_cart_id IN (${joinedIds(ids)})`);
+  rows.forEach((row) =>
+    facts.set(targetKey("PICKING_CART", row.target_id), {
+      targetTypeCode: "PICKING_CART",
+      targetId: row.target_id,
+      voided: row.voided,
+      printable: row.printable,
     }),
   );
 }

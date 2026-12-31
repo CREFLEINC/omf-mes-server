@@ -243,7 +243,9 @@ describe('계약 커버리지', () => {
     // 입하 예정 남은 품목 합계 GET /logistics/purchase-order-lines:remaining-items(사용자 승인 2026-12-30): 773 → 774.
     // 적치 여러 LOT POST /logistics/putaway-pending-lots:putaway(사용자 승인 2026-12-30): 774 → 775.
     // 피킹 단위 조회 · 등록 2(사용자 승인 2026-12-30): 775 → 777.
-    expect(registry.size).toBe(777);
+    // 피킹 대차 조회 1(사용자 승인 2026-12-31): 777 → 778.
+    // 피킹 대차 마감 · 출고 2(사용자 승인 2026-12-31): 778 → 780.
+    expect(registry.size).toBe(780);
     expect(implemented).toBeLessThanOrEqual(registry.size);
   });
 });

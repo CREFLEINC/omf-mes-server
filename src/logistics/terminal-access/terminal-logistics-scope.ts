@@ -198,6 +198,17 @@ export async function assertTerminalLogisticsScope(
         break;
       }
       await pickOrder(p.pickingOrderId); break;
+    case 'GET /logistics/picking-carts/{pickingCartId}':
+    case 'POST /logistics/picking-carts/{pickingCartId}:close':
+      await check(await prisma.picking_cart.findFirst({
+        where: { picking_cart_id: id(p.pickingCartId), picking_order: { warehouse: { plant_id: plant } } }, select: { picking_cart_id: true },
+      })); break;
+    // 없는 대차는 서비스가 400 으로 알린다 — 여기서는 다른 공장 대차만 막는다.
+    case 'POST /logistics/picking-carts:issue':
+      if (Array.isArray(b.pickingCartIds) && await prisma.picking_cart.count({
+        where: { picking_cart_id: { in: b.pickingCartIds.map(id) }, picking_order: { warehouse: { plant_id: { not: plant } } } },
+      }) > 0) throw denied();
+      break;
     case 'POST /logistics/picking-orders/{pickingOrderId}:pick-item':
     case 'POST /logistics/picking-orders/{pickingOrderId}:pick-lot':
     case 'POST /logistics/picking-orders/{pickingOrderId}:unpick-lot':

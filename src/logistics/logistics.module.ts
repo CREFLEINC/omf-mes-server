@@ -109,6 +109,9 @@ import { PickingQueryService } from './picking/picking-query.service';
 import { PickLotService } from './picking/whole-lot/pick-lot.service';
 import { PickingCompletionService } from './picking/whole-lot/completion.service';
 import { PutawayCompleteService } from './putaway/putaway-complete.service';
+import { PickingCartController } from './picking/picking-cart.controller';
+import { PickingCartService } from './picking/picking-cart.service';
+import { PickingCartIssueService } from './goods-issue/picking-cart-issue.service';
 import { PickUnitController } from './picking/pick-unit.controller';
 import { PickUnitService } from './picking/pick-unit.service';
 import { PutawayDirectController } from './putaway-direct/putaway-direct.controller';
@@ -225,6 +228,7 @@ import { TransferDispatchCancelService } from './stock-transfer/transfer-dispatc
     PickingController,
     PutawayTaskController,
     PickUnitController,
+    PickingCartController,
     PutawayDirectController,
     PutawayRecordController,
     PurchaseOrderController,
@@ -372,6 +376,8 @@ import { TransferDispatchCancelService } from './stock-transfer/transfer-dispatc
     PutawayCompleteService,
     PutawayTaskService,
     PickUnitService,
+    PickingCartService,
+    PickingCartIssueService,
     PutawayDirectQueryService,
     PutawayDirectService,
     PutawayRecordService,

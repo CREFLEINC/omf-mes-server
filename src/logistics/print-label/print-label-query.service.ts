@@ -10,6 +10,7 @@ import {
 import { addDays, localDate, zonedToUtc } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
 import { BundleLabelRow, bundleLabelRowsSql, bundleLabelViews, GoodsIssueBundleView } from '../goods-issue-bundle/goods-issue-bundle-query.service';
+import { cartsById, PickingCartView } from '../picking/picking-cart-view';
 import { SplitLabelRow, splitLabelRowsSql, splitLabelViews, SplitMaterialLotView } from '../split-material-lot/split-material-lot-query.service';
 import {
   anyLabels, bundlesWithLot, LabelKind, LabelKindFilter, LabelScope, labelsInState, labelsOfCode, LabelState, LabelWindow, printLabelKeysSql,
@@ -30,7 +31,7 @@ export interface PrintLabelQuery {
 
 type LabelSort = 'NEWEST' | 'OLDEST' | 'PLACE';
 
-/** 계약 `PrintLabel` — split · bundle · direct 중 kind 의 것만 차 있다. */
+/** 계약 `PrintLabel` — split · bundle · cart · direct 중 kind 의 것만 차 있다. */
 export interface PrintLabelView {
   kind: LabelKind;
   labelState: LabelState;
@@ -38,15 +39,16 @@ export interface PrintLabelView {
   splitNo: number | null;
   siblingLotIds: number[];
   bundle: GoodsIssueBundleView | null;
+  cart: PickingCartView | null;
   direct: DirectRegistrationLotView | null;
 }
 
 export interface PrintLabelList extends PagedResponse<PrintLabelView> {
-  kindCounts: { split: number; bundle: number; direct: number };
+  kindCounts: { split: number; bundle: number; cart: number; direct: number };
   otherStateTotal: number | null;
 }
 
-interface KeyRow { split: bigint; bundle: bigint; direct: bigint; total: bigint; kind: LabelKind | null; id: bigint | null; n: bigint | null }
+interface KeyRow { split: bigint; bundle: bigint; cart: bigint; direct: bigint; total: bigint; kind: LabelKind | null; id: bigint | null; n: bigint | null }
 
 /** 「발행함」의 기본 폭 — 분할 LOT 라벨 목록과 같다. */
 const PRINTED_DEFAULT_DAYS = 7;
@@ -57,7 +59,7 @@ const ORDERS: Record<LabelSort, Prisma.Sql> = {
   PLACE: Prisma.sql`place ASC NULLS LAST, ${TIES}`,
 };
 
-/** 창고 POP 의 라벨 목록 — 분할 LOT · 묶음 · 직접 등록 라벨을 합쳐 거르고 쪽을 나눈다(사용자 승인 2026-12-26). */
+/** 창고 POP 의 라벨 목록 — 분할 LOT · 묶음 · 대차 · 직접 등록 라벨을 합쳐 거르고 쪽을 나눈다(사용자 승인 2026-12-26). */
 @Injectable()
 export class PrintLabelQueryService {
   constructor(private readonly prisma: PrismaService) {}
@@ -92,7 +94,7 @@ export class PrintLabelQueryService {
     const [counts] = found;
     return {
       ...pagedResponse(await this.views(scope, found), Number(counts.total), page),
-      kindCounts: { split: Number(counts.split), bundle: Number(counts.bundle), direct: Number(counts.direct) },
+      kindCounts: { split: Number(counts.split), bundle: Number(counts.bundle), cart: Number(counts.cart), direct: Number(counts.direct) },
       otherStateTotal,
     };
   }
@@ -102,13 +104,13 @@ export class PrintLabelQueryService {
       WITH label AS MATERIALIZED (${printLabelKeysSql(scope, from)}), hit AS (SELECT * FROM label WHERE ${hit})
       SELECT c.*, p.*
         FROM (SELECT COUNT(*) FILTER (WHERE kind = 'SPLIT') AS split, COUNT(*) FILTER (WHERE kind = 'BUNDLE') AS bundle,
-                     COUNT(*) FILTER (WHERE kind = 'DIRECT') AS direct, (SELECT COUNT(*) FROM hit) AS total FROM label) c
+                     COUNT(*) FILTER (WHERE kind = 'CART') AS cart, COUNT(*) FILTER (WHERE kind = 'DIRECT') AS direct, (SELECT COUNT(*) FROM hit) AS total FROM label) c
         LEFT JOIN (SELECT kind, id, ROW_NUMBER() OVER (ORDER BY ${order}) AS n FROM hit
                     ORDER BY n LIMIT ${page.take} OFFSET ${page.skip}) p ON true
        ORDER BY p.n`;
   }
 
-  /** 단말이 여는 라벨 화면의 종류만 본다 — 분할 · 묶음은 창고 단말, 직접 등록은 창고 단말이거나 라벨 공정 단말(`terminal.service.ts` 의 화면 규칙과 같다). */
+  /** 단말이 여는 라벨 화면의 종류만 본다 — 분할 · 묶음 · 대차는 창고 단말, 직접 등록은 창고 단말이거나 라벨 공정 단말(`terminal.service.ts` 의 화면 규칙과 같다). */
   private async scope(query: PrintLabelQuery, terminal: TerminalContext): Promise<LabelScope> {
     const ownWarehouse = terminal.warehouseId ?? null;
     const canDirect = ownWarehouse !== null
@@ -116,14 +118,14 @@ export class PrintLabelQueryService {
     return {
       plantId: terminal.plantId,
       warehouseId: ownWarehouse ?? (query.warehouseId === undefined ? null : BigInt(query.warehouseId)),
-      kinds: [...(ownWarehouse === null ? [] : ['SPLIT', 'BUNDLE'] as const), ...(canDirect ? ['DIRECT'] as const : [])],
+      kinds: [...(ownWarehouse === null ? [] : ['SPLIT', 'BUNDLE', 'CART'] as const), ...(canDirect ? ['DIRECT'] as const : [])],
       batchNo: query.batchNo?.trim() ?? '',
     };
   }
 
   private async views(scope: LabelScope, keys: readonly KeyRow[]): Promise<PrintLabelView[]> {
     const idsOf = (kind: LabelKind): bigint[] => keys.flatMap((key) => (key.kind === kind && key.id !== null ? [key.id] : []));
-    const views = new Map((await Promise.all([this.splits(scope, idsOf('SPLIT')), this.bundles(scope, idsOf('BUNDLE')), this.directs(scope, idsOf('DIRECT'))]))
+    const views = new Map((await Promise.all([this.splits(scope, idsOf('SPLIT')), this.bundles(scope, idsOf('BUNDLE')), this.carts(idsOf('CART')), this.directs(scope, idsOf('DIRECT'))]))
       .flatMap((each) => [...each]));
     return keys.flatMap((key) => views.get(`${key.kind}:${key.id}`) ?? []);
   }
@@ -151,6 +153,12 @@ export class PrintLabelQueryService {
     return rows.map((row, index) => [`BUNDLE:${row.label_line_id}`, { ...blank('BUNDLE', row.unprinted), bundle: views[index] }]);
   }
 
+  private async carts(ids: readonly bigint[]): Promise<[string, PrintLabelView][]> {
+    if (ids.length === 0) return [];
+    return (await cartsById(this.prisma, ids)).map((cart) =>
+      [`CART:${cart.pickingCartId}`, { ...blank('CART', cart.labelIssue === null || cart.labelIssue.lastPrintOutcomeCode === 'FAILED'), cart }]);
+  }
+
   private async directs(scope: LabelScope, ids: readonly bigint[]): Promise<[string, PrintLabelView][]> {
     if (ids.length === 0) return [];
     const rows = await this.prisma.$queryRaw<DirectLabelRow[]>(directLabelRowsSql(scope.plantId, Prisma.sql`AND l.lot_id = ANY(${ids}::bigint[])`));
@@ -165,7 +173,7 @@ export class PrintLabelQueryService {
 const warehouseIds = ({ warehouseId }: LabelScope): bigint[] => (warehouseId === null ? [] : [warehouseId]);
 
 function blank(kind: LabelKind, unprinted: boolean): PrintLabelView {
-  return { kind, labelState: unprinted ? 'UNPRINTED' : 'PRINTED', split: null, splitNo: null, siblingLotIds: [], bundle: null, direct: null };
+  return { kind, labelState: unprinted ? 'UNPRINTED' : 'PRINTED', split: null, splitNo: null, siblingLotIds: [], bundle: null, cart: null, direct: null };
 }
 
 /** 공장 현지 날짜(양 끝 포함) — 「발행함」은 찍은 만큼 쌓이므로 시작을 안 보내면 끝에서 7일이다. */

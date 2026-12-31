@@ -4,7 +4,7 @@ import {
 } from './document-issue-target-lookup';
 
 describe('발행 대상 이름 배치 조회 (I-27 P1r)', () => {
-  it('7종을 유형별 한 번씩 묶고 확정 이름·화면으로 매핑한다', async () => {
+  it('8종을 유형별 한 번씩 묶고 확정 이름·화면으로 매핑한다', async () => {
     const tx = {
       lot: {
         findMany: jest
@@ -47,6 +47,11 @@ describe('발행 대상 이름 배치 조회 (I-27 P1r)', () => {
           .fn()
           .mockResolvedValue([{ equipment_id: 8n, equipment_name: '설비-8' }]),
       },
+      picking_cart: {
+        findMany: jest
+          .fn()
+          .mockResolvedValue([{ picking_cart_id: 9n, cart_no: 2, picking_order: { picking_order_no: 'PK-9' } }]),
+      },
     };
     const rows = [
       ['LOT', 1n],
@@ -57,6 +62,7 @@ describe('발행 대상 이름 배치 조회 (I-27 P1r)', () => {
       ['LOCATION', 6n],
       ['INSPECTION_RESULT', 7n],
       ['EQUIPMENT', 8n],
+      ['PICKING_CART', 9n],
     ].map(([target_type_code, target_id]) => ({ target_type_code, target_id }));
 
     const result = await loadDocumentIssueTargets(tx as never, rows as never);
@@ -73,6 +79,7 @@ describe('발행 대상 이름 배치 조회 (I-27 P1r)', () => {
           targetKey('GOODS_ISSUE_LINE', 4n),
           { displayName: 'GI-4 #2', screenId: 'P-01-02' },
         ],
+        [targetKey('PICKING_CART', 9n), { displayName: 'PK-9 #2', screenId: 'P-01-02' }],
         [targetKey('MOLD', 5n), { displayName: '금형-5', screenId: 'W-05-13' }],
         [
           targetKey('LOCATION', 6n),
@@ -102,6 +109,7 @@ describe('발행 대상 이름 배치 조회 (I-27 P1r)', () => {
       location: { findMany: findMany() },
       inspection_result: { findMany: findMany() },
       equipment: { findMany: findMany() },
+      picking_cart: { findMany: findMany() },
     };
 
     await expect(loadDocumentIssueTargets(tx as never, [])).resolves.toEqual(
