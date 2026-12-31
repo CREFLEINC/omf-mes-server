@@ -2,7 +2,7 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { ConflictException, ContractException, ERROR_CODE, ErrorItem, field, one } from '../../common/errors';
-import { assertCodeValues, resolveWorkerId } from '../../common/master';
+import { WriteTransaction, assertCodeValues, resolveWorkerId } from '../../common/master';
 import { DocumentStateService } from '../../core/document-state';
 import { SettledPlan } from '../../core/material-issue/carryover-settle';
 import { NumberingService } from '../../core/numbering';
@@ -62,7 +62,10 @@ export class WorkSessionService {
     private readonly plans: TransferPlanSettleService,
     private readonly numbering: NumberingService,
   ) {}
-  async create(body: WorkSessionCreate, context: WorkSessionContext): Promise<WorkSessionView> {
+  async create(
+    body: WorkSessionCreate, context: WorkSessionContext,
+    transact: WriteTransaction<WorkSessionView> = (work, options) => this.prisma.$transaction(work, options),
+  ): Promise<WorkSessionView> {
     // 작업을 시작하는 사람이 이 세션의 주작업자다.
     const mainWorkerId = await resolveWorkerId(this.prisma, context.workerNo);
     if ((await this.prisma.worker.count({ where: { worker_id: mainWorkerId, ...EMPLOYED_WORKER } })) === 0) {
@@ -75,7 +78,7 @@ export class WorkSessionService {
     const transfers = await planTransferInputs(this.prisma, this.numbering, workOrderId, await pendingTransfers(this.prisma, workOrderId), new Date(body.startedAt));
     // `runIdempotent` 가 tx 를 넘겨주지 않는다 — 서비스가 자기 트랜잭션을 연다(I-9 R-10).
     const settled: SettledPlan[] = [];
-    const view = await this.prisma.$transaction((tx) => this.commit(tx, body, context, mainWorkerId, settled, transfers));
+    const view = await transact((tx) => this.commit(tx, body, context, mainWorkerId, settled, transfers));
     await this.plans.repickReceivers(settled, context.appUserId ?? null);
     return view;
   }

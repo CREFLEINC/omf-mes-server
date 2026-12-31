@@ -20,6 +20,7 @@ import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { hashPassword } from '../src/auth/password';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { expectOnceAfterFailure, sameKey } from './support/resend-after-failure';
 
 const LOGIN_ID = 'e2e-re-probe';
 const PASSWORD = 'RE-수리실행-비밀번호';
@@ -297,7 +298,7 @@ describe('수리 실행 목록 조회 1건 (e2e)', () => {
     /** 열린 수리 건 하나를 «자기 불량 기록»으로 연다 — 시험끼리 열린 건을 공유하지 않는다. */
     async function openOne(): Promise<{ defectRecordId: number; repairExecutionId: number }> {
       const defectRecordId = await makeDefectRecord();
-      const response = await post(createBody(defectRecordId)).expect(201);
+      const response = await expectOnceAfterFailure(prisma, sameKey(() => post(createBody(defectRecordId))), 201);
       return { defectRecordId, repairExecutionId: response.body.repairExecutionId as number };
     }
 
@@ -383,7 +384,7 @@ describe('수리 실행 목록 조회 1건 (e2e)', () => {
 
     it('⭐ B10 반출된 불량에는 «다시 투입»이 201 이다', async () => {
       const opened = await openOne();
-      await close(opened.repairExecutionId, returnBody()).expect(200);
+      await expectOnceAfterFailure(prisma, sameKey(() => close(opened.repairExecutionId, returnBody())), 200);
       // `returned_at: null` 조건을 빼면 여기서 409 가 나온다 — 이 단언이 없으면 아무도 못 본다.
       const again = await post(createBody(opened.defectRecordId, { startedAt: RETURN_AT })).expect(201);
       expect(again.body.defectRecordId).toBe(opened.defectRecordId);

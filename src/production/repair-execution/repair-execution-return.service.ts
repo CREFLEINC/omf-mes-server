@@ -4,7 +4,7 @@ import { recordTerminalWorkerAudit } from '../../audit/terminal-worker-audit';
 import type { MobileProductionWriteActor } from '../mobile-production-write-actor';
 
 import { ConflictException, ERROR_CODE, field, one } from '../../common/errors';
-import { assertWorkerNoExists } from '../../common/master';
+import { WriteTransaction, assertWorkerNoExists } from '../../common/master';
 import { PrismaService } from '../../prisma/prisma.service';
 // ⛔ 새 사본을 만들지 않는다(I-25 R-6) — PR ② 가 세운 선례 그대로다.
 import { RepairExecutionView, repairExecutionView } from './repair-execution-view';
@@ -42,9 +42,10 @@ export class RepairExecutionReturnService {
     body: RepairExecutionReturn,
     workerNo: string | undefined,
     actor?: MobileProductionWriteActor,
+    transact: WriteTransaction<RepairExecutionView> = (work, options) => this.prisma.$transaction(work, options),
   ): Promise<RepairExecutionView> {
     await assertWorkerNoExists(this.prisma, workerNo);
-    return this.prisma.$transaction(async (tx: Tx) => {
+    return transact(async (tx: Tx) => {
       const locked = await lockRepairExecution(tx, repairExecutionId);
       // 다른 키로 온 두 번째 반출이다 — 재로드해도 풀리지 않는 업무 거부라 `conflictCause='user'`.
       if (locked.returned_at !== null) {

@@ -2,9 +2,10 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { ConflictException, ContractException, ERROR_CODE, OpenSessionView } from '../../common/errors';
-import { assertCodeValues, resolveWorkerId } from '../../common/master';
+import { WriteTransaction, assertCodeValues, resolveWorkerId } from '../../common/master';
 import { DocumentStateService } from '../../core/document-state';
 import { LotLifecycleService, Tx, WORK_ORDER_LOT_SOURCE, liveAllocatedQty } from '../../core/lot';
+import { SettledPlan } from '../../core/material-issue/carryover-settle';
 import { settleDemandRequests, settleWorkOrderRequests } from '../../core/material-issue/request-lifecycle';
 import { IF_WO_CLOSE, OutboxService, outboxMessageKey } from '../../core/outbox';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -62,16 +63,20 @@ export class WorkOrderCloseService {
     private readonly plans: TransferPlanSettleService,
   ) {}
 
-  async close(workOrderId: number, version: number, body: WorkOrderClose, actor: WorkOrderCloseActor): Promise<void> {
+  async close(
+    workOrderId: number, version: number, body: WorkOrderClose, actor: WorkOrderCloseActor,
+    transact: WriteTransaction<void> = (work, options) => this.prisma.$transaction(work, options),
+  ): Promise<void> {
     // 코드값 대조는 트랜잭션 «밖»이다 — 잠글 필요가 없는 마스터 조회다(형제 선례).
     await assertCodeValues(this.prisma, [
       { field: 'reasonCode', value: body.reasonCode, groupCode: VARIANCE_REASON_GROUP },
     ]);
     // 계정이 없는 요청(단말)만 사번으로 작업자를 푼다 — 관리웹 마감은 계정이 남는다.
     const closedWorkerId = actor.appUserId === undefined ? await resolveWorkerId(this.prisma, actor.workerNo) : null;
-    const settled = await this.prisma.$transaction(async (tx) => {
+    let settled: SettledPlan[] = [];
+    await transact(async (tx) => {
       await this.commit(tx, workOrderId, version, body, actor, closedWorkerId, CLOSE_ACTION);
-      return this.plans.usedUpWithin(tx, BigInt(workOrderId), { appUserId: actor.appUserId ?? null, workerId: closedWorkerId });
+      settled = await this.plans.usedUpWithin(tx, BigInt(workOrderId), { appUserId: actor.appUserId ?? null, workerId: closedWorkerId });
     });
     await this.plans.repickReceivers(settled, actor.appUserId ?? null);
   }

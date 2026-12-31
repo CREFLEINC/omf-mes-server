@@ -2,7 +2,7 @@ import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE, field, one } from '../../common/errors';
-import { resolveWorkerId } from '../../common/master';
+import { WriteTransaction, resolveWorkerId } from '../../common/master';
 import { assertUpdated } from '../../common/optimistic-lock';
 import { DocumentStateService } from '../../core/document-state';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -42,9 +42,10 @@ export class WorkSessionEndService {
     workSessionId: number,
     body: WorkSessionEnd,
     context: Omit<WorkSessionContext, 'idempotencyKey'>,
+    transact: WriteTransaction<WorkSessionView> = (work, options) => this.prisma.$transaction(work, options),
   ): Promise<WorkSessionView> {
     const workerId = await resolveWorkerId(this.prisma, context.workerNo);
-    return this.prisma.$transaction(async (tx: Tx) => {
+    return transact(async (tx: Tx) => {
       const locked = await lockSession(tx, workSessionId);
       // 이미 ENDED 면 400 `STATE_LOCKED` — 재로드해도 풀리지 않는다. 버전 대조보다 먼저다: 강제 종료가 버전을 올려
       // 단말의 옛 토큰이 409 를 받으면 「다시 불러 재시도」로 읽혀 끝나지 않는 재시도가 된다.

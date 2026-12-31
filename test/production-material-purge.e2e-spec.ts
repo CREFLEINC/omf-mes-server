@@ -10,6 +10,7 @@ import { configureApp } from '../src/app.setup';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { FinalCloseFixture, PopTerminal } from './support/final-close-fixture';
 import { contractValidator } from './support/wip-lot-fixture';
+import { expectOnceAfterFailure, sameKey } from './support/resend-after-failure';
 
 const CONTRACT = 'production-02생산실행.json';
 const AT = (hour: number, minute = 0) => `2026-12-11T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:00.000Z`;
@@ -61,7 +62,7 @@ describe('POP 퍼지 기록 (e2e)', () => {
     const ledger = await prisma.inventory_transaction_line.count({ where: { lot_id: lot.lotId } });
     const stock = await fx.onHand(lot.lotId);
 
-    const created = await purge(pop, body(workOrderId, lot.lotId, 7)).expect(201);
+    const created = await expectOnceAfterFailure(prisma, sameKey(() => purge(pop, body(workOrderId, lot.lotId, 7))), 201);
     expect(contractValidator(CONTRACT, 'POST /production/purges', 201)(created.body)).toBe(true);
     expect(created.body).toMatchObject({
       workOrderId: Number(workOrderId), lotId: Number(lot.lotId), lotNo: lot.lotNo, purgeQty: 7, reasonCode: 'COLOR_CHANGE', reasonName: '색 교체',
@@ -121,7 +122,7 @@ describe('POP 퍼지 기록 (e2e)', () => {
     const pop = await resultPop();
     const created = await purge(pop, body(workOrderId, lot.lotId, 12)).expect(201);
     expect(await remaining(workOrderId, lot.lotId)).toBe(18);
-    const cancelled = await cancel(pop, created.body.purgeId).expect(200);
+    const cancelled = await expectOnceAfterFailure(prisma, sameKey(() => cancel(pop, created.body.purgeId)), 200);
     expect(contractValidator(CONTRACT, 'POST /production/purges/{purgeId}:cancel', 200)(cancelled.body)).toBe(true);
     expect(cancelled.body.cancelledAt).toEqual(expect.any(String));
     expect(await remaining(workOrderId, lot.lotId)).toBe(30);

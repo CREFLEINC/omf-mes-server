@@ -2,7 +2,7 @@ import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { ConflictException, ContractException, ERROR_CODE } from '../../common/errors';
-import { resolveWorkerId } from '../../common/master';
+import { WriteTransaction, resolveWorkerId } from '../../common/master';
 import { DocumentStateService } from '../../core/document-state';
 import { InventoryPostingService } from '../../core/inventory-posting';
 import { CONSUMPTION_CANCELLED, CONSUMPTION_TYPE_CANCEL } from '../../core/lot/counted-consumption';
@@ -65,13 +65,16 @@ export class WorkSessionCancelStartService {
     private readonly posting: InventoryPostingService,
   ) {}
 
-  async cancelStart(workSessionId: number, context: WorkSessionCancelStartContext): Promise<void> {
+  async cancelStart(
+    workSessionId: number, context: WorkSessionCancelStartContext,
+    transact: WriteTransaction<void> = (work, options) => this.prisma.$transaction(work, options),
+  ): Promise<void> {
     const sessionId = BigInt(workSessionId);
     const occurredAt = new Date();
     // 채번은 트랜잭션 밖(투입 취소와 같다). 안에서 다시 읽어 그사이 투입이 바뀌었으면 거절한다. 결번은 허용한다.
     const planned = await this.planInputCancels(sessionId, occurredAt);
     const workerId = planned.size === 0 ? null : await resolveWorkerId(this.prisma, context.workerNo);
-    await this.prisma.$transaction(async (tx: Tx) => {
+    await transact(async (tx: Tx) => {
       const found = await tx.work_session.findUnique({ where: { work_session_id: sessionId }, select: { work_order_id: true } });
       if (found === null) throw new NotFoundException('없는 작업 세션입니다.');
       // 작업 시작과 같은 차례(W/O → 세션)로 잠근다 — 거꾸로 잠그면 동시에 온 시작과 서로 기다린다.

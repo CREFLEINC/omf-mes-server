@@ -11,6 +11,7 @@ import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { WipLotFixture, contractValidator } from './support/wip-lot-fixture';
+import { expectOnceAfterFailure } from './support/resend-after-failure';
 
 const AT = '2026-11-25T03:00:00.000Z';
 
@@ -65,7 +66,7 @@ describe('LOT 크기 바꾸기 (e2e)', () => {
     await fx.result(workOrderId, lots[1].lot_id, 200, AT).expect(201);
 
     const key = randomUUID();
-    const { body } = await resize(workOrderId, 600, lots[1].lot_id, key).expect(200);
+    const { body } = await expectOnceAfterFailure(prisma, () => resize(workOrderId, 600, lots[1].lot_id, key), 200);
 
     const validate = contractValidator('production-02생산실행.json', 'POST /production/work-orders/{workOrderId}/lots:resize');
     expect([validate(body), validate.errors]).toEqual([true, null]);

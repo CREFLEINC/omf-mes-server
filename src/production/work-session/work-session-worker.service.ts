@@ -2,6 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { ERROR_CODE, field, one } from '../../common/errors';
+import { WriteTransaction } from '../../common/master';
 import { PrismaService } from '../../prisma/prisma.service';
 import { EMPLOYED_WORKER, MAX_OPEN_WORKERS, NOT_EMPLOYED_MESSAGE, WORKER_ROLE } from './crew';
 import { assertLeftAfterJoined, assertSessionVersion, lockWorkSession } from './work-session-rules';
@@ -35,6 +36,7 @@ export class WorkSessionWorkerService {
     workSessionId: number,
     body: WorkSessionWorkerJoin,
     context: WorkSessionWorkerContext,
+    transact: WriteTransaction<WorkSessionWorkerView> = (work, options) => this.prisma.$transaction(work, options),
   ): Promise<WorkSessionWorkerView> {
     const worker = await this.prisma.worker.findUnique({
       where: { worker_id: BigInt(body.workerId) }, select: { is_active: true },
@@ -46,7 +48,7 @@ export class WorkSessionWorkerService {
     if (body.workerRoleCode !== undefined && body.workerRoleCode !== WORKER_ROLE.SUB) {
       throw one(field('workerRoleCode', ERROR_CODE.INVALID, '작업 중에는 부작업자로만 참여합니다.'));
     }
-    return this.prisma.$transaction((tx: Tx) => this.commitJoin(tx, workSessionId, body, context));
+    return transact((tx: Tx) => this.commitJoin(tx, workSessionId, body, context));
   }
   private async commitJoin(
     tx: Tx,
@@ -94,8 +96,9 @@ export class WorkSessionWorkerService {
     workSessionId: number,
     workSessionWorkerId: number,
     body: WorkSessionWorkerLeave,
+    transact: WriteTransaction<WorkSessionWorkerView> = (work, options) => this.prisma.$transaction(work, options),
   ): Promise<WorkSessionWorkerView> {
-    return this.prisma.$transaction(async (tx: Tx) => {
+    return transact(async (tx: Tx) => {
       await lockWorkSession(tx, workSessionId);
       const row = await tx.work_session_worker.findUnique({
         where: { work_session_worker_id: BigInt(workSessionWorkerId) },

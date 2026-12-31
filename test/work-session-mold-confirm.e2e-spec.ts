@@ -14,6 +14,7 @@ import { MOBILE_INPUT_WAREHOUSE_MESSAGE } from '../src/auth/terminal-mobile-inpu
 import { PrismaService } from '../src/prisma/prisma.service';
 import { FinalCloseFixture, PopTerminal } from './support/final-close-fixture';
 import { contractValidator } from './support/wip-lot-fixture';
+import { expectOnceAfterFailure, sameKey } from './support/resend-after-failure';
 
 const AT = (hour: number) => `2026-12-08T${String(hour).padStart(2, '0')}:00:00.000Z`;
 const valid = contractValidator('production-02생산실행.json', 'POST /production/work-sessions/{workSessionId}:confirm-mold');
@@ -93,7 +94,7 @@ describe('작업 세션 금형 확인 (e2e)', () => {
     const before = await listed(starter, workOrderId);
     expect(before).not.toHaveProperty('moldConfirmedAt');
 
-    const response = await confirm(pda, sessionId, planned.mold_id).expect(200);
+    const response = await expectOnceAfterFailure(prisma, sameKey(() => confirm(pda, sessionId, planned.mold_id)), 200);
     expect(valid(response.body)).toBe(true);
     expect(response.body).toMatchObject({ moldId: Number(planned.mold_id), moldConfirmedAt: AT(5), versionNo: before.versionNo });
 

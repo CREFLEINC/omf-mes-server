@@ -14,6 +14,7 @@ import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { expectOnceAfterFailure, sameKey } from './support/resend-after-failure';
 
 const PREFIX = 'SUSPRS';
 const RELEASED_AT = new Date('2026-10-23T01:00:00.000Z');
@@ -182,8 +183,9 @@ describe('세션 없는 중단 막기 · 중단 W/O 재시작 (e2e)', () => {
     const session = await start(workOrderId).expect(201);
     await hold(workOrderId).expect(200);
     await event(session.body.workSessionId, 'STOP').expect(201);
-    await asPop(request(app.getHttpServer()).post(`/api/production/work-orders/${String(workOrderId)}:resume`))
-      .send({ occurredAt: new Date().toISOString() }).expect(200);
+    const occurredAt = new Date().toISOString();
+    await expectOnceAfterFailure(prisma, sameKey(() => asPop(request(app.getHttpServer()).post(`/api/production/work-orders/${String(workOrderId)}:resume`))
+      .send({ occurredAt })), 200);
     const resumed = await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: workOrderId } });
 
     await event(session.body.workSessionId, 'RESUME').expect(201);

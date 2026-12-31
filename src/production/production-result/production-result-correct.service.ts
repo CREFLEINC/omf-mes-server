@@ -3,7 +3,7 @@ import { Prisma, production_result } from '@prisma/client';
 
 import { type TerminalWorkerAuditActor, recordTerminalWorkerAudit } from '../../audit/terminal-worker-audit';
 import { ContractException, ERROR_CODE, field, one } from '../../common/errors';
-import { assertCodeValues, assertNotBlank, optional, resolveWorkerId } from '../../common/master';
+import { WriteTransaction, assertCodeValues, assertNotBlank, optional, resolveWorkerId } from '../../common/master';
 import { Tx } from '../../core/lot';
 import { NumberingService } from '../../core/numbering';
 import { siteToday } from '../../planning/routing/routing.service';
@@ -78,16 +78,21 @@ export class ProductionResultCorrectService {
     private readonly results: ProductionResultService,
   ) {}
 
-  correct(productionResultId: number, body: ProductionResultCorrect, context: CorrectContext): Promise<RecordedResultView> {
-    return this.append(productionResultId, body, context, false);
+  correct(
+    productionResultId: number, body: ProductionResultCorrect, context: CorrectContext,
+    transact: WriteTransaction<RecordedResultView> = (work, options) => this.prisma.$transaction(work, options),
+  ): Promise<RecordedResultView> {
+    return this.append(productionResultId, body, context, false, transact);
   }
 
   /**
    * 실적 취소(사용자 결정 2026-12-21) — 다섯 수량이 모두 0 인 정정 행을 덧붙인다. 정정과 같은 길이라 LOT 배분·재공 재고·자동 차감이
    * 실적 전으로 돌아가고, 같은 막음(마감·최종 마감·이미 정정됨·LOT 이력·재작업 분리)을 탄다.
    */
-  cancel(productionResultId: number, body: ProductionResultCancel, context: CorrectContext): Promise<RecordedResultView> {
-    return this.append(productionResultId, { reasonCode: body.reasonCode, note: body.note }, context, true);
+  cancel(
+    productionResultId: number, body: ProductionResultCancel, context: CorrectContext, transact: WriteTransaction<RecordedResultView>,
+  ): Promise<RecordedResultView> {
+    return this.append(productionResultId, { reasonCode: body.reasonCode, note: body.note }, context, true, transact);
   }
 
   private async append(
@@ -95,6 +100,7 @@ export class ProductionResultCorrectService {
     body: ProductionResultCorrect,
     context: CorrectContext,
     cancelling: boolean,
+    transact: WriteTransaction<RecordedResultView>,
   ): Promise<RecordedResultView> {
     assertNotBlank([['reasonCode', body.reasonCode]]);
     await assertCodeValues(this.prisma, [{ field: 'reasonCode', value: body.reasonCode, groupCode: CORRECT_REASON_GROUP }]);
@@ -117,7 +123,7 @@ export class ProductionResultCorrectService {
     const quantities = cancelling ? CANCELLED_QUANTITIES : correctedQuantities(original, body, defectQty);
     assertNewLot(body.newLot, body.lotId !== undefined, quantities.good_qty);
     const nonconformanceNo = await this.results.reworkNonconformanceNo(original.work_order_id, quantities, period);
-    return this.prisma.$transaction(async (tx) => ({
+    return transact(async (tx) => ({
       ...(await this.commit(tx, {
         productionResultId, workOrderId, body, context, workerId, productionResultNo, quantities, defectProcessId, nonconformanceNo, cancelling,
       })),

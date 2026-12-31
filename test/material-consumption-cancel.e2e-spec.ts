@@ -12,6 +12,7 @@ import { configureApp } from '../src/app.setup';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { FinalCloseFixture, PopTerminal } from './support/final-close-fixture';
 import { contractValidator } from './support/wip-lot-fixture';
+import { expectOnceAfterFailure, sameKey } from './support/resend-after-failure';
 
 const CONTRACT = 'production-02생산실행.json';
 const CANCEL_OP = 'POST /production/material-consumptions/{materialConsumptionId}:cancel';
@@ -69,7 +70,7 @@ describe('자재 투입 취소 (e2e)', () => {
     const { workOrderId, lot, consumptionId } = await consumed();
     expect(await issuedState(workOrderId, lot.lotId)).toBe('SCANNED');
 
-    const response = await cancel(consumptionId, { reasonCode: 'OTHER', remarks: '다른 LOT 스캔', occurredAt: AT(2) }).expect(200);
+    const response = await expectOnceAfterFailure(prisma, sameKey(() => cancel(consumptionId, { reasonCode: 'OTHER', remarks: '다른 LOT 스캔', occurredAt: AT(2) })), 200);
     expect(response.body).toMatchObject({ materialConsumptionId: consumptionId, statusCode: 'CANCELLED', inputQty: 50, lotId: Number(lot.lotId) });
 
     const record = await prisma.material_consumption.findFirstOrThrow({ where: { corrects_consumption_id: BigInt(consumptionId) } });

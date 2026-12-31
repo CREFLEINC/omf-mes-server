@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 
 import { recordTerminalWorkerAudit, type TerminalWorkerAuditActor } from '../../audit/terminal-worker-audit';
 import { ERROR_CODE, field, one } from '../../common/errors';
-import { resolveWorkerId } from '../../common/master';
+import { WriteTransaction, resolveWorkerId } from '../../common/master';
 import { PRODUCED_LOT_TYPES, Tx, WORK_ORDER_LOT_SOURCE, continuableLotIds, hasCurrentLot, liveAllocatedQty } from '../../core/lot';
 import { PrismaService } from '../../prisma/prisma.service';
 import { assertScale } from '../production-result/production-result-rules';
@@ -39,12 +39,14 @@ const LOT_CHANGED = 'LOT 이 바뀌었습니다. 현재 LOT 을 다시 불러와
 export class WorkOrderLotResizeService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async resize(workOrderId: number, body: LotResize, context: LotResizeContext): Promise<LotResizeResult> {
+  async resize(
+    workOrderId: number, body: LotResize, context: LotResizeContext, transact: WriteTransaction<LotResizeResult>,
+  ): Promise<LotResizeResult> {
     const workerId = await resolveWorkerId(this.prisma, context.workerNo);
     const lotSize = new Prisma.Decimal(body.lotSize);
     if (lotSize.lessThanOrEqualTo(0)) throw one(field('lotSize', ERROR_CODE.RANGE, 'LOT 크기는 0 보다 커야 합니다.'));
 
-    return this.prisma.$transaction(async (tx) => {
+    return transact(async (tx) => {
       // 이 W/O 의 실적 등록도 W/O 를 먼저 잠근다 — 담긴 수량을 세고 크기를 바꾸는 사이에 실적이 끼지 않는다.
       await assertLotsAdjustable(tx, workOrderId, await lockWorkOrder(tx, workOrderId));
       const { uom, lot_size: before } = await tx.work_order.findUniqueOrThrow({
