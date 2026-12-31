@@ -91,6 +91,16 @@ describe('창고 입출고 내역 (e2e)', () => {
     expect(beyond.page.total).toBe(5);
   });
 
+  it('상세는 그 줄에 합친 LOT 만 준다 — 방향이 다르면 404 다', async () => {
+    const [row] = (await list('PDA', material, 'IN')).items;
+    const detail = await get('PDA', `/${row.inventoryTransactionLineId}/lots`, material, 'IN').expect(200);
+    valid('/inventory/warehouse-in-outs/{inventoryTransactionLineId}/lots', detail.body);
+    expect(detail.body.items.map((lot: Entry) => [lot.lotNo, lot.documentNo, lot.qty, lot.locationCode])).toEqual([
+      [`${RUN}-L0`, no('GR1'), 60, `${RUN}-M`], [`${RUN}-L1`, no('GR2'), 40, `${RUN}-M`],
+    ]);
+    await get('PDA', `/${row.inventoryTransactionLineId}/lots`, material, 'OUT').expect(404);
+  });
+
   it('31일까지 되고 32일 · 거꾸로 된 기간은 400 이다', async () => {
     await list('PDA', material, 'IN', { dateFrom: '2026-03-01', dateTo: '2026-03-31' });
     for (const [dateFrom, dateTo] of [['2026-03-01', '2026-04-01'], ['2026-03-10', '2026-03-09']]) {
@@ -100,7 +110,7 @@ describe('창고 입출고 내역 (e2e)', () => {
   });
 
   it('창고 없는 PDA · 다른 공장의 창고 · POP 은 401 이다', async () => {
-    for (const path of ['']) {
+    for (const path of ['', '/1/lots']) {
       await get('PDA-NONE', path, material, 'IN').expect(401);
       await get('PDA', path, foreign, 'IN').expect(401);
       await get('POP', path, material, 'IN').expect(401);
