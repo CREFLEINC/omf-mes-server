@@ -14,7 +14,7 @@ import { SESSION_COOKIE } from '../src/auth/session-cookie';
 import { TOKEN_TYPE } from '../src/auth/session-resolver.service';
 import { PERMISSIONS } from '../src/common/permissions/permissions';
 import { PrismaService } from '../src/prisma/prisma.service';
-import { expectOnceAfterFailure } from './support/resend-after-failure';
+import { expectOnceAfterFailure, sameKey } from './support/resend-after-failure';
 
 const PREFIX = 'E5MB';
 const DAY = '2026-11-12';
@@ -229,7 +229,7 @@ describe('피처 005 S3 — 자재 관리 LOT 발행 (e2e)', () => {
     });
 
     it('US1-7 폐기 → VOIDED(L5) · 대기 아닌 LOT 은 건별 실패 · 같은 번호를 다시 매기지 않는다', async () => {
-      const voided = await popPost(VOID).send({ lotIds: [lots[2].lotId, lots[3].lotId] }).expect(200);
+      const voided = await expectOnceAfterFailure(prisma, sameKey(() => popPost(VOID).send({ lotIds: [lots[2].lotId, lots[3].lotId] })), 200);
       expect(voided.body.items).toEqual([
         { lotId: lots[2].lotId, lotNo: lots[2].lotNo, voided: true, errorCode: null },
         { lotId: lots[3].lotId, lotNo: lots[3].lotNo, voided: true, errorCode: null },

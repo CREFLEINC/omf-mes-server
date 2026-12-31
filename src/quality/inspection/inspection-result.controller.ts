@@ -23,7 +23,7 @@ import { currentTerminal } from '../../auth/terminal-context';
 import { resolveTerminalId } from '../../auth/terminal-token';
 import { Contract } from '../../common/contract';
 import { FAMILY_CONFLICT_CODE, IdempotencyService } from '../../common/idempotency';
-import { runIdempotent, runVersioned } from '../../common/master';
+import { runCreateIdempotent, runIdempotent, runVersioned } from '../../common/master';
 import { ifMatchVersion, setEtag } from '../../common/optimistic-lock';
 import { PagedResponse } from '../../common/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -89,7 +89,7 @@ export class InspectionResultController {
   @TerminalAccess(['POP'], assertTerminalQualityWriteScope)
   async create(@Req() request: Request, @Body() body: InspectionResultCreate): Promise<InspectionResultView> {
     const context = await this.contextOf(request);
-    return runIdempotent(this.idempotency, request, HttpStatus.CREATED, () => this.writes.create(body, context), FAMILY_CONFLICT_CODE);
+    return runCreateIdempotent(this.idempotency, request, HttpStatus.CREATED, (transact) => this.writes.create(body, context, transact), FAMILY_CONFLICT_CODE);
   }
 
   /**

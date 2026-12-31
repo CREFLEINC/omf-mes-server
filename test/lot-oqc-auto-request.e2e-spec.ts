@@ -11,6 +11,7 @@ import { SESSION_COOKIE } from '../src/auth/session-cookie';
 import { TOKEN_TYPE } from '../src/auth/session-resolver.service';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { ShipmentSimplifiedFixture } from './support/shipment-simplified-fixture';
+import { expectOnceAfterFailure, sameKey } from './support/resend-after-failure';
 
 describe('LOT 완료 때 OQC 의뢰 자동 생성 (e2e)', () => {
   let app: INestApplication;
@@ -73,7 +74,7 @@ describe('LOT 완료 때 OQC 의뢰 자동 생성 (e2e)', () => {
     await turnOn();
     const lot = await producedLot(30);
 
-    await complete(lot.lotId).expect(200);
+    await expectOnceAfterFailure(prisma, sameKey(() => complete(lot.lotId)), 200);
 
     expect(await requestsOf(lot.lotId)).toMatchObject([{
       target_type_code: 'LOT', status_code: 'REQUESTED', inspection_plan_version_id: planVersionId, item_id: f.ids.itemA,

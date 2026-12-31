@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 import { recordTerminalWorkerAudit, type TerminalWorkerAuditActor } from '../../audit/terminal-worker-audit';
 
 import { ConflictException, ERROR_CODE, field, one } from '../../common/errors';
-import { assertCodeValues, assertWorkerNoPresent } from '../../common/master';
+import { WriteTransaction, assertCodeValues, assertWorkerNoPresent } from '../../common/master';
 import { Tx, WORK_ORDER_LOT_SOURCE, liveAllocatedQty } from '../../core/lot';
 import { NumberingService } from '../../core/numbering';
 import { lotOqcAutoRequest, openLotOqcRequestWithin, type LotOqcAutoRequest } from '../../core/quality/lot-oqc-auto-request';
@@ -54,6 +54,7 @@ export class LotCompleteService {
     lotId: number,
     body: LotComplete,
     context: LotCompleteContext,
+    transact: WriteTransaction<LotView> = (work, options) => this.prisma.$transaction(work, options),
   ): Promise<LotView> {
     assertWorkerNoPresent(context.workerNo);
     // 코드값 대조는 트랜잭션 «밖»이다 — 잠글 필요가 없는 마스터 조회다(형제 `:close` 선례).
@@ -64,7 +65,7 @@ export class LotCompleteService {
     const at = new Date(body.occurredAt);
     const oqc = await lotOqcAutoRequest(this.prisma, lotId, at);
     const oqcRequestNo = oqc === null ? null : await this.numbering.next('INSPECTION_REQUEST', null, at.toISOString().slice(0, 10));
-    return this.prisma.$transaction((tx) => this.commit(tx, lotId, body, context, oqc === null || oqcRequestNo === null ? null : { oqc, oqcRequestNo }));
+    return transact((tx) => this.commit(tx, lotId, body, context, oqc === null || oqcRequestNo === null ? null : { oqc, oqcRequestNo }));
   }
 
   private async commit(

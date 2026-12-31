@@ -20,7 +20,7 @@ import { currentTerminal } from '../../auth/terminal-context';
 import { Contract } from '../../common/contract';
 import { ContractException, ERROR_CODE, field } from '../../common/errors';
 import { FAMILY_CONFLICT_CODE, IdempotencyService } from '../../common/idempotency';
-import { runIdempotent, runVersioned } from '../../common/master';
+import { runCreateIdempotent, runVersioned } from '../../common/master';
 import { setEtag } from '../../common/optimistic-lock';
 import { PagedResponse, pageRequest } from '../../common/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -116,7 +116,7 @@ export class LotHoldController {
     // ⭐ POP(P-02-14 · 장부 P-52) — 단말 범위 가드가 사번으로 정한 작업자가 주체다.
     const workerId = currentTerminal(request) === undefined ? undefined : currentTerminalQualityWorkerId(request);
     const by = workerId !== undefined ? { workerId } : { appUserId: userOf(request) };
-    return runIdempotent(this.idempotency, request, HttpStatus.CREATED, () => this.writes.create(body, by), FAMILY_CONFLICT_CODE);
+    return runCreateIdempotent(this.idempotency, request, HttpStatus.CREATED, (transact) => this.writes.create(body, by, transact), FAMILY_CONFLICT_CODE);
   }
 
   /**
@@ -156,7 +156,7 @@ export class LotHoldController {
         { scope: 'screen', code: ERROR_CODE.PERMISSION_DENIED, message: '보류 등록 취소는 PDA 에서만 할 수 있습니다.' },
       ]);
     }
-    return runIdempotent(this.idempotency, request, HttpStatus.OK, () => this.cancels.cancel(lotHoldId, workerId));
+    return runCreateIdempotent(this.idempotency, request, HttpStatus.OK, (transact) => this.cancels.cancel(lotHoldId, workerId, transact));
   }
 
   /**

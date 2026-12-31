@@ -15,6 +15,7 @@ import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { expectOnceAfterFailure, sameKey } from './support/resend-after-failure';
 
 const PREFIX = 'OQCPOP';
 const ITEM_CODE = `${PREFIX}-ITEM`;
@@ -121,7 +122,7 @@ describe('POP OQC 출하검사 판정 (e2e)', () => {
     const blocked = await save(ids.ownShipment, own).expect(409);
     expect(blocked.body.code).toBe('CONFIRMED_BY_SHIPMENT_COMPLETION');
 
-    const response = await save(ids.ownLot, own).expect(201);
+    const response = await expectOnceAfterFailure(prisma, sameKey(() => save(ids.ownLot, own)), 201);
 
     expect(response.body).toMatchObject({ statusCode: 'CONFIRMED', overallJudgmentCode: 'ACCEPTED', inspectionRound: 1 });
     const row = await prisma.inspection_result.findUniqueOrThrow({

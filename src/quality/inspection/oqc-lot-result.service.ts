@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 
 import { recordTerminalWorkerAudit } from '../../audit/terminal-worker-audit';
 import { ConflictException, ContractException, ERROR_CODE, field, one } from '../../common/errors';
+import { WriteTransaction } from '../../common/master';
 import { assertUpdated } from '../../common/optimistic-lock';
 import { NumberingService } from '../../core/numbering';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -64,7 +65,9 @@ export class OqcLotResultService {
   ) {}
 
   /** 새 흐름 의뢰가 아니면 `null` — 부르는 쪽이 지금 흐름으로 간다. */
-  async create(body: InspectionResultCreate, context: InspectionResultWriteContext): Promise<InspectionResultView | null> {
+  async create(
+    body: InspectionResultCreate, context: InspectionResultWriteContext, transact: WriteTransaction<InspectionResultView>,
+  ): Promise<InspectionResultView | null> {
     const request = await shipmentOqcRequest(this.prisma, BigInt(body.inspectionRequestId));
     if (request === null) return null;
     if (body.statusCode !== DRAFT) throw shipmentOqcConfirmConflict();
@@ -91,7 +94,7 @@ export class OqcLotResultService {
     const inspectedAt = new Date(body.inspectedAt);
     const resultNo = await this.numbering.next('INSPECTION_RESULT', null, inspectedAt.toISOString().slice(0, 10));
 
-    return this.prisma.$transaction(async (tx) => {
+    return transact(async (tx) => {
       await lockOpen(tx, request.inspection_request_id);
       const created = await tx.inspection_result.create({
         data: {

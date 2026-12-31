@@ -3,7 +3,7 @@ import { Injectable } from '@nestjs/common';
 import { recordTerminalWorkerAudit } from '../../audit/terminal-worker-audit';
 import { LotLifecycleService, voidMaterialLotsWithin } from '../../core/lot';
 import type { MaterialLotWriteActor } from '../../logistics/terminal-access/terminal-material-lot-scope';
-import { PrismaService } from '../../prisma/prisma.service';
+import { WriteTransaction } from '../../common/master';
 
 /** 계약 `MaterialLotVoidResult` — 건별 결과. */
 export interface MaterialLotVoidResult {
@@ -14,12 +14,13 @@ export interface MaterialLotVoidResult {
 @Injectable()
 export class LotVoidService {
   constructor(
-    private readonly prisma: PrismaService,
     private readonly lifecycle: LotLifecycleService,
   ) {}
 
-  async void(lotIds: number[], actor: MaterialLotWriteActor): Promise<MaterialLotVoidResult> {
-    return this.prisma.$transaction(async (tx) => {
+  async void(
+    lotIds: number[], actor: MaterialLotWriteActor, transact: WriteTransaction<MaterialLotVoidResult>,
+  ): Promise<MaterialLotVoidResult> {
+    return transact(async (tx) => {
       const outcomes = await voidMaterialLotsWithin(tx, this.lifecycle, lotIds.map(BigInt), new Date());
       if (actor.terminalAudit !== undefined) {
         for (const outcome of outcomes.filter((row) => row.voided)) {

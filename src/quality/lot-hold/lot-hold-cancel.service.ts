@@ -1,8 +1,8 @@
 import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 
 import { ContractException, ERROR_CODE } from '../../common/errors';
+import { WriteTransaction } from '../../common/master';
 import { LotHoldService, LotQualityStatusService, Tx } from '../../core/lot';
-import { PrismaService } from '../../prisma/prisma.service';
 import { HOLD_SOURCE_DOCUMENT_TYPE } from './lot-hold-rules';
 import { LOT_HOLD_INCLUDE, LotHoldView, lotHoldView } from './lot-hold-view';
 
@@ -18,15 +18,14 @@ const NORMAL = 'NORMAL';
 @Injectable()
 export class LotHoldCancelService {
   constructor(
-    private readonly prisma: PrismaService,
     private readonly holds: LotHoldService,
     private readonly lots: LotQualityStatusService,
   ) {}
 
-  cancel(lotHoldId: number, workerId: bigint): Promise<LotHoldView> {
+  cancel(lotHoldId: number, workerId: bigint, transact: WriteTransaction<LotHoldView>): Promise<LotHoldView> {
     const holdId = BigInt(lotHoldId);
     const actor = { workerId, at: new Date() };
-    return this.prisma.$transaction(async (tx) => {
+    return transact(async (tx) => {
       // 잠그는 것은 보류가 아니라 LOT 이다 — 해제와 같은 순서라야 교착하지 않는다.
       const found = await tx.lot_hold.findUnique({ where: { lot_hold_id: holdId }, select: { lot_id: true } });
       if (found === null) throw new NotFoundException('없는 보류입니다.');
