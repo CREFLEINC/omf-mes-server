@@ -22,6 +22,7 @@ import { configureApp } from '../src/app.setup';
 import { hashPassword } from '../src/auth/password';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { legacyGoodsReceiptOk } from './support/legacy-goods-receipt';
+import { expectOnceAfterFailure } from './support/resend-after-failure';
 
 const LOGIN_ID = 'e2e-pt-probe';
 const PASSWORD = 'PT-검사-비밀번호';
@@ -432,14 +433,13 @@ describe('적치 지시 조회 (e2e)', () => {
       expect(response.body.errors[0].code).toBe('STATE_LOCKED');
     });
 
-    it('같은 Idempotency-Key 재전송이 같은 응답을 내고 원장이 1건 그대로다', async () => {
+    it.each(['complete', 'complete-temporary'])('⭐ :%s — 저장이 실패하면 그대로이고, 같은 키로 다시 보내면 한 번만 옮긴다', async (action) => {
       const task = await freshTask(ruledItemId, 10);
       const key = randomUUID();
 
-      const first = await callComplete(task.taskId, { actualLocationId: rackId }, { key }).expect(200);
-      const again = await callComplete(task.taskId, { actualLocationId: rackId }, { key }).expect(200);
+      const body = { actualLocationId: rackId, ...(action === 'complete' ? {} : { reasonCode: 'NO_SPACE' }) };
+      await expectOnceAfterFailure(prisma, () => callComplete(task.taskId, body, { key, path: action }), 200);
 
-      expect(again.body).toEqual(first.body);
       const ledger = await prisma.inventory_transaction.count({
         where: {
           source_document_type_code: 'STOCK_TRANSFER',

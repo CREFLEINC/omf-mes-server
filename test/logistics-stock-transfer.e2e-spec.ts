@@ -670,7 +670,7 @@ describe('재고 이동 조회 (e2e)', () => {
     await callArrive(transfer, arrival(transfer, 4), { worker: null }).expect(200);
   });
 
-  it('If-Match 어긋남은 409 · 안 실으면 통과 · 같은 멱등키 재전송이 원장을 안 늘린다', async () => {
+  it('If-Match 어긋남은 409 · 안 실으면 통과 · 저장이 실패하면 그대로이고 같은 키로 다시 보내면 한 번만 도착한다', async () => {
     const lot = await seedBalance(10);
     const transfer = await created(draft(lot, 4));
 
@@ -678,8 +678,7 @@ describe('재고 이동 조회 (e2e)', () => {
     expect(stale.body).toMatchObject({ conflictCause: 'user' });
 
     const key = randomUUID();
-    await callArrive(transfer, arrival(transfer, 4), { key }).expect(200);
-    await callArrive(transfer, arrival(transfer, 4), { key }).expect(200);
+    await expectOnceAfterFailure(prisma, () => callArrive(transfer, arrival(transfer, 4), { key }), 200, () => onHand(lot, location2Id, 'AVAILABLE'));
     expect(
       await prisma.inventory_transaction.count({
         where: { transaction_no: `${transfer.stockTransfer.stockTransferNo}-A` },

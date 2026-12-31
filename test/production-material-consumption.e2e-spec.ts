@@ -23,6 +23,7 @@ import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { hashPassword } from '../src/auth/password';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { expectOnceAfterFailure } from './support/resend-after-failure';
 import { ensureIssuedToWorkOrder } from './support/work-order-issue';
 
 const LOGIN_ID = 'e2e-mc-probe';
@@ -341,7 +342,7 @@ describe('자재 투입 (e2e)', () => {
       expect(response.body.errors).toMatchObject([{ field: 'replacedConsumptionId', code: 'INVALID' }]);
     });
 
-    it('같은 Idempotency-Key 재전송이 투입을 두 벌 만들지 않는다', async () => {
+    it('⭐ 저장이 실패하면 아무것도 안 남고, 같은 키로 다시 보내면 한 번만 투입한다', async () => {
       const key = randomUUID();
       const send = () =>
         request(app.getHttpServer())
@@ -351,10 +352,7 @@ describe('자재 투입 (e2e)', () => {
           .set('X-Worker-No', WORKER_NO)
           .send(consumptionBody());
 
-      const first = await send().expect(201);
-      const again = await send().expect(201);
-
-      expect(again.body.materialConsumptionId).toBe(first.body.materialConsumptionId);
+      const first = await expectOnceAfterFailure(prisma, send, 201);
       const row = await prisma.material_consumption.findUniqueOrThrow({
         where: { material_consumption_id: BigInt(first.body.materialConsumptionId) },
       });

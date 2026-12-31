@@ -103,8 +103,8 @@ export class StockTransferController {
     @Param('stockTransferId', ParseIntPipe) stockTransferId: number,
     @Body() body: StockTransferArrive,
   ): Promise<StockTransferDetail> {
-    return runIdempotent(this.idempotency, request, HttpStatus.OK, () =>
-      this.arrivals.arrive(stockTransferId, body, contextOf(request)),
+    return runCreateIdempotent(this.idempotency, request, HttpStatus.OK, (transact) =>
+      this.arrivals.arrive(stockTransferId, body, contextOf(request), transact),
     );
   }
 

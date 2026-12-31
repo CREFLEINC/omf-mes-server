@@ -31,6 +31,7 @@ import { configureApp } from '../src/app.setup';
 import { hashPassword } from '../src/auth/password';
 import { parseIfMatch } from '../src/common/optimistic-lock';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { expectOnceAfterFailure } from './support/resend-after-failure';
 
 const LOGIN_ID = 'e2e-sre-probe';
 const PASSWORD = 'SRE-생산창고입고-비밀번호';
@@ -582,34 +583,33 @@ describe('생산창고 입고 조회 2건 (e2e)', () => {
       );
     });
 
-    it('같은 Idempotency-Key 재전송이 수령 전표를 두 벌 만들지 않는다', async () => {
+    async function fullReceipt(): Promise<Record<string, unknown>> {
       const issue = await insertGoodsIssue({
-        warehouseId: ids.warehouse,
-        locationId: ids.location,
+        warehouseId: ids.warehouse, locationId: ids.location,
         lines: [{ itemId: ids.componentItem, lotId: ids.lotA, uomId: ids.uom, issueQty: 100 }],
       });
-      const key = randomUUID();
-      const body = receiptBody({
+      return receiptBody({
         goodsIssueId: issue.goodsIssueId,
-        lines: [
-          {
-            goodsIssueLineId: issue.lineIds[0],
-            itemId: Number(ids.componentItem),
-            lotId: Number(ids.lotA),
-            uomId: Number(ids.uom),
-            issuedQty: 100,
-            receivedQty: 100,
-          },
-        ],
+        lines: [{
+          goodsIssueLineId: issue.lineIds[0], itemId: Number(ids.componentItem), lotId: Number(ids.lotA),
+          uomId: Number(ids.uom), issuedQty: 100, receivedQty: 100,
+        }],
       });
-      const first = await post(body, { key }).expect(201);
-      const second = await post(body, { key }).expect(201);
-      expect(second.body.shopfloorReceipt.shopfloorReceiptId).toBe(first.body.shopfloorReceipt.shopfloorReceiptId);
+    }
 
-      const count = await prisma.shopfloor_receipt.count({
-        where: { goods_issue_id: issue.goodsIssueId },
-      });
-      expect(count).toBe(1);
+    it('⭐ 저장이 실패하면 아무것도 안 남고, 같은 키로 다시 보내면 한 번만 받는다', async () => {
+      const [body, key] = [await fullReceipt(), randomUUID()];
+      await expectOnceAfterFailure(prisma, () => post(body, { key }), 201);
+      expect(await prisma.shopfloor_receipt.count({ where: { goods_issue_id: Number(body.goodsIssueId) } })).toBe(1);
+    });
+
+    it('⭐ 서버 연결 수보다 많은 수령이 한꺼번에 와도 모두 201 이다', async () => {
+      const bodies: Record<string, unknown>[] = [];
+      for (let i = 0; i < 24; i += 1) bodies.push(await fullReceipt());
+      // supertest 가 요청마다 서버를 열고 닫지 않게 미리 연다 — 겹친 요청의 연결이 끊긴다.
+      await app.listen(0);
+      const responses = await Promise.all(bodies.map((body) => post(body)));
+      expect(responses.map((response) => response.status)).toEqual(bodies.map(() => 201));
     });
 
     it('X-Worker-No 가 없으면 400 REQUIRED', async () => {

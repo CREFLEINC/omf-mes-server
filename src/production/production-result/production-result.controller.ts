@@ -16,7 +16,7 @@ import { TerminalAccess } from '../../auth/terminal-access';
 import { currentTerminal } from '../../auth/terminal-context';
 import { Contract } from '../../common/contract';
 import { FAMILY_CONFLICT_CODE, IdempotencyService } from '../../common/idempotency';
-import { runIdempotent } from '../../common/master';
+import { runCreateIdempotent, runIdempotent } from '../../common/master';
 import { ifMatchVersion } from '../../common/optimistic-lock';
 import type { PagedResponse } from '../../common/pagination';
 import { assertTerminalProductionScope } from '../terminal-access/terminal-production-scope';
@@ -74,7 +74,7 @@ export class ProductionResultController {
       version: ifMatchVersion(request),
       appUserId: currentSession(request)?.userId,
     };
-    return runIdempotent(this.idempotency, request, HttpStatus.CREATED, () => this.results.create(body, context), FAMILY_CONFLICT_CODE);
+    return runCreateIdempotent(this.idempotency, request, HttpStatus.CREATED, (transact) => this.results.create(body, context, transact), FAMILY_CONFLICT_CODE);
   }
 
   /** 정정. 새 «전표»가 서므로 201 이다. ⛔ If-Match 를 안 읽는다 — 원본을 고치지 않아 잠글 것이 없다. */

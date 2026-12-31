@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 import { recordTerminalWorkerAudit, type TerminalWorkerAuditActor } from '../../audit/terminal-worker-audit';
 
 import { ContractException, ERROR_CODE, ErrorItem, field, one } from '../../common/errors';
-import { optional, resolveWorkerId } from '../../common/master';
+import { type WriteTransaction, optional, resolveWorkerId } from '../../common/master';
 import { DocumentStateService } from '../../core/document-state';
 import { InventoryPostingService } from '../../core/inventory-posting';
 import { CONSUMPTION_TYPE_CANCEL } from '../../core/lot/counted-consumption';
@@ -110,7 +110,10 @@ export class MaterialConsumptionService {
     private readonly repicker: MaterialIssueRepicker,
   ) {}
 
-  async create(body: MaterialConsumptionCreate, context: MaterialConsumptionContext): Promise<MaterialConsumptionView> {
+  async create(
+    body: MaterialConsumptionCreate, context: MaterialConsumptionContext,
+    transact: WriteTransaction<MaterialConsumptionView> = (work, options) => this.prisma.$transaction(work, options),
+  ): Promise<MaterialConsumptionView> {
     // ① 헤더 부재가 먼저다 — 본문을 다 통과해도 귀속 주체가 없으면 저장할 수 없다.
     const workerId = await resolveWorkerId(this.prisma, context.workerNo);
     const errors: ErrorItem[] = [];
@@ -126,7 +129,7 @@ export class MaterialConsumptionService {
     const consumptionNo = await this.numbering.next(NUMBERING_DOCUMENT, resolved.plantId, period);
     const issueNumbers = resolved.takeover === null || resolved.takeover.warehouseId === null
       ? null : await autoIssueNumbers(this.numbering, resolved.plantId, resolved.businessDate);
-    const view = await this.prisma.$transaction((tx) => this.write(tx, body, context, resolved, consumptionNo, issueNumbers));
+    const view = await transact((tx) => this.write(tx, body, context, resolved, consumptionNo, issueNumbers));
     if (resolved.takeover !== null) await repickAfterTakeover({ prisma: this.prisma, numbering: this.numbering, repicker: this.repicker }, BigInt(body.lotId), resolved.takeover, context.appUserId);
     return view;
   }

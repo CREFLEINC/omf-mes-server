@@ -17,7 +17,7 @@ import type { Request } from 'express';
 
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
-import { runIdempotent } from '../../common/master';
+import { runCreateIdempotent, runIdempotent } from '../../common/master';
 import { PagedResponse } from '../../common/pagination';
 import { assertTerminalLogisticsScope } from '../terminal-access/terminal-logistics-scope';
 import {
@@ -76,8 +76,8 @@ export class ShopfloorReceiptController {
   ): Promise<ShopfloorReceiptDetail> {
     const actor = logisticsWriteActorOf(request, 'POST /logistics/shopfloor-receipts');
     const workerNo = request.headers['x-worker-no'];
-    return runIdempotent(this.idempotency, request, HttpStatus.CREATED, () =>
-      this.receipts.create(body, actor, typeof workerNo === 'string' ? workerNo : undefined),
+    return runCreateIdempotent(this.idempotency, request, HttpStatus.CREATED, (transact) =>
+      this.receipts.create(body, actor, typeof workerNo === 'string' ? workerNo : undefined, transact),
     );
   }
 

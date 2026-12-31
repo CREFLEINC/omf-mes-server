@@ -4,7 +4,7 @@ import { Prisma } from '@prisma/client';
 import { ERROR_CODE, field, one } from '../../common/errors';
 import { DocumentStateService } from '../../core/document-state';
 import { InventoryPostingService } from '../../core/inventory-posting';
-import { assertNotBlank, optional, resolveWorkerId } from '../../common/master';
+import { type WriteTransaction, assertNotBlank, optional, resolveWorkerId } from '../../common/master';
 import {
   LotHoldService,
   LotRegistryService,
@@ -134,7 +134,10 @@ export class ProductionResultService {
     private readonly registry: LotRegistryService,
   ) {}
 
-  async create(body: ProductionResultCreate, context: ProductionResultContext): Promise<RecordedResultView> {
+  async create(
+    body: ProductionResultCreate, context: ProductionResultContext,
+    transact: WriteTransaction<RecordedResultView> = (work, options) => this.prisma.$transaction(work, options),
+  ): Promise<RecordedResultView> {
     const workerId = await resolveWorkerId(this.prisma, context.workerNo);
     const quantities = resultQuantities({ ...body, defectQty: resolveDefectQty(body) });
     const allocations = body.lotAllocations ?? [];
@@ -166,7 +169,7 @@ export class ProductionResultService {
       defectProcessId,
       nonconformanceNo,
     };
-    return this.prisma.$transaction(async (tx) => {
+    return transact(async (tx) => {
       const recorded = await this.commit(tx, prepared);
       await this.startWorkOrderWithin(tx, BigInt(body.workOrderId), context.appUserId);
       return { ...recorded, workOrderProgress: await workOrderProgressWithin(tx, BigInt(body.workOrderId)) };
