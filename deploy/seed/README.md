@@ -378,3 +378,39 @@ python3 scripts/seed/generate_mes_initial_data.py \
   /path/to/gateway.sqlite3 \
   deploy/seed/mes-initial-data.sql
 ```
+
+## 테스트 서버 생산 초기화 (#2199)
+
+테스트 적용은 별도 운영 브랜치에서 담당자가 시각을 정한 뒤 진행한다. 앱과 배치를 멈추고
+[시나리오 절차 2번](SCENARIO-SETUP.md)의 환경과 Compose 명령으로 먼저 백업한다.
+백업 파일은 저장소 밖에 둔다. 기존 적재기는 적용 시 표준 시드를 다시 쓰므로 사용하지 않는다.
+
+```bash
+set -euo pipefail
+umask 077
+backup="$HOME/mes-before-reset-$(date +%Y%m%d-%H%M%S).dump"
+$C exec -T postgres pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc > "$backup"
+$C exec -T postgres pg_restore -l < "$backup" >/dev/null
+seed/reset-production.sh --dry-run
+```
+
+건수와 백업을 검토한 뒤 같은 러너에서 `seed/reset-production.sh`로 적용한다.
+dry-run도 동일한 삭제와 검증까지 수행하고 롤백한다. 실패하면 재시도 전에 원인을 확인한다.
+
+### PR 설명 및 안전 검사 근거
+
+[배포 구분](../../docs/deployment.md)에 따라 개발 전용 Actions 러너 이름과 `LOG_TZ=Asia/Seoul`을
+함께 확인한다. 접속 대상이 잘못될 수 있어 SQL 첫 검사에서 DB 관리자가 **테스트 DB에만**
+사전 등록한 DB 단위 설정 `omf.reset_test`가 `2199:<pg_control_system의 system_identifier>:<DB 이름>`과
+일치해야 한다. 세션 변수는 인정하지 않는다. 표식이 없으면 중단한다. 러너나 SQL은 표식을 만들지 않는다.
+운영 배포와 워크플로에는 연결하지 않는다.
+
+삭제 순서는 `reset-production.sql`의 mark 역순이며 결재 단계와 요청은 참조 문서 뒤에,
+LOT은 잔량 정리 뒤에 지운다. 거래 원장의 삭제 방지 트리거와 마감 W/O 수정 방지 트리거만
+트랜잭션 안에서 잠시 해제한다. 생산 적치 완료가 STOCK_TRANSFER를 생성했다면 중단하고
+보존 범위를 다시 확인한다. 부모 LOT의 initial_qty는 분할로 바뀌지 않아 잔량만 복원한다.
+채번은 유지한다. 멱등 기록은 업무 키 또는 응답의 문서별 ID로 식별 가능한 행만 정리한다.
+
+로컬에서는 마이그레이션과 표준 시드가 적용된 e2e 원본 DB의 연결을 닫고 저장소 루트에서
+`bash deploy/seed/test-production-reset.sh`를 실행한다. e2e의 TEMPLATE 복제 방식으로 만든 임시 DB에서
+표식 거부, 시나리오 시드, 계획과 W/O 및 투입 거래 생성, 롤백과 적용을 확인하고 복제본을 제거한다.
