@@ -14,7 +14,7 @@ import { weeklyWorkingDays } from '../src/app/policy/working-days';
 import { issueWorkDate, workDateAfter } from '../src/core/calendar/issue-work-date';
 import { pairKey } from '../src/core/material-issue/planned-stock';
 import { materialStocks } from '../src/core/material-issue/replenishment-source';
-import { ReleaseMaterialRequest } from '../src/production/work-order/release-material-request';
+import { ReleaseMaterialRequest } from '../src/logistics/material-readiness/release-material-request';
 import { itemShortages } from '../src/logistics/material-readiness/item-shortage';
 import { readinessLines } from '../src/logistics/material-readiness/readiness-allocation';
 import { PickingQueryService } from '../src/logistics/picking/picking-query.service';

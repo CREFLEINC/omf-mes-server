@@ -11,7 +11,7 @@ import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { workDateAfter } from '../src/core/calendar/issue-work-date';
 import { formatEventTime } from '../src/core/notification';
-import { ReleaseMaterialRequest } from '../src/production/work-order/release-material-request';
+import { ReleaseMaterialRequest } from '../src/logistics/material-readiness/release-material-request';
 import { ReplenishmentExecution } from '../src/logistics/replenishment/replenishment-execution';
 import { localDate, zonedToUtc } from '../src/planning/production-plan/plan-window';
 import { PrismaService } from '../src/prisma/prisma.service';

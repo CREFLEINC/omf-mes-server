@@ -14,7 +14,7 @@ import { workDateAfter } from '../src/core/calendar/issue-work-date';
 import { ReplenishmentRunService } from '../src/logistics/replenishment/replenishment-run.service';
 import { localDate } from '../src/planning/production-plan/plan-window';
 import { PrismaService } from '../src/prisma/prisma.service';
-import { ReleaseMaterialRequest } from '../src/production/work-order/release-material-request';
+import { ReleaseMaterialRequest } from '../src/logistics/material-readiness/release-material-request';
 import { MaterialIssueFixture } from './support/material-issue-fixture';
 
 const PREFIX = `RPD${randomUUID().slice(0, 6)}`;

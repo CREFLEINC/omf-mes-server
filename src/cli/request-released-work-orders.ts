@@ -10,7 +10,7 @@ import { NotificationEmitter } from '../core/notification';
 import { NumberingService } from '../core/numbering';
 import { PickingHandoverNotifier } from '../core/picking';
 import { PrismaService } from '../prisma/prisma.service';
-import { ReleasedWorkOrderRequests } from '../production/work-order/released-work-order-requests';
+import { ReleasedWorkOrderRequests } from '../logistics/material-readiness/released-work-order-requests';
 
 async function main(): Promise<void> {
   const [plantCode, flag] = process.argv.slice(2);

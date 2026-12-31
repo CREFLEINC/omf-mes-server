@@ -14,7 +14,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { ISSUE_REGISTERED, MaterialIssueLine, REWORK_TYPE } from './material-issue';
 import { PqcRequestPlan, preparePqcRequest, writePqcRequest } from './work-order-pqc-request';
 import { MaterialUomConfirmation, saveEnteredConversions } from './release-materials';
-import { ReleaseMaterialRequest } from './release-material-request';
+import { MaterialRequestHook } from './material-request-hook';
 import { ReleasePlan, operationSettings, releasePlan } from './release-plan';
 import { WaitingResult, writeWaitingRequests } from './release-waiting';
 import { WorkOrderHandoverNotifier } from './work-order-handover';
@@ -53,7 +53,7 @@ export class WorkOrderReleaseService {
     private readonly lots: LotRegistryService,
     private readonly pickingNotices: PickingHandoverNotifier,
     private readonly workOrderNotices: WorkOrderHandoverNotifier,
-    private readonly materialRequests: ReleaseMaterialRequest,
+    private readonly materialRequests: MaterialRequestHook,
   ) {
     this.issueReleaser = new MaterialIssueReleaser(documentState, pickingNotices);
   }

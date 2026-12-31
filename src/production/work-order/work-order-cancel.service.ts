@@ -11,7 +11,7 @@ import { TransferPlanSettleService } from './close-adjustment/transfer-plan-sett
 import { hasLiveInputs, hasLivePurges, startedByResultOnly, workOrdersWithResults } from './live-inputs';
 import { keepsReworkSourceLot } from './rework-source-lot';
 import { cancelPqcRequests } from './work-order-pqc-request';
-import { ReleaseMaterialRequest } from './release-material-request';
+import { MaterialRequestHook } from './material-request-hook';
 import { assertVersion, lockWorkOrder } from './work-order-write.service';
 
 /** 계약 `WorkOrderCancel` — required 는 `reasonCode` 하나다. */
@@ -56,7 +56,7 @@ export class WorkOrderCancelService {
     private readonly documentState: DocumentStateService,
     private readonly lots: LotLifecycleService,
     private readonly plans: TransferPlanSettleService,
-    private readonly materialRequests: ReleaseMaterialRequest,
+    private readonly materialRequests: MaterialRequestHook,
   ) {}
 
   /** 돌려준 것은 멱등 트랜잭션까지 끝난 «뒤» `afterCancel` 에 넘긴다 — 재요청이 오래 걸려도 끝난 취소가 오류로 보이지 않게 한다. */

@@ -44,7 +44,8 @@ import { WorkOrderDailyResultsService } from './work-order/work-order-daily-resu
 import { WorkOrderWorkLogService } from './work-order/work-order-work-log.service';
 import { WorkOrderNotifier } from './work-order/work-order-notice';
 import { WorkOrderQueryService } from './work-order/work-order-query.service';
-import { ReleaseMaterialRequest } from './work-order/release-material-request';
+import { ReleaseMaterialRequest } from '../logistics/material-readiness/release-material-request';
+import { MaterialRequestHook } from './work-order/material-request-hook';
 import { WorkOrderReleaseService } from './work-order/work-order-release.service';
 import { WorkOrderResourcePlanService } from './work-order/work-order-resource-plan.service';
 import { WorkOrderTransitionService } from './work-order/work-order-transition.service';
@@ -130,6 +131,7 @@ import { WorkSessionService } from './work-session/work-session.service';
     WorkOrderReleaseService,
     // 배포 뒤 자재창고 요청 — 보충 요청이 피킹 지시·인계 알림을 같은 tx 에 쓴다.
     ReleaseMaterialRequest,
+    { provide: MaterialRequestHook, useExisting: ReleaseMaterialRequest },
     WorkOrderCloseService,
     WorkOrderFinalizeService,
     CloseAdjustmentService,

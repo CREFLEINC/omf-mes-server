@@ -11,7 +11,7 @@ import { randomUUID } from 'node:crypto';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { AutoWorkOrderService } from '../src/integration/tracking-system/auto-work-order.service';
-import { ReleaseMaterialRequest } from '../src/production/work-order/release-material-request';
+import { ReleaseMaterialRequest } from '../src/logistics/material-readiness/release-material-request';
 import { plantToday } from '../src/planning/routing/routing.service';
 import { PrismaService } from '../src/prisma/prisma.service';
 
