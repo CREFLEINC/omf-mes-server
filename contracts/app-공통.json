@@ -1271,6 +1271,7 @@
         "LOT",
         "SERIAL_NUMBER",
         "GOODS_ISSUE_LINE",
+        "PICKING_CART",
         "MOLD",
         "LOCATION",
         "INSPECTION_RESULT",
@@ -1278,7 +1279,7 @@
        ],
        "example": "LOT"
       },
-      "description": "targetId 와 함께 준다. 하나만 주면 400 이다. 대상 유형. 이 값이 targetId 의 해석을 정한다 — LOT → 자재·생산·제품 로트 · SERIAL_NUMBER → 개체 일련번호 · GOODS_ISSUE_LINE → 출고 전표 라인 · MOLD → 툴·금형 마스터 · LOCATION → 위치 마스터 · INSPECTION_RESULT → 검사 결과. ⭐ 값 문자열을 확정했다(2026-09-02) — 뜻 일곱은 §3-7 대응표가 이미 못박았고 남은 것은 문자열뿐이었다(공유계약 §G — 확정된 뜻을 영문 SNAKE 로). ⚠ 대응표에 없는 유형은 화면이 「대상으로 이동」을 열지 않는다 — 어디로 갈지 모른다",
+      "description": "targetId 와 함께 준다. 하나만 주면 400 이다. 대상 유형. 이 값이 targetId 의 해석을 정한다 — LOT → 자재·생산·제품 로트 · SERIAL_NUMBER → 개체 일련번호 · GOODS_ISSUE_LINE → 출고 전표 라인 · PICKING_CART → 피킹 대차 · MOLD → 툴·금형 마스터 · LOCATION → 위치 마스터 · INSPECTION_RESULT → 검사 결과. ⭐ 값 문자열을 확정했다(2026-09-02) — 뜻 일곱은 §3-7 대응표가 이미 못박았고 남은 것은 문자열뿐이었다(공유계약 §G — 확정된 뜻을 영문 SNAKE 로). ⚠ 대응표에 없는 유형은 화면이 「대상으로 이동」을 열지 않는다 — 어디로 갈지 모른다",
       "x-code-key": "CD-DOCUMENT-ISSUE-TARGET-TYPE"
      },
      {
@@ -1801,6 +1802,7 @@
         "LOT",
         "SERIAL_NUMBER",
         "GOODS_ISSUE_LINE",
+        "PICKING_CART",
         "MOLD",
         "LOCATION",
         "INSPECTION_RESULT",
@@ -1809,7 +1811,7 @@
        "example": "LOT"
       },
       "example": "LOT",
-      "description": "대상 유형. 한 번에 한 유형만 묻는다 — 유형이 섞이면 targetId 의 뜻이 갈린다. 대상 유형. 이 값이 targetId 의 해석을 정한다 — LOT → 자재·생산·제품 로트 · SERIAL_NUMBER → 개체 일련번호 · GOODS_ISSUE_LINE → 출고 전표 라인 · MOLD → 툴·금형 마스터 · LOCATION → 위치 마스터 · INSPECTION_RESULT → 검사 결과. ⭐ 값 문자열을 확정했다(2026-09-02) — 뜻 일곱은 §3-7 대응표가 이미 못박았고 남은 것은 문자열뿐이었다(공유계약 §G — 확정된 뜻을 영문 SNAKE 로). ⚠ 대응표에 없는 유형은 화면이 「대상으로 이동」을 열지 않는다 — 어디로 갈지 모른다",
+      "description": "대상 유형. 한 번에 한 유형만 묻는다 — 유형이 섞이면 targetId 의 뜻이 갈린다. 대상 유형. 이 값이 targetId 의 해석을 정한다 — LOT → 자재·생산·제품 로트 · SERIAL_NUMBER → 개체 일련번호 · GOODS_ISSUE_LINE → 출고 전표 라인 · PICKING_CART → 피킹 대차 · MOLD → 툴·금형 마스터 · LOCATION → 위치 마스터 · INSPECTION_RESULT → 검사 결과. ⭐ 값 문자열을 확정했다(2026-09-02) — 뜻 일곱은 §3-7 대응표가 이미 못박았고 남은 것은 문자열뿐이었다(공유계약 §G — 확정된 뜻을 영문 SNAKE 로). ⚠ 대응표에 없는 유형은 화면이 「대상으로 이동」을 열지 않는다 — 어디로 갈지 모른다",
       "x-code-key": "CD-DOCUMENT-ISSUE-TARGET-TYPE"
      },
      {
@@ -7327,13 +7329,14 @@
      "targetTypeCode": {
       "type": "string",
       "maxLength": 40,
-      "description": "대상 유형. 이 값이 targetId 의 해석을 정한다 — LOT → 자재·생산·제품 로트 · SERIAL_NUMBER → 개체 일련번호 · GOODS_ISSUE_LINE → 출고 전표 라인 · MOLD → 툴·금형 마스터 · LOCATION → 위치 마스터 · INSPECTION_RESULT → 검사 결과. ⭐ 값 문자열을 확정했다(2026-09-02) — 뜻 일곱은 §3-7 대응표가 이미 못박았고 남은 것은 문자열뿐이었다(공유계약 §G — 확정된 뜻을 영문 SNAKE 로). ⚠ 대응표에 없는 유형은 화면이 「대상으로 이동」을 열지 않는다 — 어디로 갈지 모른다",
+      "description": "대상 유형. 이 값이 targetId 의 해석을 정한다 — LOT → 자재·생산·제품 로트 · SERIAL_NUMBER → 개체 일련번호 · GOODS_ISSUE_LINE → 출고 전표 라인 · PICKING_CART → 피킹 대차 · MOLD → 툴·금형 마스터 · LOCATION → 위치 마스터 · INSPECTION_RESULT → 검사 결과. ⭐ 값 문자열을 확정했다(2026-09-02) — 뜻 일곱은 §3-7 대응표가 이미 못박았고 남은 것은 문자열뿐이었다(공유계약 §G — 확정된 뜻을 영문 SNAKE 로). ⚠ 대응표에 없는 유형은 화면이 「대상으로 이동」을 열지 않는다 — 어디로 갈지 모른다",
       "x-no-example": true,
       "x-code-key": "CD-DOCUMENT-ISSUE-TARGET-TYPE",
       "enum": [
        "LOT",
        "SERIAL_NUMBER",
        "GOODS_ISSUE_LINE",
+       "PICKING_CART",
        "MOLD",
        "LOCATION",
        "INSPECTION_RESULT",
@@ -7679,11 +7682,12 @@
          "maxLength": 40,
          "minLength": 1,
          "x-no-example": true,
-         "description": "대상 유형. 이 값이 targetId 의 해석을 정한다 — LOT · SERIAL_NUMBER · GOODS_ISSUE_LINE · MOLD · LOCATION · INSPECTION_RESULT. ⭐ 읽는 쪽 DocumentTarget.targetTypeCode 와 같은 값집합이다 — 대응표는 공유계약 A-10 이 갖는다. ⚠ 대응표에 없는 유형은 화면이 「대상으로 이동」을 열지 않는다.",
+         "description": "대상 유형. 이 값이 targetId 의 해석을 정한다 — LOT · SERIAL_NUMBER · GOODS_ISSUE_LINE · PICKING_CART(출력물 종류는 GOODS_ISSUE_QR) · MOLD · LOCATION · INSPECTION_RESULT. ⭐ 읽는 쪽 DocumentTarget.targetTypeCode 와 같은 값집합이다 — 대응표는 공유계약 A-10 이 갖는다. ⚠ 대응표에 없는 유형은 화면이 「대상으로 이동」을 열지 않는다.",
          "enum": [
           "LOT",
           "SERIAL_NUMBER",
           "GOODS_ISSUE_LINE",
+          "PICKING_CART",
           "MOLD",
           "LOCATION",
           "INSPECTION_RESULT",
@@ -7897,11 +7901,12 @@
       "maxLength": 40,
       "x-no-example": true,
       "x-code-key": "CD-DOCUMENT-ISSUE-TARGET-TYPE",
-      "description": "대상 유형. 이 값이 targetId 의 해석을 정한다 — LOT → 자재·생산·제품 로트 · SERIAL_NUMBER → 개체 일련번호 · GOODS_ISSUE_LINE → 출고 전표 라인 · MOLD → 툴·금형 마스터 · LOCATION → 위치 마스터 · INSPECTION_RESULT → 검사 결과. ⭐ 값 문자열을 확정했다(2026-09-02) — 뜻 일곱은 §3-7 대응표가 이미 못박았고 남은 것은 문자열뿐이었다(공유계약 §G — 확정된 뜻을 영문 SNAKE 로). ⚠ 대응표에 없는 유형은 화면이 「대상으로 이동」을 열지 않는다 — 어디로 갈지 모른다",
+      "description": "대상 유형. 이 값이 targetId 의 해석을 정한다 — LOT → 자재·생산·제품 로트 · SERIAL_NUMBER → 개체 일련번호 · GOODS_ISSUE_LINE → 출고 전표 라인 · PICKING_CART → 피킹 대차 · MOLD → 툴·금형 마스터 · LOCATION → 위치 마스터 · INSPECTION_RESULT → 검사 결과. ⭐ 값 문자열을 확정했다(2026-09-02) — 뜻 일곱은 §3-7 대응표가 이미 못박았고 남은 것은 문자열뿐이었다(공유계약 §G — 확정된 뜻을 영문 SNAKE 로). ⚠ 대응표에 없는 유형은 화면이 「대상으로 이동」을 열지 않는다 — 어디로 갈지 모른다",
       "enum": [
        "LOT",
        "SERIAL_NUMBER",
        "GOODS_ISSUE_LINE",
+       "PICKING_CART",
        "MOLD",
        "LOCATION",
        "INSPECTION_RESULT",

@@ -23604,13 +23604,199 @@
     }
    }
   },
+  "/logistics/picking-carts/{pickingCartId}:close": {
+   "parameters": [
+    {
+     "name": "pickingCartId",
+     "in": "path",
+     "required": true,
+     "schema": {
+      "type": "integer",
+      "format": "int64"
+     }
+    }
+   ],
+   "post": {
+    "x-screens": [
+     "M-01-08"
+    ],
+    "tags": [
+     "logistics"
+    ],
+    "summary": "덜 찬 대차 마감",
+    "description": "재고가 모자라 덜 찬 대차를 더 싣지 않기로 한다(PDA 「이대로 대차 마감」). 마감하면 라벨이 인쇄 목록에 나오고, 뒤에 집는 자재는 새 대차에 실린다. 이미 마감했거나 가득 찬 대차에 다시 불러도 그대로 성공한다. 근거: 사용자 승인 2026-12-31(대차 라벨을 출고 전에 인쇄)",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/IdempotencyKey"
+     },
+     {
+      "$ref": "#/components/parameters/WorkerNo"
+     }
+    ],
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "마감한 대차",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PickingCart"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — 단말 토큰 · 사번 또는 세션",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음 — M-01-08",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "대상 없음",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "STATE_LOCKED — 이미 출고했거나 못 쓰게 된 대차 · 실은 자재가 없는 대차",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ConflictResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/logistics/picking-carts:issue": {
+   "post": {
+    "x-screens": [
+     "M-01-08"
+    ],
+    "tags": [
+     "logistics"
+    ],
+    "summary": "대차 출고",
+    "description": "스캔한 대차들을 한 번에 출고한다. 대차마다 묶음 출고(goodsIssue.bundled) 한 건을 만들고 전기까지 한다. 하나라도 낼 수 없으면 모두 취소된다. 대차에 실린 LOT 은 이 요청으로만 나간다 — POST /logistics/goods-issues 로 따로 내면 거절한다. 출고를 취소하면 피킹과 대차가 그대로 남아 같은 라벨로 다시 출고한다. 근거: 사용자 승인 2026-12-31(대차 라벨을 출고 전에 인쇄)",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/IdempotencyKey"
+     },
+     {
+      "$ref": "#/components/parameters/WorkerNo"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PickingCartIssue"
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "출고한 대차 — 보낸 순서",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "items"
+         ],
+         "properties": {
+          "items": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/PickingCart"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패 — 보류되거나 정상이 아닌 LOT 이 실려 있음(STATE_LOCKED) · 같은 대차를 두 번 보냄 · 없는 대차",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — 단말 토큰 · 사번 또는 세션",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음 — M-01-08",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "STATE_LOCKED — 이미 출고했거나 못 쓰게 된 대차 · 실은 자재가 없는 대차",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ConflictResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/logistics/print-labels": {
    "get": {
     "tags": [
      "logistics"
     ],
     "summary": "출고 LOT 라벨 통합 목록 — 분할 · 묶음 · 직접 등록",
-    "description": "GET /logistics/split-material-lots · /logistics/goods-issue-bundles · /inventory/stock-direct-registration-lots 의 줄을 합쳐 거르고 정렬해 쪽을 나눈다. 미발행 기준과 창고 범위는 그 세 목록과 같다. 줄의 시각은 미발행이면 나눈(SPLIT) · 출고한(BUNDLE) · 등록한(DIRECT) 시각, 발행함이면 마지막 발행 시각이다 — 기간과 시간순이 이 시각을 본다. ⚠ 앞의 분할 · 묶음 목록은 발행함의 기간을 출고일로 거르지만 여기서는 찍은 날만 본다. 같은 LOT 이 SPLIT 과 DIRECT 양쪽에 있으면 SPLIT 만 준다. ⭐ POP 단말만 읽고 공장은 단말 공장이다. 창고가 지정된 단말은 세 종류를 자기 창고 것만, 창고 없는 단말은 라벨 공정이 있을 때 DIRECT 만 본다 — 볼 수 없는 종류는 오류 없이 빠진다. code 나 lotIds 를 보내면 창고 말고 다른 거르기 조건은 걸리지 않는다. 근거: 창고 POP PC 모드 쪽 나눔(사용자 승인 2026-12-26)",
+    "description": "GET /logistics/split-material-lots · /logistics/goods-issue-bundles · /inventory/stock-direct-registration-lots 의 줄을 합쳐 거르고 정렬해 쪽을 나눈다. 미발행 기준과 창고 범위는 그 세 목록과 같다. 줄의 시각은 미발행이면 나눈(SPLIT) · 출고한(BUNDLE) · 등록한(DIRECT) 시각, 발행함이면 마지막 발행 시각이다 — 기간과 시간순이 이 시각을 본다. ⚠ 앞의 분할 · 묶음 목록은 발행함의 기간을 출고일로 거르지만 여기서는 찍은 날만 본다. 같은 LOT 이 SPLIT 과 DIRECT 양쪽에 있으면 SPLIT 만 준다. ⭐ CART 는 피킹 대차의 라벨이다 — PickingCart.printable 이 참이고 못 쓰게 되지 않은 대차만 나오고, 시각은 미발행이면 마지막으로 실은 시각이다. 이 라벨로 나간 출고는 BUNDLE 에 나오지 않는다(사용자 승인 2026-12-31). ⭐ POP 단말만 읽고 공장은 단말 공장이다. 창고가 지정된 단말은 세 종류를 자기 창고 것만, 창고 없는 단말은 라벨 공정이 있을 때 DIRECT 만 본다 — 볼 수 없는 종류는 오류 없이 빠진다. code 나 lotIds 를 보내면 창고 말고 다른 거르기 조건은 걸리지 않는다. 근거: 창고 POP PC 모드 쪽 나눔(사용자 승인 2026-12-26)",
     "parameters": [
      {
       "name": "warehouseId",
@@ -23643,10 +23829,11 @@
        "enum": [
         "SPLIT",
         "BUNDLE",
+        "CART",
         "DIRECT"
        ]
       },
-      "description": "SPLIT 분할(남은 원래 LOT 포함) · BUNDLE 묶음 · DIRECT 직접 등록. 생략하면 전체",
+      "description": "SPLIT 분할(남은 원래 LOT 포함) · BUNDLE 묶음(출고한 뒤) · CART 대차(출고 전 피킹 대차) · DIRECT 직접 등록. 생략하면 전체",
       "x-no-code-key": "코드 그룹이 아니다 — 라벨이 나온 목록의 구분이다"
      },
      {
@@ -23701,7 +23888,7 @@
        "type": "string",
        "maxLength": 200
       },
-      "description": "부분 일치(대소문자 무시). 품목 코드 · 품목명과 함께 SPLIT 은 LOT 번호 · 원래 LOT 번호 · 출고번호(출고 전이면 피킹번호), BUNDLE 은 출고번호 · 묶인 LOT 번호 · QR 내용, DIRECT 는 LOT 번호 · 등록 번호 · 위치 코드 · 위치 별칭에서 찾는다"
+      "description": "부분 일치(대소문자 무시). 품목 코드 · 품목명과 함께 SPLIT 은 LOT 번호 · 원래 LOT 번호 · 출고번호(출고 전이면 피킹번호), BUNDLE 은 출고번호 · 묶인 LOT 번호 · QR 내용, CART 는 피킹번호 · 실은 LOT 번호 · QR 내용, DIRECT 는 LOT 번호 · 등록 번호 · 위치 코드 · 위치 별칭에서 찾는다"
      },
      {
       "name": "code",
@@ -23710,7 +23897,7 @@
        "type": "string",
        "maxLength": 200
       },
-      "description": "스캔한 코드와 정확히 같은 라벨 — LOT 번호 또는 묶음 라벨의 QR 내용. 없으면 그 LOT 이 든 묶음. 발행 여부와 기간에 상관없이 찾는다",
+      "description": "스캔한 코드와 정확히 같은 라벨 — LOT 번호 또는 묶음 · 대차 라벨의 QR 내용. 없으면 그 LOT 이 든 묶음. 발행 여부와 기간에 상관없이 찾는다",
       "x-no-code-key": "코드 그룹이 아니다 — 라벨에서 읽은 글이다"
      },
      {
@@ -47234,6 +47421,87 @@
      }
     }
    },
+   "PickingCartIssue": {
+    "type": "object",
+    "required": [
+     "pickingCartIds",
+     "issuedAt",
+     "businessDate",
+     "occurredAt"
+    ],
+    "properties": {
+     "pickingCartIds": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 50,
+      "items": {
+       "type": "integer",
+       "format": "int64",
+       "minimum": 1
+      },
+      "example": [
+       1001,
+       1002
+      ]
+     },
+     "issuedAt": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "businessDate": {
+      "type": "string",
+      "format": "date"
+     },
+     "occurredAt": {
+      "type": "string",
+      "format": "date-time"
+     }
+    }
+   },
+   "PickedLotCart": {
+    "type": "object",
+    "required": [
+     "pickingCartId",
+     "cartNo",
+     "qty",
+     "cartLoadQty",
+     "closed",
+     "printable",
+     "labelPrinted"
+    ],
+    "description": "집은 LOT 이 실린 대차 — 뜻은 PickingCart 와 같다",
+    "properties": {
+     "pickingCartId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "cartNo": {
+      "type": "integer",
+      "minimum": 1,
+      "example": 2
+     },
+     "qty": {
+      "type": "number",
+      "description": "그 대차에 실린 수량 합",
+      "example": 7
+     },
+     "cartLoadQty": {
+      "type": "number",
+      "example": 18
+     },
+     "closed": {
+      "type": "boolean"
+     },
+     "printable": {
+      "type": "boolean"
+     },
+     "labelPrinted": {
+      "type": "boolean",
+      "description": "라벨을 찍었다(실패한 인쇄는 빼고)"
+     }
+    }
+   },
    "PickedLot": {
     "type": "object",
     "required": [
@@ -47302,6 +47570,17 @@
        "string",
        "null"
       ]
+     },
+     "cart": {
+      "oneOf": [
+       {
+        "$ref": "#/components/schemas/PickedLotCart"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "이 LOT 이 실린 대차. 대차로 나르는 자재가 아니면 null"
      }
     }
    },
@@ -47493,13 +47772,14 @@
      "bundle",
      "direct"
     ],
-    "description": "라벨 한 장 — 종류에 따라 split · bundle · direct 중 하나만 차 있다",
+    "description": "라벨 한 장 — 종류에 따라 split · bundle · cart · direct 중 하나만 차 있다",
     "properties": {
      "kind": {
       "type": "string",
       "enum": [
        "SPLIT",
        "BUNDLE",
+       "CART",
        "DIRECT"
       ],
       "example": "SPLIT",
@@ -47557,6 +47837,17 @@
       ],
       "description": "kind 가 BUNDLE 일 때만"
      },
+     "cart": {
+      "oneOf": [
+       {
+        "$ref": "#/components/schemas/PickingCart"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "kind 가 CART 일 때만"
+     },
      "direct": {
       "oneOf": [
        {
@@ -47608,6 +47899,12 @@
         "minimum": 0,
         "example": 12,
         "description": "묶음"
+       },
+       "cart": {
+        "type": "integer",
+        "minimum": 0,
+        "example": 12,
+        "description": "대차"
        },
        "direct": {
         "type": "integer",
