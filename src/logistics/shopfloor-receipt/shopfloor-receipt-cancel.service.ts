@@ -2,6 +2,7 @@ import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE } from '../../common/errors';
+import { WriteTransaction } from '../../common/master';
 import { assertUpdated } from '../../common/optimistic-lock';
 import { recordTerminalWorkerAudit } from '../../audit/terminal-worker-audit';
 import { COUNTED_CONSUMPTION } from '../../core/lot/counted-consumption';
@@ -34,10 +35,13 @@ export class ShopfloorReceiptCancelService {
     private readonly queries: ShopfloorReceiptQueryService,
   ) {}
 
-  async cancel(id: number, body: ShopfloorReceiptCancel, actor: LogisticsWriteActor): Promise<ShopfloorReceiptDetail> {
+  async cancel(
+    id: number, body: ShopfloorReceiptCancel, actor: LogisticsWriteActor,
+    transact: WriteTransaction<ShopfloorReceiptDetail> = (work, options) => this.prisma.$transaction(work, options),
+  ): Promise<ShopfloorReceiptDetail> {
     // PDA 취소는 계정이 없다 — 작업자는 `cancelled_worker_id` 에, 단말은 감사 사건에 남는다.
     const userId = actor.appUserId === undefined ? null : BigInt(actor.appUserId);
-    await this.prisma.$transaction(async (tx) => {
+    return transact(async (tx) => {
       const [row] = await tx.$queryRaw<{ status_code: string; version_no: number; created_at: Date }[]>`
         SELECT status_code, version_no, created_at FROM logistics.shopfloor_receipt WHERE shopfloor_receipt_id = ${id} FOR UPDATE`;
       if (row === undefined) throw new NotFoundException('없는 생산창고 입고입니다.');
@@ -93,8 +97,8 @@ export class ShopfloorReceiptCancelService {
       if (actor.terminalAudit !== undefined) await recordTerminalWorkerAudit(tx, {
         actor: actor.terminalAudit, targetTypeCode: 'SHOPFLOOR_RECEIPT', targetId: BigInt(id), eventTypeCode: 'CANCEL',
       });
+      return this.queries.get(id, tx);
     });
-    return this.queries.get(id);
   }
 }
 

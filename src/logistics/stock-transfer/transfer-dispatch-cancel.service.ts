@@ -2,10 +2,10 @@ import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 
 import { recordTerminalWorkerAudit, TerminalWorkerAuditActor } from '../../audit/terminal-worker-audit';
 import { ContractException, ERROR_CODE } from '../../common/errors';
+import { WriteTransaction } from '../../common/master';
 import { assertUpdated } from '../../common/optimistic-lock';
 import { DocumentStateService } from '../../core/document-state';
 import { InventoryPostingService } from '../../core/inventory-posting';
-import { PrismaService } from '../../prisma/prisma.service';
 import { DISPATCH_CANCELABLE_TYPES, HANDLED_RESOLUTION_STATUSES, StockTransferQueryService } from './stock-transfer-query.service';
 import { StockTransferView } from './stock-transfer-view';
 
@@ -32,15 +32,16 @@ const blocked = (code: string, message: string): ContractException =>
 @Injectable()
 export class TransferDispatchCancelService {
   constructor(
-    private readonly prisma: PrismaService,
     private readonly posting: InventoryPostingService,
     private readonly documentState: DocumentStateService,
     private readonly queries: StockTransferQueryService,
   ) {}
 
-  async cancel(stockTransferId: bigint, version: number, reason: string, actor: TerminalWorkerAuditActor): Promise<StockTransferView> {
+  async cancel(
+    stockTransferId: bigint, version: number, reason: string, actor: TerminalWorkerAuditActor, transact: WriteTransaction<StockTransferView>,
+  ): Promise<StockTransferView> {
     const cancelledAt = new Date();
-    await this.prisma.$transaction(async (tx) => {
+    return transact(async (tx) => {
       // 도착 · 분실/되돌림 처리와 같은 행을 잠근다 — 판정과 역처리 사이에 끼어들지 못한다.
       const [locked] = await tx.$queryRaw<LockedTransfer[]>`
         SELECT stock_transfer_no, transfer_type_code, status_code, received_at, version_no
@@ -100,7 +101,7 @@ export class TransferDispatchCancelService {
       });
       assertUpdated(changed.count);
       await recordTerminalWorkerAudit(tx, { actor, targetTypeCode: TYPE, targetId: stockTransferId, eventTypeCode: 'CANCEL' });
+      return (await this.queries.get(Number(stockTransferId), tx)).stockTransfer;
     });
-    return (await this.queries.get(Number(stockTransferId))).stockTransfer;
   }
 }

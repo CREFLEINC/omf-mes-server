@@ -3,8 +3,8 @@ import { Prisma } from '@prisma/client';
 
 import { recordTerminalWorkerAudit } from '../../audit/terminal-worker-audit';
 import { ConflictException, ERROR_CODE, field, one } from '../../common/errors';
+import { WriteTransaction } from '../../common/master';
 import { InventoryPostingService } from '../../core/inventory-posting';
-import { PrismaService } from '../../prisma/prisma.service';
 import { oqcLotStatusesOf } from '../../quality/inspection/oqc-lot-result';
 import type { LogisticsWriteActor } from '../logistics-write-actor';
 import { LockedLot, lockLot, releaseLotPicks } from './shipment-lot-release';
@@ -36,15 +36,16 @@ export interface ShipmentLotUnpickResult {
 @Injectable()
 export class ShipmentLotUnpickService {
   constructor(
-    private readonly prisma: PrismaService,
     private readonly posting: InventoryPostingService,
     private readonly queries: ShipmentRequestQueryService,
   ) {}
 
-  async unpick(shipmentRequestLotId: number, body: ShipmentLotUnpick, actor: LogisticsWriteActor): Promise<ShipmentLotUnpickResult> {
+  async unpick(
+    shipmentRequestLotId: number, body: ShipmentLotUnpick, actor: LogisticsWriteActor, transact: WriteTransaction<ShipmentLotUnpickResult>,
+  ): Promise<ShipmentLotUnpickResult> {
     const reason = reasonOf(body);
     const now = new Date();
-    const { requestId, lineId } = await this.prisma.$transaction(async (tx) => {
+    return transact(async (tx) => {
       const lot = await lockLot(tx, shipmentRequestLotId);
       await assertUnpickable(tx, lot);
       await releaseLotPicks(tx, this.posting, lot);
@@ -61,14 +62,12 @@ export class ShipmentLotUnpickService {
           actor: actor.terminalAudit, targetTypeCode: 'SHIPMENT_REQUEST_LOT', targetId: lot.shipment_request_lot_id, eventTypeCode: 'UNPICK',
         });
       }
-      return { requestId: lot.shipment_request_id, lineId: lot.shipment_request_line_id };
+      const detail = await this.queries.getWithin(tx, lot.shipment_request_id);
+      const line = (detail.lines ?? []).find((row) => row.shipmentRequestLineId === Number(lot.shipment_request_line_id));
+      const unpickedLot = line?.unpickedLots.find((row) => row.shipmentRequestLotId === shipmentRequestLotId);
+      if (line === undefined || unpickedLot === undefined) throw new Error('뺀 피킹 LOT 을 다시 읽지 못했다');
+      return { unpickedLot, line };
     });
-
-    const detail = await this.queries.get(Number(requestId));
-    const line = (detail.lines ?? []).find((row) => row.shipmentRequestLineId === Number(lineId));
-    const unpickedLot = line?.unpickedLots.find((row) => row.shipmentRequestLotId === shipmentRequestLotId);
-    if (line === undefined || unpickedLot === undefined) throw new Error('뺀 피킹 LOT 을 다시 읽지 못했다');
-    return { unpickedLot, line };
   }
 }
 

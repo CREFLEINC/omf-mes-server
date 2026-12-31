@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 
 import { recordTerminalWorkerAudit } from '../../audit/terminal-worker-audit';
 import { ConflictException, ContractException, ERROR_CODE, field, one } from '../../common/errors';
+import { WriteTransaction } from '../../common/master';
 import { InventoryPostingService } from '../../core/inventory-posting';
 import { LotQualityStatusService } from '../../core/lot';
 import { NumberingService } from '../../core/numbering';
@@ -102,6 +103,7 @@ export class ShipmentCompletionService {
     body: ShipmentCompletionBody,
     version: number | undefined,
     actor: LogisticsWriteActor,
+    transact: WriteTransaction<ShipmentCompletionResult>,
   ): Promise<ShipmentCompletionResult> {
     if (actor.terminalAudit === undefined || actor.workerId === undefined) {
       throw new ContractException(HttpStatus.FORBIDDEN, [
@@ -131,7 +133,7 @@ export class ShipmentCompletionService {
     ]);
     const goodsIssueNos = new Map(plannedWarehouses.map((warehouseId, index) => [String(warehouseId), issueNos[index]]));
 
-    const shipmentId = await this.prisma.$transaction(async (tx) => {
+    return transact(async (tx) => {
       const locked = await lockRequest(tx, id);
       if (version !== undefined && locked.version_no !== version) {
         throw new ConflictException('user', '다른 곳에서 지시서가 바뀌었습니다. 다시 확인하세요.', {
@@ -183,24 +185,22 @@ export class ShipmentCompletionService {
       });
       await this.enqueueErpSend(tx, shipment.shipment_id, shipmentNo, id, occurredAt);
       await recordTerminalWorkerAudit(tx, { actor: audit, targetTypeCode: 'SHIPMENT', targetId: shipment.shipment_id, eventTypeCode: 'COMPLETE' });
-      return shipment.shipment_id;
+      return {
+        shipmentId: Number(shipment.shipment_id), shipmentNo, completedAt: occurredAt.toISOString(),
+        goodsIssues: plannedWarehouses.map((warehouseId) => {
+          const row = warehouseOf.get(String(warehouseId));
+          return {
+            goodsIssueNo: goodsIssueNos.get(String(warehouseId)) as string, warehouseId: Number(warehouseId),
+            warehouseName: row?.warehouse_name ?? '', plantId: Number(row?.plant.plant_id ?? 0), plantName: row?.plant.plant_name ?? '',
+          };
+        }),
+        completion: await completionView(tx, await this.queries.getWithin(tx, id)),
+      };
     }).catch(async (error: unknown) => {
       // 마지막 그물 — 헤더 잠금을 비켜 간 동시 완료는 부분 유일 인덱스가 막는다. 다른 유일 위반은 「이미 완료」로 가리지 않는다.
       if (await this.isCompletedRequestViolation(error, id)) throw alreadyCompleted();
       throw error;
     });
-
-    return {
-      shipmentId: Number(shipmentId), shipmentNo, completedAt: occurredAt.toISOString(),
-      goodsIssues: plannedWarehouses.map((warehouseId) => {
-        const row = warehouseOf.get(String(warehouseId));
-        return {
-          goodsIssueNo: goodsIssueNos.get(String(warehouseId)) as string, warehouseId: Number(warehouseId),
-          warehouseName: row?.warehouse_name ?? '', plantId: Number(row?.plant.plant_id ?? 0), plantName: row?.plant.plant_name ?? '',
-        };
-      }),
-      completion: await this.view(id),
-    };
   }
 
   /**

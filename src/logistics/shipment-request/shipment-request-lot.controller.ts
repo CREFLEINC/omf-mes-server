@@ -4,7 +4,7 @@ import type { Request } from 'express';
 import { TerminalAccess } from '../../auth/terminal-access';
 import { Contract } from '../../common/contract';
 import { FAMILY_CONFLICT_CODE, IdempotencyService } from '../../common/idempotency';
-import { runIdempotent } from '../../common/master';
+import { runCreateIdempotent } from '../../common/master';
 import { ifMatchVersion } from '../../common/optimistic-lock';
 import { currentTerminal } from '../../auth/terminal-context';
 import { ShipmentCompletionBody, ShipmentCompletionResult, ShipmentCompletionService } from './shipment-completion.service';
@@ -56,11 +56,11 @@ export class ShipmentRequestLotController {
     @Param('shipmentRequestLineId', ParseIntPipe) shipmentRequestLineId: number,
     @Body() body: ShipmentLotPick,
   ): Promise<ShipmentLotPickResult> {
-    return runIdempotent(
+    return runCreateIdempotent(
       this.idempotency,
       request,
       HttpStatus.OK,
-      () => this.picks.pickLot(shipmentRequestId, shipmentRequestLineId, body, logisticsWriteActorOf(request, PICK_LOT), terminalScopeOf(request)),
+      (transact) => this.picks.pickLot(shipmentRequestId, shipmentRequestLineId, body, logisticsWriteActorOf(request, PICK_LOT), terminalScopeOf(request), transact),
       FAMILY_CONFLICT_CODE,
     );
   }
@@ -74,11 +74,11 @@ export class ShipmentRequestLotController {
     @Req() request: Request,
     @Param('shipmentRequestLotId', ParseIntPipe) shipmentRequestLotId: number,
   ): Promise<ShipmentLotReplaceResult> {
-    return runIdempotent(
+    return runCreateIdempotent(
       this.idempotency,
       request,
       HttpStatus.OK,
-      () => this.replaces.replace(shipmentRequestLotId, logisticsWriteActorOf(request, REPLACE)),
+      (transact) => this.replaces.replace(shipmentRequestLotId, logisticsWriteActorOf(request, REPLACE), transact),
       FAMILY_CONFLICT_CODE,
     );
   }
@@ -93,11 +93,11 @@ export class ShipmentRequestLotController {
     @Param('shipmentRequestLotId', ParseIntPipe) shipmentRequestLotId: number,
     @Body() body: ShipmentLotUnpick,
   ): Promise<ShipmentLotUnpickResult> {
-    return runIdempotent(
+    return runCreateIdempotent(
       this.idempotency,
       request,
       HttpStatus.OK,
-      () => this.unpicks.unpick(shipmentRequestLotId, body, logisticsWriteActorOf(request, UNPICK)),
+      (transact) => this.unpicks.unpick(shipmentRequestLotId, body, logisticsWriteActorOf(request, UNPICK), transact),
       FAMILY_CONFLICT_CODE,
     );
   }
@@ -111,11 +111,11 @@ export class ShipmentRequestLotController {
     @Param('shipmentRequestLotId', ParseIntPipe) shipmentRequestLotId: number,
     @Body() body: ShipmentLotManagementCode,
   ): Promise<ShipmentRequestLotView> {
-    return runIdempotent(
+    return runCreateIdempotent(
       this.idempotency,
       request,
       HttpStatus.OK,
-      () => this.codes.save(shipmentRequestLotId, body, logisticsWriteActorOf(request, MANAGEMENT_CODE)),
+      (transact) => this.codes.save(shipmentRequestLotId, body, logisticsWriteActorOf(request, MANAGEMENT_CODE), transact),
       FAMILY_CONFLICT_CODE,
     );
   }
@@ -141,11 +141,11 @@ export class ShipmentRequestLotController {
     @Param('shipmentRequestId', ParseIntPipe) shipmentRequestId: number,
     @Body() body: ShipmentCompletionBody,
   ): Promise<ShipmentCompletionResult> {
-    return runIdempotent(
+    return runCreateIdempotent(
       this.idempotency,
       request,
       HttpStatus.OK,
-      () => this.completions.complete(shipmentRequestId, body, ifMatchVersion(request), logisticsWriteActorOf(request, COMPLETE)),
+      (transact) => this.completions.complete(shipmentRequestId, body, ifMatchVersion(request), logisticsWriteActorOf(request, COMPLETE), transact),
       FAMILY_CONFLICT_CODE,
     );
   }

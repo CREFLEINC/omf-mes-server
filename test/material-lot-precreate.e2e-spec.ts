@@ -22,6 +22,7 @@ import { PrismaService } from '../src/prisma/prisma.service';
 import {
   closeInboundLotFixture, idempotencyKey, issueMaterialLots, receiveBody, receiveScan, terminalAuth, type InboundLotFixture,
 } from './support/inbound-lot-fixture';
+import { expectOnceAfterFailure } from './support/resend-after-failure';
 
 const PREFIX = 'E14PC';
 const TZ = 'Asia/Ho_Chi_Minh';
@@ -696,7 +697,7 @@ describe('피처 014 S3 — 자재 관리 LOT P/O 미리 생성 (e2e)', () => {
       const [source] = whole.items;
 
       const key = randomUUID();
-      const response = await popDivide(source.lotId, 300, key).expect(200);
+      const response = await expectOnceAfterFailure(prisma, () => popDivide(source.lotId, 300, key), 200);
       const validate = ajv.compile({ $ref: 'contract#/paths/~1logistics~1material-lots~1{lotId}:divide/post/responses/200/content/application~1json/schema' });
       validate(response.body);
       expect(validate.errors ?? []).toEqual([]);

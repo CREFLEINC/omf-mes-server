@@ -2,13 +2,13 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { ConflictException, ERROR_CODE, field, one } from '../../common/errors';
+import { WriteTransaction } from '../../common/master';
 import { InventoryPostingService } from '../../core/inventory-posting';
 // ⛔ `index.ts` 가 재수출하지 않는다 — 코어 파일은 import 만 한다(옛 `:pick` 과 같다).
 import { LockedBalanceRow, lockBalancesByItemLot } from '../../core/inventory-posting/balance-lock';
 import { WIP_LOT_TYPE } from '../../core/lot';
 import { NumberingService } from '../../core/numbering';
 import { recordTerminalWorkerAudit } from '../../audit/terminal-worker-audit';
-import { PrismaService } from '../../prisma/prisma.service';
 import type { LogisticsWriteActor } from '../logistics-write-actor';
 import { assertNoUnconfirmedSplit } from '../product-lot-split/product-lot-split-guard';
 import { assertLotsReleased } from '../shipment/shipment-rules';
@@ -89,6 +89,8 @@ interface LotRow {
   expiry_date: Date | null;
 }
 
+interface PickedLot { lotRowId: bigint; lineId: bigint; other: Prisma.Decimal }
+
 /**
  * LOT 통째 피킹(`M-04-01` PDA · 피처 010 R-1·R-2·R-3).
  *
@@ -100,7 +102,6 @@ interface LotRow {
 @Injectable()
 export class ShipmentLotPickService {
   constructor(
-    private readonly prisma: PrismaService,
     private readonly posting: InventoryPostingService,
     private readonly numbering: NumberingService,
     private readonly queries: ShipmentRequestQueryService,
@@ -111,7 +112,8 @@ export class ShipmentLotPickService {
     shipmentRequestLineId: number,
     body: ShipmentLotPick,
     actor: LogisticsWriteActor,
-    scope?: TerminalShipmentScope,
+    scope: TerminalShipmentScope | undefined,
+    transact: WriteTransaction<ShipmentLotPickResult>,
   ): Promise<ShipmentLotPickResult> {
     if (body.lotId === undefined && (body.lotNo === undefined || body.lotNo.trim() === '')) {
       throw one(field('lotId', ERROR_CODE.REQUIRED, 'LOT 을 스캔하거나 고르세요.'));
@@ -120,41 +122,52 @@ export class ShipmentLotPickService {
     const now = new Date();
     const reservationNo = await this.numbering.next(INVENTORY_RESERVATION, null, siteToday(now));
 
-    const picked = await this.prisma.$transaction(async (tx) => {
-      const line = await lockLine(tx, shipmentRequestId, shipmentRequestLineId);
-      if (line === undefined) throw new NotFoundException('없는 출하작업지시 라인입니다.');
-      // 줄 출고 창고가 있는 사업부 지시서(피처 012) — 경로의 줄은 품목 힌트다.
-      if (line.warehouse_id !== null) return this.pickInLineWarehouse(tx, line, body, actor, scope, reservationNo, now);
-      if (line.fulfillment_plant_id === null) {
-        throw conflict(INVALID_STATE, '이행 공장이 지정되지 않은 출하작업지시는 피킹할 수 없습니다.');
-      }
-      const plantId = line.fulfillment_plant_id;
-      const lot = await findLot(tx, body, plantId);
-      assertNotSemiFinished(lot);
-      await assertLineItem(tx, line, lot);
-      await assertNotPicked(tx, line, lot);
-      const picked = await linePicked(tx, line.shipment_request_line_id);
-      if (!picked.lessThan(line.allocated_qty)) {
-        throw conflict(
-          PICK_CONFLICT.LOT_TARGET_REACHED,
-          `목표 수량을 채웠습니다. (목표 ${line.allocated_qty.toString()} · 피킹 ${picked.toString()})`,
-        );
-      }
-      await assertPickable(tx, lot);
-      await assertNoUnconfirmedSplit(tx, lot.lot_id);
-      assertLotsReleased([{ lotId: lot.lot_id, statusCode: lot.status_code }], () => 'lotId');
-      assertShelfLife(lot, line, now);
-      await assertLotOqcBeforePick(tx, line, lot.lot_id);
+    return transact(async (tx) => this.resultWithin(tx, shipmentRequestId, await this.pickWithin(tx, { shipmentRequestId, shipmentRequestLineId, body, actor, scope, reservationNo, now })));
+  }
 
-      const rows = await lockPlantBalances(tx, lot, plantId);
-      const total = rows.reduce((sum, row) => sum.plus(row.on_hand_qty), ZERO);
-      for (const [index, row] of rows.entries()) {
-        await this.reserveAndPick(tx, line, row, index === 0 ? reservationNo : `${reservationNo}-${index + 1}`, actor);
-      }
-      return { lotRowId: await recordPicked(tx, line, lot.lot_id, total, actor, now), lineId: line.shipment_request_line_id, other: ZERO };
-    });
+  private async pickWithin(
+    tx: Prisma.TransactionClient,
+    { shipmentRequestId, shipmentRequestLineId, body, actor, scope, reservationNo, now }: {
+      shipmentRequestId: number; shipmentRequestLineId: number; body: ShipmentLotPick; actor: LogisticsWriteActor;
+      scope: TerminalShipmentScope | undefined; reservationNo: string; now: Date;
+    },
+  ): Promise<PickedLot> {
+    const line = await lockLine(tx, shipmentRequestId, shipmentRequestLineId);
+    if (line === undefined) throw new NotFoundException('없는 출하작업지시 라인입니다.');
+    // 줄 출고 창고가 있는 사업부 지시서(피처 012) — 경로의 줄은 품목 힌트다.
+    if (line.warehouse_id !== null) return this.pickInLineWarehouse(tx, line, body, actor, scope, reservationNo, now);
+    if (line.fulfillment_plant_id === null) {
+      throw conflict(INVALID_STATE, '이행 공장이 지정되지 않은 출하작업지시는 피킹할 수 없습니다.');
+    }
+    const plantId = line.fulfillment_plant_id;
+    const lot = await findLot(tx, body, plantId);
+    assertNotSemiFinished(lot);
+    await assertLineItem(tx, line, lot);
+    await assertNotPicked(tx, line, lot);
+    const picked = await linePicked(tx, line.shipment_request_line_id);
+    if (!picked.lessThan(line.allocated_qty)) {
+      throw conflict(
+        PICK_CONFLICT.LOT_TARGET_REACHED,
+        `목표 수량을 채웠습니다. (목표 ${line.allocated_qty.toString()} · 피킹 ${picked.toString()})`,
+      );
+    }
+    await assertPickable(tx, lot);
+    await assertNoUnconfirmedSplit(tx, lot.lot_id);
+    assertLotsReleased([{ lotId: lot.lot_id, statusCode: lot.status_code }], () => 'lotId');
+    assertShelfLife(lot, line, now);
+    await assertLotOqcBeforePick(tx, line, lot.lot_id);
 
-    const detail = await this.queries.get(shipmentRequestId);
+    const rows = await lockPlantBalances(tx, lot, plantId);
+    const total = rows.reduce((sum, row) => sum.plus(row.on_hand_qty), ZERO);
+    for (const [index, row] of rows.entries()) {
+      await this.reserveAndPick(tx, line, row, index === 0 ? reservationNo : `${reservationNo}-${index + 1}`, actor);
+    }
+    return { lotRowId: await recordPicked(tx, line, lot.lot_id, total, actor, now), lineId: line.shipment_request_line_id, other: ZERO };
+  }
+
+  /** 응답 — 멱등 기록에 담기도록 같은 트랜잭션에서 읽는다. */
+  private async resultWithin(tx: Prisma.TransactionClient, shipmentRequestId: number, picked: PickedLot): Promise<ShipmentLotPickResult> {
+    const detail = await this.queries.getWithin(tx, BigInt(shipmentRequestId));
     const lineView = (detail.lines ?? []).find((row) => row.shipmentRequestLineId === Number(picked.lineId));
     if (lineView === undefined) throw new Error('피킹한 라인을 다시 읽지 못했다');
     const pickedLot = lineView.lots.find((row) => row.shipmentRequestLotId === Number(picked.lotRowId));
@@ -174,7 +187,7 @@ export class ShipmentLotPickService {
     scope: TerminalShipmentScope | undefined,
     reservationNo: string,
     now: Date,
-  ): Promise<{ lotRowId: bigint; lineId: bigint; other: Prisma.Decimal }> {
+  ): Promise<PickedLot> {
     const lot = await findBusinessUnitLot(tx, body, hint.business_unit_id, scope?.plantId);
     assertNotSemiFinished(lot);
     const itemLines = await lockItemLines(tx, hint.shipment_request_id, lot.item_id);

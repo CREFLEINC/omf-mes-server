@@ -17,6 +17,7 @@ import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { Place, ReplenishmentFixture } from './support/replenishment-fixture';
+import { expectOnceAfterFailure, sameKey } from './support/resend-after-failure';
 
 const PREFIX = `PRC${randomUUID().slice(0, 6)}`;
 const WORKER_NO = `${PREFIX}-WK`;
@@ -70,7 +71,7 @@ describe('생산 창고 PDA 의 수령 취소 (e2e)', () => {
     const received = await receive('PROD', issueId);
     expect(await arrived(issueId)).toEqual({ AVAILABLE: 10 });
 
-    const response = await cancel('PROD', received).expect(200);
+    const response = await expectOnceAfterFailure(prisma, sameKey(() => cancel('PROD', received)), 200);
 
     const issue = await prisma.goods_issue.findUniqueOrThrow({ where: { goods_issue_id: issueId } });
     expect(response.body.shopfloorReceipt).toMatchObject({

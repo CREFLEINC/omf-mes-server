@@ -15,6 +15,7 @@ import { seedRoute } from './approval-request.fixture';
 import { ItemKey } from './support/material-issue-fixture';
 import { Place, ReplenishmentFixture } from './support/replenishment-fixture';
 import { contractValidator } from './support/wip-lot-fixture';
+import { expectOnceAfterFailure, sameKey } from './support/resend-after-failure';
 
 const PREFIX = `PIC${randomUUID().slice(0, 6)}`;
 const WORKER_NO = `${PREFIX}-WK`;
@@ -87,10 +88,12 @@ describe('PDA 자재 피킹 출고 취소 (e2e)', () => {
     await fx.pick(requestId, qty);
     return { id: (await fx.issue(requestId, qty)).body.goodsIssue.goodsIssueId as number, requestId };
   }
-  const cancelByPda = (goodsIssueId: number, status: number, pda: Pda = 'own', key: string = randomUUID()) =>
+  const sendCancel = (goodsIssueId: number, pda: Pda, key: string) =>
     request(app.getHttpServer()).post(`/api/logistics/goods-issues/${goodsIssueId}:cancel`)
       .set('Authorization', `Bearer ${tokens[pda]}`).set('X-Worker-No', WORKER_NO).set('Idempotency-Key', key)
-      .send({ cancelReason: REASON }).expect(status);
+      .send({ cancelReason: REASON });
+  const cancelByPda = (goodsIssueId: number, status: number, pda: Pda = 'own', key: string = randomUUID()) =>
+    sendCancel(goodsIssueId, pda, key).expect(status);
   const stockOf = async (warehouseId: bigint, item: ItemKey, status: string) =>
     (await prisma.inventory_balance.aggregate({
       where: { warehouse_id: warehouseId, item_id: fx.items[item], inventory_status_code: status }, _sum: { on_hand_qty: true },
@@ -125,7 +128,7 @@ describe('PDA 자재 피킹 출고 취소 (e2e)', () => {
     expect(await awaiting()).toContain(id);
     const order = await prisma.picking_order.findFirstOrThrow({ where: { source_document_type_code: 'MATERIAL_ISSUE_REQUEST', source_document_id: requestId } });
 
-    const { body } = await cancelByPda(id, 200);
+    const { body } = await expectOnceAfterFailure(prisma, sameKey(() => sendCancel(id, 'own', randomUUID())), 200);
 
     expect(contractValidator(CONTRACT, CANCEL)(body)).toBe(true);
     expect(body).toMatchObject({

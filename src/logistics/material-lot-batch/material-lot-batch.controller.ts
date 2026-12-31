@@ -6,7 +6,7 @@ import { TerminalAccess } from '../../auth/terminal-access';
 import { currentTerminal } from '../../auth/terminal-context';
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
-import { runCreateIdempotent, runIdempotent } from '../../common/master';
+import { runCreateIdempotent } from '../../common/master';
 import { PagedResponse } from '../../common/pagination';
 import type { MaterialLotBatchActor } from '../../core/lot';
 import { assertTerminalMaterialLotScope, materialLotWriteActorOf } from '../terminal-access/terminal-material-lot-scope';
@@ -22,7 +22,7 @@ import { MaterialLotDivide, MaterialLotDivideService } from './material-lot-divi
 import { MaterialLotPairQuery, MaterialLotPairService } from './material-lot-pair.service';
 import { MaterialLotPurchaseOrderQuery, MaterialLotPurchaseOrderService } from './material-lot-purchase-order.service';
 import { MaterialLotRevise, MaterialLotReviseService } from './material-lot-revise.service';
-import { MaterialLotTabQuery, MaterialLotTabService } from './material-lot-tab.service';
+import { MaterialLotTabQuery, MaterialLotTabRowView, MaterialLotTabService } from './material-lot-tab.service';
 
 /** 자재 관리 LOT 발행(POP P-01-01 · 웹 W-01-14) — 피처 005 §1. */
 @Controller('logistics')
@@ -122,9 +122,9 @@ export class MaterialLotBatchController {
   @HttpCode(HttpStatus.OK)
   @Contract('POST /logistics/material-lots/{lotId}:revise')
   @TerminalAccess(['POP'], assertTerminalMaterialLotScope)
-  revise(@Req() request: Request, @Param('lotId', ParseIntPipe) lotId: number, @Body() body: MaterialLotRevise) {
+  revise(@Req() request: Request, @Param('lotId', ParseIntPipe) lotId: number, @Body() body: MaterialLotRevise): Promise<MaterialLotTabRowView> {
     const actor = materialLotWriteActorOf(request, 'POST /logistics/material-lots/{lotId}:revise');
-    return runIdempotent(this.idempotency, request, HttpStatus.OK, () => this.revisions.revise(lotId, body, actor));
+    return runCreateIdempotent(this.idempotency, request, HttpStatus.OK, (transact) => this.revisions.revise(lotId, body, actor, transact));
   }
 
   /** 대기 LOT 나누기(사용자 2026-12-02) — 포장 단위로 나눈다. 원래 LOT 이 첫 조각이다. */
@@ -132,9 +132,9 @@ export class MaterialLotBatchController {
   @HttpCode(HttpStatus.OK)
   @Contract('POST /logistics/material-lots/{lotId}:divide')
   @TerminalAccess(['POP'], assertTerminalMaterialLotScope)
-  divide(@Req() request: Request, @Param('lotId', ParseIntPipe) lotId: number, @Body() body: MaterialLotDivide) {
+  divide(@Req() request: Request, @Param('lotId', ParseIntPipe) lotId: number, @Body() body: MaterialLotDivide): Promise<{ items: MaterialLotTabRowView[] }> {
     const actor = materialLotWriteActorOf(request, 'POST /logistics/material-lots/{lotId}:divide');
-    return runIdempotent(this.idempotency, request, HttpStatus.OK, () => this.divisions.divide(lotId, body, actor));
+    return runCreateIdempotent(this.idempotency, request, HttpStatus.OK, (transact) => this.divisions.divide(lotId, body, actor, transact));
   }
 }
 

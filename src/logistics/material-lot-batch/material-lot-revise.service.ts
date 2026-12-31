@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 
 import { recordTerminalWorkerAudit } from '../../audit/terminal-worker-audit';
 import { ContractException } from '../../common/errors';
+import { WriteTransaction } from '../../common/master';
 import { reviseMaterialLotWithin, type MaterialPackageInput } from '../../core/lot';
 import { PrismaService } from '../../prisma/prisma.service';
 import { isDuplicateLotNo } from '../../trace/lot/lot-rules';
@@ -26,13 +27,15 @@ const AUDIT_EVENT = 'MATERIAL_LOT_REVISED';
 export class MaterialLotReviseService {
   constructor(private readonly prisma: PrismaService, private readonly tabs: MaterialLotTabService) {}
 
-  async revise(lotId: number, body: MaterialLotRevise, actor: MaterialLotWriteActor): Promise<MaterialLotTabRowView> {
+  async revise(
+    lotId: number, body: MaterialLotRevise, actor: MaterialLotWriteActor, transact: WriteTransaction<MaterialLotTabRowView>,
+  ): Promise<MaterialLotTabRowView> {
     const lot = await this.prisma.lot.findUnique({ where: { lot_id: lotId }, select: { plant_id: true } });
     if (lot === null) throw new NotFoundException('없는 LOT 입니다.');
     const businessDate = await this.tabs.plantToday(Number(lot.plant_id));
     for (let attempt = 1; ; attempt += 1) {
       try {
-        await this.prisma.$transaction(async (tx) => {
+        return await transact(async (tx) => {
           const before = await tx.lot.findUniqueOrThrow({
             where: { lot_id: lotId }, select: { initial_qty: true, package_count: true, qty_per_package: true, package_uom_id: true },
           });
@@ -48,8 +51,8 @@ export class MaterialLotReviseService {
           if (actor.terminalAudit !== undefined) {
             await recordTerminalWorkerAudit(tx, { actor: actor.terminalAudit, targetTypeCode: 'LOT', targetId: BigInt(lotId), eventTypeCode: AUDIT_EVENT });
           }
+          return this.tabs.lotRow(BigInt(lotId), tx);
         });
-        return await this.tabs.lotRow(BigInt(lotId));
       } catch (error) {
         if (!isDuplicateLotNo(error)) throw error;
         if (attempt >= NUMBER_RETRY) {

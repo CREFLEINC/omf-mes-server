@@ -1,4 +1,5 @@
-import { PrismaService } from '../../prisma/prisma.service';
+import { Prisma } from '@prisma/client';
+
 import type { OqcLotStatus } from '../../quality/inspection/oqc-lot-result';
 import { CompletionBlocker } from './shipment-completion-rules';
 import {
@@ -77,7 +78,7 @@ export interface ShipmentRequestCompletionView {
   completedShipment: CompletedShipmentView | null;
 }
 
-export async function completionView(prisma: PrismaService, view: ShipmentRequestView): Promise<ShipmentRequestCompletionView> {
+export async function completionView(prisma: Prisma.TransactionClient, view: ShipmentRequestView): Promise<ShipmentRequestCompletionView> {
   const lines = view.lines ?? [];
   const partners = await prisma.partner.findMany({
     where: { partner_id: { in: [BigInt(view.customerId), BigInt(view.shipToPartnerId)] } },
