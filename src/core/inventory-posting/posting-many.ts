@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client';
 
 import { OutboxService } from '../outbox';
 import { lockBalancesInOrder } from './balance-lock';
+import { MovedLine, moveBalances } from './balance-moves';
 import { assertOpenLocations } from './closed-location';
 import { enqueueStockSend } from './erp-stock-send';
 import { assertLeafDestinations } from './leaf-location';
@@ -37,23 +38,30 @@ export function receivesOnlyOnce(inputs: readonly PostingInput[]): boolean {
   return true;
 }
 
+/** 멱등 키가 겹치지 않고 시각이 같은가 — 그러면 줄을 이어 붙여 `moveBalances()` 한 번으로 옮긴 결과가 건마다 `post()` 한 것과 같다. */
+export function movesTogether(inputs: readonly PostingInput[]): boolean {
+  return new Set(inputs.map((input) => keyOf(input.idempotencyKey, input.businessDate))).size === inputs.length
+    && inputs.every((input) => input.occurredAt.getTime() === inputs[0].occurredAt.getTime());
+}
+
 /**
- * `receivesOnlyOnce` 를 지난 여러 건을 문장 몇 개로 전기한다 — 남기는 머리 · 줄 · 잔액 · 전기 뒤 잔량 · ERP 송신은 건마다
+ * `receivesOnlyOnce` 나 `movesTogether` 를 지난 여러 건을 문장 몇 개로 전기한다 — 남기는 머리 · 줄 · 잔액 · 전기 뒤 잔량 · ERP 송신은 건마다
  * `post()` 한 것과 같다. 재고 직접 등록 엑셀 묶음(최대 5,000건 · omf-all-around#509)이 건마다 왕복 열 번을 돌면
- * 승인 응답이 앞단(nginx) 대기 60초를 넘는다.
+ * 승인 응답이 앞단(nginx) 대기 60초를 넘는다. 대차 50대 출고도 같은 까닭으로 묶는다(사용자 요청 2026-12-31).
  */
-export async function postReceipts(tx: Tx, outbox: OutboxService, inputs: readonly PostingInput[]): Promise<PostingResult[]> {
+export async function postTogether(tx: Tx, outbox: OutboxService, inputs: readonly PostingInput[]): Promise<PostingResult[]> {
   const posted = await alreadyPosted(tx, inputs);
   const fresh = inputs.filter((input) => !posted.has(keyOf(input.idempotencyKey, input.businessDate)));
-  const receipts = fresh.flatMap((input) => input.lines as Receipt[]);
-  await assertLeafDestinations(tx, receipts);
-  await assertAllowedItems(tx, receipts);
-  const orgs = await orgAxes(tx, receipts);
-  const orgOf = (line: Receipt) => orgs.get(BigInt(line.to.warehouseId)) as OrgAxis;
-  // 받는 쪽만이라 `post()` 가 잠그는 키(from · to)와 같다 — 순서도 같은 함수가 정한다.
-  await lockBalancesInOrder(tx, receipts.map((line) => ({
-    ...orgOf(line),
-    warehouseId: BigInt(line.to.warehouseId), locationId: BigInt(line.to.locationId),
+  const lines = fresh.flatMap((input) => input.lines);
+  await assertLeafDestinations(tx, lines);
+  await assertAllowedItems(tx, lines);
+  const ends = lines.flatMap((line) => [line.from, line.to].flatMap((end) => (end === undefined ? [] : [{ line, end }])));
+  const orgs = await orgAxes(tx, ends.map(({ end }) => BigInt(end.warehouseId)));
+  const orgOf = (warehouseId: number) => orgs.get(BigInt(warehouseId)) as OrgAxis;
+  // `post()` 가 잠그는 키(from · to)와 같다 — 순서도 같은 함수가 정한다.
+  await lockBalancesInOrder(tx, ends.map(({ line, end }) => ({
+    ...orgOf(end.warehouseId),
+    warehouseId: BigInt(end.warehouseId), locationId: BigInt(end.locationId),
     itemId: BigInt(line.itemId), lotKey: BigInt(line.lotId ?? 0),
   })));
 
@@ -76,20 +84,26 @@ export async function postReceipts(tx: Tx, outbox: OutboxService, inputs: readon
   const idOf = (input: PostingInput) => ids.get(keyOf(input.idempotencyKey, input.businessDate)) as bigint;
 
   const at = fresh.flatMap((input) => input.lines.map(() => input.occurredAt));
-  const after = await receive(tx, receipts.map((line, i) => ({ line, org: orgOf(line), at: at[i] })));
-  await assertOpenLocations(tx, receipts);
+  const moved: MovedLine[] = receivesOnlyOnce(fresh)
+    ? (await receive(tx, (lines as Receipt[]).map((line, i) => ({ line, org: orgOf(line.to.warehouseId), at: at[i] })))).map((to) => ({ from: null, to }))
+    : await moveBalances(tx, at[0], lines, orgOf);
+  await assertOpenLocations(tx, lines);
   let index = 0;
-  await insertLines(tx, fresh.flatMap((input) => (input.lines as Receipt[]).map((line, lineIndex) => ({
-    transaction_id: String(idOf(input)), business_date: input.businessDate, line_no: lineIndex + 1,
-    item_id: line.itemId, lot_id: line.lotId ?? null, qty: String(line.qty), uom_id: line.uomId,
-    warehouse_id: line.to.warehouseId, location_id: line.to.locationId, quality: line.to.qualityStatusCode, inventory: line.to.inventoryStatusCode,
-    ownership: line.ownershipTypeCode, owner_id: line.ownerPartnerId ?? null, after: String(after[index++]), created_by: input.createdBy ?? null,
-  }))));
+  await insertLines(tx, fresh.flatMap((input) => input.lines.map((line, lineIndex) => {
+    const after = moved[index++];
+    return {
+      transaction_id: String(idOf(input)), business_date: input.businessDate, line_no: lineIndex + 1,
+      item_id: line.itemId, lot_id: line.lotId ?? null, qty: String(line.qty), uom_id: line.uomId,
+      ...endColumns('from', line.from, after.from), ...endColumns('to', line.to, after.to),
+      ownership: line.ownershipTypeCode, owner_id: line.ownerPartnerId ?? null, created_by: input.createdBy ?? null,
+    };
+  })));
   for (const input of fresh) {
     await enqueueStockSend(tx, outbox, {
       id: idOf(input), businessDate: input.businessDate, typeCode: input.transactionTypeCode,
       sourceDocumentTypeCode: input.sourceDocumentTypeCode, sourceDocumentId: input.sourceDocumentId,
-      lines: input.lines.map((line) => ({ toWarehouseId: line.to?.warehouseId })),
+      lines: input.lines.map((line) => ({ fromWarehouseId: line.from?.warehouseId, toWarehouseId: line.to?.warehouseId })),
+      ...(input.erpMove === undefined ? {} : { erpMove: input.erpMove }),
     });
   }
 
@@ -121,9 +135,18 @@ async function alreadyPosted(tx: Tx, inputs: readonly PostingInput[]): Promise<M
   return new Map(rows.map((row) => [keyOf(row.idempotency_key, day(row.business_date)), row.inventory_transaction_id]));
 }
 
-async function orgAxes(tx: Tx, lines: readonly Receipt[]): Promise<Map<bigint, OrgAxis>> {
+/** 없는 쪽은 비워 둔다. */
+function endColumns(side: 'from' | 'to', end: PostingEndpoint | undefined, after: Prisma.Decimal | null): Record<string, unknown> {
+  if (end === undefined) return {};
+  return {
+    [`${side}_warehouse_id`]: end.warehouseId, [`${side}_location_id`]: end.locationId, [`${side}_quality`]: end.qualityStatusCode,
+    [`${side}_inventory`]: end.inventoryStatusCode, [`${side}_after`]: String(after),
+  };
+}
+
+async function orgAxes(tx: Tx, warehouseIds: readonly bigint[]): Promise<Map<bigint, OrgAxis>> {
   const warehouses = await tx.warehouse.findMany({
-    where: { warehouse_id: { in: [...new Set(lines.map((line) => BigInt(line.to.warehouseId)))] } },
+    where: { warehouse_id: { in: [...new Set(warehouseIds)] } },
     select: { warehouse_id: true, business_unit_id: true, plant_id: true, plant: { select: { legal_entity_id: true } } },
   });
   return new Map(warehouses.map((row) => [row.warehouse_id, {
@@ -136,13 +159,18 @@ async function insertLines(tx: Tx, lines: readonly object[]): Promise<void> {
   if (lines.length === 0) return;
   await tx.$executeRaw`
     INSERT INTO inventory.inventory_transaction_line
-      (inventory_transaction_id, business_date, line_no, item_id, lot_id, qty, uom_id, to_warehouse_id, to_location_id,
-       to_quality_status_code, to_inventory_status_code, ownership_type_code, owner_partner_id, to_qty_after_transaction, created_by)
-    SELECT transaction_id, business_date, line_no, item_id, lot_id, qty, uom_id, warehouse_id, location_id,
-           quality, inventory, ownership, owner_id, after, created_by
+      (inventory_transaction_id, business_date, line_no, item_id, lot_id, qty, uom_id,
+       from_warehouse_id, from_location_id, from_quality_status_code, from_inventory_status_code, from_qty_after_transaction,
+       to_warehouse_id, to_location_id, to_quality_status_code, to_inventory_status_code, to_qty_after_transaction,
+       ownership_type_code, owner_partner_id, created_by)
+    SELECT transaction_id, business_date, line_no, item_id, lot_id, qty, uom_id,
+           from_warehouse_id, from_location_id, from_quality, from_inventory, from_after,
+           to_warehouse_id, to_location_id, to_quality, to_inventory, to_after, ownership, owner_id, created_by
       FROM jsonb_to_recordset(${JSON.stringify(lines)}::jsonb)
-        AS r(transaction_id bigint, business_date date, line_no int, item_id bigint, lot_id bigint, qty numeric, uom_id bigint, warehouse_id bigint,
-             location_id bigint, quality text, inventory text, ownership text, owner_id bigint, after numeric, created_by bigint)`;
+        AS r(transaction_id bigint, business_date date, line_no int, item_id bigint, lot_id bigint, qty numeric, uom_id bigint,
+             from_warehouse_id bigint, from_location_id bigint, from_quality text, from_inventory text, from_after numeric,
+             to_warehouse_id bigint, to_location_id bigint, to_quality text, to_inventory text, to_after numeric,
+             ownership text, owner_id bigint, created_by bigint)`;
 }
 
 /**

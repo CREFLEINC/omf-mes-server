@@ -8,7 +8,7 @@ import { assertOpenLocations, reopenLocations } from './closed-location';
 import { enqueueStockSend, movedToErp } from './erp-stock-send';
 import { assertLeafDestinations } from './leaf-location';
 import { assertAllowedItems } from './location-item';
-import { postReceipts, receivesOnlyOnce } from './posting-many';
+import { movesTogether, postTogether, receivesOnlyOnce } from './posting-many';
 import {
   PostingEndpoint,
   PostingInput,
@@ -130,11 +130,11 @@ export class InventoryPostingService {
   }
 
   /**
-   * 여러 건을 같은 트랜잭션에서 — 결과는 건마다 `post()` 한 것과 같다. 받기만 하고 겹치지 않는 건들은 문장 몇 개로
-   * 묶고(`posting-many.ts`), 아니면 한 건씩 돈다.
+   * 여러 건을 같은 트랜잭션에서 — 결과는 건마다 `post()` 한 것과 같다. 받기만 하고 겹치지 않는 건들과 시각이 같은 건들은
+   * 문장 몇 개로 묶고(`posting-many.ts`), 아니면 한 건씩 돈다.
    */
   async postMany(tx: Prisma.TransactionClient, inputs: PostingInput[]): Promise<PostingResult[]> {
-    if (receivesOnlyOnce(inputs)) return postReceipts(tx, this.outbox, inputs);
+    if (inputs.length > 1 && (receivesOnlyOnce(inputs) || movesTogether(inputs))) return postTogether(tx, this.outbox, inputs);
     const results: PostingResult[] = [];
     for (const input of inputs) results.push(await this.post(tx, input));
     return results;

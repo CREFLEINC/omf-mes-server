@@ -529,11 +529,58 @@ describe('재고 posting (실 DB)', () => {
       expect(await onHand(hereA)).toBe(before + 6);
     });
 
-    it('출고 줄이 있거나 같은 잔고 행을 두 번 건드리면 한 건씩 post 로 돈다', async () => {
+    it('⭐ 내는 줄 · 옮기는 줄을 묶어도 건마다 post 한 것과 같은 원장 줄 · 잔고 · ERP 송신을 남긴다 — 같은 행을 여러 건이 건드려도', async () => {
+      const at = new Date();
+      const recorded = async (name: string, post: (values: PostingInput[]) => Promise<{ inventoryTransactionId: bigint }[]>) => {
+        const [from, to] = [await makeEndpoint(businessUnitId, BigInt(plantId), `${name}F`, 'NORMAL'), await makeEndpoint(businessUnitId, BigInt(plantId), `${name}T`, 'NORMAL')];
+        await run(receipt(from, 30));
+        const line = (qty: number, ends: Partial<PostingInput['lines'][number]>) => ({ itemId, qty, uomId, ownershipTypeCode: 'OWNED', ...ends });
+        const inTransit = { ...to, inventoryStatusCode: 'IN_TRANSIT' };
+        const results = await post([
+          input({ occurredAt: at, transactionTypeCode: 'GOODS_ISSUE', lines: [line(4, { from, to }), line(3, { from })] }),
+          input({ occurredAt: at, transactionTypeCode: 'GOODS_ISSUE', lines: [line(5, { from, to })] }),
+          input({ occurredAt: at, transactionTypeCode: 'GOODS_ISSUE', erpMove: false, lines: [line(6, { from, to: inTransit })] }),
+        ]);
+        const side = (id: bigint | null) => (id === null ? null : id === BigInt(from.locationId) ? 'from' : 'to');
+        const out = [];
+        for (const { inventoryTransactionId: id } of results) {
+          const lines = await prisma.inventory_transaction_line.findMany({ where: { inventory_transaction_id: id }, orderBy: { line_no: 'asc' } });
+          const sent = await prisma.integration_message.findMany({ where: { target_type_code: 'INVENTORY_TRANSACTION', target_id: id }, select: { interface_code: true }, orderBy: { interface_code: 'asc' } });
+          out.push({ sent, lines: lines.map((l) => [l.line_no, Number(l.qty), side(l.from_location_id), l.from_quality_status_code, l.from_inventory_status_code, l.from_qty_after_transaction?.toString() ?? null,
+            side(l.to_location_id), l.to_quality_status_code, l.to_inventory_status_code, l.to_qty_after_transaction?.toString() ?? null, l.ownership_type_code]) });
+        }
+        const balances = await prisma.inventory_balance.findMany({
+          where: { location_id: { in: [BigInt(from.locationId), BigInt(to.locationId)] } }, orderBy: [{ location_id: 'asc' }, { inventory_status_code: 'asc' }],
+          select: { inventory_status_code: true, on_hand_qty: true, version_no: true, last_transaction_at: true },
+        });
+        return { out, balances };
+      };
+
+      const one = await recorded('EACH', async (values) => { const done = []; for (const value of values) done.push(await run(value)); return done; });
+      const many = await recorded('ALL', runMany);
+
+      expect(many).toEqual(one);
+      expect(many.out.map((row) => row.lines.map((l) => l[5]))).toEqual([['26', '23'], ['18'], ['12']]);
+      expect(many.out.map((row) => row.sent.length)).toEqual([2, 1, 0]);
+    });
+
+    it('⛔ 묶은 건 가운데 하나라도 재고가 모자라면 아무것도 남기지 않는다', async () => {
+      const from = await makeEndpoint(businessUnitId, BigInt(plantId), 'SHORT', 'NORMAL');
+      await run(receipt(from, 5));
+      const at = new Date();
+      const values = [3, 3].map((qty) => input({ occurredAt: at, lines: [{ itemId, qty, uomId, from, ownershipTypeCode: 'OWNED' }] }));
+      await expect(runMany(values)).rejects.toThrow();
+      expect(await onHand(from)).toBe(5);
+      expect(await prisma.inventory_transaction.count({ where: { transaction_no: { in: values.map((value) => value.transactionNo) } } })).toBe(0);
+    });
+
+    it('시각이 다른 건이 같은 잔고 행을 건드리면 한 건씩 돈 것과 같다', async () => {
       await run(receipt(hereA, 10));
       const before = await onHand(hereA);
 
-      const twice = await runMany([receipt(hereA, 1), receipt(hereA, 2)]);
+      const last = new Date('2026-01-02T03:04:05.000Z');
+      const twice = await runMany([receipt(hereA, 1), { ...receipt(hereA, 2), occurredAt: last }]);
+      expect((await prisma.inventory_balance.findFirstOrThrow({ where: { location_id: hereA.locationId, item_id: itemId, quality_status_code: 'NORMAL', inventory_status_code: hereA.inventoryStatusCode } })).last_transaction_at).toEqual(last);
       expect(Number((await lineOf(twice[1].inventoryTransactionId)).to_qty_after_transaction)).toBe(before + 3);
       await runMany([receipt(hereB, 1), input({ lines: [{ itemId, qty: 4, uomId, from: hereA, ownershipTypeCode: 'OWNED' }] })]);
       expect(await onHand(hereA)).toBe(before + 3 - 4);
