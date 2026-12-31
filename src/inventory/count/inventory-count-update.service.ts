@@ -5,6 +5,7 @@ import { ContractException, ERROR_CODE, ErrorItem, field } from '../../common/er
 import { assertCodeValues } from '../../common/master';
 import { assertUpdated } from '../../common/optimistic-lock';
 import { PagedResponse } from '../../common/pagination';
+import { assertNewCountLots } from './inventory-count-lot-guard';
 import { InventoryCountQueryService } from './inventory-count-query.service';
 import { InventoryCountLineView } from './inventory-count-view';
 import { DocumentStateService } from '../../core/document-state';
@@ -82,7 +83,7 @@ export class InventoryCountUpdateService {
       orderBy: [{ line_no: 'asc' }, { inventory_count_line_id: 'asc' }],
     });
     const countedActor = await countedByOf(tx, context);
-    await assertReferences(tx, input.lines, existing);
+    await assertReferences(tx, input.lines, existing, count);
     // 새 줄뿐 아니라 다시 센 줄도 장부를 새로 읽는다(omf-all-around#411). 저장한 때가 아니라 줄마다 «센 시각»의 장부다.
     const snapshot = await booksAtCount(tx, input.lines);
     const adjusted = await adjustedLinesOf(tx, existing);
@@ -210,6 +211,7 @@ async function assertReferences(
   tx: Prisma.TransactionClient,
   lines: InventoryCountLineUpsert[],
   existing: ExistingLine[],
+  count: LockedCount,
 ): Promise<void> {
   const storedQty = new Map(existing.flatMap((line) =>
     line.counted ? [[Number(line.inventory_count_line_id), line.counted_qty] as const] : []));
@@ -217,25 +219,25 @@ async function assertReferences(
   const lotIds = [...new Set(lines.flatMap((line) => (line.lotId == null ? [] : [line.lotId])))];
   const uomIds = [...new Set(lines.map((line) => line.uomId))];
   const [items, lots, uoms] = await Promise.all([
-    tx.item.findMany({ where: { item_id: { in: itemIds } }, select: { item_id: true } }),
+    tx.item.findMany({ where: { item_id: { in: itemIds } }, select: { item_id: true, item_type_code: true } }),
     tx.lot.findMany({
       where: { lot_id: { in: lotIds } },
-      select: { lot_id: true, item_id: true },
+      select: { lot_id: true, item_id: true, lifecycle_status_code: true },
     }),
     tx.uom.findMany({
       where: { uom_id: { in: uomIds } },
       select: { uom_id: true, uom_code: true, decimal_scale: true },
     }),
   ]);
-  const knownItems = new Set(items.map((row) => Number(row.item_id)));
-  const knownLots = new Map(lots.map((row) => [Number(row.lot_id), Number(row.item_id)]));
+  const knownItems = new Map(items.map((row) => [Number(row.item_id), row.item_type_code]));
+  const knownLots = new Map(lots.map((row) => [Number(row.lot_id), row]));
   const knownUoms = new Map(uoms.map((row) => [Number(row.uom_id), row]));
   const errors: ErrorItem[] = [];
   lines.forEach((line, index) => {
     if (!knownItems.has(line.itemId)) {
       errors.push(field(`lines.${index}.itemId`, ERROR_CODE.INVALID, '없는 품목입니다.'));
     }
-    if (line.lotId != null && knownLots.get(line.lotId) !== line.itemId) {
+    if (line.lotId != null && knownLots.get(line.lotId)?.item_id !== BigInt(line.itemId)) {
       errors.push(field(`lines.${index}.lotId`, ERROR_CODE.INVALID, '품목에 속한 LOT이 아닙니다.'));
     }
     const uom = knownUoms.get(line.uomId);
@@ -253,6 +255,7 @@ async function assertReferences(
     }
   });
   if (errors.length > 0) throw new ContractException(HttpStatus.BAD_REQUEST, errors);
+  await assertNewCountLots(tx, count, lines, existing, knownLots, knownItems);
 }
 
 /** 센 줄에 쓰는 값 — 고치는 줄과 새 줄이 같다. */

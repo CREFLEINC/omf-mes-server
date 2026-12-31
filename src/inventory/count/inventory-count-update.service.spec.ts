@@ -11,6 +11,54 @@ const NOW = new Date('2026-09-09T03:04:05.000Z');
 const RESPONSE = { items: [], page: { page: 1, size: 50, total: 0 } };
 
 describe('위치별 재고 실사 입력', () => {
+  const added = body([line({ inventoryCountLineId: undefined, itemId: 22, lotId: 32, countedQty: 5 })]);
+
+  it.each([
+    ['LOT_WAITING', 'WAITING', 'PRODUCT', [], [52n]],
+    ['LOT_VOIDED', 'VOIDED', 'PRODUCT', [], []],
+    ['ITEM_TYPE_NOT_ALLOWED', null, 'PRODUCT', [], [52n]],
+    ['ITEM_TYPE_NOT_ALLOWED', 'ACTIVE', 'PRODUCTION', ['SUBSIDIARY_MATERIAL'], []],
+    ['LOT_IN_OTHER_WAREHOUSE', null, 'MATERIAL', [], [103n, 51n, 52n, 103n]],
+    ['LOT_NO_STOCK', 'ACTIVE', 'PRODUCTION', [], []],
+  ] as const)('계획 밖 LOT은 첫 사유 %s 하나로 거절한다 (%s, %s)', async (code, lifecycle, type, handled, stock) => {
+    const { service, tx } = fixture({ lifecycle, type, handled, stock });
+    const save = service.replaceWithin(tx, 91, added, { appUserId: 71 });
+    await expect(save).rejects.toMatchObject({
+      status: 400,
+      response: {
+        errors: [expect.objectContaining({ field: 'lines.0.lotId', code })],
+        ...(code === 'LOT_IN_OTHER_WAREHOUSE' ? { otherWarehouseIds: [52, 103] } : {}),
+      },
+    });
+    if (code !== 'LOT_IN_OTHER_WAREHOUSE') {
+      await expect(save).rejects.not.toHaveProperty('response.otherWarehouseIds');
+    }
+    expect(tx.inventory_count_line.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('같은 창고 다른 위치에만 재고가 있어도 추가한다', async () => {
+    const { service, tx } = fixture({ snapshotQty: null, blindCount: true });
+    await service.replaceWithin(tx, 91, added, { appUserId: 71 });
+    expect(tx.inventory_balance.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { lot_id: { in: [32n] }, on_hand_qty: { gt: 0 } },
+    }));
+    expect(tx.inventory_count_line.createMany).toHaveBeenCalled();
+  });
+
+  it('실사 계획의 다른 위치에 이미 있는 LOT도 새 LOT 검사에서 뺀다', async () => {
+    const { service, tx } = fixture({ stock: [], plannedElsewhere: true });
+    await service.replaceWithin(tx, 91, added, { appUserId: 71 });
+    expect(tx.inventory_count_line.createMany).toHaveBeenCalled();
+    expect(tx.inventory_balance.findMany).not.toHaveBeenCalled();
+  });
+
+  it('재고가 없는 폐번 LOT도 기존 줄 수량은 수정한다', async () => {
+    const { service, tx } = fixture({ lifecycle: 'VOIDED', stock: [], counted101: true });
+    await service.replaceWithin(tx, 91, body([line()]), { appUserId: 71 });
+    expect(tx.inventory_count_line.update).toHaveBeenCalled();
+    expect(tx.inventory_balance.findMany).not.toHaveBeenCalled();
+  });
+
   it('부모를 먼저 잠그고 기존 갱신·누락 복귀·신규 스냅샷·버전 증가를 한 tx에서 수행한다', async () => {
     const { service, tx, events, queries } = fixture();
     const input = body([
@@ -725,6 +773,8 @@ function line(
 }
 
 function fixture(options: {
+  plannedElsewhere?: boolean;
+  lifecycle?: string | null; type?: string; handled?: readonly string[]; stock?: readonly bigint[];
   statusCode?: string; snapshotQty?: number | null; blindCount?: boolean; hold101?: Hold;
   uomScale?: number; liveQty101?: number; counted101?: boolean;
   /** 줄 상태를 읽은 뒤 맞추기 직전 그 전표가 바뀌었다(경합). */
@@ -813,13 +863,19 @@ function fixture(options: {
       findFirst: jest.fn().mockResolvedValue({ worker_id: 8n }) },
     terminal: { findFirst: jest.fn().mockResolvedValue({ terminal_id: 7n }) },
     audit_event: { create: jest.fn().mockResolvedValue({}) },
+    warehouse: { findUniqueOrThrow: jest.fn().mockResolvedValue({
+      warehouse_type_code: options.type ?? 'MATERIAL', handled_item_type_codes: options.handled ?? [],
+    }) },
+    inventory_balance: { findMany: jest.fn().mockResolvedValue(
+      (options.stock ?? [51n]).map(warehouse_id => ({ lot_id: 32n, warehouse_id, location_id: 12n })),
+    ) },
     item: {
-      findMany: jest.fn().mockResolvedValue([{ item_id: 21n }, { item_id: 22n }]),
+      findMany: jest.fn().mockResolvedValue([21n, 22n].map(item_id => ({ item_id, item_type_code: 'RAW_MATERIAL' }))),
     },
     lot: {
       findMany: jest.fn().mockResolvedValue([
-        { lot_id: 31n, item_id: 21n },
-        { lot_id: 32n, item_id: 22n },
+        { lot_id: 31n, item_id: 21n, lifecycle_status_code: options.lifecycle },
+        { lot_id: 32n, item_id: 22n, lifecycle_status_code: options.lifecycle },
       ]),
     },
     uom: { findMany: jest.fn().mockResolvedValue([
@@ -831,7 +887,8 @@ function fixture(options: {
       ]),
     },
     inventory_count_line: {
-      findMany: jest.fn().mockResolvedValue(existing),
+      findMany: jest.fn(async ({ where }: { where: { location_id?: bigint } }) =>
+        where.location_id !== undefined ? existing : options.plannedElsewhere ? [{ lot_id: 32n }] : []),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       update: jest.fn().mockResolvedValue({}),
       aggregate: jest.fn().mockResolvedValue({ _max: { line_no: 7 } }),
