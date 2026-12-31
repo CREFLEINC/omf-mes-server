@@ -155,7 +155,10 @@ describe('품목 단위 피킹 (e2e)', () => {
     const order = await itemLevelOrder([{ item: 'X', qty: 20 }]);
     const [line] = (await pick(order, lot, 200)).body.lines;
 
-    const unpicked = await post(`${order}/lines/${line.pickingLineId}:unpick-lots`, { lotIds: [line.pickedLots[0].lotId] }).expect(200);
+    const [body, key] = [{ ...moments(), lotIds: [line.pickedLots[0].lotId] }, randomUUID()];
+    const unpicked = await expectOnceAfterFailure(
+      prisma, () => post(`${order}/lines/${line.pickingLineId}:unpick-lots`, body).set('Idempotency-Key', key), 200, () => balance(lot),
+    );
 
     expect(unpicked.body).toMatchObject({ pickingLineId: line.pickingLineId, pickedQty: 0 });
     const detail = await detailOf(order);

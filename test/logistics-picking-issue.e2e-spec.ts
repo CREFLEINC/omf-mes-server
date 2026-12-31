@@ -25,6 +25,7 @@ import { PICKING_SPLIT_SOURCE, splitLotWithin } from '../src/core/lot';
 import { allocateStock } from '../src/core/picking';
 import { ShopfloorReceiptCancelService } from '../src/logistics/shopfloor-receipt/shopfloor-receipt-cancel.service';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { expectOnceAfterFailure } from './support/resend-after-failure';
 import { CancelEligibilityService } from '../src/logistics/document-progress/cancel-eligibility.service';
 import { withSlowGoodsIssue } from './support/slow-goods-issue';
 
@@ -1229,7 +1230,8 @@ describe('피킹 출고가 원천 전표를 닫고 기출고를 올린다 (PICK-
       it('소포장 25 · 60 을 집으면 25·25·10 소포장 셋이 생기고, 줄 LOT 은 원래 LOT 그대로다', async () => withLotBag(25, 100, async () => {
         const { order, lines: [line] } = await releaseAndPick(100, 0);
 
-        const res = await pickLine(order, line, 60).expect(200);
+        const key = randomUUID();
+        const res = await expectOnceAfterFailure(prisma, () => pickLine(order, line, 60).set('Idempotency-Key', key), 200);
 
         expect(res.body).toMatchObject({ lotId: Number(ids.lot), pickedQty: 60, lotRemainingQty: 40 });
         expect(shape(res.body.pickedLots)).toEqual([[25, Number(ids.lot)], [25, Number(ids.lot)], [10, Number(ids.lot)]]);

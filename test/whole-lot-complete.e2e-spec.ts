@@ -12,6 +12,7 @@ import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { workOrderIssueLines } from '../src/core/material-issue/work-order-issues';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { expectOnceAfterFailure } from './support/resend-after-failure';
 import { withSlowGoodsIssue } from './support/slow-goods-issue';
 import { WholeLotFixture } from './support/whole-lot-fixture';
 
@@ -94,6 +95,16 @@ describe('생산 창고 LOT 통째 — 출고 완료 (e2e)', () => {
     expect(await prisma.audit_event.count({ where: { target_type_code: 'PICKING_ORDER', target_id: BigInt(orderId), event_type_code: 'COMPLETE' } })).toBe(1);
     expect(await prisma.audit_event.count({ where: { target_type_code: 'GOODS_ISSUE', target_id: BigInt(res.body.goodsIssueId), event_type_code: 'CREATE' } })).toBe(1);
     expect(res.body.pickingOrder.completion).toMatchObject({ modeCode: 'UNPICKED', goodsIssueNo: res.body.goodsIssueNo, terminalCode: expect.any(String), workerName: expect.any(String) });
+  });
+
+  it('⭐ 저장이 실패하면 그대로이고, 같은 키로 다시 보내면 한 번만 출고한다', async () => {
+    const { s, a, orderId } = await q1(false);
+    const { token } = (await fx.preview(orderId).expect(200)).body;
+    const [key, occurredAt] = [randomUUID(), new Date().toISOString()];
+    await expectOnceAfterFailure(
+      prisma, () => fx.complete(orderId, { token, confirmUnpicked: true }).set('Idempotency-Key', key).send({ occurredAt }), 200, () => onHand(a.lotId, s.wh),
+    );
+    expect(await onHand(a.lotId, s.wh)).toBe(0);
   });
 
   it('출고 완료가 5초를 넘겨도 200 — 출고는 커밋됐는데 응답만 500 이 되지 않는다', async () => {

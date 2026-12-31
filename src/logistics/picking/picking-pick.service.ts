@@ -2,7 +2,7 @@ import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE, ErrorItem, field, one } from '../../common/errors';
-import { assertWorkerNoPresent } from '../../common/master';
+import { type WriteTransaction, assertWorkerNoPresent } from '../../common/master';
 import { assertUpdated } from '../../common/optimistic-lock';
 import { InventoryPostingService } from '../../core/inventory-posting';
 import { PICKING_SPLIT_SOURCE } from '../../core/lot';
@@ -58,7 +58,6 @@ const REGISTERED = 'REGISTERED';
 
 /** 소포장으로 나누면 조각마다 LOT·계보·원장을 쓴다 — 출고와 같은 제한 시간을 준다. */
 const TRANSACTION_OPTIONS = { timeout: 15_000, maxWait: 5_000 };
-export const PICK_IDEMPOTENCY_OPTIONS = { timeout: TRANSACTION_OPTIONS.timeout + 5_000, maxWait: 5_000 };
 
 /**
  * 라인 피킹 — `picked_qty` 를 **대체**하고 그 차이만큼 잔액의 `picked` 를 옮긴다(I-8.md §6).
@@ -82,12 +81,13 @@ export class PickingPickService {
     pickingLineId: number,
     body: PickingLinePick,
     context: PickContext,
+    transact: WriteTransaction<PickingLineView> = (work, options) => this.prisma.$transaction(work, options),
   ): Promise<PickingLineView> {
     assertWorkerNoPresent(context.workerNo);
     assertMoments(body);
 
-    let resultLineId = pickingLineId;
-    await this.prisma.$transaction(async (tx) => {
+    return transact(async (tx) => {
+      let resultLineId = pickingLineId;
       await lockMaterialPick(tx, pickingOrderId);
       // 출고와 같은 라인 잠금으로 누적 수량과 LOT 변경을 보호한다.
       const [line] = await tx.$queryRaw<(LineRow & { whole_lot: boolean; item_level: boolean })[]>`
@@ -145,12 +145,12 @@ export class PickingPickService {
         actor: context.actor.terminalAudit, targetTypeCode: 'PICKING_LINE',
         targetId: target.picking_line_id, eventTypeCode: 'PICK',
       });
-    }, TRANSACTION_OPTIONS);
 
-    // ⑧ ④a 의 상세 되읽기를 그대로 쓴다 — `pickSequenceRank` 가 «지시 안»의 다른 라인을
-    //    봐야 나오는 파생이라 라인 하나만 읽어서는 못 짓는다.
-    const detail = await this.queries.get(pickingOrderId);
-    return detail.lines.find((row) => row.pickingLineId === resultLineId) as PickingLineView;
+      // ⑧ ④a 의 상세 되읽기를 그대로 쓴다 — `pickSequenceRank` 가 «지시 안»의 다른 라인을
+      //    봐야 나오는 파생이라 라인 하나만 읽어서는 못 짓는다.
+      const detail = await this.queries.get(pickingOrderId, tx);
+      return detail.lines.find((row) => row.pickingLineId === resultLineId) as PickingLineView;
+    }, TRANSACTION_OPTIONS);
   }
 
   /**

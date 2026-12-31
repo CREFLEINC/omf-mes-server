@@ -21,7 +21,7 @@ import type { Request, Response } from 'express';
 import { Contract } from '../../common/contract';
 import { ContractException, ERROR_CODE } from '../../common/errors';
 import { IdempotencyService } from '../../common/idempotency';
-import { idempotencyContextOf, runCreateIdempotent, runIdempotent } from '../../common/master';
+import { runCreateIdempotent, runIdempotent } from '../../common/master';
 import { ifMatchVersion, setEtag } from '../../common/optimistic-lock';
 import { PagedResponse } from '../../common/pagination';
 import { OPERATION_PERMISSIONS } from '../../common/permissions';
@@ -30,7 +30,7 @@ import { GoodsIssueQuery, GoodsIssueQueryService } from './goods-issue-query.ser
 import { GoodsIssueCreate, GoodsIssueLineCreate } from './goods-issue-rules';
 import { GoodsIssueUpdateService } from './goods-issue-update.service';
 import { GoodsIssueDetail, GoodsIssueLineView, GoodsIssueView } from './goods-issue-view';
-import { GOODS_ISSUE_IDEMPOTENCY_OPTIONS, GoodsIssueCreated, GoodsIssueService, PostIssueRequest } from './goods-issue.service';
+import { GoodsIssueCreated, GoodsIssueService, PostIssueRequest } from './goods-issue.service';
 import { ScanPostRequest } from './issue-scan-post';
 
 const POST_ISSUE = 'POST /logistics/goods-issues/{goodsIssueId}:post';
@@ -121,12 +121,8 @@ export class GoodsIssueController {
         { scope: 'screen', code: ERROR_CODE.PERMISSION_DENIED, message: '공급사 반품 화면 권한으로는 공급사 반품만 확정할 수 있습니다.' },
       ]);
     }
-    const { body: posted } = await this.idempotency.run(
-      idempotencyContextOf(request, HttpStatus.OK),
-      () => this.issues.post(goodsIssueId, version, body, { appUserId }),
-      GOODS_ISSUE_IDEMPOTENCY_OPTIONS,
-    );
-    return posted;
+    return runCreateIdempotent(this.idempotency, request, HttpStatus.OK, (transact) =>
+      this.issues.post(goodsIssueId, version, body, { appUserId }, transact));
   }
 
   /** 창고 PDA 의 반출 확정 — 등록해 둔 반품 · 기타출고의 LOT 을 모두 스캔해야 재고가 빠진다. 본체는 `:post` 와 같다. */
@@ -146,12 +142,8 @@ export class GoodsIssueController {
         { scope: 'screen', code: ERROR_CODE.PERMISSION_DENIED, message: 'PDA 에서만 스캔해 내보낼 수 있습니다. 관리웹에서는 확정을 누르세요.' },
       ]);
     }
-    const { body: posted } = await this.idempotency.run(
-      idempotencyContextOf(request, HttpStatus.OK),
-      () => this.issues.post(goodsIssueId, body.versionNo, body, actor, { lotIds: body.lotIds }),
-      GOODS_ISSUE_IDEMPOTENCY_OPTIONS,
-    );
-    return posted;
+    return runCreateIdempotent(this.idempotency, request, HttpStatus.OK, (transact) =>
+      this.issues.post(goodsIssueId, body.versionNo, body, actor, transact, { lotIds: body.lotIds }));
   }
 
   /**
