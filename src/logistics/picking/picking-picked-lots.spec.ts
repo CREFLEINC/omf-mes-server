@@ -29,7 +29,7 @@ describe('피킹 라인이 집은 LOT(R3)', () => {
 
     expect(views).toEqual([{
       lotId: Number(BOX), lotNo: 'BOX', qty: 100, issuedQty: 40, splitFromLot: null,
-      locationId: 5, locationCode: 'A-01', locationAliasName: '레진 선반',
+      locationId: 5, locationCode: 'A-01', locationAliasName: '레진 선반', cart: null,
     }]);
   });
 
