@@ -57,7 +57,7 @@ describe('피킹 대차 (e2e)', () => {
   });
 
   afterAll(async () => {
-    await prisma.document_issue_log.deleteMany({ where: { target_type_code: 'PICKING_CART' } });
+    await prisma.document_issue_log.deleteMany({ where: { OR: [{ issued_by: fx.ids.user }, { target_type_code: 'PICKING_CART' }] } });
     await prisma.document_cancellation.deleteMany({ where: { cancelled_worker_id: workerId } });
     await prisma.lot_hold.deleteMany({ where: { held_by: fx.ids.user } });
     await fx.cleanup();
@@ -245,6 +245,48 @@ describe('피킹 대차 (e2e)', () => {
       const plant = await fx.plant(`F${seq}`);
       const foreign = await terminalToken(`F${seq}`, (await fx.warehouse(plant, `FW${seq}`)).warehouseId, 'MOBILE', plant);
       await get(order, 1, foreign, 401);
+    });
+  });
+
+  describe('LOT 라벨 목록', () => {
+    /** 라벨이 붙은 11개들이 박스에서 7개를 나눠 집고, 이어서 박스에 남은 4개 중 `rest` 개를 집는다. */
+    async function openedBox(item: ItemKey, rest: number): Promise<{ order: bigint; box: bigint }> {
+      const box = await fx.stock(mat, item, 11);
+      await lotLabel(box);
+      const order = await orderOf(LOAD, item);
+      await pick(order, box, 7);
+      await pick(order, box, rest);
+      return { order, box };
+    }
+    const lotLabel = (lotId: bigint) => prisma.document_issue_log.create({
+      data: { document_type_code: 'MATERIAL_LOT_LABEL', target_type_code: 'LOT', target_id: lotId, print_outcome_code: 'PENDING', issued_by: fx.ids.user },
+    });
+
+    /** 박스와 그 박스에서 나눈 LOT 의 줄 종류. */
+    async function kinds(box: bigint, labelState = 'UNPRINTED'): Promise<string[]> {
+      const { body } = await request(app.getHttpServer()).get('/api/logistics/split-material-lots').query({ plantId: Number(fx.ids.p1), size: 200, labelState })
+        .set('Authorization', `Bearer ${pop}`).expect(200);
+      const family = (await prisma.lot.findMany({ where: { OR: [{ lot_id: box }, { parent_lot_id: box }] } })).map((lot) => Number(lot.lot_id));
+      return (body.items as { lotId: number; rowKind: string }[]).filter((row) => family.includes(row.lotId)).map((row) => row.rowKind).sort();
+    }
+
+    it('대차에 실은 LOT 은 나눈 것도 박스째 실은 것도 나오지 않고, 대차에서 내리면 나온다', async () => {
+      const { order, box } = await openedBox('X', 4);
+      expect(await carts(order)).toEqual([{ no: 1, load: LOAD, lots: [4, 7] }]);
+      expect(await kinds(box)).toEqual([]);
+
+      const { source_document_id: requestId } = await prisma.picking_order.findUniqueOrThrow({ where: { picking_order_id: order } });
+      await prisma.$transaction((tx) => closePickings(tx, app.get(DocumentStateService), requestId, null));
+      expect(await kinds(box)).toEqual(['REMAINING_PARENT', 'SPLIT']);
+    });
+
+    it('선반에 남은 박스와 대차로 나르지 않는 자재는 그대로 나오고, 이미 찍은 LOT 은 찍음 보기에 남는다', async () => {
+      const { order, box } = await openedBox('X', 3);
+      expect(await kinds(box)).toEqual(['REMAINING_PARENT']);
+      expect(await kinds((await openedBox('Y', 4)).box)).toEqual(['REMAINING_PARENT', 'SPLIT']);
+
+      await lotLabel((await lotIdsOf(order, 1))[0]);
+      expect(await kinds(box, 'PRINTED')).toContain('SPLIT');
     });
   });
 

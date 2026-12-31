@@ -229,14 +229,12 @@ const SENT_IN_BUNDLE = Prisma.sql`(EXISTS (
                         WHERE b.lot_id = l.lot_id AND b.warehouse_id = gi.source_warehouse_id AND b.on_hand_qty > 0))
   AND NOT EXISTS (SELECT 1 FROM production.material_return_line r WHERE r.lot_id = l.lot_id))`;
 
-/**
- * 피킹해서 대차에 실어 둔 LOT(사용자 승인 2026-12-31) — 대차로 나누는 품목(`bagOf` 와 같은 조건)이고 남은 재고가 모두 집혀 있다.
- * 선반에 남은 양이 있거나 집힘이 풀리면 제 라벨이 필요하다.
- */
-const LOADED_ON_CART = Prisma.sql`(k.src = ${PICKING_SPLIT_SOURCE} AND i.cart_load_qty > 0 AND i.base_uom_id = l.uom_id
-  AND (SELECT SUM(b.on_hand_qty) > 0 AND SUM(b.picked_qty) >= SUM(b.on_hand_qty) FROM inventory.inventory_balance b WHERE b.lot_id = l.lot_id))`;
+/** 출고 전 대차에 실린 LOT(사용자 승인 2026-12-31) — 대차 라벨 한 장으로 나간다. 대차에서 내리면 제 라벨이 필요하다. */
+const LOADED_ON_CART = Prisma.sql`EXISTS (
+    SELECT 1 FROM logistics.picking_cart_lot cl JOIN logistics.picking_cart c ON c.picking_cart_id = cl.picking_cart_id
+     WHERE cl.lot_id = l.lot_id AND c.voided_at IS NULL AND c.goods_issue_id IS NULL)`;
 
-/** 묶음 라벨 한 장으로 대신하는 미발행 줄 — 목록에 두지 않는다. 이미 제 라벨을 찍은 줄은 「찍음」 보기에 남는다. */
+/** 묶음 라벨이나 대차 라벨 한 장으로 대신하는 미발행 줄 — 목록에 두지 않는다. 이미 제 라벨을 찍은 줄은 「찍음」 보기에 남는다. */
 const COVERED_BY_BUNDLE_LABEL = Prisma.sql`((${LABEL_OUTDATED}) AND (${SENT_IN_BUNDLE} OR ${LOADED_ON_CART})) IS TRUE`;
 
 /**
