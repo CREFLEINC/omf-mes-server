@@ -22,7 +22,7 @@ export class IssueDirectCancelController {
 
   @Post(':goodsIssueId\\:cancel')
   @Contract(OPERATION)
-  @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
+  @TerminalAccess(['MOBILE', 'POP'], assertTerminalLogisticsScope)
   @HttpCode(HttpStatus.OK)
   cancel(
     @Req() request: Request,
@@ -33,7 +33,7 @@ export class IssueDirectCancelController {
     // 같은 권한(M-01-08 · M-01-16)을 가진 계정이 불러도 결재 없는 취소는 열지 않는다 — 계정의 길은 취소 결재다.
     if (actor.terminalAudit === undefined) {
       throw new ContractException(HttpStatus.FORBIDDEN, [
-        { scope: 'screen', code: ERROR_CODE.PERMISSION_DENIED, message: 'PDA 에서만 취소할 수 있습니다. 관리웹에서는 취소 결재를 요청하세요.' },
+        { scope: 'screen', code: ERROR_CODE.PERMISSION_DENIED, message: 'PDA·창고 POP 에서만 취소할 수 있습니다. 관리웹에서는 취소 결재를 요청하세요.' },
       ]);
     }
     const terminalActor = actor.terminalAudit;

@@ -214,7 +214,7 @@ describe('품목 단위 피킹 (e2e)', () => {
     const order = await itemLevelOrder([{ item: 'X', qty: 20 }]);
     const picked = (await pick(order, lot, 200)).body;
     const bag = BigInt(picked.lines[0].pickedLots[0].lotId);
-    const issued = await issue(picked);
+    const issued = (await issue(picked)).goodsIssue;
     expect(await statusOf(order)).toEqual(['POSTED', 'POSTED']);
 
     await cancel(issued);
@@ -230,10 +230,30 @@ describe('품목 단위 피킹 (e2e)', () => {
     expect(await balance(bag)).toEqual({ onHand: 0, picked: 0, available: 0 });
   });
 
+  it('⭐ 창고 POP 도 소포장을 출고하고 취소한 뒤 바로 다시 출고하며, 단말과 작업자가 남는다 — 다른 창고나 창고 없는 POP 은 출고하지 못한다', async () => {
+    const order = await itemLevelOrder([{ item: 'X', qty: 20 }]);
+    const picked = (await pick(order, await fx.stock(mat, 'X', 50), 200)).body;
+    for (const [code, warehouseId] of [['PO', prod.warehouseId], ['PN', null]] as const) {
+      pda = await terminalToken(`${code}${seq}`, warehouseId, 'POP');
+      expect((await issue(picked, 401)).errors).toEqual([expect.objectContaining({ message: '지금 작업 창고에서 나갈 출고만 내보낼 수 있습니다.' })]);
+    }
+    expect(await statusOf(order)).toEqual(['REGISTERED', 'REGISTERED']);
+
+    pda = await terminalToken(`P${seq}`, mat.warehouseId, 'POP');
+    const issued = (await issue(picked)).goodsIssue;
+    await cancel(issued);
+    await issue(await detailOf(order));
+
+    expect(await statusOf(order)).toEqual(['POSTED', 'POSTED']);
+    const { terminal_id } = await prisma.terminal.findFirstOrThrow({ where: { terminal_code: `${PREFIX}-P${seq}` } });
+    const audit = await prisma.audit_event.findMany({ where: { target_type_code: 'GOODS_ISSUE', target_id: BigInt(issued.goodsIssueId) }, orderBy: { audit_event_id: 'asc' } });
+    expect(audit).toMatchObject(['CREATE', 'CANCEL'].map((event_type_code) => ({ event_type_code, terminal_id, after_value: { workerNo: WORKER_NO } })));
+  });
+
   it('나눠 출고한 것 중 하나만 취소하면 그 소포장만 다시 낼 수 있다', async () => {
     const lot = await fx.stock(mat, 'X', 50);
     const order = await itemLevelOrder([{ item: 'X', qty: 35 }]);
-    const first = await issue((await pick(order, lot, 200, { qty: 20 })).body);
+    const first = (await issue((await pick(order, lot, 200, { qty: 20 })).body)).goodsIssue;
     await issue((await pick(order, lot, 200, { qty: 15 })).body);
     const lots = async () => (await detailOf(order)).lines.map((line: { pickedLots: { qty: number; issuedQty: number }[] }) => line.pickedLots.map((one) => [one.qty, one.issuedQty]));
 
@@ -248,7 +268,7 @@ describe('품목 단위 피킹 (e2e)', () => {
     const [wrong, right] = [await fx.stock(mat, 'X', 50), await fx.stock(mat, 'X', 50)];
     const order = await itemLevelOrder([{ item: 'X', qty: 20 }]);
     const picked = (await pick(order, wrong, 200)).body;
-    await cancel(await issue(picked));
+    await cancel((await issue(picked)).goodsIssue);
 
     const [line] = picked.lines;
     await post(`${order}/lines/${line.pickingLineId}:unpick-lots`, { lotIds: [line.pickedLots[0].lotId] }).expect(200);
@@ -401,7 +421,7 @@ describe('품목 단위 피킹 (e2e)', () => {
   }
 
   /** 아직 나가지 않은 집은 LOT 을 모두 출고한다. */
-  async function issue(picked: request.Response['body']): Promise<{ goodsIssueId: number }> {
+  async function issue(picked: request.Response['body'], status = 201): Promise<request.Response['body']> {
     type Line = { pickingLineId: number; itemId: number; uomId: number; locationId: number; pickedLots: { lotId: number; qty: number; issuedQty: number }[] };
     const lines = (picked.lines as Line[]).flatMap((line) => line.pickedLots.filter((lot) => lot.qty > lot.issuedQty).map((lot) => ({ line, lot })));
     const res = await send('goods-issues', {
@@ -411,8 +431,8 @@ describe('품목 단위 피킹 (e2e)', () => {
       lines: lines.map(({ line, lot }) => ({
         pickingLineId: line.pickingLineId, itemId: line.itemId, lotId: lot.lotId, issueQty: lot.qty - lot.issuedQty, uomId: line.uomId, sourceLocationId: line.locationId,
       })),
-    }).expect(201);
-    return res.body.goodsIssue;
+    }).expect(status);
+    return res.body;
   }
 
   const cancel = (issued: { goodsIssueId: number }) => send(`goods-issues/${issued.goodsIssueId}:cancel`, { cancelReason: '잘못 보냄' }).expect(200);
@@ -436,9 +456,9 @@ describe('품목 단위 피킹 (e2e)', () => {
     return ajv.compile({ $ref: `https://omf-mes.invalid/contract#${pointer}` });
   }
 
-  async function terminalToken(code: string, warehouseId: bigint): Promise<string> {
+  async function terminalToken(code: string, warehouseId: bigint | null, type = 'MOBILE'): Promise<string> {
     const terminal = await prisma.terminal.create({
-      data: { terminal_code: `${PREFIX}-${code}`, plant_id: fx.ids.p1, terminal_type_code: 'MOBILE', status_code: 'RUNNING', warehouse_id: warehouseId },
+      data: { terminal_code: `${PREFIX}-${code}`, plant_id: fx.ids.p1, terminal_type_code: type, status_code: 'RUNNING', warehouse_id: warehouseId },
     });
     return app.get(JwtService).sign({
       sub: Number(terminal.terminal_id), typ: 'terminal', tv: terminal.token_version, terminalCode: terminal.terminal_code, plantId: Number(fx.ids.p1),

@@ -90,7 +90,7 @@ export class GoodsIssueController {
    */
   @Post()
   @Contract('POST /logistics/goods-issues')
-  @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
+  @TerminalAccess(['MOBILE', 'POP'], assertTerminalLogisticsScope)
   async create(
     @Req() request: Request,
     @Res({ passthrough: true }) response: Response,

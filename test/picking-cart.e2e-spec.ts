@@ -392,6 +392,26 @@ describe('피킹 대차 (e2e)', () => {
       expect(await stateOf(order)).toEqual({ picked: LOAD, held: 0, issued: LOAD, order: 'POSTED', request: 'POSTED' });
     });
 
+    it('⭐ 창고 POP 도 자기 창고 대차를 출고하고, 취소한 뒤 같은 라벨로 다시 출고한다 — 다른 창고 대차가 섞이거나 창고 없는 POP 이면 한 대도 나가지 않는다', async () => {
+      const order = await loadedOrder();
+      const id = await idOf(order, 1);
+      const own = mat;
+      mat = await fx.warehouse(fx.ids.p1, `MATB${seq}`);
+      const elsewhere = await loadedOrder();
+      mat = own;
+      pda = pop;
+      expect((await issue([id, await idOf(elsewhere, 1)], 401)).body.errors[0].message).toBe('지금 작업 창고에서 나갈 출고만 내보낼 수 있습니다.');
+      pda = await terminalToken(`N${seq}`, null, 'POP');
+      await issue([id], 401);
+      expect([await issuesOf(order), await issuesOf(elsewhere)]).toEqual([0, 0]);
+
+      pda = pop;
+      const { body } = await issue([id]);
+      await cancel(body.items[0].goodsIssueId);
+      await issue([id]);
+      expect(await stateOf(order)).toEqual({ picked: LOAD, held: 0, issued: LOAD, order: 'POSTED', request: 'POSTED' });
+    });
+
     it('취소한 뒤에 자재를 뺄 수 있다', async () => {
       const order = await loadedOrder();
       const { body } = await issue([await idOf(order, 1)]);
@@ -527,7 +547,7 @@ describe('피킹 대차 (e2e)', () => {
     await send(`picking-orders/${order}/lines/${lineId}:unpick-lots`, { ...moments(), lotIds: lotIds.map(Number) }).expect(200);
   }
 
-  async function terminalToken(code: string, warehouseId: bigint, type = 'MOBILE', plantId = fx.ids.p1): Promise<string> {
+  async function terminalToken(code: string, warehouseId: bigint | null, type = 'MOBILE', plantId = fx.ids.p1): Promise<string> {
     const terminal = await prisma.terminal.create({
       data: { terminal_code: `${PREFIX}-${code}`, plant_id: plantId, terminal_type_code: type, status_code: 'RUNNING', warehouse_id: warehouseId },
     });
