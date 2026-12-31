@@ -23544,6 +23544,66 @@
     "x-internal-note": "오프라인 대상 오퍼레이션이다 — Idempotency-Key 는 필수이고 If-Match 는 선택이다. 큐는 낙관적 잠금 토큰을 싣지 않는다(공유계약 C-9)."
    }
   },
+  "/logistics/picking-carts/{pickingCartId}": {
+   "parameters": [
+    {
+     "name": "pickingCartId",
+     "in": "path",
+     "required": true,
+     "schema": {
+      "type": "integer",
+      "format": "int64"
+     }
+    }
+   ],
+   "get": {
+    "x-screens": [
+     "M-01-08"
+    ],
+    "tags": [
+     "logistics"
+    ],
+    "summary": "피킹 대차 한 대",
+    "description": "대차 라벨을 스캔했을 때 읽는다. 라벨 QR 은 OMF-CART|대차 id|피킹번호|대차 번호 이고 화면이 대차 id 로 이 조회를 부른다. 출고한 대차는 goodsIssueId 로 생산 창고 입고(POST /logistics/shopfloor-receipts)를 이어 간다. 못 쓰게 된 라벨도 오류 없이 statusCode VOIDED 와 이유를 준다. 단말은 자기 공장 것만 읽는다. 근거: 사용자 승인 2026-12-31(대차 라벨을 출고 전에 인쇄)",
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "대차",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PickingCart"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — 단말 토큰 · 사번 또는 세션",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "대상 없음",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/logistics/print-labels": {
    "get": {
     "tags": [
@@ -46914,6 +46974,263 @@
       "format": "date-time",
       "description": "근거: 공유계약 C-1",
       "example": "2026-12-21T09:12:00+07:00"
+     }
+    }
+   },
+   "PickingCart": {
+    "type": "object",
+    "description": "피킹한 자재를 싣는 대차 한 대 — 라벨 한 장이고 출고 한 건이다. 근거: 사용자 승인 2026-12-31(대차 라벨을 출고 전에 인쇄)",
+    "required": [
+     "pickingCartId",
+     "cartNo",
+     "pickingOrderId",
+     "pickingOrderNo",
+     "statusCode",
+     "voidReasonCode",
+     "closed",
+     "printable",
+     "item",
+     "qty",
+     "cartLoadQty",
+     "uomId",
+     "uomCode",
+     "lots",
+     "sourceWarehouse",
+     "destination",
+     "goodsIssueId",
+     "goodsIssueNo",
+     "labelIssue",
+     "demandWorkOrders"
+    ],
+    "properties": {
+     "pickingCartId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "cartNo": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "피킹 지시 안의 대차 번호",
+      "example": 2
+     },
+     "pickingOrderId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "pickingOrderNo": {
+      "type": "string",
+      "example": "PK-20261231-0001"
+     },
+     "statusCode": {
+      "type": "string",
+      "enum": [
+       "READY",
+       "ISSUED",
+       "VOIDED"
+      ],
+      "description": "READY 출고 전 · ISSUED 출고함 · VOIDED 못 쓰는 라벨",
+      "example": "READY",
+      "x-no-code-key": "코드 그룹이 아니다 — 서버가 계산하는 구분이다"
+     },
+     "voidReasonCode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "enum": [
+       "UNPICKED",
+       "REQUEST_CLOSED",
+       null
+      ],
+      "description": "못 쓰게 된 이유 — UNPICKED 라벨을 찍은 뒤 자재를 뺐다(남은 자재는 새 대차에 있다) · REQUEST_CLOSED 출고 요청이 닫혔다",
+      "x-no-code-key": "코드 그룹이 아니다 — 서버가 적는 구분이다"
+     },
+     "closed": {
+      "type": "boolean",
+      "description": "덜 찬 채로 마감했다"
+     },
+     "printable": {
+      "type": "boolean",
+      "description": "라벨을 찍을 수 있다 — 가득 찼거나, 그 품목을 요청 수량만큼 다 집었거나, 마감했거나, 이미 한 번 찍었다"
+     },
+     "item": {
+      "type": "object",
+      "required": [
+       "itemId",
+       "itemCode",
+       "itemName"
+      ],
+      "properties": {
+       "itemId": {
+        "type": "integer",
+        "format": "int64"
+       },
+       "itemCode": {
+        "type": "string"
+       },
+       "itemName": {
+        "type": "string"
+       },
+       "itemSpec": {
+        "type": [
+         "string",
+         "null"
+        ],
+        "description": "품목 규격(ERP SPEC) — 없으면 null. 화면이 줄마다 품목을 따로 부르지 않게 한다(사용자 승인 2026-12-26)",
+        "example": "0.5Tx120x80"
+       }
+      }
+     },
+     "qty": {
+      "type": "number",
+      "description": "실은 수량 — lots 의 합",
+      "example": 18
+     },
+     "cartLoadQty": {
+      "type": "number",
+      "description": "한 대에 싣는 수량",
+      "example": 18
+     },
+     "uomId": {
+      "type": "integer",
+      "format": "int64",
+      "example": 1001
+     },
+     "uomCode": {
+      "type": "string",
+      "example": "EA"
+     },
+     "lots": {
+      "type": "array",
+      "description": "실은 LOT — 집은 순서. 못 쓰게 된 대차는 비어 있다",
+      "items": {
+       "type": "object",
+       "required": [
+        "lotId",
+        "lotNo",
+        "qty"
+       ],
+       "properties": {
+        "lotId": {
+         "type": "integer",
+         "format": "int64"
+        },
+        "lotNo": {
+         "type": "string"
+        },
+        "qty": {
+         "type": "number"
+        }
+       }
+      }
+     },
+     "sourceWarehouse": {
+      "type": "object",
+      "required": [
+       "warehouseId",
+       "warehouseCode",
+       "warehouseName"
+      ],
+      "properties": {
+       "warehouseId": {
+        "type": "integer",
+        "format": "int64"
+       },
+       "warehouseCode": {
+        "type": "string"
+       },
+       "warehouseName": {
+        "type": "string"
+       }
+      },
+      "description": "출고 창고"
+     },
+     "destination": {
+      "type": [
+       "object",
+       "null"
+      ],
+      "required": [
+       "warehouseCode",
+       "locationCode",
+       "systemRoleCode"
+      ],
+      "properties": {
+       "warehouseCode": {
+        "type": "string"
+       },
+       "locationCode": {
+        "type": "string"
+       },
+       "systemRoleCode": {
+        "type": [
+         "string",
+         "null"
+        ],
+        "enum": [
+         "PUTAWAY_STAGING",
+         "WAREHOUSE_WHOLE",
+         null
+        ],
+        "description": "도착 위치가 서버가 만든 자리면 그 역할 — 적치 대기(PUTAWAY_STAGING) · 창고 전체(WAREHOUSE_WHOLE). 사람이 만든 위치는 null. 화면은 위치 코드 대신 역할 이름을 보인다(omf-all-around#485)"
+       }
+      },
+      "description": "도착 위치. 요청에 도착 위치가 없으면 null"
+     },
+     "goodsIssueId": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64",
+      "description": "이 대차를 내보낸 출고"
+     },
+     "goodsIssueNo": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "labelIssue": {
+      "type": [
+       "object",
+       "null"
+      ],
+      "description": "대차 라벨(GOODS_ISSUE_QR · PICKING_CART) 발행 요약 — 없으면 한 번도 안 찍음",
+      "required": [
+       "issueCount",
+       "lastIssueSeq",
+       "lastPrintOutcomeCode",
+       "lastIssuedAt"
+      ],
+      "properties": {
+       "issueCount": {
+        "type": "integer"
+       },
+       "lastIssueSeq": {
+        "type": "integer"
+       },
+       "lastPrintOutcomeCode": {
+        "type": [
+         "string",
+         "null"
+        ],
+        "description": "PENDING·SUCCEEDED·FAILED"
+       },
+       "lastIssuedAt": {
+        "type": "string",
+        "format": "date-time"
+       }
+      }
+     },
+     "demandWorkOrders": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/DemandWorkOrder"
+      },
+      "description": "이 대차의 자재를 쓸 W/O"
      }
     }
    },
