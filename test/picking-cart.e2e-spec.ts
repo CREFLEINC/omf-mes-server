@@ -58,6 +58,7 @@ describe('피킹 대차 (e2e)', () => {
 
   afterAll(async () => {
     await prisma.document_issue_log.deleteMany({ where: { target_type_code: 'PICKING_CART' } });
+    await prisma.document_cancellation.deleteMany({ where: { cancelled_worker_id: workerId } });
     await prisma.lot_hold.deleteMany({ where: { held_by: fx.ids.user } });
     await fx.cleanup();
     await prisma.worker.deleteMany({ where: { worker_no: { startsWith: WORKER_NO } } });
@@ -331,6 +332,58 @@ describe('피킹 대차 (e2e)', () => {
       })]);
     });
   });
+
+  describe('출고 취소', () => {
+    it('피킹과 대차가 그대로 남아, 붙여 둔 라벨로 다시 출고한다', async () => {
+      const order = await loadedOrder();
+      await print(order, 1);
+      const id = await idOf(order, 1);
+      const { body: first } = await issue([id]);
+      await cancel(first.items[0].goodsIssueId);
+
+      expect(await stateOf(order)).toEqual({ picked: LOAD, held: LOAD, issued: 0, order: 'REGISTERED', request: 'REGISTERED' });
+      expect((await get(order, 1)).body).toMatchObject({ statusCode: 'READY', goodsIssueId: null, qty: LOAD, printable: true, labelIssue: { issueCount: 1 } });
+      expect(await carts(order)).toHaveLength(1);
+
+      const { body: second } = await issue([id]);
+      expect(second.items[0].goodsIssueId).not.toBe(first.items[0].goodsIssueId);
+      expect(await stateOf(order)).toEqual({ picked: LOAD, held: 0, issued: LOAD, order: 'POSTED', request: 'POSTED' });
+    });
+
+    it('취소한 뒤에 자재를 뺄 수 있다', async () => {
+      const order = await loadedOrder();
+      const { body } = await issue([await idOf(order, 1)]);
+      await cancel(body.items[0].goodsIssueId);
+      await unpick(order, await lotIdsOf(order, 1));
+      expect(await stateOf(order)).toMatchObject({ picked: 0, held: 0 });
+    });
+
+    it('출고 요청이 닫힌 뒤에 취소하면 피킹을 풀고 대차 라벨을 못 쓰게 한다', async () => {
+      const order = await loadedOrder();
+      const { body } = await issue([await idOf(order, 1)]);
+      const { source_document_id: requestId } = await prisma.picking_order.findUniqueOrThrow({ where: { picking_order_id: order } });
+      await prisma.material_issue_request.update({ where: { material_issue_request_id: requestId }, data: { closed_at: new Date() } });
+      await cancel(body.items[0].goodsIssueId);
+
+      expect(await carts(order)).toEqual([{ no: 1, load: LOAD, lots: [], voided: 'REQUEST_CLOSED' }]);
+      expect(await stateOf(order)).toMatchObject({ picked: 0, held: 0, issued: 0 });
+    });
+  });
+
+  const cancel = (goodsIssueId: number) => send(`goods-issues/${goodsIssueId}:cancel`, { cancelReason: '잘못 보냄' }).expect(200);
+
+  /** 집은 양 · 잔액에 잡힌 양 · 요청의 나간 양과 지시서 · 요청 상태. */
+  async function stateOf(order: bigint) {
+    const row = await prisma.picking_order.findUniqueOrThrow({ where: { picking_order_id: order }, include: { picking_line: true } });
+    const requested = await prisma.material_issue_request.findUniqueOrThrow({
+      where: { material_issue_request_id: row.source_document_id }, include: { material_issue_request_line: true },
+    });
+    const { _sum: stock } = await prisma.inventory_balance.aggregate({ where: { warehouse_id: mat.warehouseId }, _sum: { picked_qty: true } });
+    return {
+      picked: row.picking_line.reduce((sum, line) => sum + line.picked_qty.toNumber(), 0), held: stock.picked_qty?.toNumber(),
+      issued: requested.material_issue_request_line[0].issued_qty.toNumber(), order: row.status_code, request: requested.status_code,
+    };
+  }
 
   /** 대차 한 대를 가득 채운 지시서. */
   async function loadedOrder(): Promise<bigint> {
