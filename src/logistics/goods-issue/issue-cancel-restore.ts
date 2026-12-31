@@ -1,6 +1,8 @@
 import { HttpStatus } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PICKING_SPLIT_SOURCE } from '../../core/lot';
+import { lockBalancesByLots, withoutInTransit } from '../../core/inventory-posting/balance-lock';
+import { pickBalances, type PickMove } from '../../core/inventory-posting/reservation-qty';
 import { lockLots } from '../../core/lot/lot-picking-lock';
 import { ContractException, ERROR_CODE, field } from '../../common/errors';
 import { lockMaterialPick } from '../../core/material-issue/picking-lock';
@@ -35,7 +37,7 @@ export async function lockCancelledIssuePicking(tx: Prisma.TransactionClient, is
   await lockLots(tx, [...lines, ...issued].map((line) => line.lot_id));
 }
 
-/** 출고 취소 원천 복원. 역전기와 같은 tx에서 실행하며 반환 LOT은 미피킹으로 둔다. */
+/** 출고 취소 원천 복원. 역전기와 같은 tx에서 실행하며 반환 LOT은 미피킹으로 둔다. 대차 출고만 피킹과 대차를 그대로 남긴다. */
 export async function restoreCancelledIssue(tx: Prisma.TransactionClient, issueId: bigint, userId: number | undefined): Promise<void> {
   // PDA 취소는 계정이 없다 — 작업자는 취소 기록(`document_cancellation`)이 진다.
   const by = userId === undefined ? null : BigInt(userId);
@@ -53,8 +55,11 @@ export async function restoreCancelledIssue(tx: Prisma.TransactionClient, issueI
     select: { status_code: true, closed_at: true, work_order: { select: { status_code: true } } },
   });
   if (!request) return;
+  const ended = request.work_order !== null && ENDED_WORK_ORDER.includes(request.work_order.status_code);
+  const live = !ended && request.closed_at === null && !['CANCELLED', 'WAITING'].includes(request.status_code);
+  const kept = await restoreCart(tx, issue, live, by);
   const grouped = new Map<bigint, typeof issue.goods_issue_line>();
-  for (const line of issue.goods_issue_line) {
+  for (const line of kept ? [] : issue.goods_issue_line) {
     if (line.picking_line_id !== null) grouped.set(line.picking_line_id, [...(grouped.get(line.picking_line_id) ?? []), line]);
   }
   const last = await tx.picking_line.aggregate({ where: { picking_order_id: order.picking_order_id }, _max: { line_no: true } });
@@ -63,7 +68,7 @@ export async function restoreCancelledIssue(tx: Prisma.TransactionClient, issueI
     const line = await tx.picking_line.findUniqueOrThrow({ where: { picking_line_id: id } });
     if (line.picking_order_id !== order.picking_order_id) throw new Error('취소 출고의 피킹 지시가 다릅니다.');
     const qty = pieces.reduce((sum, p) => sum.plus(p.issue_qty), new Prisma.Decimal(0));
-    if (line.picked_qty.lt(qty)) throw new ContractException(HttpStatus.CONFLICT, [field('lines', ERROR_CODE.STATE_LOCKED, '피킹 수량을 복원할 수 없습니다.')]);
+    if (line.picked_qty.lt(qty)) throw notRestorable();
     const splits = pieces.filter((p) => p.lot_id !== line.lot_id);
     const splitQty = splits.reduce((sum, p) => sum.plus(p.issue_qty), new Prisma.Decimal(0));
     // 계획 전량이 분할되어 돌아오면 원 라인을 첫 반환 LOT으로 전환한다. 계획 0인 라인은 DB가 금지한다.
@@ -100,7 +105,6 @@ export async function restoreCancelledIssue(tx: Prisma.TransactionClient, issueI
   for (const row of totals) await tx.material_issue_request_line.update({ where: { material_issue_request_line_id: row.id }, data: { issued_qty: row.qty } });
   const needs = await tx.material_issue_request_line.count({ where: { material_issue_request_id: order.source_document_id, requested_qty: { gt: 0 } } });
   const remaining = await tx.$queryRaw<{ n: number }[]>`SELECT count(*)::int AS n FROM logistics.material_issue_request_line WHERE material_issue_request_id = ${order.source_document_id} AND issued_qty < requested_qty`;
-  const ended = request.work_order !== null && ENDED_WORK_ORDER.includes(request.work_order.status_code);
   const reopen = !ended && request.closed_at === null && request.status_code !== 'CANCELLED' && needs > 0 && remaining[0].n > 0;
   await tx.material_issue_request.update({ where: { material_issue_request_id: order.source_document_id }, data: {
     ...(reopen && request.status_code === 'POSTED' ? { status_code: 'REGISTERED' } : {}),
@@ -114,3 +118,42 @@ export async function restoreCancelledIssue(tx: Prisma.TransactionClient, issueI
     version_no: { increment: 1 }, updated_by: by,
   } });
 }
+
+type CancelledIssue = Prisma.goods_issueGetPayload<{ include: { goods_issue_line: true } }>;
+
+/**
+ * 대차 출고의 취소(사용자 승인 2026-12-31) — 돌아온 재고를 다시 집은 상태로 두고 대차를 출고 전으로 되돌린다. 붙여 둔 라벨로 다시 출고한다.
+ * 요청이 끝났으면 다시 낼 수 없다 — 대차를 못 쓰게 하고 여느 출고처럼 푼다(false).
+ */
+async function restoreCart(tx: Prisma.TransactionClient, issue: CancelledIssue, live: boolean, by: bigint | null): Promise<boolean> {
+  const cart = await tx.picking_cart.findUnique({ where: { goods_issue_id: issue.goods_issue_id }, select: { picking_cart_id: true } });
+  if (cart === null) return false;
+  const now = new Date();
+  await tx.picking_cart.update({
+    where: { picking_cart_id: cart.picking_cart_id },
+    data: { goods_issue_id: null, updated_at: now, updated_by: by, ...(live ? {} : { voided_at: now, void_reason_code: 'REQUEST_CLOSED' }) },
+  });
+  if (live) await pickBalances(tx, await repickMoves(tx, issue.goods_issue_line));
+  else await tx.picking_cart_lot.deleteMany({ where: { picking_cart_id: cart.picking_cart_id } });
+  return live;
+}
+
+/** 돌아온 LOT 을 나갔던 자리에서 다시 집는다. */
+async function repickMoves(tx: Prisma.TransactionClient, lines: CancelledIssue['goods_issue_line']): Promise<PickMove[]> {
+  const balances = withoutInTransit(await lockBalancesByLots(tx, lines.map((line) => line.lot_id)));
+  return lines.map((line, index) => {
+    const row = balances.find((one) => one.lotId === line.lot_id && one.locationId === line.source_location_id && one.available_qty?.gte(line.issue_qty));
+    if (row === undefined) throw notRestorable();
+    return {
+      dimension: {
+        legalEntityId: row.legalEntityId, businessUnitId: row.businessUnitId, plantId: row.plantId, warehouseId: row.warehouseId, locationId: row.locationId,
+        itemId: row.itemId, lotId: row.lotId, qualityStatusCode: row.quality_status_code, inventoryStatusCode: row.inventory_status_code,
+        ownershipTypeCode: row.ownership_type_code, ownerPartnerId: row.owner_partner_id,
+      },
+      delta: line.issue_qty, inventoryReservationId: null, field: `lines[${index}].lotId`,
+    };
+  });
+}
+
+const notRestorable = (): ContractException =>
+  new ContractException(HttpStatus.CONFLICT, [field('lines', ERROR_CODE.STATE_LOCKED, '피킹 수량을 복원할 수 없습니다.')]);
