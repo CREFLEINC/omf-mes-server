@@ -22229,6 +22229,236 @@
     }
    }
   },
+  "/inventory/warehouse-in-outs": {
+   "get": {
+    "x-screens": ["M-01-04"],
+    "tags": [
+     "inventory"
+    ],
+    "summary": "창고 입출고 내역",
+    "description": "한 창고에 들어오고 나간 것을 기간으로 본다 — PDA 재고 조회의 입출고 내역. 한 줄은 «한 번에 처리한 같은 품목»이다: 발생 일시 · 거래 유형 · 상대 · 취소 여부가 모두 같은 원장 줄을 합친다. PDA 적치와 재고 직접 등록 엑셀은 LOT 마다 전표가 따로 생겨, 전표로 묶으면 100개를 한 번에 적치한 것이 100줄이 된다. 방향은 GET /inventory/transaction-lines 의 directionCode 와 같은 «보유 재고» 기준이다 — 이동 중(IN_TRANSIT)은 보유로 세지 않아, 이동 중으로 보낸 것은 받을 창고에서 받은 때 IN 이다. 같은 창고 안의 이동 · 적치와 LOT 재편(LOT_SPLIT · LOT_MERGE · LOT_EXCHANGE)은 싣지 않는다. 취소한 거래는 원래 줄에 cancelled 가 true 로 나오고 취소가 만든 반대 거래는 싣지 않는다. 이동 중을 거치지 않던 옛 출고(수령의 stockPosted 가 false)는 출고 확정 때 생산 창고의 IN 으로 한 번 나온다. 최신 먼저다. ⭐ «창고가 지정된» PDA(MOBILE)만 읽는다. 단말 공장의 창고면 단말에 지정된 창고가 아니어도 본다. 근거: omf-mes-client#3393(사용자 승인 2026-12-31)",
+    "parameters": [
+     {
+      "name": "warehouseId",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "보는 창고. 단말 공장의 창고여야 한다"
+     },
+     {
+      "name": "directionCode",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "enum": [
+        "IN",
+        "OUT"
+       ]
+      },
+      "description": "IN 입고 · OUT 출고"
+     },
+     {
+      "name": "dateFrom",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "date"
+      },
+      "description": "시작일. 발생 일시를 공장 현지 날짜로 바꿔 자른다(영업일이 아니다)"
+     },
+     {
+      "name": "dateTo",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "date"
+      },
+      "description": "종료일(포함). 시작일부터 최대 31일이고, 넘거나 시작일보다 앞서면 400"
+     },
+     {
+      "name": "itemQuery",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "maxLength": 100
+      },
+      "description": "품목 코드나 이름의 일부. 대소문자는 가리지 않고 앞뒤 공백은 뗀다. 비면 거르지 않는다"
+     },
+     {
+      "name": "page",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "default": 1
+      }
+     },
+     {
+      "name": "size",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "default": 50
+      },
+      "description": "한 쪽의 줄 수. 최대 200"
+     }
+    ],
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "창고 입출고 내역",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/WarehouseInOutPage"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패. 고쳐야 풀린다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "단말 인증이 필요하다 — 창고 없는 PDA · POP · 다른 공장의 창고도 401 이다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음 — PDA 만 읽는다. 계정으로는 읽지 못한다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/inventory/warehouse-in-outs/{inventoryTransactionLineId}/lots": {
+   "get": {
+    "x-screens": ["M-01-04"],
+    "tags": [
+     "inventory"
+    ],
+    "summary": "창고 입출고 내역 한 줄의 LOT",
+    "description": "GET /inventory/warehouse-in-outs 한 줄에 합친 LOT 별 줄. 목록에 보낸 warehouseId · directionCode 를 그대로 보낸다. LOT 번호 순이고 쪽을 나누지 않는다. 읽는 단말은 목록과 같다. 근거: omf-mes-client#3393(사용자 승인 2026-12-31)",
+    "parameters": [
+     {
+      "name": "inventoryTransactionLineId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "목록 줄의 inventoryTransactionLineId"
+     },
+     {
+      "name": "warehouseId",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "보는 창고. 단말 공장의 창고여야 한다"
+     },
+     {
+      "name": "directionCode",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "enum": [
+        "IN",
+        "OUT"
+       ]
+      },
+      "description": "IN 입고 · OUT 출고"
+     }
+    ],
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "창고 입출고 내역 한 줄의 LOT",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/WarehouseInOutLotList"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패. 고쳐야 풀린다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "단말 인증이 필요하다 — 창고 없는 PDA · POP · 다른 공장의 창고도 401 이다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음 — PDA 만 읽는다. 계정으로는 읽지 못한다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "그 창고 · 방향의 내역에 없는 줄이다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/inventory/location-stocks": {
    "get": {
     "tags": [
@@ -29212,6 +29442,260 @@
      }
     },
     "x-internal-note": "inventory_adjustment_line 은 물리 모델에 아직 없다. #88 회신으로 신설이 확정됐고 이 계약은 다른 전표의 라인과 같은 형태로 먼저 정의한 것이다 — 조정 대상."
+   },
+   "WarehouseInOut": {
+    "type": "object",
+    "required": [
+     "inventoryTransactionLineId",
+     "occurredAt",
+     "transactionTypeCode",
+     "documentNo",
+     "documentCount",
+     "itemId",
+     "itemCode",
+     "itemName",
+     "itemSpec",
+     "qty",
+     "uomCode",
+     "lotCount",
+     "counterpartTypeCode",
+     "counterpartWarehouseId",
+     "counterpartWarehouseCode",
+     "cancelled"
+    ],
+    "description": "창고 입출고 내역 한 줄 — 한 번에 처리한 같은 품목",
+    "properties": {
+     "inventoryTransactionLineId": {
+      "type": "integer",
+      "format": "int64",
+      "description": "상세를 여는 키 — 합친 원장 줄 가운데 가장 앞선 것",
+      "example": 9001
+     },
+     "occurredAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "발생 일시",
+      "example": "2026-12-31T07:52:00.000Z"
+     },
+     "transactionTypeCode": {
+      "type": "string",
+      "maxLength": 50,
+      "x-no-code-key": "코드 그룹이 없다 — 원장이 쓰는 거래 유형이다",
+      "description": "거래 유형 — GET /inventory/transaction-lines 와 같다",
+      "example": "GOODS_ISSUE"
+     },
+     "documentNo": {
+      "type": "string",
+      "maxLength": 100,
+      "description": "전표 번호. 여러 전표를 합쳤으면 가장 앞선 번호다",
+      "example": "GI-20261231-0001"
+     },
+     "documentCount": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "합친 전표 수. 2 이상이면 「documentNo 외 n건」이다",
+      "example": 1
+     },
+     "itemId": {
+      "type": "integer",
+      "format": "int64",
+      "description": "품목",
+      "example": 101
+     },
+     "itemCode": {
+      "type": "string",
+      "maxLength": 50,
+      "x-no-code-key": "코드 그룹이 아니다 — 마스터의 행을 가리키는 식별자다",
+      "example": "0090060501"
+     },
+     "itemName": {
+      "type": "string",
+      "maxLength": 200,
+      "example": "CASE LOWER"
+     },
+     "itemSpec": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "규격. 없으면 null",
+      "example": "120x80"
+     },
+     "qty": {
+      "type": "number",
+      "description": "수량 합계",
+      "example": 36
+     },
+     "uomCode": {
+      "type": "string",
+      "maxLength": 50,
+      "x-no-code-key": "코드 그룹이 아니다 — 마스터의 행을 가리키는 식별자다",
+      "example": "EA"
+     },
+     "lotCount": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "LOT 수",
+      "example": 3
+     },
+     "counterpartTypeCode": {
+      "type": "string",
+      "enum": [
+       "WAREHOUSE",
+       "SUPPLIER",
+       "PRODUCTION",
+       "PRODUCTION_RETURN",
+       "SHIPMENT",
+       "SUPPLIER_RETURN",
+       "DISPOSAL",
+       "ADJUSTMENT",
+       "DIRECT_REGISTRATION",
+       "OTHER"
+      ],
+      "x-no-code-key": "코드 그룹이 아니다 — 서버가 거래 유형과 전표에서 가른 값이다",
+      "description": "상대의 종류 — IN 이면 보낸 곳, OUT 이면 도착한 곳. WAREHOUSE 창고 · SUPPLIER 공급사 · PRODUCTION 생산(IN 은 생산 실적 · 제품 입고, OUT 은 생산 투입) · PRODUCTION_RETURN 생산 반납 · SHIPMENT 출하 · SUPPLIER_RETURN 공급사 반품 · DISPOSAL 폐기 · ADJUSTMENT 재고 조정 · DIRECT_REGISTRATION 재고 직접 등록 · OTHER 그 밖",
+      "example": "WAREHOUSE"
+     },
+     "counterpartWarehouseId": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64",
+      "description": "상대 창고. counterpartTypeCode 가 WAREHOUSE 가 아니면 null",
+      "example": 53
+     },
+     "counterpartWarehouseCode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 50,
+      "x-no-code-key": "코드 그룹이 아니다 — 마스터의 행을 가리키는 식별자다",
+      "description": "상대 창고 코드",
+      "example": "S530"
+     },
+     "cancelled": {
+      "type": "boolean",
+      "description": "취소한 거래면 true",
+      "example": false
+     }
+    }
+   },
+   "WarehouseInOutPage": {
+    "type": "object",
+    "required": [
+     "items",
+     "page"
+    ],
+    "properties": {
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/WarehouseInOut"
+      }
+     },
+     "page": {
+      "$ref": "#/components/schemas/PageMeta"
+     }
+    }
+   },
+   "WarehouseInOutLot": {
+    "type": "object",
+    "required": [
+     "inventoryTransactionLineId",
+     "documentNo",
+     "lotId",
+     "lotNo",
+     "qty",
+     "uomCode",
+     "locationId",
+     "locationCode",
+     "locationName",
+     "locationAliasName"
+    ],
+    "description": "창고 입출고 내역의 LOT 한 줄",
+    "properties": {
+     "inventoryTransactionLineId": {
+      "type": "integer",
+      "format": "int64",
+      "description": "원장 줄",
+      "example": 9001
+     },
+     "documentNo": {
+      "type": "string",
+      "maxLength": 100,
+      "description": "그 LOT 의 전표 번호",
+      "example": "GI-20261231-0001"
+     },
+     "lotId": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64",
+      "description": "LOT 으로 관리하지 않는 품목이면 null",
+      "example": 501
+     },
+     "lotNo": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 100,
+      "example": "L261231-0001"
+     },
+     "qty": {
+      "type": "number",
+      "example": 12
+     },
+     "uomCode": {
+      "type": "string",
+      "maxLength": 50,
+      "x-no-code-key": "코드 그룹이 아니다 — 마스터의 행을 가리키는 식별자다",
+      "example": "EA"
+     },
+     "locationId": {
+      "type": "integer",
+      "format": "int64",
+      "description": "보는 창고 쪽 위치 — IN 이면 들어온 위치, OUT 이면 나간 위치",
+      "example": 1001
+     },
+     "locationCode": {
+      "type": "string",
+      "maxLength": 50,
+      "x-no-code-key": "코드 그룹이 아니다 — 마스터의 행을 가리키는 식별자다",
+      "example": "HQZJ-Z01-R01"
+     },
+     "locationName": {
+      "type": "string",
+      "maxLength": 200,
+      "example": "HQZJ-Z01-R01"
+     },
+     "locationAliasName": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 200,
+      "description": "현장이 부르는 이름. 없으면 null",
+      "example": "A-01"
+     }
+    }
+   },
+   "WarehouseInOutLotList": {
+    "type": "object",
+    "required": [
+     "items"
+    ],
+    "properties": {
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/WarehouseInOutLot"
+      }
+     }
+    }
    },
    "LocationStockPlace": {
     "type": "object",

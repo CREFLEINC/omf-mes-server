@@ -81,5 +81,7 @@ export const INVENTORY_VI: Readonly<Record<string, string>> = {
 
   // 재고 조회
   '공장·창고·품목·LOT·입하 LOT 중 적어도 하나로 좁혀야 합니다.': 'Hãy lọc theo ít nhất một trong các mục: nhà máy, kho, mặt hàng, LOT, LOT nhập hàng.',
+  '이 창고의 입출고 내역을 찾을 수 없습니다. 목록을 다시 조회하세요.': 'Không tìm thấy lịch sử nhập xuất của kho này. Hãy tải lại danh sách.',
+  '기간은 시작일부터 최대 31일까지 고를 수 있습니다.': 'Chỉ chọn được khoảng thời gian tối đa 31 ngày kể từ ngày bắt đầu.',
   '기간 조건은 공장이나 창고를 함께 보내야 합니다.': 'Khi lọc theo khoảng thời gian, hãy chọn cả nhà máy hoặc kho.',
 };
