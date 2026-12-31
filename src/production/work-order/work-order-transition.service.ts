@@ -2,7 +2,7 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE } from '../../common/errors';
-import { assertNotBlank } from '../../common/master';
+import { WriteTransaction, assertNotBlank } from '../../common/master';
 import { DocumentStateService } from '../../core/document-state';
 import { PrismaService } from '../../prisma/prisma.service';
 import { assertVersion, lockWorkOrder } from './work-order-write.service';
@@ -53,20 +53,22 @@ export class WorkOrderTransitionService {
     version: number | undefined,
     body: WorkOrderHold,
     appUserId?: number,
+    transact: WriteTransaction<void> = (work, options) => this.prisma.$transaction(work, options),
   ): Promise<void> {
     // ⛔ `assertCodeValues` 를 걸지 않는다 — `WORK_ORDER_HOLD_REASON` 그룹에 값이 0건이라
     //    대조를 켜면 «모든» `:hold` 가 400 이 된다. 값이 오면 그때 켠다(문의 035 ⓓ).
     //    `occurredAt` 은 계약 검증(`format: date-time`)이 이미 봤다 — 다시 파싱하지 않는다.
     assertNotBlank([['reasonCode', body.reasonCode]]);
-    await this.move(workOrderId, version, 'work-order-hold', appUserId, assertWorking, NOT_HOLDABLE);
+    await this.move(workOrderId, version, 'work-order-hold', appUserId, transact, assertWorking, NOT_HOLDABLE);
   }
 
   resume(
     workOrderId: number,
     version: number | undefined,
     appUserId?: number,
+    transact: WriteTransaction<void> = (work, options) => this.prisma.$transaction(work, options),
   ): Promise<void> {
-    return this.move(workOrderId, version, 'work-order-resume', appUserId);
+    return this.move(workOrderId, version, 'work-order-resume', appUserId, transact);
   }
 
   /**
@@ -78,10 +80,11 @@ export class WorkOrderTransitionService {
     version: number | undefined,
     action: string,
     appUserId: number | undefined,
+    transact: WriteTransaction<void>,
     check?: (tx: Tx, workOrderId: number) => Promise<void>,
     notAllowed?: Readonly<Record<string, string>>,
   ): Promise<void> {
-    await this.prisma.$transaction(async (tx) => {
+    await transact(async (tx) => {
       const locked = await lockWorkOrder(tx, workOrderId);
       assertVersion(locked, version);
       // ⛔ 400 이다 — 409 는 If-Match 저장 충돌이 쓴다(§1-6 · `approval.service.ts:263`).

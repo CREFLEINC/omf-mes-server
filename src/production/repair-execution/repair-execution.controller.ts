@@ -18,7 +18,7 @@ import { currentTerminal } from '../../auth/terminal-context';
 import { resolveTerminalId } from '../../auth/terminal-token';
 import { Contract } from '../../common/contract';
 import { FAMILY_CONFLICT_CODE, IdempotencyService } from '../../common/idempotency';
-import { runIdempotent } from '../../common/master';
+import { runCreateIdempotent } from '../../common/master';
 import type { PagedResponse } from '../../common/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
 import { assertTerminalQualityReadScope, currentTerminalQualityReadScope } from '../../quality/terminal-access/terminal-quality-read-scope';
@@ -76,11 +76,11 @@ export class RepairExecutionController {
       // 거부 사유가 아니다(세션 열기와 달리 계약이 `can_*` 게이팅을 안 적었다).
       terminalId: currentTerminal(request)?.terminalId ?? await resolveTerminalId(this.jwt, this.prisma, request),
     };
-    return runIdempotent(
+    return runCreateIdempotent(
       this.idempotency,
       request,
       HttpStatus.CREATED,
-      () => this.repairs.create(body, context),
+      (transact) => this.repairs.create(body, context, transact),
       FAMILY_CONFLICT_CODE,
     );
   }
@@ -100,11 +100,11 @@ export class RepairExecutionController {
     @Body() body: RepairExecutionReturn,
   ): Promise<RepairExecutionView> {
     const actor = mobileProductionWriteActorOf(request, 'POST /production/repair-executions/{repairExecutionId}:return');
-    return runIdempotent(
+    return runCreateIdempotent(
       this.idempotency,
       request,
       HttpStatus.OK,
-      () => this.returns.close(repairExecutionId, body, workerNoOf(request), actor),
+      (transact) => this.returns.close(repairExecutionId, body, workerNoOf(request), actor, transact),
       FAMILY_CONFLICT_CODE,
     );
   }

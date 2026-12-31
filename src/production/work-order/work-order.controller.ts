@@ -24,7 +24,7 @@ import { currentTerminal } from '../../auth/terminal-context';
 import { Contract } from '../../common/contract';
 import { messageLocale } from '../../common/errors';
 import { FAMILY_CONFLICT_CODE, IdempotencyService } from '../../common/idempotency';
-import { runCreateIdempotent, runIdempotent } from '../../common/master';
+import { WriteTransaction, runCreateIdempotent, runIdempotent } from '../../common/master';
 import { ifMatchVersion, setEtag } from '../../common/optimistic-lock';
 import { PrismaService } from '../../prisma/prisma.service';
 import { InputCheckResult, checkInput } from '../material-consumption/input-check';
@@ -197,15 +197,8 @@ export class WorkOrderController {
     @Param('workOrderId', ParseIntPipe) workOrderId: number,
     @Body() body: WorkOrderHold,
   ): Promise<WorkOrderView> {
-    return runIdempotent(this.idempotency, request, HttpStatus.OK, async () => {
-      await this.transitions.hold(
-        workOrderId,
-        ifMatchVersion(request),
-        body,
-        currentSession(request)?.userId,
-      );
-      return (await this.queries.detail(workOrderId, {})).view;
-    }, FAMILY_CONFLICT_CODE);
+    return runCreateIdempotent<WorkOrderView>(this.idempotency, request, HttpStatus.OK, (transact) => this.writeThenDetail(workOrderId, transact, (write) =>
+      this.transitions.hold(workOrderId, ifMatchVersion(request), body, currentSession(request)?.userId, write)), FAMILY_CONFLICT_CODE);
   }
 
   @Post(':workOrderId\\:resume')
@@ -218,14 +211,8 @@ export class WorkOrderController {
     // 본문은 받되 저장할 칸이 없다 — 계약이 `occurredAt` 을 required 로 적었다(문의 035).
     @Body() _body: WorkOrderResume,
   ): Promise<WorkOrderView> {
-    return runIdempotent(this.idempotency, request, HttpStatus.OK, async () => {
-      await this.transitions.resume(
-        workOrderId,
-        ifMatchVersion(request),
-        currentSession(request)?.userId,
-      );
-      return (await this.queries.detail(workOrderId, {})).view;
-    }, FAMILY_CONFLICT_CODE);
+    return runCreateIdempotent<WorkOrderView>(this.idempotency, request, HttpStatus.OK, (transact) => this.writeThenDetail(workOrderId, transact, (write) =>
+      this.transitions.resume(workOrderId, ifMatchVersion(request), currentSession(request)?.userId, write)), FAMILY_CONFLICT_CODE);
   }
 
   /**
@@ -242,10 +229,22 @@ export class WorkOrderController {
     @Body() body: WorkOrderClose,
   ): Promise<WorkOrderView> {
     const version = versionOf(request);
-    return runIdempotent(this.idempotency, request, HttpStatus.OK, async () => {
-      await this.closes.close(workOrderId, version, body, closeActor(request));
-      return (await this.queries.detail(workOrderId, {})).view;
-    }, FAMILY_CONFLICT_CODE);
+    return runCreateIdempotent<WorkOrderView>(this.idempotency, request, HttpStatus.OK, (transact) => this.writeThenDetail(workOrderId, transact, (write) =>
+      this.closes.close(workOrderId, version, body, closeActor(request), write)), FAMILY_CONFLICT_CODE);
+  }
+
+  /** 쓰기와 상세 읽기를 멱등 기록과 한 트랜잭션에 둔다 — 상세가 곧 재전송이 받을 응답이다. */
+  private async writeThenDetail(
+    workOrderId: number, transact: WriteTransaction<WorkOrderView>, run: (write: WriteTransaction<void>) => Promise<void>,
+  ): Promise<WorkOrderView> {
+    let view: WorkOrderView | undefined;
+    await run(async (work, options) => {
+      view = await transact(async (tx) => {
+        await work(tx);
+        return (await this.queries.detail(workOrderId, {}, tx)).view;
+      }, options);
+    });
+    return view as WorkOrderView;
   }
 
   /**
@@ -348,7 +347,7 @@ export class WorkOrderController {
     @Body() body: LotResize,
   ): Promise<LotResizeResult> {
     const context = lotContext(request, 'POST /production/work-orders/{workOrderId}/lots:resize');
-    return runIdempotent(this.idempotency, request, HttpStatus.OK, () => this.lotSizes.resize(workOrderId, body, context), FAMILY_CONFLICT_CODE);
+    return runCreateIdempotent(this.idempotency, request, HttpStatus.OK, (transact) => this.lotSizes.resize(workOrderId, body, context, transact), FAMILY_CONFLICT_CODE);
   }
 
   @Get(':workOrderId/resource-plans')

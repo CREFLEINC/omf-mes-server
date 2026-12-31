@@ -20,6 +20,7 @@ import { configureApp } from '../src/app.setup';
 import { hashPassword } from '../src/auth/password';
 import { parseIfMatch } from '../src/common/optimistic-lock';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { expectOnceAfterFailure, sameKey } from './support/resend-after-failure';
 
 const LOGIN_ID = 'e2e-wse-probe';
 const NOPERM_ID = 'e2e-wse-noperm';
@@ -542,17 +543,23 @@ describe('작업 세션 조회 4건 (e2e)', () => {
     it('같은 Idempotency-Key 재전송이 세션을 두 벌 만들지 않는다', async () => {
       const workOrderId = await workOrder('RELEASED');
       const key = idem();
-      const first = await openSession({ workOrderId, startedAt: START_AT }, { key }).expect(201);
-      const again = await openSession({ workOrderId, startedAt: START_AT }, { key }).expect(201);
-      expect(again.body.workSessionId).toBe(first.body.workSessionId);
+      await expectOnceAfterFailure(prisma, () => openSession({ workOrderId, startedAt: START_AT }, { key }), 201);
       expect(await prisma.work_session.count({ where: { work_order_id: BigInt(workOrderId) } })).toBe(1);
+    });
+
+    it('작업 시작 취소도 같은 키로 다시 보내면 한 번만 처리하고 W/O 를 시작 전으로 되돌린다', async () => {
+      const workOrderId = await workOrder('RELEASED');
+      const opened = await openSession({ workOrderId, startedAt: START_AT }).expect(201);
+      await expectOnceAfterFailure(prisma, sameKey(() => request(app.getHttpServer())
+        .post(`${BASE}/${opened.body.workSessionId}:cancel-start`).set('Cookie', cookie).set('X-Worker-No', `${PREFIX}-W1`).send()), 204);
+      expect(await prisma.work_order.findUniqueOrThrow({ where: { work_order_id: BigInt(workOrderId) } })).toMatchObject({ status_code: 'RELEASED' });
     });
 
     it(':end 가 ended_at·ENDED·END 이벤트를 만들고 work_order 는 IN_PROGRESS 그대로다', async () => {
       const workOrderId = await workOrder('RELEASED');
       const opened = await openSession({ workOrderId, startedAt: START_AT }).expect(201);
       const workSessionId = opened.body.workSessionId as number;
-      const ended = await endSession(workSessionId, { endedAt: END_AT }).expect(200);
+      const ended = await expectOnceAfterFailure(prisma, sameKey(() => endSession(workSessionId, { endedAt: END_AT })), 200);
       expect(validator('POST /production/work-sessions/{workSessionId}:end')(ended.body)).toBe(true);
       expect(ended.body).toMatchObject({ statusCode: 'ENDED', endedAt: END_AT, versionNo: 2 });
       const events = await eventsOf(workSessionId);
@@ -681,11 +688,7 @@ describe('작업 세션 조회 4건 (e2e)', () => {
 
       it('STOP 이 세션을 STOPPED 로 옮기고 RESUME 이 되돌린다 — session_no 는 그대로다', async () => {
         const { id } = await running();
-        const stopped = await postEvent(id, {
-          eventTypeCode: 'STOP',
-          occurredAt: STOP_AT,
-          reasonCode: 'MOLD_CHANGE',
-        }).expect(201);
+        const stopped = await expectOnceAfterFailure(prisma, sameKey(() => postEvent(id, { eventTypeCode: 'STOP', occurredAt: STOP_AT, reasonCode: 'MOLD_CHANGE' })), 201);
         expect(validator('POST /production/work-sessions/{workSessionId}/events', 201)(stopped.body)).toBe(true);
         expect(stopped.body).toMatchObject({
           eventTypeCode: 'STOP',
@@ -781,11 +784,7 @@ describe('작업 세션 조회 4건 (e2e)', () => {
 
       it('작업자 참여 뒤 workers 목록에 부작업자로 뜨고, 사번·이름·참여 분이 실린다', async () => {
         const { id } = await running();
-        const response = await joinWorker(id, {
-          workerId: Number(ids.worker2),
-          workerRoleCode: 'SUB',
-          joinedAt: START_AT,
-        }).expect(201);
+        const response = await expectOnceAfterFailure(prisma, sameKey(() => joinWorker(id, { workerId: Number(ids.worker2), workerRoleCode: 'SUB', joinedAt: START_AT })), 201);
         expect(validator('POST /production/work-sessions/{workSessionId}/workers', 201)(response.body)).toBe(true);
         expect(response.body).toMatchObject({
           workerId: Number(ids.worker2),
@@ -853,7 +852,7 @@ describe('작업 세션 조회 4건 (e2e)', () => {
       it(':leave 가 left_at 만 찍고 행을 지우지 않는다', async () => {
         const { id } = await running({ workerIds: [Number(ids.worker2)] });
         const joined = await subOf(id, ids.worker2);
-        const response = await leaveWorker(id, joined.workSessionWorkerId, { leftAt: LEAVE_AT }).expect(200);
+        const response = await expectOnceAfterFailure(prisma, sameKey(() => leaveWorker(id, joined.workSessionWorkerId, { leftAt: LEAVE_AT })), 200);
         expect(
           validator('POST /production/work-sessions/{workSessionId}/workers/{workSessionWorkerId}:leave')(response.body),
         ).toBe(true);

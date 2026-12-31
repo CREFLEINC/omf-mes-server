@@ -1,7 +1,7 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
-import { resolveWorkerId } from '../../common/master';
+import { WriteTransaction, resolveWorkerId } from '../../common/master';
 import { DocumentStateService } from '../../core/document-state';
 import { PrismaService } from '../../prisma/prisma.service';
 import { WorkOrderNotifier } from '../work-order/work-order-notice';
@@ -39,10 +39,11 @@ export class WorkSessionEventService {
     workSessionId: number,
     body: WorkSessionEventCreate,
     context: Omit<WorkSessionContext, 'idempotencyKey'>,
+    transact: WriteTransaction<WorkSessionEventView>,
   ): Promise<WorkSessionEventView> {
     const workerId = await resolveWorkerId(this.prisma, context.workerNo);
     const action = await assertEventPair(this.prisma, body.eventTypeCode, body.reasonCode);
-    return this.prisma.$transaction((tx: Tx) => this.commit(tx, workSessionId, body, context, action, workerId));
+    return transact((tx: Tx) => this.commit(tx, workSessionId, body, context, action, workerId));
   }
   private async commit(
     tx: Tx,

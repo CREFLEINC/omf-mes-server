@@ -6,7 +6,7 @@ import { TerminalAccess } from '../../auth/terminal-access';
 import { currentTerminal } from '../../auth/terminal-context';
 import { Contract } from '../../common/contract';
 import { FAMILY_CONFLICT_CODE, IdempotencyService } from '../../common/idempotency';
-import { runIdempotent } from '../../common/master';
+import { runCreateIdempotent } from '../../common/master';
 import type { PagedResponse } from '../../common/pagination';
 import { assertTerminalProductionScope } from '../terminal-access/terminal-production-scope';
 import { assertTerminalWorkOrderReadScope } from '../terminal-access/terminal-work-order-read-scope';
@@ -36,7 +36,7 @@ export class MaterialPurgeController {
   @TerminalAccess(['POP'], assertTerminalProductionScope)
   create(@Req() request: Request, @Body() body: MaterialPurgeCreate): Promise<MaterialPurgeView> {
     const context = contextOf(request, CREATE);
-    return runIdempotent(this.idempotency, request, HttpStatus.CREATED, () => this.purges.create(body, context), FAMILY_CONFLICT_CODE);
+    return runCreateIdempotent(this.idempotency, request, HttpStatus.CREATED, (transact) => this.purges.create(body, context, transact), FAMILY_CONFLICT_CODE);
   }
 
   @Post(':purgeId\\:cancel')
@@ -45,7 +45,7 @@ export class MaterialPurgeController {
   @TerminalAccess(['POP'], assertTerminalProductionScope)
   cancel(@Req() request: Request, @Param('purgeId', ParseIntPipe) purgeId: number): Promise<MaterialPurgeView> {
     const context = contextOf(request, CANCEL);
-    return runIdempotent(this.idempotency, request, HttpStatus.OK, () => this.purges.cancel(purgeId, context), FAMILY_CONFLICT_CODE);
+    return runCreateIdempotent(this.idempotency, request, HttpStatus.OK, (transact) => this.purges.cancel(purgeId, context, transact), FAMILY_CONFLICT_CODE);
   }
 }
 

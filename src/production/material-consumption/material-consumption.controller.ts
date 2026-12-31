@@ -6,7 +6,7 @@ import { TerminalAccess } from '../../auth/terminal-access';
 import { currentTerminal } from '../../auth/terminal-context';
 import { Contract } from '../../common/contract';
 import { FAMILY_CONFLICT_CODE, IdempotencyService } from '../../common/idempotency';
-import { runCreateIdempotent, runIdempotent } from '../../common/master';
+import { runCreateIdempotent } from '../../common/master';
 import type { PagedResponse } from '../../common/pagination';
 import { assertTerminalProductionScope } from '../terminal-access/terminal-production-scope';
 import { assertTerminalWorkOrderReadScope } from '../terminal-access/terminal-work-order-read-scope';
@@ -76,7 +76,7 @@ export class MaterialConsumptionController {
     @Body() body: MaterialConsumptionCancel,
   ): Promise<MaterialConsumptionView> {
     const context = contextOf(request, CANCEL);
-    return runIdempotent(this.idempotency, request, HttpStatus.OK, () => this.cancels.cancel(materialConsumptionId, body, context), FAMILY_CONFLICT_CODE);
+    return runCreateIdempotent(this.idempotency, request, HttpStatus.OK, (transact) => this.cancels.cancel(materialConsumptionId, body, context, transact), FAMILY_CONFLICT_CODE);
   }
 }
 

@@ -12,6 +12,7 @@ import { configureApp } from '../src/app.setup';
 import { productionLotLabelQty } from '../src/app/document-issue/production-lot-label-qty';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { FinalCloseFixture, PopTerminal } from './support/final-close-fixture';
+import { expectOnceAfterFailure, sameKey } from './support/resend-after-failure';
 
 const AT = (hour: number, minute = 0) => `2026-11-27T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:00.000Z`;
 const RESULTS = '/api/production/production-results';
@@ -186,7 +187,7 @@ describe('POP 실적 수량 정정 (e2e)', () => {
     const { workOrderId, slots } = await fx.released('q_10', 100, 1);
     const original = await record(workOrderId, 10, [[slots[0].lot_id, 10]]);
 
-    const corrected = await correct(original.body.productionResultId, { goodQty: 9 }).expect(201);
+    const corrected = await expectOnceAfterFailure(prisma, sameKey(() => correct(original.body.productionResultId, { goodQty: 9 })), 201);
 
     const audit = await prisma.audit_event.findFirstOrThrow({
       where: { target_type_code: 'PRODUCTION_RESULT', target_id: BigInt(corrected.body.productionResultId) },

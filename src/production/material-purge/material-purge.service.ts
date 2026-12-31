@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 
 import { recordTerminalWorkerAudit, type TerminalWorkerAuditActor } from '../../audit/terminal-worker-audit';
 import { ConflictException, ContractException, ERROR_CODE, ErrorItem, field, one } from '../../common/errors';
-import { assertCodeValues, resolveWorkerId } from '../../common/master';
+import { WriteTransaction, assertCodeValues, resolveWorkerId } from '../../common/master';
 import { PagedResponse, pageRequest, pagedResponse } from '../../common/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
 import { assertNotCancelled } from '../material-consumption/input-judgment';
@@ -80,7 +80,7 @@ export class MaterialPurgeService {
     return pagedResponse(await materialPurgeViews(this.prisma, rows), total, page);
   }
 
-  async create(body: MaterialPurgeCreate, context: MaterialPurgeContext): Promise<MaterialPurgeView> {
+  async create(body: MaterialPurgeCreate, context: MaterialPurgeContext, transact: WriteTransaction<MaterialPurgeView>): Promise<MaterialPurgeView> {
     const workerId = await resolveWorkerId(this.prisma, context.workerNo);
     await assertCodeValues(this.prisma, [{ field: 'reasonCode', value: body.reasonCode, groupCode: PURGE_REASON_GROUP }]);
     const workOrderId = BigInt(body.workOrderId);
@@ -88,7 +88,7 @@ export class MaterialPurgeService {
     const lot = await this.assertLot(body);
     const equipmentId = await this.equipmentOf(body, workOrderId, context);
     const qty = new Prisma.Decimal(body.purgeQty);
-    return this.prisma.$transaction(async (tx) => {
+    return transact(async (tx) => {
       await assertNotFinalized(tx, workOrderId, 'PURGE');
       // 취소된 W/O 는 최종 마감이 없어 퍼지가 장부에서 빠지지 않는다(결함 10) — 투입과 같은 문구로 막는다.
       assertNotCancelled((await tx.work_order.findUniqueOrThrow({ where: { work_order_id: workOrderId }, select: { status_code: true } })).status_code);
@@ -125,11 +125,11 @@ export class MaterialPurgeService {
     });
   }
 
-  async cancel(purgeId: number, context: MaterialPurgeContext): Promise<MaterialPurgeView> {
+  async cancel(purgeId: number, context: MaterialPurgeContext, transact: WriteTransaction<MaterialPurgeView>): Promise<MaterialPurgeView> {
     const workerId = await resolveWorkerId(this.prisma, context.workerNo);
     const target = await this.prisma.material_purge.findUnique({ where: { material_purge_id: BigInt(purgeId) } });
     if (target === null) throw new NotFoundException('없는 퍼지입니다.');
-    return this.prisma.$transaction(async (tx) => {
+    return transact(async (tx) => {
       await assertNotFinalized(tx, target.work_order_id, 'CANCEL_PURGE');
       const updated = await tx.material_purge.updateMany({
         where: { material_purge_id: target.material_purge_id, cancelled_at: null },

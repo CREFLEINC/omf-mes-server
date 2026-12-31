@@ -7,7 +7,7 @@ import { TerminalAccess } from '../../auth/terminal-access';
 import { resolveTerminalId } from '../../auth/terminal-token';
 import { Contract } from '../../common/contract';
 import { FAMILY_CONFLICT_CODE, IdempotencyService } from '../../common/idempotency';
-import { runIdempotent } from '../../common/master';
+import { runCreateIdempotent, runIdempotent } from '../../common/master';
 import { ifMatchVersion } from '../../common/optimistic-lock';
 import type { PagedResponse } from '../../common/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -91,7 +91,7 @@ export class WorkSessionController {
   @TerminalAccess(['POP'], assertTerminalProductionScope)
   async create(@Req() request: Request, @Body() body: WorkSessionCreate): Promise<WorkSessionView> {
     const context = { ...(await this.contextOf(request)), idempotencyKey: String(request.headers['idempotency-key']) };
-    return runIdempotent(this.idempotency, request, HttpStatus.CREATED, () => this.sessions.create(body, context), FAMILY_CONFLICT_CODE);
+    return runCreateIdempotent(this.idempotency, request, HttpStatus.CREATED, (transact) => this.sessions.create(body, context, transact), FAMILY_CONFLICT_CODE);
   }
   /** 세션 닫기. 계약 응답이 200 이다 — Nest 의 `@Post` 기본값 201 을 되돌린다. */
   @Post(':workSessionId\\:end')
@@ -104,7 +104,7 @@ export class WorkSessionController {
     @Body() body: WorkSessionEnd,
   ): Promise<WorkSessionView> {
     const context = await this.contextOf(request);
-    return runIdempotent(this.idempotency, request, HttpStatus.OK, () => this.ends.end(workSessionId, body, context), FAMILY_CONFLICT_CODE);
+    return runCreateIdempotent(this.idempotency, request, HttpStatus.OK, (transact) => this.ends.end(workSessionId, body, context, transact), FAMILY_CONFLICT_CODE);
   }
   /** 작업 시작 취소(omf-all-around#484) — 지운 세션을 돌려줄 것이 없어 204 다. */
   @Post(':workSessionId\\:cancel-start')
@@ -114,8 +114,8 @@ export class WorkSessionController {
   async cancelStart(@Req() request: Request, @Param('workSessionId', ParseIntPipe) workSessionId: number): Promise<void> {
     const { appUserId, terminalId, workerNo } = await this.contextOf(request);
     const idempotencyKey = String(request.headers['idempotency-key']);
-    await runIdempotent(this.idempotency, request, HttpStatus.NO_CONTENT, () =>
-      this.cancelStarts.cancelStart(workSessionId, { appUserId, terminalId, workerNo, idempotencyKey }), FAMILY_CONFLICT_CODE);
+    await runCreateIdempotent<void>(this.idempotency, request, HttpStatus.NO_CONTENT, (transact) =>
+      this.cancelStarts.cancelStart(workSessionId, { appUserId, terminalId, workerNo, idempotencyKey }, transact), FAMILY_CONFLICT_CODE);
   }
   /** 금형 확인 — 계획 금형을 스캔한 단말이 열린 세션에 남긴다. 계약 응답이 200 이다. */
   @Post(':workSessionId\\:confirm-mold')
@@ -129,8 +129,8 @@ export class WorkSessionController {
     @Body() body: WorkSessionMoldConfirm,
   ): Promise<WorkSessionView> {
     const context = await this.contextOf(request);
-    return runIdempotent(this.idempotency, request, HttpStatus.OK, () =>
-      this.moldConfirms.confirm(workSessionId, body, context), FAMILY_CONFLICT_CODE);
+    return runCreateIdempotent(this.idempotency, request, HttpStatus.OK, (transact) =>
+      this.moldConfirms.confirm(workSessionId, body, context, transact), FAMILY_CONFLICT_CODE);
   }
   /** 관리웹 강제 종료 — 계정만 부른다(단말 범위에 없다). 계약 응답이 200 이다. */
   @Post(':workSessionId\\:force-end')
@@ -156,8 +156,8 @@ export class WorkSessionController {
     @Body() body: WorkSessionEventCreate,
   ): Promise<WorkSessionEventView> {
     const context = await this.contextOf(request);
-    return runIdempotent(this.idempotency, request, HttpStatus.CREATED, () =>
-      this.eventWrites.create(workSessionId, body, context), FAMILY_CONFLICT_CODE);
+    return runCreateIdempotent(this.idempotency, request, HttpStatus.CREATED, (transact) =>
+      this.eventWrites.create(workSessionId, body, context, transact), FAMILY_CONFLICT_CODE);
   }
   // ⛔ 사번을 읽지 않는다 — 계약이 이 둘에만 `X-Worker-No` 를 안 걸었다(R-13 ⓠ). 단말 토큰은
   //    «온 경우만» 검증하려고 푼다 — 값은 담을 칸이 없어 버린다.
@@ -170,8 +170,8 @@ export class WorkSessionController {
     @Body() body: WorkSessionWorkerJoin,
   ): Promise<WorkSessionWorkerView> {
     const { version, appUserId } = await this.contextOf(request);
-    return runIdempotent(this.idempotency, request, HttpStatus.CREATED, () =>
-      this.workerWrites.join(workSessionId, body, { version, appUserId }), FAMILY_CONFLICT_CODE);
+    return runCreateIdempotent(this.idempotency, request, HttpStatus.CREATED, (transact) =>
+      this.workerWrites.join(workSessionId, body, { version, appUserId }, transact), FAMILY_CONFLICT_CODE);
   }
   /** 계약 응답이 200 이다. ⛔ If-Match 를 읽지 않는다 — 계약이 이 자리에만 안 걸었다. */
   @Post(':workSessionId/workers/:workSessionWorkerId\\:leave')
@@ -184,8 +184,8 @@ export class WorkSessionController {
     @Param('workSessionWorkerId', ParseIntPipe) workSessionWorkerId: number,
     @Body() body: WorkSessionWorkerLeave,
   ): Promise<WorkSessionWorkerView> {
-    return runIdempotent(this.idempotency, request, HttpStatus.OK, () =>
-      this.workerWrites.leave(workSessionId, workSessionWorkerId, body), FAMILY_CONFLICT_CODE);
+    return runCreateIdempotent(this.idempotency, request, HttpStatus.OK, (transact) =>
+      this.workerWrites.leave(workSessionId, workSessionWorkerId, body, transact), FAMILY_CONFLICT_CODE);
   }
   // ⛔ 헤더는 계약 검증 가드가 안 본다(`contract-validator.ts:206`) — 사번의 필수 판정은
   //    서비스 몫이고, 단말 토큰은 «없으면 null» 이라 그 뜻도 서비스가 가른다(R-1).

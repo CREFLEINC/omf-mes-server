@@ -16,7 +16,7 @@ import { TerminalAccess } from '../../auth/terminal-access';
 import { currentTerminal } from '../../auth/terminal-context';
 import { Contract } from '../../common/contract';
 import { FAMILY_CONFLICT_CODE, IdempotencyService } from '../../common/idempotency';
-import { runCreateIdempotent, runIdempotent } from '../../common/master';
+import { runCreateIdempotent } from '../../common/master';
 import { ifMatchVersion } from '../../common/optimistic-lock';
 import type { PagedResponse } from '../../common/pagination';
 import { assertTerminalProductionScope } from '../terminal-access/terminal-production-scope';
@@ -87,8 +87,8 @@ export class ProductionResultController {
     @Body() body: ProductionResultCorrect,
   ): Promise<RecordedResultView> {
     const context = correctContext(request, 'POST /production/production-results/{productionResultId}:correct');
-    return runIdempotent(this.idempotency, request, HttpStatus.CREATED, () =>
-      this.corrections.correct(productionResultId, body, context), FAMILY_CONFLICT_CODE);
+    return runCreateIdempotent(this.idempotency, request, HttpStatus.CREATED, (transact) =>
+      this.corrections.correct(productionResultId, body, context, transact), FAMILY_CONFLICT_CODE);
   }
 
   /** 취소(사용자 결정 2026-12-21) — 다섯 수량이 모두 0 인 정정 행이 새로 서므로 201 이다. */
@@ -101,8 +101,8 @@ export class ProductionResultController {
     @Body() body: ProductionResultCancel,
   ): Promise<RecordedResultView> {
     const context = correctContext(request, 'POST /production/production-results/{productionResultId}:cancel');
-    return runIdempotent(this.idempotency, request, HttpStatus.CREATED, () =>
-      this.corrections.cancel(productionResultId, body, context), FAMILY_CONFLICT_CODE);
+    return runCreateIdempotent(this.idempotency, request, HttpStatus.CREATED, (transact) =>
+      this.corrections.cancel(productionResultId, body, context, transact), FAMILY_CONFLICT_CODE);
   }
 }
 

@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 import { recordTerminalWorkerAudit, type TerminalWorkerAuditActor } from '../../audit/terminal-worker-audit';
 
 import { ConflictException, ContractException, ERROR_CODE, ErrorItem, field } from '../../common/errors';
-import { assertWorkerNoExists } from '../../common/master';
+import { WriteTransaction, assertWorkerNoExists } from '../../common/master';
 import { PrismaService } from '../../prisma/prisma.service';
 // ⛔ 새 사본을 만들지 않는다 — 같은 도메인의 것을 그대로 쓴다(I-25 R-6 · 공용화는 #337 몫).
 //    PR ② 가 같은 자리에서 이 import 로 선례를 세웠다.
@@ -39,10 +39,12 @@ export interface RepairExecutionContext {
 export class RepairExecutionService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async create(body: RepairExecutionCreate, context: RepairExecutionContext): Promise<RepairExecutionView> {
+  async create(
+    body: RepairExecutionCreate, context: RepairExecutionContext, transact: WriteTransaction<RepairExecutionView>,
+  ): Promise<RepairExecutionView> {
     await assertWorkerNoExists(this.prisma, context.workerNo);
     await this.assertCreatable(body);
-    return this.prisma.$transaction((tx) => this.write(tx, body, context));
+    return transact((tx) => this.write(tx, body, context));
   }
 
   /** §5 ⑤~⑥ — 열린 건 판정 → INSERT. */

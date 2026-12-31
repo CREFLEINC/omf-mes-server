@@ -29,7 +29,7 @@ import { WorkOrderWriteService } from '../src/production/work-order/work-order-w
 import { lockEquipmentOccupancy } from '../src/production/work-order/equipment-occupancy';
 import { WorkOrderResourcePlanService } from '../src/production/work-order/work-order-resource-plan.service';
 import { PrismaService } from '../src/prisma/prisma.service';
-import { expectOnceAfterFailure } from './support/resend-after-failure';
+import { expectOnceAfterFailure, sameKey } from './support/resend-after-failure';
 import { preIssueLots } from './support/pre-issued-lots';
 
 const LOGIN_ID = 'e2e-wo-probe';
@@ -1054,12 +1054,11 @@ describe('W/O 상세·4M 계획 배정 조회 (e2e)', () => {
     it('중단 — If-Match 가 없어도 200 이다(선택)', async () => {
       const workOrder = await working();
 
-      const held = await request(app.getHttpServer())
+      const held = await expectOnceAfterFailure(prisma, sameKey(() => request(app.getHttpServer())
         .post(`${base}/${workOrder}:hold`)
         .set('Cookie', cookie)
         .set('Idempotency-Key', randomUUID())
-        .send({ reasonCode: 'EQUIPMENT_FAULT', occurredAt: '2026-09-06T02:00:00.000Z', note: '설비 정지' })
-        .expect(200);
+        .send({ reasonCode: 'EQUIPMENT_FAULT', occurredAt: '2026-09-06T02:00:00.000Z', note: '설비 정지' })), 200);
 
       expect(held.body).toMatchObject({ statusCode: 'SUSPENDED', versionNo: 2 });
       expect(validator('POST /production/work-orders/{workOrderId}:hold')(held.body)).toBe(true);
@@ -1857,7 +1856,7 @@ describe('W/O 상세·4M 계획 배정 조회 (e2e)', () => {
         where: { work_session_id: session.work_session_id },
         data: { ended_at: new Date('2026-09-06T03:00:00.000Z'), status_code: 'ENDED' },
       });
-      const closed = await call('close', workOrderId, {}).expect(200);
+      const closed = await expectOnceAfterFailure(prisma, sameKey(() => call('close', workOrderId, {})), 200);
 
       expect(closed.body).toMatchObject({ statusCode: 'CLOSED', versionNo: 3, erpMessageQueued: true });
       expect(closed.body.closedAt).toEqual(expect.any(String));

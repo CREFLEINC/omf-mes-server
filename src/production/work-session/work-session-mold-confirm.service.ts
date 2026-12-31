@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 
 import { ERROR_CODE, field, one } from '../../common/errors';
-import { resolveWorkerId } from '../../common/master';
+import { WriteTransaction, resolveWorkerId } from '../../common/master';
 import { PrismaService } from '../../prisma/prisma.service';
 import { assertNotEnded, lockWorkSession } from './work-session-rules';
 import { WORK_SESSION_DISPLAY_INCLUDE, WorkSessionView, workSessionView } from './work-session-view';
@@ -24,9 +24,10 @@ export class WorkSessionMoldConfirmService {
     workSessionId: number,
     body: WorkSessionMoldConfirm,
     context: { workerNo: string | undefined; terminalId: bigint | null; appUserId: number | undefined },
+    transact: WriteTransaction<WorkSessionView>,
   ): Promise<WorkSessionView> {
     const workerId = await resolveWorkerId(this.prisma, context.workerNo);
-    return this.prisma.$transaction(async (tx) => {
+    return transact(async (tx) => {
       const locked = await lockWorkSession(tx, workSessionId);
       assertNotEnded(locked.status_code);
       const where = { work_session_id: BigInt(workSessionId) };

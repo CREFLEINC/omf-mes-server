@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 
 import { recordTerminalWorkerAudit } from '../../audit/terminal-worker-audit';
 import { ConflictException, ContractException, ERROR_CODE, ErrorItem, field, one } from '../../common/errors';
-import { optional, resolveWorkerId } from '../../common/master';
+import { WriteTransaction, optional, resolveWorkerId } from '../../common/master';
 import { InventoryPostingService } from '../../core/inventory-posting';
 import { CONSUMPTION_CANCELLED, CONSUMPTION_TYPE_CANCEL } from '../../core/lot/counted-consumption';
 import { NumberingService } from '../../core/numbering';
@@ -59,7 +59,9 @@ export class MaterialConsumptionCancelService {
     private readonly posting: InventoryPostingService,
   ) {}
 
-  async cancel(id: number, body: MaterialConsumptionCancel, context: MaterialConsumptionContext): Promise<MaterialConsumptionView> {
+  async cancel(
+    id: number, body: MaterialConsumptionCancel, context: MaterialConsumptionContext, transact: WriteTransaction<MaterialConsumptionView>,
+  ): Promise<MaterialConsumptionView> {
     const workerId = await resolveWorkerId(this.prisma, context.workerNo);
     const errors: ErrorItem[] = [];
     if (!(CANCEL_REASON_CODES as readonly string[]).includes(body.reasonCode)) {
@@ -86,7 +88,7 @@ export class MaterialConsumptionCancelService {
     // 채번은 트랜잭션 밖(투입 등록과 같다 — 안에서 부르면 커넥션을 둘 쥔다). 결번은 허용한다.
     const consumptionNo = await this.numbering.next(NUMBERING_DOCUMENT, plantId, occurredAt.toISOString().slice(0, 10));
 
-    return this.prisma.$transaction(async (tx) => {
+    return transact(async (tx) => {
       // W/O 를 FOR SHARE 로 잡는다 — 최종 마감은 FOR UPDATE 라 줄을 선다.
       await assertNotFinalized(tx, original.work_order_id, 'CANCEL_INPUT');
       await assertCancellable(tx, original);

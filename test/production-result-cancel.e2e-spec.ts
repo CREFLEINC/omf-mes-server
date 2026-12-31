@@ -14,6 +14,7 @@ import { PrismaService } from '../src/prisma/prisma.service';
 import { FinalCloseFixture } from './support/final-close-fixture';
 import { InProcessPlace, ensureInProcessWarehouse, inProcessWorkOrder } from './support/in-process-fixture';
 import { contractValidator } from './support/wip-lot-fixture';
+import { expectOnceAfterFailure, sameKey } from './support/resend-after-failure';
 
 const AT = (hour: number) => `2026-12-21T${String(hour).padStart(2, '0')}:00:00.000Z`;
 const RESULTS = '/api/production/production-results';
@@ -64,7 +65,7 @@ describe('실적 취소 (e2e)', () => {
 
   it('취소하면 누계와 LOT 수량이 0 이 되고 원본은 남는다 — 최신 목록에는 취소 행만 남는다', async () => {
     const { workOrderId, lotId, resultId } = await recorded();
-    const { body } = await cancel(resultId).expect(201);
+    const { body } = await expectOnceAfterFailure(prisma, sameKey(() => cancel(resultId)), 201);
     expect(validate(body)).toBe(true);
     expect(body).toMatchObject({
       correctsProductionResultId: resultId, cancelled: true, goodQty: 0, defectQty: 0, holdQty: 0, scrapQty: 0, reworkQty: 0,
