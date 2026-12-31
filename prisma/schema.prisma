@@ -935,6 +935,7 @@ model goods_issue {
 
   supplier_return_po_release supplier_return_po_release[]
   inbound_lot_replacement inbound_lot_replacement[]
+  picking_cart picking_cart?
   @@index([source_document_type_code, source_document_id, issued_at(sort: Desc)], map: "ix_goods_issue_source")
   @@index([source_warehouse_id], map: "ix_goods_issue_source_warehouse")
   @@index([approval_request_id], map: "ix_goods_issue_approval_request")
@@ -1291,6 +1292,7 @@ model material_issue_request_line {
   uom                            uom                    @relation(fields: [uom_id], references: [uom_id], onDelete: NoAction, onUpdate: NoAction)
   picking_line                   picking_line[]
   demand                         material_issue_request_line_demand[]
+  picking_cart                   picking_cart[]
 
   @@unique([material_issue_request_id, line_no], map: "uq_material_issue_request_line")
   @@schema("logistics")
@@ -1305,6 +1307,47 @@ model material_issue_request_line_demand {
 
   @@id([material_issue_request_line_id, work_order_id])
   @@index([work_order_id], map: "ix_material_issue_request_line_demand_work_order")
+  @@schema("logistics")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model picking_cart {
+  picking_cart_id                BigInt                      @id @default(autoincrement())
+  picking_order_id               BigInt
+  material_issue_request_line_id BigInt
+  cart_no                        Int
+  cart_load_qty                  Decimal                     @db.Decimal(20, 6)
+  closed_at                      DateTime?                   @db.Timestamptz(6)
+  voided_at                      DateTime?                   @db.Timestamptz(6)
+  void_reason_code               String?                     @db.VarChar(30)
+  goods_issue_id                 BigInt?                     @unique(map: "uq_picking_cart_goods_issue")
+  created_at                     DateTime                    @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+  created_by                     BigInt?
+  updated_at                     DateTime                    @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+  updated_by                     BigInt?
+  picking_cart_lot               picking_cart_lot[]
+  goods_issue                    goods_issue?                @relation(fields: [goods_issue_id], references: [goods_issue_id], onDelete: SetNull, onUpdate: NoAction)
+  material_issue_request_line    material_issue_request_line @relation(fields: [material_issue_request_line_id], references: [material_issue_request_line_id], onDelete: Cascade, onUpdate: NoAction)
+  picking_order                  picking_order               @relation(fields: [picking_order_id], references: [picking_order_id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([picking_order_id, cart_no], map: "uq_picking_cart_no")
+  @@index([material_issue_request_line_id], map: "ix_picking_cart_request_line")
+  @@schema("logistics")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model picking_cart_lot {
+  picking_cart_id BigInt
+  lot_id          BigInt
+  picking_line_id BigInt
+  qty             Decimal      @db.Decimal(20, 6)
+  lot             lot          @relation(fields: [lot_id], references: [lot_id], onDelete: Cascade, onUpdate: NoAction)
+  picking_cart    picking_cart @relation(fields: [picking_cart_id], references: [picking_cart_id], onDelete: Cascade, onUpdate: NoAction)
+  picking_line    picking_line @relation(fields: [picking_line_id], references: [picking_line_id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@id([picking_cart_id, lot_id])
+  @@index([lot_id], map: "ix_picking_cart_lot_lot")
+  @@index([picking_line_id], map: "ix_picking_cart_lot_line")
   @@schema("logistics")
 }
 
@@ -1336,6 +1379,7 @@ model picking_line {
   material_issue_request_line    material_issue_request_line? @relation(fields: [material_issue_request_line_id], references: [material_issue_request_line_id], onDelete: NoAction, onUpdate: NoAction)
   picking_order                  picking_order                @relation(fields: [picking_order_id], references: [picking_order_id], onDelete: NoAction, onUpdate: NoAction)
   uom                            uom                          @relation(fields: [uom_id], references: [uom_id], onDelete: NoAction, onUpdate: NoAction)
+  picking_cart_lot               picking_cart_lot[]
 
   @@unique([picking_order_id, line_no], map: "uq_picking_line")
   @@index([location_id], map: "ix_picking_line_location")
@@ -1368,6 +1412,7 @@ model picking_order {
   picking_line              picking_line[]
   worker                    worker?        @relation(fields: [assigned_worker_id], references: [worker_id], onDelete: NoAction, onUpdate: NoAction)
   warehouse                 warehouse      @relation(fields: [warehouse_id], references: [warehouse_id], onDelete: NoAction, onUpdate: NoAction)
+  picking_cart              picking_cart[]
 
   @@index([warehouse_id], map: "ix_picking_order_warehouse")
   @@index([source_document_type_code, source_document_id], map: "ix_picking_order_source")
@@ -5008,6 +5053,7 @@ model lot {
   lot_oqc_removal        lot_oqc_removal[] @relation("lot_oqc_removal_lot")
   lot_oqc_removal_defect lot_oqc_removal[] @relation("lot_oqc_removal_defect_lot")
   lot_oqc_refill_source  lot_oqc_refill[]
+  picking_cart_lot picking_cart_lot[]
   @@unique([plant_id, lot_no], map: "uq_lot")
   @@index([item_id, created_at(sort: Desc)], map: "ix_lot_item")
   @@index([created_at(sort: Desc), lot_id(sort: Desc)], map: "ix_lot_recent")

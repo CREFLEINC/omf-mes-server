@@ -132,6 +132,8 @@ BEGIN
   PERFORM pg_temp.mark('logistics.picking_line',$p$pg_temp.hit('PICKING_ORDER',picking_order_id)$p$);
   PERFORM pg_temp.mark('logistics.goods_issue',$p$issue_type_code='PRODUCTION'$p$);
   PERFORM pg_temp.mark('logistics.goods_issue_line',$p$pg_temp.hit('GOODS_ISSUE',goods_issue_id)$p$);
+  PERFORM pg_temp.mark('logistics.picking_cart',$p$pg_temp.hit('PICKING_ORDER',picking_order_id)$p$);
+  PERFORM pg_temp.mark('logistics.picking_cart_lot',$p$pg_temp.hit('PICKING_CART',picking_cart_id)$p$);
   INSERT INTO targets SELECT 'GOODS_ISSUE_SPLIT',id FROM targets WHERE kind='GOODS_ISSUE_LINE';
   PERFORM pg_temp.mark('logistics.in_transit_resolution',$p$pg_temp.hit('GOODS_ISSUE_LINE',goods_issue_line_id)$p$);
   PERFORM pg_temp.mark('logistics.shopfloor_receipt');
