@@ -117,7 +117,7 @@ describe('PDA 자재 피킹 출고 취소 (e2e)', () => {
     return res.body.shopfloorReceipt.shopfloorReceiptId as number;
   }
 
-  it('⭐ 받기 전 출고를 취소하면 재고가 자재 창고로 돌아오고 같은 지시서로 다시 피킹 · 출고한다', async () => {
+  it('⭐ 받기 전 출고를 취소하면 재고가 자재 창고로 돌아오고 같은 지시서로 바로 다시 출고한다', async () => {
     const source = await stockOf(w.MAT.warehouseId, 'X', 'AVAILABLE');
     const { id, requestId } = await ship('X', 30);
     expect([await stockOf(w.MAT.warehouseId, 'X', 'AVAILABLE'), await stockOf(w.PROD.warehouseId, 'X', 'IN_TRANSIT')]).toEqual([source - 30, 30]);
@@ -132,12 +132,11 @@ describe('PDA 자재 피킹 출고 취소 (e2e)', () => {
     });
     expect([await stockOf(w.MAT.warehouseId, 'X', 'AVAILABLE'), await stockOf(w.PROD.warehouseId, 'X', 'IN_TRANSIT')]).toEqual([source, 0]);
     const lines = await prisma.picking_line.findMany({ where: { picking_order_id: order.picking_order_id } });
-    expect(lines.map((line) => line.picked_qty.toNumber())).toEqual([0]);
+    expect(lines.map((line) => line.picked_qty.toNumber())).toEqual([30]);
     const requested = await prisma.material_issue_request_line.findMany({ where: { material_issue_request_id: requestId } });
     expect(requested.map((line) => [line.requested_qty.toNumber(), line.issued_qty.toNumber()])).toEqual([[30, 0]]);
     expect(await awaiting()).not.toContain(id);
 
-    await fx.pick(requestId, 30);
     const again = (await fx.issue(requestId, 30)).body.goodsIssue.goodsIssueId as number;
     expect(again).not.toBe(id);
     expect([await stockOf(w.MAT.warehouseId, 'X', 'AVAILABLE'), await stockOf(w.PROD.warehouseId, 'X', 'IN_TRANSIT')]).toEqual([source - 30, 30]);
