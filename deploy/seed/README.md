@@ -407,10 +407,19 @@ dry-run도 동일한 삭제와 검증까지 수행하고 롤백한다. 실패하
 
 삭제 순서는 `reset-production.sql`의 mark 역순이며 결재 단계와 요청은 참조 문서 뒤에,
 LOT은 잔량 정리 뒤에 지운다. 거래 원장의 삭제 방지 트리거와 마감 W/O 수정 방지 트리거만
-트랜잭션 안에서 잠시 해제한다. 생산 적치 완료가 STOCK_TRANSFER를 생성했다면 중단하고
-보존 범위를 다시 확인한다. 부모 LOT의 initial_qty는 분할로 바뀌지 않아 잔량만 복원한다.
+트랜잭션 안에서 잠시 해제한다. 생산 입고나 자재 반납의 완료 적치에 거래 줄이 연결돼 있거나
+삭제할 LOT에 남길 거래가 연결돼 있으면 중단한다.
+
+기존 생산 거래에 더해 삭제할 생산·분할 LOT이 한 줄이라도 있는 거래는 유형과 원 문서 유무에
+관계없이 통째로 지운다. `GOODS_RECEIPT`와 `STOCK_TRANSFER`는 삭제할 LOT에 닿지 않을 때만 남긴다.
+이 두 유형이나 `STOCK_DIRECT_REGISTRATION`에 삭제할 LOT과 남길 LOT이 섞이면 거래 번호를 출력하고 중단한다.
+원 출고 문서가 없는 `GOODS_ISSUE`도 분할 LOT에 닿으면 지우고, 부모 LOT의 자재창고 잔량은
+남은 거래 합으로 복원한다. 부모 LOT의 initial_qty는 유지한다.
 채번은 유지한다. 멱등 기록은 업무 키 또는 응답의 문서별 ID로 식별 가능한 행만 정리한다.
 
 로컬에서는 마이그레이션과 표준 시드가 적용된 e2e 원본 DB의 연결을 닫고 저장소 루트에서
 `bash deploy/seed/test-production-reset.sh`를 실행한다. e2e의 TEMPLATE 복제 방식으로 만든 임시 DB에서
 표식 거부, 시나리오 시드, 계획과 W/O 및 투입 거래 생성, 롤백과 적용을 확인하고 복제본을 제거한다.
+원본 DB는 `RESET_TEST_TEMPLATE`으로 지정한다(기본값 `omf_mes`). 예를 들어
+`RESET_TEST_TEMPLATE=omf_mes_2199 bash deploy/seed/test-production-reset.sh`로 실행한다.
+생산 LOT 입고·이동 삭제, 문서 없는 출고의 부모 잔량 복원, 혼합 입고 중단과 거래 번호도 확인한다.

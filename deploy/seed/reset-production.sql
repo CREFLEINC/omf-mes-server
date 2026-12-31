@@ -57,13 +57,35 @@ BEGIN
   END IF;
 END $$;
 
+SELECT pg_temp.mark('trace.lot', $p$source_type_code IN ('WORK_ORDER','PRODUCTION_RESULT','PICKING_SPLIT','GOODS_ISSUE_SPLIT','PRODUCT_LOT_SPLIT') OR source_type_code='REWORK_SPLIT'$p$);
+
 CREATE TEMP TABLE tx AS
 SELECT inventory_transaction_id,business_date FROM inventory.inventory_transaction
 WHERE transaction_type_code IN ('IN_PROCESS_INPUT','PRODUCTION_OUTPUT','MATERIAL_RETURN','SHOPFLOOR_RECEIPT',
   'CLOSE_FILL','CLOSE_PRODUCTION_LOT_RETURN')
  OR (transaction_type_code='GOODS_ISSUE' AND source_document_id IN
    (SELECT goods_issue_id FROM logistics.goods_issue WHERE issue_type_code='PRODUCTION'))
- OR (transaction_type_code='LOT_SPLIT' AND source_document_type_code IN ('PICKING_LINE','GOODS_ISSUE_SPLIT'));
+ OR (transaction_type_code='LOT_SPLIT' AND source_document_type_code IN ('PICKING_LINE','GOODS_ISSUE_SPLIT'))
+UNION
+SELECT inventory_transaction_id,business_date FROM inventory.inventory_transaction_line
+WHERE pg_temp.hit('LOT',lot_id);
+
+-- 아래 세 유형은 LOT 조건으로만 tx에 추가된다. 자재 거래가 함께 지워지지 않도록 한다.
+DO $$
+DECLARE mixed_no text;
+BEGIN
+  SELECT string_agg(t.transaction_no, ', ' ORDER BY t.transaction_no) INTO mixed_no
+  FROM tx JOIN inventory.inventory_transaction t USING(inventory_transaction_id,business_date)
+  WHERE t.transaction_type_code IN ('GOODS_RECEIPT','STOCK_TRANSFER','STOCK_DIRECT_REGISTRATION')
+    AND EXISTS (SELECT FROM inventory.inventory_transaction_line l
+      WHERE (l.inventory_transaction_id,l.business_date)=(t.inventory_transaction_id,t.business_date)
+        AND l.lot_id IS NOT NULL AND NOT pg_temp.hit('LOT',l.lot_id));
+  IF mixed_no IS NOT NULL THEN
+    RAISE EXCEPTION '삭제할 LOT과 남길 LOT이 섞인 혼합 거래: %',mixed_no;
+  END IF;
+END $$;
+
+-- 분할 부모도 잔량 복원에 포함하도록 거래의 모든 줄을 모은다.
 CREATE TEMP TABLE affected AS
 SELECT DISTINCT lot_id FROM inventory.inventory_transaction_line JOIN tx USING(inventory_transaction_id,business_date)
 WHERE lot_id IS NOT NULL;
@@ -73,7 +95,6 @@ DECLARE ledger text := '(inventory_transaction_id,business_date) IN (SELECT * FR
   ref text := 'pg_temp.hit(target_type_code,target_id)';
   history text := $p$pg_temp.hit('LOT',lot_id) OR pg_temp.hit(source_document_type_code,source_document_id)$p$;
 BEGIN
-  PERFORM pg_temp.mark('trace.lot', $p$source_type_code IN ('WORK_ORDER','PRODUCTION_RESULT','PICKING_SPLIT','GOODS_ISSUE_SPLIT','PRODUCT_LOT_SPLIT') OR source_type_code='REWORK_SPLIT'$p$);
   IF EXISTS (SELECT FROM inventory.inventory_transaction_line WHERE pg_temp.hit('LOT',lot_id)
       AND (inventory_transaction_id,business_date) NOT IN (SELECT * FROM tx))
     OR EXISTS (SELECT FROM logistics.putaway_task WHERE (shopfloor_receipt_line_id IS NOT NULL OR material_return_line_id IS NOT NULL)

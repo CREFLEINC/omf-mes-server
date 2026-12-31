@@ -5,7 +5,7 @@ test -s reset-production.sql || { echo '초기화 SQL 없음' >&2; exit 1; }
 db=omf_mes_reset_$$
 pg() { docker exec -i omf-mes-postgres "$@"; }
 sql() { pg psql -XqAt -U omf -d "$db" -v ON_ERROR_STOP=1 "$@"; }
-pg createdb -U omf -T omf_mes "$db"
+pg createdb -U omf -T "${RESET_TEST_TEMPLATE:-omf_mes}" "$db"
 trap 'pg dropdb -U omf "$db"' EXIT
 if denied=$(sql -v apply=false < reset-production.sql 2>&1); then exit 1; fi
 [[ $denied == *'허용된 테스트 DB가 아닙니다'* ]]
@@ -55,3 +55,72 @@ sql -v apply=false < reset-production.sql
 [[ $(snapshot) == "$before" ]]
 sql -v apply=true < reset-production.sql
 [[ $(snapshot) == "0|$(sql -c "SELECT ${before#*|}::numeric + 1")" ]]
+
+# 기존 투입 시험이 끝난 뒤 별도로 분할 부모의 잔량을 기록한다.
+parent=$(sql -c "SELECT inventory_balance_id FROM inventory.inventory_balance
+  WHERE available_qty>1 AND lot_id IS NOT NULL ORDER BY inventory_balance_id DESC LIMIT 1")
+[[ $parent =~ ^[0-9]+$ ]]
+parent_qty() {
+  sql -c "SELECT on_hand_qty FROM inventory.inventory_balance WHERE inventory_balance_id=$parent"
+}
+original=$(parent_qty)
+seed_touching() {
+  sql -v mixed="$1" -v parent="$parent" <<'SQL'
+CREATE TEMP TABLE material AS SELECT * FROM inventory.inventory_balance WHERE inventory_balance_id=:parent;
+INSERT INTO trace.lot
+(lot_no,item_id,lot_type_code,plant_id,initial_qty,uom_id,source_type_code,source_id,status_code,parent_lot_id)
+SELECT name,l.item_id,l.lot_type_code,l.plant_id,1,l.uom_id,src,2205,l.status_code,
+       CASE WHEN src='GOODS_ISSUE_SPLIT' THEN l.lot_id END
+FROM material m JOIN trace.lot l USING(lot_id)
+CROSS JOIN (VALUES ('RESET-2205-WO','WORK_ORDER'),('RESET-2205-SPLIT','GOODS_ISSUE_SPLIT')) v(name,src);
+
+INSERT INTO inventory.inventory_transaction
+(business_date,transaction_no,transaction_type_code,plant_id,occurred_at,source_document_type_code,source_document_id,status_code,idempotency_key)
+SELECT current_date,'RESET-2205-'||kind,kind,plant_id,now(),kind,
+       (SELECT coalesce(max(goods_issue_id),0)+1 FROM logistics.goods_issue),'POSTED','RESET-2205-'||kind
+FROM material CROSS JOIN (VALUES ('GOODS_RECEIPT'),('STOCK_TRANSFER'),('GOODS_ISSUE')) v(kind);
+
+-- 문서 없는 출고의 두 줄은 부모 차감과 분할 LOT 입고를 나타낸다.
+INSERT INTO inventory.inventory_transaction_line
+(inventory_transaction_id,business_date,line_no,item_id,lot_id,qty,uom_id,ownership_type_code,owner_partner_id,
+ from_warehouse_id,from_location_id,from_quality_status_code,from_inventory_status_code,from_qty_after_transaction,
+ to_warehouse_id,to_location_id,to_quality_status_code,to_inventory_status_code,to_qty_after_transaction)
+SELECT t.inventory_transaction_id,t.business_date,v.n,m.item_id,coalesce(l.lot_id,m.lot_id),1,m.uom_id,m.ownership_type_code,m.owner_partner_id,
+ CASE WHEN outgoing THEN m.warehouse_id END,CASE WHEN outgoing THEN m.location_id END,
+ CASE WHEN outgoing THEN m.quality_status_code END,CASE WHEN outgoing THEN m.inventory_status_code END,
+ CASE WHEN outgoing THEN CASE WHEN v.name IS NULL THEN m.on_hand_qty-1 ELSE 0 END END,
+ CASE WHEN NOT outgoing THEN m.warehouse_id END,CASE WHEN NOT outgoing THEN m.location_id END,
+ CASE WHEN NOT outgoing THEN m.quality_status_code END,CASE WHEN NOT outgoing THEN m.inventory_status_code END,
+ CASE WHEN NOT outgoing THEN 1 END
+FROM material m CROSS JOIN (VALUES
+ ('GOODS_RECEIPT',1,'RESET-2205-WO',false),('STOCK_TRANSFER',1,'RESET-2205-WO',true),
+ ('GOODS_ISSUE',1,NULL,true),('GOODS_ISSUE',2,'RESET-2205-SPLIT',false)
+) v(kind,n,name,outgoing)
+JOIN inventory.inventory_transaction t ON t.transaction_no='RESET-2205-'||kind
+LEFT JOIN trace.lot l ON l.lot_no=v.name;
+\if :mixed
+INSERT INTO inventory.inventory_transaction_line
+(inventory_transaction_id,business_date,line_no,item_id,lot_id,qty,uom_id,ownership_type_code,owner_partner_id,
+ to_warehouse_id,to_location_id,to_quality_status_code,to_inventory_status_code,to_qty_after_transaction)
+SELECT t.inventory_transaction_id,t.business_date,2,m.item_id,m.lot_id,1,m.uom_id,m.ownership_type_code,m.owner_partner_id,
+ m.warehouse_id,m.location_id,m.quality_status_code,m.inventory_status_code,m.on_hand_qty+1
+FROM material m CROSS JOIN inventory.inventory_transaction t WHERE t.transaction_no='RESET-2205-GOODS_RECEIPT';
+\endif
+UPDATE inventory.inventory_balance SET on_hand_qty=on_hand_qty-1 WHERE inventory_balance_id=:parent;
+SQL
+}
+tx_count() {
+  sql -c "SELECT count(*) FROM inventory.inventory_transaction WHERE transaction_no LIKE 'RESET-2205-%'"
+}
+seed_touching false
+[[ $(tx_count) == 3 && $(parent_qty) != "$original" ]]
+sql -v apply=false < reset-production.sql
+[[ $(tx_count) == 3 ]]
+sql -v apply=true < reset-production.sql
+[[ $(tx_count) == 0 && $(parent_qty) == "$original" ]]
+[[ $(sql -c "SELECT count(*) FROM trace.lot WHERE lot_no LIKE 'RESET-2205-%'") == 0 ]]
+
+seed_touching true
+if mixed=$(sql -v apply=true < reset-production.sql 2>&1); then exit 1; fi
+[[ $mixed == *'혼합 거래'*'RESET-2205-GOODS_RECEIPT'* ]]
+[[ $(tx_count) == 3 ]]
