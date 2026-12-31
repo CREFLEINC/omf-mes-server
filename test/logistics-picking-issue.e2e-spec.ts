@@ -26,7 +26,6 @@ import { allocateStock } from '../src/core/picking';
 import { ShopfloorReceiptCancelService } from '../src/logistics/shopfloor-receipt/shopfloor-receipt-cancel.service';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { CancelEligibilityService } from '../src/logistics/document-progress/cancel-eligibility.service';
-import { lockCancelledIssuePicking, restoreCancelledIssue } from '../src/logistics/goods-issue/issue-cancel-restore';
 import { withSlowGoodsIssue } from './support/slow-goods-issue';
 
 const PREFIX = 'PIE2E';
@@ -1126,27 +1125,6 @@ describe('피킹 출고가 원천 전표를 닫고 기출고를 올린다 (PICK-
       expect(res.body.errors).toEqual([expect.objectContaining({ field: 'lines[0].lotId', code: 'INVALID' })]);
 
       await issueLots(order, [{ pickingLineId: line, lotId: ids.lot, qty: 10 }]).expect(201);
-    });
-
-    it('출고 취소의 원천 복원 — 봉지는 새 피킹 라인으로 돌아오고, 그 라인에 연결된다', async () => {
-      const { order, lines: [line] } = await releaseAndPick(90);
-      const [first, second, third] = await pickBags(line, [30, 30, 30]);
-      const created = await issueLots(order, [first, second].map((lotId) => ({ pickingLineId: line, lotId, qty: 30 }))).expect(201);
-      const before = await prisma.picking_line.findUniqueOrThrow({ where: { picking_line_id: line } });
-      const user = await prisma.app_user.findUniqueOrThrow({ where: { login_id: LOGIN_ID } });
-
-      await prisma.$transaction(async (tx) => {
-        const issueId = BigInt(created.body.goodsIssue.goodsIssueId);
-        await lockCancelledIssuePicking(tx, issueId);
-        await restoreCancelledIssue(tx, issueId, Number(user.app_user_id));
-      });
-
-      const after = await prisma.picking_line.findUniqueOrThrow({ where: { picking_line_id: line } });
-      expect([after.planned_qty.toNumber(), after.picked_qty.toNumber()]).toEqual([before.planned_qty.toNumber() - 60, before.picked_qty.toNumber() - 60]);
-      const back = await prisma.picking_line.findMany({ where: { picking_order_id: order, lot_id: { in: [first, second] } }, orderBy: { lot_id: 'asc' } });
-      expect(back.map((row) => [row.lot_id, row.planned_qty.toNumber(), row.picked_qty.toNumber()])).toEqual([[first, 30, 0], [second, 30, 0]]);
-      const owners = await prisma.lot.findMany({ where: { lot_id: { in: [first, second, third] } }, orderBy: { lot_id: 'asc' }, select: { source_id: true } });
-      expect(owners.map((row) => row.source_id)).toEqual([back[0].picking_line_id, back[1].picking_line_id, line]);
     });
 
     async function detailLine(orderId: bigint): Promise<{ pickedLots: { lotId: number; qty: number; issuedQty: number; splitFromLot: { lotId: number } | null; locationCode: string }[]; lotRemainingQty: number }> {

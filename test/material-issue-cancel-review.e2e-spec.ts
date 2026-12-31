@@ -1,4 +1,4 @@
-/** 출고 취소의 원천 복원 및 실제 반환 LOT 재피킹 회귀. */
+/** 출고 취소의 원천 복원 — 피킹은 그대로라 돌아온 LOT 을 바로 다시 출고한다(사용자 결정 2026-12-30). */
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { randomUUID } from 'node:crypto';
@@ -82,9 +82,9 @@ describe('출고 취소 후 원천 복원', () => {
     const order = await db.picking_order.findUniqueOrThrow({ where: { picking_order_id: mine.orderId } });
     expect(order.status_code).toBe(followup ? 'CANCELLED' : 'REGISTERED');
     expect(req.status_code).toBe('REGISTERED');
-    expect((await fx.lines(mine.orderId)).reduce((sum, line) => sum + line.picked_qty.toNumber(), 0)).toBe(whole || fullPlan ? 0 : 60);
+    expect((await fx.lines(mine.orderId)).reduce((sum, line) => sum + line.picked_qty.toNumber(), 0)).toBe(followup ? 0 : fullPlan ? 40 : 100);
     const parentBalances = await fx.balance(lot.lotId);
-    expect(parentBalances.reduce((sum, row) => sum + row.picked_qty.toNumber(), 0)).toBe(whole || fullPlan ? 0 : otherIssue ? 40 : 60);
+    expect(parentBalances.reduce((sum, row) => sum + row.picked_qty.toNumber(), 0)).toBe(followup || fullPlan ? 0 : whole ? 100 : otherIssue ? 40 : 60);
     const issuedLine = await db.goods_issue_line.findFirstOrThrow({ where: { goods_issue_id: id } });
     expect((await fx.balance(issuedLine.lot_id)).reduce((sum, row) => sum + row.on_hand_qty.toNumber(), 0)).toBe(whole ? 100 : 40);
     expect(order.completed_at).toBeNull();
@@ -92,14 +92,11 @@ describe('출고 취소 후 원천 복원', () => {
       expect(await db.picking_order.count({ where: { source_document_type_code: 'MATERIAL_ISSUE_REQUEST', source_document_id: mine.request.material_issue_request_id, status_code: 'REGISTERED' } })).toBe(1);
     } else if (whole) {
       const preview = (await fx.preview(mine.orderId).expect(200)).body;
-      await fx.complete(mine.orderId, { token: preview.token, confirmUnpicked: true }).expect(200);
+      await fx.complete(mine.orderId, { token: preview.token }).expect(200);
     } else {
       const returned = (await fx.lines(mine.orderId)).find((line) => line.lot_id === issuedLine.lot_id);
       if (!returned) throw new Error('반환 LOT 피킹 라인 없음');
-      expect(returned.picked_qty.toNumber()).toBe(0);
-      await app.get(PickingPickService).pick(mine.orderId, Number(returned.picking_line_id), {
-        pickedQty: 40, expectedPickedQty: 0, lotId: Number(returned.lot_id), businessDate: fx.today, occurredAt: new Date().toISOString(),
-      }, { workerNo: fx.pda.workerNo, appUserId: Number(fx.ids.user) });
+      expect(returned.picked_qty.toNumber()).toBe(40);
       const reissued = await app.get(GoodsIssueService).create({
         issueTypeCode: 'PRODUCTION', sourceDocumentTypeCode: 'PICKING_ORDER', sourceDocumentId: mine.orderId,
         sourceWarehouseId: Number(scene.wh), issuedAt: new Date().toISOString(), businessDate: fx.today, occurredAt: new Date().toISOString(), postImmediately: true,
@@ -183,12 +180,13 @@ describe('출고 취소 후 원천 복원', () => {
     app.get(PickingPickService).pick(orderId, Number(lineId), { pickedQty, expectedPickedQty, lotId: Number(lotId), businessDate: fx.today, occurredAt: new Date().toISOString() },
       { workerNo: fx.pda.workerNo, appUserId: Number(fx.ids.user) });
 
-  it('통째 출고를 취소한 뒤 다른 LOT 을 집어 완료한다', async () => {
+  it('통째 출고를 취소한 뒤 집기를 취소하고 다른 LOT 을 집어 완료한다', async () => {
     const scene = await fx.scene();
     const wrong = await fx.lot(scene.l1, 'X', 100, '2026-10-01T00:00:00Z');
     const mine = await fx.released(scene.lineId, 'X50', 2);
     await fx.pickLot(mine.orderId, wrong.lotNo).expect(200);
     await cancelIssue(await completeWhole(mine.orderId));
+    await fx.unpickLot(mine.orderId, wrong.lotId).expect(200);
     const right = await fx.lot(scene.l1, 'X', 100, '2026-10-02T00:00:00Z');
     await fx.pickLot(mine.orderId, right.lotNo).expect(200);
     const again = await completeWhole(mine.orderId);
@@ -197,14 +195,13 @@ describe('출고 취소 후 원천 복원', () => {
     expect((await db.picking_order.findUniqueOrThrow({ where: { picking_order_id: mine.orderId } })).status_code).toBe('POSTED');
   });
 
-  it('취소로 돌아온 추천 밖 LOT 을 다시 집었다가 집기를 취소한다', async () => {
+  it('출고 취소로 돌아온 추천 밖 LOT 의 집기를 취소한다', async () => {
     const scene = await fx.scene();
     await fx.lot(scene.l1, 'X', 100, '2026-10-01T00:00:00Z');
     const mine = await fx.released(scene.lineId, 'X50', 2);
     const other = await fx.lot(scene.l1, 'X', 100, '2026-10-02T00:00:00Z');
     await fx.pickLot(mine.orderId, other.lotNo).expect(200);
     await cancelIssue(await completeWhole(mine.orderId));
-    await fx.pickLot(mine.orderId, other.lotNo).expect(200);
     await fx.unpickLot(mine.orderId, other.lotId).expect(200);
     expect((await fx.balance(other.lotId)).reduce((sum, row) => sum + row.picked_qty.toNumber(), 0)).toBe(0);
   });
@@ -212,7 +209,7 @@ describe('출고 취소 후 원천 복원', () => {
   it.each([
     ['취소', 'CANCELLED', cancelWorkOrder],
     ['마감', 'CLOSED', closeWorkOrder],
-  ])('W/O 를 %s한 뒤 출고를 취소하면 재고만 돌아오고 요청·지시서는 다시 열리지 않는다', async (_, ended, endWorkOrder) => {
+  ])('W/O 를 %s한 뒤 출고를 취소하면 재고만 돌아오고, 요청·지시서는 다시 열리지 않으며 피킹도 풀린다', async (_, ended, endWorkOrder) => {
     const scene = await fx.scene();
     const lot = await fx.lot(scene.l1, 'X', 100, '2026-10-01T00:00:00Z');
     const mine = await fx.released(scene.lineId, 'X50', 2);
@@ -228,6 +225,8 @@ describe('출고 취소 후 원천 복원', () => {
     expect(requestRow.material_issue_request_line[0].issued_qty.toNumber()).toBe(0);
     expect((await db.picking_order.findUniqueOrThrow({ where: { picking_order_id: mine.orderId } })).status_code).toBe('POSTED');
     expect((await fx.balance(lot.lotId)).reduce((sum, row) => sum + row.on_hand_qty.toNumber(), 0)).toBe(100);
+    expect((await fx.balance(lot.lotId)).reduce((sum, row) => sum + row.picked_qty.toNumber(), 0)).toBe(0);
+    expect((await fx.lines(mine.orderId)).map((line) => line.picked_qty.toNumber())).toEqual([0]);
     await fx.pickLot(mine.orderId, lot.lotNo).expect(409);
   });
 
@@ -272,7 +271,7 @@ describe('출고 취소 후 원천 복원', () => {
     expect((await fx.lines(mine.orderId)).map((line) => line.picking_line_id)).toEqual([second.picking_line_id]);
   });
 
-  it('일반 출고를 취소한 줄에서 같은 품목의 다른 LOT 을 집는다', async () => {
+  it('일반 출고를 취소한 줄을 내려놓고 같은 품목의 다른 LOT 을 집는다', async () => {
     const scene = await fx.scene();
     const wrong = await fx.lot(scene.l1, 'X', 100, '2026-10-01T00:00:00Z');
     const mine = await fx.released(scene.lineId, 'X50', 2);
@@ -281,6 +280,8 @@ describe('출고 취소 후 원천 복원', () => {
     const [line] = await fx.lines(mine.orderId);
     await cancelIssue(await issueLine(mine.orderId, scene.wh, line, 100));
     const right = await fx.lot(scene.l1, 'X', 100, '2026-10-02T00:00:00Z');
+    await fx.as(fx.http().post(`/api/logistics/picking-orders/${mine.orderId}/lines/${line.picking_line_id}:unpick-lots`).set('Idempotency-Key', randomUUID()), fx.pda)
+      .send({ lotIds: [Number(wrong.lotId)], businessDate: fx.today, occurredAt: new Date().toISOString() }).expect(200);
     await pickLine(mine.orderId, line.picking_line_id, 100, 0, right.lotId);
     expect((await fx.lines(mine.orderId)).map((row) => [row.lot_id, row.picked_qty.toNumber()])).toEqual([[right.lotId, 100]]);
   });
@@ -308,7 +309,7 @@ describe('출고 취소 후 원천 복원', () => {
       await db.$executeRawUnsafe('DROP FUNCTION public.e2e_slow_picking_line()');
     }
     const lines = await fx.lines(mine.orderId);
-    expect(lines.reduce((sum, row) => sum + row.picked_qty.toNumber(), 0)).toBe(70);
+    expect(lines.reduce((sum, row) => sum + row.picked_qty.toNumber(), 0)).toBe(110);
     expect(new Set(lines.map((row) => row.line_no)).size).toBe(3);
   });
 

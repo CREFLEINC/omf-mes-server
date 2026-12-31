@@ -130,4 +130,17 @@ describe('생산 창고 LOT 통째 — 한 위치의 정상·검사 대기 두 �
     expect(res.body.errors[0]).toMatchObject({ code: 'INVALID', message: '재고 차원이 둘 이상이라 어느 것을 낼지 정할 수 없습니다.' });
     expect(await issueLines(orderId)).toEqual([]);
   });
+
+  it('⑦ 출고를 취소하면 두 행 모두 나갔던 품질 그대로 다시 집힌 채 돌아오고, 바로 다시 완료한다', async () => {
+    const { s, a, orderId } = await twoRows();
+    await fx.pickLot(orderId, a.lotNo).expect(200);
+    const goodsIssueId = (await finish(orderId)).res.body.goodsIssueId as number;
+    const own = await fx.terminal('MOBILE', s.wh);
+
+    await fx.as(fx.http().post(`/api/logistics/goods-issues/${goodsIssueId}:cancel`).set('Idempotency-Key', randomUUID()), own)
+      .send({ cancelReason: '잘못 보냄' }).expect(200);
+
+    expect(await rowsOf(a.lotId)).toEqual([['NORMAL', 'AVAILABLE', 100, 100], ['INSPECTION_PENDING', 'AVAILABLE', 50, 50]]);
+    expect((await finish(orderId)).res.status).toBe(200);
+  });
 });
