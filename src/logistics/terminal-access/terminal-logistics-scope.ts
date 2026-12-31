@@ -216,6 +216,7 @@ export async function assertTerminalLogisticsScope(
         where: { picking_cart_id: { in: b.pickingCartIds.map(id) }, picking_order: { warehouse: { NOT: issuingWarehouse() } } },
       }) > 0) throw denied(OWN_ISSUE_ONLY);
       break;
+    case 'PUT /logistics/picking-orders/{pickingOrderId}/my-zones':
     case 'POST /logistics/picking-orders/{pickingOrderId}:pick-item':
     case 'POST /logistics/picking-orders/{pickingOrderId}:pick-lot':
     case 'POST /logistics/picking-orders/{pickingOrderId}:unpick-lot':

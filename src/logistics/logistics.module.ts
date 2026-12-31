@@ -105,6 +105,7 @@ import { ReplenishmentSettingService } from './replenishment/replenishment-setti
 import { PickItemService } from './picking/pick-item.service';
 import { PickingPickService } from './picking/picking-pick.service';
 import { PickingUnpickLotsService } from './picking/picking-unpick-lots.service';
+import { PickingZoneService } from './picking/picking-zone.service';
 import { PickingQueryService } from './picking/picking-query.service';
 import { PickLotService } from './picking/whole-lot/pick-lot.service';
 import { PickingCompletionService } from './picking/whole-lot/completion.service';
@@ -370,6 +371,7 @@ import { TransferDispatchCancelService } from './stock-transfer/transfer-dispatc
     PickItemService,
     PickingPickService,
     PickingUnpickLotsService,
+    PickingZoneService,
     PickingQueryService,
     PickLotService,
     PickingCompletionService,

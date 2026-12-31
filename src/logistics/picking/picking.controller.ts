@@ -1,4 +1,5 @@
 import { TerminalAccess } from '../../auth/terminal-access';
+import { currentTerminal } from '../../auth/terminal-context';
 import { logisticsWriteActorOf } from '../logistics-write-actor';
 import {
   Body,
@@ -9,8 +10,10 @@ import {
   Param,
   ParseIntPipe,
   Post,
+  Put,
   Query,
   Req,
+  UnauthorizedException,
 } from '@nestjs/common';
 import type { Request } from 'express';
 
@@ -18,13 +21,15 @@ import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
 import { runCreateIdempotent } from '../../common/master';
 import { ifMatchVersion } from '../../common/optimistic-lock';
-import { assertTerminalLogisticsScope } from '../terminal-access/terminal-logistics-scope';
+import type { components } from '../../contracts/logistics';
+import { assertTerminalLogisticsScope, currentTerminalLogisticsWorkerId } from '../terminal-access/terminal-logistics-scope';
 import { terminalListScope } from '../terminal-list-scope';
 import { PickingLinePick, PickingPickService } from './picking-pick.service';
 import { PickItemService, PickingItemPick } from './pick-item.service';
 import { PickingOrderQuery, PickingQueryService } from './picking-query.service';
 import { PickingLineLotUnpick, PickingUnpickLotsService } from './picking-unpick-lots.service';
 import { PickingLineView, PickingOrderDetail } from './picking-view';
+import { PickingZoneService } from './picking-zone.service';
 import { CompletionPreview } from './whole-lot/completion-preview';
 import { PickingCompletionBody, PickingCompletionResult, PickingCompletionService } from './whole-lot/completion.service';
 import { PickLotService, PickingLotPick, PickingLotUnpick } from './whole-lot/pick-lot.service';
@@ -44,6 +49,7 @@ export class PickingController {
     private readonly items: PickItemService,
     private readonly lots: PickLotService,
     private readonly completions: PickingCompletionService,
+    private readonly zones: PickingZoneService,
     private readonly idempotency: IdempotencyService,
   ) {}
 
@@ -59,11 +65,31 @@ export class PickingController {
   @Contract('GET /logistics/picking-orders/{pickingOrderId}')
   // POP 은 창고 POP 「출고 요청」 탭(P-06-05)이 요청 하나를 펼쳐 본다 — 읽기만, 목록과 같은 범위(사용자 결정 2026-12-25).
   @TerminalAccess(['POP', 'MOBILE'], assertTerminalLogisticsScope)
-  get(
+  async get(
     @Param('pickingOrderId', ParseIntPipe) pickingOrderId: number,
-  ): Promise<PickingOrderDetail> {
-    // 통째 지시서의 「다 집음」은 이 창고에 더 집을 LOT 이 있는지까지 본다 — 집기 응답과 같은 되읽기.
-    return this.lots.detail(this.queries.db, { picking_order_id: BigInt(pickingOrderId) });
+  ): Promise<PickingOrderDetail & { zoneSelections: components['schemas']['PickingZoneSelection'][] }> {
+    const [detail, zoneSelections] = await Promise.all([
+      // 통째 지시서의 「다 집음」은 이 창고에 더 집을 LOT 이 있는지까지 본다 — 집기 응답과 같은 되읽기.
+      this.lots.detail(this.queries.db, { picking_order_id: BigInt(pickingOrderId) }),
+      this.zones.list(pickingOrderId),
+    ]);
+    return { ...detail, zoneSelections };
+  }
+
+  /** 이 PDA 가 고른 구역(사용자 승인 2026-12-31) — 덮어쓰기라 멱등 기록을 남기지 않는다. 기기마다 하나라 단말만 부른다. */
+  @Put(':pickingOrderId/my-zones')
+  @Contract('PUT /logistics/picking-orders/{pickingOrderId}/my-zones')
+  @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
+  @HttpCode(HttpStatus.NO_CONTENT)
+  saveMyZones(
+    @Req() request: Request,
+    @Param('pickingOrderId', ParseIntPipe) pickingOrderId: number,
+    @Body() body: components['schemas']['PickingZoneSelectionWrite'],
+  ): Promise<void> {
+    const terminal = currentTerminal(request);
+    const workerId = currentTerminalLogisticsWorkerId(request);
+    if (terminal === undefined || workerId === undefined) throw new UnauthorizedException('단말 인증 범위 밖입니다.');
+    return this.zones.save(pickingOrderId, terminal.terminalId, workerId, body.zones);
   }
 
   /**

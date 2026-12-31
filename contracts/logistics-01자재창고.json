@@ -7322,6 +7322,75 @@
     }
    }
   },
+  "/logistics/picking-orders/{pickingOrderId}/my-zones": {
+   "parameters": [
+    {
+     "name": "pickingOrderId",
+     "in": "path",
+     "required": true,
+     "schema": {
+      "type": "integer",
+      "format": "int64"
+     }
+    }
+   ],
+   "put": {
+    "x-screens": [
+     "M-01-08",
+     "M-01-16"
+    ],
+    "tags": [
+     "logistics"
+    ],
+    "summary": "이 PDA 가 고른 구역 저장",
+    "description": "피킹 화면에서 이 PDA 가 고른 구역을 저장해 같은 지시서를 여는 다른 PDA 에 보여 준다(상세의 zoneSelections). 지시서 × 단말마다 하나이고 보낼 때마다 덮어쓴다. 빈 배열이면 지운다. 마지막 저장 뒤 10분이 지나면 없는 것으로 보므로, 화면이 열려 있는 동안 다시 보낸다. 표시만 한다 — 다른 단말이 고른 구역도 고를 수 있고 피킹을 막지 않으며, 지시서 버전 · 재고 · 피킹 수량은 바뀌지 않는다. PDA(MOBILE) 단말만 부르고, 단말 공장의 지시서만 된다. 같은 값을 다시 보내도 결과가 같아 Idempotency-Key 를 받지 않는다. 오프라인 대기열에 넣지 않는다. 근거: 사용자 승인 2026-12-31",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/WorkerNo"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PickingZoneSelectionWrite"
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "저장됨"
+     },
+     "400": {
+      "description": "검증 실패. 고쳐야 풀린다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "PDA 단말 토큰이 아니거나 사번이 없다 · 다른 공장의 지시서",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/logistics/picking-orders/{pickingOrderId}/lines/{pickingLineId}:pick": {
    "parameters": [
     {
@@ -34600,6 +34669,13 @@
       },
       "description": "자재 출고 요청에서 나온 지시서에 싣는다 — 통째 지시서(pickingOrder.wholeLot)와 줄 피킹 지시서 둘 다다. 요청 품목이 다 나오고, 재고가 없어 피킹 줄이 안 생긴 품목도 pickedQty 0 으로 나온다(창고 POP 출고 요청 P-06-05 · 사용자 결정 2026-12-25). 제품 출하 지시서에는 키가 없다. 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374"
      },
+     "zoneSelections": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/PickingZoneSelection"
+      },
+      "description": "PDA 들이 지금 고른 구역. 부른 단말 자신의 것도 들어 있다. 마지막 저장 뒤 10분이 지난 것은 뺀다. 상세 조회(GET)에만 싣는다 — 피킹 · 완료 응답에는 키가 없다. 근거: 사용자 승인 2026-12-31"
+     },
      "completion": {
       "oneOf": [
        {
@@ -34610,6 +34686,52 @@
        }
       ],
       "description": "통째 지시서만 — 완료 전 null. 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374"
+     }
+    }
+   },
+   "PickingZoneSelection": {
+    "type": "object",
+    "required": [
+     "terminalId",
+     "workerNo",
+     "zones"
+    ],
+    "properties": {
+     "terminalId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "workerNo": {
+      "type": "string",
+      "description": "마지막으로 저장한 작업자 사번"
+     },
+     "zones": {
+      "type": "array",
+      "maxItems": 200,
+      "items": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 50
+      },
+      "description": "구역 이름. PDA 가 위치 이름에서 만든 글자이고(K-45-1-01 → K-45) 서버는 해석하지 않는다"
+     }
+    }
+   },
+   "PickingZoneSelectionWrite": {
+    "type": "object",
+    "required": [
+     "zones"
+    ],
+    "properties": {
+     "zones": {
+      "type": "array",
+      "maxItems": 200,
+      "items": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 50
+      },
+      "description": "구역 이름. PDA 가 위치 이름에서 만든 글자이고(K-45-1-01 → K-45) 서버는 해석하지 않는다"
      }
     }
    },
