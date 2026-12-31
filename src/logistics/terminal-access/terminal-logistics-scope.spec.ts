@@ -105,6 +105,27 @@ describe('terminal logistics scope', () => {
     await expect(call({ ...mobile, warehouseId: null })).rejects.toBeDefined();
   });
 
+  it('출고 등록과 대차 출고는 창고 POP 이면 자기 창고 것만, PDA 는 자기 공장 것까지 통과한다', async () => {
+    const db = () => prisma({
+      picking_order: { findFirst: jest.fn().mockResolvedValue({ picking_order_id: 12n }), count: jest.fn().mockResolvedValue(1) },
+      picking_cart: { count: jest.fn().mockResolvedValue(0) },
+    });
+    const issue = 'POST /logistics/goods-issues';
+    const carts = 'POST /logistics/picking-carts:issue';
+    const body = { sourceDocumentTypeCode: 'PICKING_ORDER', sourceDocumentId: 12, sourceWarehouseId: 4, pickingCartIds: [21] };
+    const call = (key: string, terminal: TerminalContext, on = db()) => assertTerminalLogisticsScope(on, request({}, body), key, terminal);
+
+    for (const key of [issue, carts]) {
+      await expect(call(key, { ...pop, warehouseId: null })).rejects.toMatchObject({ response: { errors: [{ message: '지금 작업 창고에서 나갈 출고만 내보낼 수 있습니다.' }] } });
+      await expect(call(key, { ...mobile, warehouseId: null })).resolves.toBeUndefined();
+    }
+    const own = db();
+    await call(issue, { ...pop, warehouseId: 4n }, own);
+    await call(carts, { ...pop, warehouseId: 4n }, own);
+    expect(own.picking_order.count).toHaveBeenCalledWith({ where: { picking_order_id: 12n, warehouse_id: 4n, warehouse: { plant_id: 3n, warehouse_id: 4n } } });
+    expect(own.picking_cart.count).toHaveBeenCalledWith({ where: { picking_cart_id: { in: [21n] }, picking_order: { warehouse: { NOT: { plant_id: 3n, warehouse_id: 4n } } } } });
+  });
+
   it('rejects another plant goods issue before detail is returned', async () => {
     const db = prisma({ goods_issue: { findFirst: jest.fn().mockResolvedValue(null) } });
     await expect(assertTerminalLogisticsScope(db, request({ goodsIssueId: '11' }), 'GET /logistics/goods-issues/{goodsIssueId}', pop)).rejects.toBeDefined();

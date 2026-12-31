@@ -41,7 +41,7 @@ export class PickingCartController {
   @Post('picking-carts\\:issue')
   @HttpCode(HttpStatus.OK)
   @Contract(ISSUE)
-  @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
+  @TerminalAccess(['MOBILE', 'POP'], assertTerminalLogisticsScope)
   issue(@Req() request: Request, @Body() body: components['schemas']['PickingCartIssue']): Promise<{ items: PickingCartView[] }> {
     const actor = logisticsWriteActorOf(request, ISSUE);
     return runCreateIdempotent(this.idempotency, request, HttpStatus.OK, (transact) => this.issues.issue(body, actor, transact));

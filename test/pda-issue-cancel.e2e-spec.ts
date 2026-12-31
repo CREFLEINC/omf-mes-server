@@ -21,7 +21,7 @@ const WORKER_NO = `${PREFIX}-WK`;
 const CANCEL = 'POST /logistics/goods-issues/{goodsIssueId}:cancel';
 const CONTRACT = 'logistics-01자재창고.json';
 const REASON = '품목을 잘못 집어 확정함';
-type Pda = 'own' | 'other' | 'none' | 'pop';
+type Pda = 'own' | 'other' | 'none' | 'pop' | 'popOther' | 'popNone';
 
 describe('PDA 자재 피킹 출고 취소 (e2e)', () => {
   let app: INestApplication;
@@ -55,6 +55,7 @@ describe('PDA 자재 피킹 출고 취소 (e2e)', () => {
     const jwt = app.get(JwtService);
     const places: Record<Pda, [string, bigint | null]> = {
       own: ['MOBILE', w.MAT.warehouseId], other: ['MOBILE', w.GEN.warehouseId], none: ['MOBILE', null], pop: ['POP', w.MAT.warehouseId],
+      popOther: ['POP', w.GEN.warehouseId], popNone: ['POP', null],
     };
     for (const pda of Object.keys(places) as Pda[]) {
       const terminal = await prisma.terminal.create({ data: {
@@ -183,14 +184,13 @@ describe('PDA 자재 피킹 출고 취소 (e2e)', () => {
     expect([await statusOf(id), await stockOf(w.MAT.warehouseId, 'Y', 'AVAILABLE')]).toEqual(['CANCELLED', source]);
   });
 
-  it('⛔ 다른 창고 PDA · 창고 없는 PDA · POP · 계정은 취소하지 못한다', async () => {
+  it('⛔ 다른 창고나 창고 없는 PDA · POP 과 계정은 취소하지 못한다', async () => {
     const { id } = await ship('Z', 5);
     const OWN_ONLY = '지금 작업 창고에서 나간 출고만 취소할 수 있습니다.';
 
-    for (const pda of ['other', 'none'] as const) {
+    for (const pda of ['other', 'none', 'popOther', 'popNone'] as const) {
       expect(errorsOf((await cancelByPda(id, 401, pda)).body)).toEqual([expect.objectContaining({ code: 'PERMISSION_DENIED', message: OWN_ONLY })]);
     }
-    await cancelByPda(id, 401, 'pop');
     const bySession = await request(app.getHttpServer()).post(`/api/logistics/goods-issues/${id}:cancel`)
       .set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).send({ cancelReason: REASON }).expect(403);
     expect(errorsOf(bySession.body)).toEqual([expect.objectContaining({ code: 'PERMISSION_DENIED' })]);

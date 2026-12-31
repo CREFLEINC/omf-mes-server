@@ -31,7 +31,7 @@ const blocked = (code: string, message: string): ContractException =>
   new ContractException(HttpStatus.CONFLICT, [{ scope: 'screen', code, message }]);
 
 /**
- * PDA 가 잘못 확정한 자재 피킹 출고를 결재 없이 취소한다(사용자 결정 2026-12-25). 결재를 뺀 나머지 — 잠금 순서 · 판정 ·
+ * PDA · 창고 POP 이 잘못 확정한 자재 피킹 출고를 결재 없이 취소한다(사용자 결정 2026-12-25). 결재를 뺀 나머지 — 잠금 순서 · 판정 ·
  * 역전기 · 요청과 피킹 복원 — 는 물류 문서 취소 실행과 같은 함수를 쓴다. 취소한 사람은 계정이 아니라 작업자 · 단말이다.
  */
 @Injectable()
@@ -58,7 +58,7 @@ export class IssueDirectCancelService {
       });
       if (issue.source_document_type_code !== PICKING_ORDER) {
         throw new ContractException(HttpStatus.BAD_REQUEST, [
-          { scope: 'screen', code: ERROR_CODE.TYPE_NOT_CANCELABLE, message: '자재 피킹 출고만 PDA 에서 취소할 수 있습니다.' },
+          { scope: 'screen', code: ERROR_CODE.TYPE_NOT_CANCELABLE, message: '자재 피킹 출고만 여기서 취소할 수 있습니다.' },
         ]);
       }
       if (locked.status_code === 'CANCELLED') throw blocked(ERROR_CODE.ALREADY_CANCELLED, '이미 취소된 출고입니다.');

@@ -12,6 +12,7 @@ import {
   requestInBusinessUnitWhere,
 } from '../shipment-request/shipment-request-scope';
 
+const OWN_ISSUE_ONLY = '지금 작업 창고에서 나갈 출고만 내보낼 수 있습니다.';
 const ATTACHED_WORKER = Symbol('terminalLogisticsWorker');
 export function currentTerminalLogisticsWorkerId(request: Request): bigint | undefined {
   return (request as Request & { [ATTACHED_WORKER]?: bigint })[ATTACHED_WORKER];
@@ -57,6 +58,12 @@ export async function assertTerminalLogisticsScope(
       select: { goods_issue_id: true },
     }));
   // 지시서 범위(피처 012 R-2) — 피킹은 줄 범위(줄 창고의 공장·단말 창고, 옛 줄은 이행 공장), POP 은 사업부 범위.
+  // 창고 POP 은 자기 창고 것만 출고한다(사용자 승인 2026-12-31) — 창고가 지정되지 않은 POP 은 출고하지 못한다. PDA 는 공장까지만 본다.
+  const issuingWarehouse = () => {
+    if (terminal.terminalTypeCode !== 'POP') return { plant_id: plant };
+    if (terminal.warehouseId == null) throw denied(OWN_ISSUE_ONLY);
+    return { plant_id: plant, warehouse_id: terminal.warehouseId };
+  };
   const lineScope = lineInTerminalScopeWhere({ plantId: plant, warehouseId: terminal.warehouseId ?? null });
   const pickableLine = async (requestId: unknown, lineId: unknown) => check(await prisma.shipment_request_line.findFirst({
     where: { AND: [{ shipment_request_line_id: id(lineId), shipment_request_id: id(requestId) }, lineScope] }, select: { shipment_request_line_id: true },
@@ -203,11 +210,11 @@ export async function assertTerminalLogisticsScope(
       await check(await prisma.picking_cart.findFirst({
         where: { picking_cart_id: id(p.pickingCartId), picking_order: { warehouse: { plant_id: plant } } }, select: { picking_cart_id: true },
       })); break;
-    // 없는 대차는 서비스가 400 으로 알린다 — 여기서는 다른 공장 대차만 막는다.
+    // 없는 대차는 서비스가 400 으로 알린다 — 여기서는 다른 공장 · 다른 창고 대차만 막는다.
     case 'POST /logistics/picking-carts:issue':
       if (Array.isArray(b.pickingCartIds) && await prisma.picking_cart.count({
-        where: { picking_cart_id: { in: b.pickingCartIds.map(id) }, picking_order: { warehouse: { plant_id: { not: plant } } } },
-      }) > 0) throw denied();
+        where: { picking_cart_id: { in: b.pickingCartIds.map(id) }, picking_order: { warehouse: { NOT: issuingWarehouse() } } },
+      }) > 0) throw denied(OWN_ISSUE_ONLY);
       break;
     case 'POST /logistics/picking-orders/{pickingOrderId}:pick-item':
     case 'POST /logistics/picking-orders/{pickingOrderId}:pick-lot':
@@ -228,7 +235,11 @@ export async function assertTerminalLogisticsScope(
     case 'GET /logistics/stock-transfers/{stockTransferId}/lines': await transferVisible(p.stockTransferId); break;
     case 'POST /logistics/goods-issues':
       if (b.sourceDocumentTypeCode !== 'PICKING_ORDER') throw denied();
-      await Promise.all([warehouse(b.sourceWarehouseId), pickOrder(b.sourceDocumentId)]); break;
+      await Promise.all([warehouse(b.sourceWarehouseId), pickOrder(b.sourceDocumentId)]);
+      if (terminal.terminalTypeCode === 'POP' && !(await prisma.picking_order.count({
+        where: { picking_order_id: id(b.sourceDocumentId), warehouse_id: id(b.sourceWarehouseId), warehouse: issuingWarehouse() },
+      }))) throw denied(OWN_ISSUE_ONLY);
+      break;
     // 결재 없는 취소는 자기 창고 출고만이다 — 창고가 지정되지 않은 단말은 「자기 창고」가 없어 어느 출고도 못 취소한다(사용자 결정 2026-12-25).
     case 'POST /logistics/goods-issues/{goodsIssueId}:cancel': {
       const own = await prisma.goods_issue.findFirst({ where: { goods_issue_id: id(p.goodsIssueId), warehouse: { plant_id: plant } }, select: { source_warehouse_id: true } });
@@ -240,7 +251,7 @@ export async function assertTerminalLogisticsScope(
     case 'POST /logistics/goods-issues/{goodsIssueId}:scan-post': {
       const own = await prisma.goods_issue.findFirst({ where: { goods_issue_id: id(p.goodsIssueId), warehouse: { plant_id: plant } }, select: { source_warehouse_id: true } });
       await check(own);
-      if (terminal.warehouseId == null || own?.source_warehouse_id !== terminal.warehouseId) throw denied('지금 작업 창고에서 나갈 출고만 내보낼 수 있습니다.');
+      if (terminal.warehouseId == null || own?.source_warehouse_id !== terminal.warehouseId) throw denied(OWN_ISSUE_ONLY);
       break;
     }
     case 'POST /logistics/goods-receipts':
