@@ -62,6 +62,7 @@ export async function assertTerminalInventoryScope(
       await Promise.all([optional(ownWarehouse, query.warehouseId), optional(ownLocation, query.locationId), optional(ownLot, query.lotId)]);
       break;
     case 'GET /inventory/warehouse-in-outs':
+    case 'GET /inventory/warehouse-in-outs/{inventoryTransactionLineId}/lots':
       // 재고 조회와 같은 범위다 — 창고 없는 PDA 는 못 읽고, 같은 공장의 다른 창고는 본다(사용자 승인 2026-12-31).
       if ((terminal.warehouseId ?? null) === null) throw denied();
       await ownWarehouse(query.warehouseId);

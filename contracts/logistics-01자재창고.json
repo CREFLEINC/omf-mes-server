@@ -22357,6 +22357,108 @@
     }
    }
   },
+  "/inventory/warehouse-in-outs/{inventoryTransactionLineId}/lots": {
+   "get": {
+    "x-screens": ["M-01-04"],
+    "tags": [
+     "inventory"
+    ],
+    "summary": "창고 입출고 내역 한 줄의 LOT",
+    "description": "GET /inventory/warehouse-in-outs 한 줄에 합친 LOT 별 줄. 목록에 보낸 warehouseId · directionCode 를 그대로 보낸다. LOT 번호 순이고 쪽을 나누지 않는다. 읽는 단말은 목록과 같다. 근거: omf-mes-client#3393(사용자 승인 2026-12-31)",
+    "parameters": [
+     {
+      "name": "inventoryTransactionLineId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "목록 줄의 inventoryTransactionLineId"
+     },
+     {
+      "name": "warehouseId",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "보는 창고. 단말 공장의 창고여야 한다"
+     },
+     {
+      "name": "directionCode",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "enum": [
+        "IN",
+        "OUT"
+       ]
+      },
+      "description": "IN 입고 · OUT 출고"
+     }
+    ],
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "창고 입출고 내역 한 줄의 LOT",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/WarehouseInOutLotList"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패. 고쳐야 풀린다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "단말 인증이 필요하다 — 창고 없는 PDA · POP · 다른 공장의 창고도 401 이다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음 — PDA 만 읽는다. 계정으로는 읽지 못한다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "그 창고 · 방향의 내역에 없는 줄이다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/inventory/location-stocks": {
    "get": {
     "tags": [
@@ -29495,6 +29597,103 @@
      },
      "page": {
       "$ref": "#/components/schemas/PageMeta"
+     }
+    }
+   },
+   "WarehouseInOutLot": {
+    "type": "object",
+    "required": [
+     "inventoryTransactionLineId",
+     "documentNo",
+     "lotId",
+     "lotNo",
+     "qty",
+     "uomCode",
+     "locationId",
+     "locationCode",
+     "locationName",
+     "locationAliasName"
+    ],
+    "description": "창고 입출고 내역의 LOT 한 줄",
+    "properties": {
+     "inventoryTransactionLineId": {
+      "type": "integer",
+      "format": "int64",
+      "description": "원장 줄",
+      "example": 9001
+     },
+     "documentNo": {
+      "type": "string",
+      "maxLength": 100,
+      "description": "그 LOT 의 전표 번호",
+      "example": "GI-20261231-0001"
+     },
+     "lotId": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64",
+      "description": "LOT 으로 관리하지 않는 품목이면 null",
+      "example": 501
+     },
+     "lotNo": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 100,
+      "example": "L261231-0001"
+     },
+     "qty": {
+      "type": "number",
+      "example": 12
+     },
+     "uomCode": {
+      "type": "string",
+      "maxLength": 50,
+      "x-no-code-key": "코드 그룹이 아니다 — 마스터의 행을 가리키는 식별자다",
+      "example": "EA"
+     },
+     "locationId": {
+      "type": "integer",
+      "format": "int64",
+      "description": "보는 창고 쪽 위치 — IN 이면 들어온 위치, OUT 이면 나간 위치",
+      "example": 1001
+     },
+     "locationCode": {
+      "type": "string",
+      "maxLength": 50,
+      "x-no-code-key": "코드 그룹이 아니다 — 마스터의 행을 가리키는 식별자다",
+      "example": "HQZJ-Z01-R01"
+     },
+     "locationName": {
+      "type": "string",
+      "maxLength": 200,
+      "example": "HQZJ-Z01-R01"
+     },
+     "locationAliasName": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 200,
+      "description": "현장이 부르는 이름. 없으면 null",
+      "example": "A-01"
+     }
+    }
+   },
+   "WarehouseInOutLotList": {
+    "type": "object",
+    "required": [
+     "items"
+    ],
+    "properties": {
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/WarehouseInOutLot"
+      }
      }
     }
    },

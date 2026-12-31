@@ -1,4 +1,4 @@
-import { HttpStatus, Injectable } from '@nestjs/common';
+import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE, field } from '../../common/errors';
@@ -6,9 +6,12 @@ import { PagedResponse, pagedResponse, pageRequest } from '../../common/paginati
 import { PrismaService } from '../../prisma/prisma.service';
 import { GROUP_KEYS, InOutDirection, inOutLines } from './warehouse-in-out.sql';
 
-export interface InOutQuery {
+export interface InOutScope {
   warehouseId: number;
   directionCode: InOutDirection;
+}
+
+export interface InOutQuery extends InOutScope {
   dateFrom: string;
   dateTo: string;
   itemQuery?: string;
@@ -33,6 +36,19 @@ interface Row {
   counterpart_warehouse_id: bigint | null;
   counterpart_warehouse_code: string | null;
   cancelled: boolean;
+}
+
+interface LotRow {
+  inventory_transaction_line_id: bigint;
+  document_no: string;
+  lot_id: bigint | null;
+  lot_no: string | null;
+  qty: Prisma.Decimal;
+  uom_code: string;
+  location_id: bigint;
+  location_code: string;
+  location_name: string;
+  alias_name: string | null;
 }
 
 const MAX_DAYS = 31;
@@ -79,6 +95,44 @@ export class WarehouseInOutService {
     const found = rows.filter((row): row is Row & { total: bigint } => row.item_id !== null);
     return pagedResponse(found.map(view), Number(rows[0].total), page);
   }
+
+  /** 목록 한 줄에 합친 LOT 별 줄 — 같은 발생 일시의 줄을 다시 읽어 키 줄과 묶는 기준이 모두 같은 것만 고른다. */
+  async lots(lineId: number, scope: InOutScope): Promise<{ items: unknown[] }> {
+    const id = BigInt(lineId);
+    const when = Prisma.sql`t.occurred_at = (
+      SELECT kt.occurred_at FROM inventory.inventory_transaction_line kl
+        JOIN inventory.inventory_transaction kt ON kt.inventory_transaction_id = kl.inventory_transaction_id AND kt.business_date = kl.business_date
+       WHERE kl.inventory_transaction_line_id = ${id})`;
+    const same = Prisma.raw(GROUP_KEYS.map((key) => `e.${key} IS NOT DISTINCT FROM k.${key}`).join(' AND '));
+    const rows = await this.prisma.$queryRaw<LotRow[]>`
+      WITH entry AS MATERIALIZED (${inOutLines(scope.warehouseId, scope.directionCode, when)})
+      SELECT e.inventory_transaction_line_id, e.document_no, e.lot_id, lot.lot_no, e.qty, u.uom_code,
+             e.location_id, loc.location_code, loc.location_name, loc.alias_name
+        FROM entry k
+        JOIN entry e ON ${same}
+        JOIN mdm.uom u ON u.uom_id = e.uom_id
+        JOIN mdm.location loc ON loc.location_id = e.location_id
+        LEFT JOIN trace.lot lot ON lot.lot_id = e.lot_id
+       WHERE k.inventory_transaction_line_id = ${id}
+       ORDER BY lot.lot_no, e.inventory_transaction_line_id`;
+    if (rows.length === 0) throw new NotFoundException('이 창고의 입출고 내역을 찾을 수 없습니다. 목록을 다시 조회하세요.');
+    return { items: rows.map(lotView) };
+  }
+}
+
+function lotView(row: LotRow): Record<string, unknown> {
+  return {
+    inventoryTransactionLineId: Number(row.inventory_transaction_line_id),
+    documentNo: row.document_no,
+    lotId: row.lot_id === null ? null : Number(row.lot_id),
+    lotNo: row.lot_no,
+    qty: Number(row.qty),
+    uomCode: row.uom_code,
+    locationId: Number(row.location_id),
+    locationCode: row.location_code,
+    locationName: row.location_name,
+    locationAliasName: row.alias_name,
+  };
 }
 
 function view(row: Row): Record<string, unknown> {
