@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import type { Request } from 'express';
 import { createHash } from 'node:crypto';
 
 import { ConflictException } from '../errors';
@@ -72,6 +73,19 @@ export interface IdempotentOutcome<T> {
 /** `METHOD path` 와 본문으로 요청의 지문을 만든다. 키가 같아도 내용이 다르면 갈린다. */
 export function requestFingerprint(operation: string, body: unknown): string {
   return createHash('sha256').update(`${operation}\n${stableJson(body)}`).digest('hex');
+}
+
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+/** 같은 키 · 같은 경로 · 같은 본문으로 이미 끝난 요청인가. 계약 검증 «앞»에서도 부르므로 키의 모양을 먼저 본다. */
+export async function isCompletedRequest(prisma: PrismaService, request: Request): Promise<boolean> {
+  const key = request.headers['idempotency-key'];
+  if (typeof key !== 'string' || !UUID.test(key)) return false;
+  const seen = await prisma.idempotency_record.findUnique({
+    where: { idempotency_key: key }, select: { status: true, request_fingerprint: true },
+  });
+  return seen?.status === 'COMPLETED'
+    && seen.request_fingerprint === requestFingerprint(`${request.method} ${request.path}`, request.body);
 }
 
 function stableJson(value: unknown): string {
