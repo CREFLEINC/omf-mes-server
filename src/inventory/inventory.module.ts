@@ -39,6 +39,8 @@ import { InventoryTransactionController } from './transaction/inventory-transact
 import { InventoryTransactionService } from './transaction/inventory-transaction.service';
 import { TransactionLineListController } from './transaction/transaction-line-list.controller';
 import { TransactionLineListService } from './transaction/transaction-line-list.service';
+import { WarehouseInOutController } from './warehouse-in-out/warehouse-in-out.controller';
+import { WarehouseInOutService } from './warehouse-in-out/warehouse-in-out.service';
 
 /**
  * 계약 최상위 경로 `/inventory` — 원장 조회·실사·조정·취급단위.
@@ -64,6 +66,7 @@ import { TransactionLineListService } from './transaction/transaction-line-list.
   controllers: [
     InventoryTransactionController,
     TransactionLineListController,
+    WarehouseInOutController,
     InTransitController,
     LocationStockController,
     MaterialStockController,
@@ -78,6 +81,7 @@ import { TransactionLineListService } from './transaction/transaction-line-list.
   providers: [
     InventoryTransactionService,
     TransactionLineListService,
+    WarehouseInOutService,
     InTransitService,
     LocationStockService,
     MaterialStockService,
