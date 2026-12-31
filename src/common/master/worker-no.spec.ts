@@ -351,7 +351,8 @@ describe('X-Worker-No 판정 — 한 벌로 모은 자리', () => {
     // 공정 인계 등록 제거(사용자 결정 2026-12-28): 51 → 50.
     // LOT 크기 바꾸기 `lots:resize`(사용자 승인 2026-12-29) — 판정은 실적 등록과 같은 `resolveWorkerId`: 50 → 51.
     // PDA 포장 단위 등록 `pick-units:register`(사용자 승인 2026-12-30) — 판정은 `:pick` 과 같은 `logisticsWriteActorOf`: 51 → 52.
-    expect(required).toBe(52);
+    // 피킹 대차 마감 · 출고(사용자 승인 2026-12-31) — 판정은 `:pick` 과 같은 `logisticsWriteActorOf`: 52 → 54.
+    expect(required).toBe(54);
   });
 });
 
