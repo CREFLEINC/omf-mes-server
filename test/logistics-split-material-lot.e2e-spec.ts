@@ -487,6 +487,51 @@ describe('피처 008 S4 — 분할 LOT 라벨 목록 (e2e)', () => {
       });
     });
 
+    describe('대차에 실은 LOT', () => {
+      const setCart = (qty: number | null) => prisma.item.update({ where: { item_id: ids.item }, data: { cart_load_qty: qty } });
+      const pickedQty = (lotId: bigint, qty: number) => prisma.inventory_balance.updateMany({ where: { lot_id: lotId }, data: { picked_qty: qty } });
+      beforeAll(() => setCart(18));
+      afterAll(() => setCart(null));
+
+      /** 라벨이 붙은 11개들이 박스에서 7개를 나눠 집고, 남은 4개 중 `restPicked` 개를 집은 상태. */
+      async function openedBox(name: string, restPicked: number): Promise<{ box: bigint; bag: bigint }> {
+        const box = await rootLot(name, 11, 11);
+        await labelAt(box, DAY(-3));
+        const bag = await pickBag(box, (await pickingLine(box)).lineId, 7, DAY(-1));
+        await pickedQty(bag, 7);
+        await pickedQty(box, restPicked);
+        return { box, bag };
+      }
+      const kinds = async ({ box, bag }: { box: bigint; bag: bigint }) => [(await rowOf(bag))?.rowKind, (await rowOf(box))?.rowKind];
+
+      it('나눈 7개도 박스에 남은 4개도 미발행 목록과 건수에 없다 — 대차 수량이 없는 품목이면 둘 다 나온다', async () => {
+        const before = (await list(`plantId=${String(ids.plant)}`)).unprintedCount as number;
+        const lots = await openedBox('CART1', 4);
+        expect(await kinds(lots)).toEqual([undefined, undefined]);
+        expect((await list(`plantId=${String(ids.plant)}`)).unprintedCount).toBe(before);
+
+        await setCart(null);
+        try {
+          expect(await kinds(lots)).toEqual(['SPLIT', 'REMAINING_PARENT']);
+        } finally {
+          await setCart(18);
+        }
+      });
+
+      it('선반에 남은 양이 있는 박스와 집힘이 풀린 소포장은 그대로 나온다', async () => {
+        const lots = await openedBox('CART2', 3);
+        expect(await kinds(lots)).toEqual([undefined, 'REMAINING_PARENT']);
+        await pickedQty(lots.bag, 0);
+        expect(await kinds(lots)).toEqual(['SPLIT', 'REMAINING_PARENT']);
+      });
+
+      it('이미 라벨을 찍은 소포장은 찍음 보기에 남는다', async () => {
+        const { bag } = await openedBox('CART3', 4);
+        await labelAt(bag, DAY(0));
+        expect(await rowOf(bag, '&labelState=PRINTED')).toMatchObject({ rowKind: 'SPLIT' });
+      });
+    });
+
     it('소포장을 나눈 뒤 원래 LOT 을 다시 찍으면 「LOT 분할」 사유가 자동으로 붙는다', async () => {
       const root = await rootLot('PB6', 100, 100);
       await labelAt(root, DAY(-3));
