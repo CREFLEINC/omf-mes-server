@@ -17,6 +17,7 @@ import { configureApp } from '../src/app.setup';
 import { SESSION_COOKIE } from '../src/auth/session-cookie';
 import { TOKEN_TYPE } from '../src/auth/session-resolver.service';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { expectOnceAfterFailure } from './support/resend-after-failure';
 import { removeRoute, seedRouteIfAbsent } from './approval-request.fixture';
 import { IqcFailFixture, RejectedInbound } from './support/iqc-fail-fixture';
 import { IssuedMaterialLot } from './support/inbound-lot-fixture';
@@ -71,7 +72,8 @@ describe('반품 · 폐기 출고의 PDA 반출 확정 (e2e)', () => {
     expect(await followUpQty(decisionId)).toBe(0);
     expect((await fx.inboundLotDetail(rejected.inboundLotId)).finalizable).toBe(false);
 
-    const posted = await scanPost('DEFECT', issue, [second, first]).expect(200);
+    const key = randomUUID();
+    const posted = await expectOnceAfterFailure(prisma, () => scanPost('DEFECT', issue, [second, first]).set('Idempotency-Key', key), 200);
 
     expect(contractOf(SCAN_POST)(posted.body)).toBe(true);
     expect(posted.body).toMatchObject({ statusCode: 'POSTED', postedByName: WORKER_NAME });

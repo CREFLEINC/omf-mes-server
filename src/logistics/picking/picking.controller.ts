@@ -16,17 +16,17 @@ import type { Request } from 'express';
 
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
-import { idempotencyContextOf, runCreateIdempotent, runIdempotent } from '../../common/master';
+import { runCreateIdempotent } from '../../common/master';
 import { ifMatchVersion } from '../../common/optimistic-lock';
 import { assertTerminalLogisticsScope } from '../terminal-access/terminal-logistics-scope';
 import { terminalListScope } from '../terminal-list-scope';
-import { PICK_IDEMPOTENCY_OPTIONS, PickingLinePick, PickingPickService } from './picking-pick.service';
+import { PickingLinePick, PickingPickService } from './picking-pick.service';
 import { PickItemService, PickingItemPick } from './pick-item.service';
 import { PickingOrderQuery, PickingQueryService } from './picking-query.service';
 import { PickingLineLotUnpick, PickingUnpickLotsService } from './picking-unpick-lots.service';
 import { PickingLineView, PickingOrderDetail } from './picking-view';
 import { CompletionPreview } from './whole-lot/completion-preview';
-import { COMPLETION_IDEMPOTENCY_OPTIONS, PickingCompletionBody, PickingCompletionResult, PickingCompletionService } from './whole-lot/completion.service';
+import { PickingCompletionBody, PickingCompletionResult, PickingCompletionService } from './whole-lot/completion.service';
 import { PickLotService, PickingLotPick, PickingLotUnpick } from './whole-lot/pick-lot.service';
 
 /**
@@ -90,8 +90,8 @@ export class PickingController {
       actor: logisticsWriteActorOf(request, 'POST /logistics/picking-orders/{pickingOrderId}/lines/{pickingLineId}:pick'),
     };
 
-    return runIdempotent(this.idempotency, request, HttpStatus.OK, () =>
-      this.picks.pick(pickingOrderId, pickingLineId, body, context), undefined, undefined, PICK_IDEMPOTENCY_OPTIONS,
+    return runCreateIdempotent(this.idempotency, request, HttpStatus.OK, (transact) =>
+      this.picks.pick(pickingOrderId, pickingLineId, body, context, transact),
     );
   }
 
@@ -112,8 +112,8 @@ export class PickingController {
       version: ifMatchVersion(request),
       actor: logisticsWriteActorOf(request, 'POST /logistics/picking-orders/{pickingOrderId}/lines/{pickingLineId}:unpick-lots'),
     };
-    return runIdempotent(this.idempotency, request, HttpStatus.OK, () =>
-      this.unpicks.unpickLots(pickingOrderId, pickingLineId, body, context),
+    return runCreateIdempotent(this.idempotency, request, HttpStatus.OK, (transact) =>
+      this.unpicks.unpickLots(pickingOrderId, pickingLineId, body, context, transact),
     );
   }
 
@@ -143,7 +143,7 @@ export class PickingController {
     @Body() body: PickingLotPick,
   ): Promise<PickingOrderDetail & { alreadyPicked: boolean }> {
     const actor = logisticsWriteActorOf(request, 'POST /logistics/picking-orders/{pickingOrderId}:pick-lot');
-    return runIdempotent(this.idempotency, request, HttpStatus.OK, () => this.lots.pickLot(pickingOrderId, body, actor));
+    return runCreateIdempotent(this.idempotency, request, HttpStatus.OK, (transact) => this.lots.pickLot(pickingOrderId, body, actor, transact));
   }
 
   /** 집기 취소(피처 021 R-5) — 추천 줄은 집은 양만 0, 추천 밖 줄은 지운다. */
@@ -157,7 +157,7 @@ export class PickingController {
     @Body() body: PickingLotUnpick,
   ): Promise<PickingOrderDetail> {
     const actor = logisticsWriteActorOf(request, 'POST /logistics/picking-orders/{pickingOrderId}:unpick-lot');
-    return runIdempotent(this.idempotency, request, HttpStatus.OK, () => this.lots.unpickLot(pickingOrderId, body, actor));
+    return runCreateIdempotent(this.idempotency, request, HttpStatus.OK, (transact) => this.lots.unpickLot(pickingOrderId, body, actor, transact));
   }
 
   /** 출고 완료 미리보기(피처 021 R-6) — 나갈 LOT·품목 요청/출고/초과/부족·막힘·token. */
@@ -179,11 +179,7 @@ export class PickingController {
     @Body() body: PickingCompletionBody,
   ): Promise<PickingCompletionResult> {
     const actor = logisticsWriteActorOf(request, 'POST /logistics/picking-orders/{pickingOrderId}:complete');
-    const { body: completed } = await this.idempotency.run(
-      idempotencyContextOf(request, HttpStatus.OK),
-      () => this.completions.complete(pickingOrderId, body, actor),
-      COMPLETION_IDEMPOTENCY_OPTIONS,
-    );
-    return completed;
+    return runCreateIdempotent(this.idempotency, request, HttpStatus.OK, (transact) =>
+      this.completions.complete(pickingOrderId, body, actor, transact));
   }
 }

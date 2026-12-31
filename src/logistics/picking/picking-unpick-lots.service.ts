@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 
 import { recordTerminalWorkerAudit } from '../../audit/terminal-worker-audit';
 import { ContractException, ERROR_CODE, ErrorItem, field } from '../../common/errors';
-import { assertWorkerNoPresent } from '../../common/master';
+import { type WriteTransaction, assertWorkerNoPresent } from '../../common/master';
 import { assertUpdated } from '../../common/optimistic-lock';
 import { InventoryPostingService } from '../../core/inventory-posting';
 import { PICKING_SPLIT_SOURCE } from '../../core/lot';
@@ -11,7 +11,6 @@ import { PICKING_SPLIT_SOURCE } from '../../core/lot';
 import { mergeSplitLotWithin } from '../../core/lot/lot-merge';
 import { ISSUED_OUT } from '../../core/material-issue/issued-out';
 import { PickedLine, releasePickedLines } from '../../core/material-issue/whole-lot-picks';
-import { PrismaService } from '../../prisma/prisma.service';
 import { lockMaterialPick } from '../../core/material-issue/picking-lock';
 import { unloadCarts } from './picking-cart';
 import { assertMoments, PickContext } from './picking-pick.service';
@@ -59,18 +58,18 @@ const ZERO = new Prisma.Decimal(0);
 @Injectable()
 export class PickingUnpickLotsService {
   constructor(
-    private readonly prisma: PrismaService,
     private readonly posting: InventoryPostingService,
     private readonly queries: PickingQueryService,
   ) {}
 
   async unpickLots(
     pickingOrderId: number, pickingLineId: number, body: PickingLineLotUnpick, context: PickContext,
+    transact: WriteTransaction<PickingLineView>,
   ): Promise<PickingLineView> {
     assertWorkerNoPresent(context.workerNo);
     assertMoments(body);
     const actorId = context.actor?.appUserId ?? context.appUserId;
-    await this.prisma.$transaction(async (tx) => {
+    return transact(async (tx) => {
       await lockMaterialPick(tx, pickingOrderId);
       // 출고와 같은 라인 잠금 — 출고 잔량 검사(`assertPickingRemainder`)와 줄을 맞춘다.
       const [line] = await tx.$queryRaw<LineRow[]>`
@@ -111,9 +110,9 @@ export class PickingUnpickLotsService {
       if (context.actor?.terminalAudit !== undefined) await recordTerminalWorkerAudit(tx, {
         actor: context.actor.terminalAudit, targetTypeCode: 'PICKING_LINE', targetId: line.picking_line_id, eventTypeCode: 'UNPICK_LOTS',
       });
+      const detail = await this.queries.get(pickingOrderId, tx, undefined, [pickingLineId]);
+      return detail.lines.find((row) => row.pickingLineId === pickingLineId) as PickingLineView;
     });
-    const detail = await this.queries.get(pickingOrderId, undefined, undefined, [pickingLineId]);
-    return detail.lines.find((row) => row.pickingLineId === pickingLineId) as PickingLineView;
   }
 }
 

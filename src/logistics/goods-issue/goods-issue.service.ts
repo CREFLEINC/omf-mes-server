@@ -54,8 +54,6 @@ export const APPROVAL_TYPE = 'GOODS_ISSUE_DISPOSAL';
 export const TARGET_TYPE = 'GOODS_ISSUE';
 /** 잔액 선잠금이 커밋까지 간다 — 기본 5초를 넘기면 `P2028` 이 500 으로 샌다(I-3.md R-4). */
 const TRANSACTION_OPTIONS = { timeout: 15_000, maxWait: 5_000 };
-/** 멱등 기록 트랜잭션 — 출고 트랜잭션을 감싸므로 그보다 길어야 한다. 짧으면 출고은 커밋됐는데 응답이 500 이 된다(12-14 실측). */
-export const GOODS_ISSUE_IDEMPOTENCY_OPTIONS = { timeout: TRANSACTION_OPTIONS.timeout + 5_000, maxWait: 5_000 };
 
 export interface GoodsIssueCreated {
   detail: GoodsIssueDetail;
@@ -226,11 +224,12 @@ export class GoodsIssueService {
     version: number,
     input: PostIssueRequest,
     actor: LogisticsWriteActor,
+    transact: WriteTransaction<GoodsIssueView>,
     scan?: { lotIds: readonly number[] },
   ): Promise<GoodsIssueView> {
     assertPostRequest(input);
 
-    return this.prisma.$transaction(async (tx) => {
+    return transact(async (tx) => {
       await lockIssueDocumentLifecycle(tx, BigInt(goodsIssueId));
       // ⛔ 헤더를 먼저 «잠근다» — findUnique 로 읽으면 같은 순간의 두 `:post` 가 둘 다
       //    `REGISTERED` 를 보고 잔액을 두 번 깎는다(상태 잠금이 ③번째 겹이다 · §3-8).

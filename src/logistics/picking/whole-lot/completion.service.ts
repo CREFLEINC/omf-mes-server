@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 
 import { recordTerminalWorkerAudit } from '../../../audit/terminal-worker-audit';
 import { ConflictException, ContractException, ERROR_CODE, field } from '../../../common/errors';
+import type { WriteTransaction } from '../../../common/master';
 import { DocumentStateService } from '../../../core/document-state';
 import { InventoryPostingService } from '../../../core/inventory-posting';
 import { NumberingService } from '../../../core/numbering';
@@ -36,8 +37,6 @@ export interface PickingCompletionResult {
 /** 출고 유형 — 지금 PDA 출고 기본값(생산 투입). 화면이 고르지 않는다(plan 설계 세부). */
 const ISSUE_TYPE_PRODUCTION = 'PRODUCTION';
 const TRANSACTION_OPTIONS = { timeout: 30_000, maxWait: 5_000 };
-/** 멱등 기록 트랜잭션 — 출고 완료 트랜잭션을 감싸므로 그보다 길어야 한다. 짧으면 출고 완료은 커밋됐는데 응답이 500 이 된다(12-14 실측). */
-export const COMPLETION_IDEMPOTENCY_OPTIONS = { timeout: TRANSACTION_OPTIONS.timeout + 5_000, maxWait: 5_000 };
 
 /**
  * 통째 지시서 출고 완료(피처 021 R-6 · FR-011~FR-017). 지시서 헤더 `FOR UPDATE` → 이미 완료 → 열림 → 미리보기를 같은 함수로
@@ -65,7 +64,9 @@ export class PickingCompletionService {
     });
   }
 
-  async complete(pickingOrderId: number, body: PickingCompletionBody, actor: LogisticsWriteActor): Promise<PickingCompletionResult> {
+  async complete(
+    pickingOrderId: number, body: PickingCompletionBody, actor: LogisticsWriteActor, transact: WriteTransaction<PickingCompletionResult>,
+  ): Promise<PickingCompletionResult> {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(body.businessDate ?? '') || Number.isNaN(Date.parse(`${body.businessDate}T00:00:00Z`))) {
       throw new ContractException(HttpStatus.BAD_REQUEST, [field('businessDate', ERROR_CODE.INVALID, '영업일(YYYY-MM-DD)이 필요합니다.')]);
     }
@@ -73,7 +74,7 @@ export class PickingCompletionService {
     const head = await this.prisma.picking_order.findUnique({ where: { picking_order_id: pickingOrderId }, select: { warehouse: { select: { plant_id: true } } } });
     // ⛔ 채번은 트랜잭션 «밖»이다(P2024). 못 쓴 번호는 결번이다.
     const goodsIssueNo = head === null ? '' : await this.numbering.next('GOODS_ISSUE', head.warehouse.plant_id, body.businessDate);
-    const goodsIssueId = await this.prisma.$transaction(async (tx) => {
+    const completed = await transact(async (tx) => {
       await lockIssueLifecycle(tx, 'PICKING_ORDER', BigInt(pickingOrderId));
       const order = await lockWholeLotOrder(tx, pickingOrderId);
       await assertNotCompleted(tx, order);
@@ -110,12 +111,12 @@ export class PickingCompletionService {
       if (actor.terminalAudit !== undefined) {
         await recordTerminalWorkerAudit(tx, { actor: actor.terminalAudit, targetTypeCode: 'PICKING_ORDER', targetId: order.picking_order_id, eventTypeCode: 'COMPLETE' });
       }
-      return issueId;
+      return { pickingOrder: await this.picks.detail(tx, order), goodsIssueId: Number(issueId), goodsIssueNo };
     }, TRANSACTION_OPTIONS);
     // 덜 나간 양이 남았고 그사이 재고가 들어왔으면 지시를 한 장 더 낸다(W/O 배포 자재 부족 개편 ⑤).
     const source = await this.prisma.picking_order.findUnique({ where: { picking_order_id: pickingOrderId }, select: { source_document_id: true } });
     if (source !== null) await this.repicks.afterCompletion({ requestId: source.source_document_id, businessDate: body.businessDate, appUserId: actor.appUserId ?? null });
-    return { pickingOrder: await this.picks.detail(this.prisma, { picking_order_id: BigInt(pickingOrderId) }), goodsIssueId: Number(goodsIssueId), goodsIssueNo };
+    return completed;
   }
 
   /**

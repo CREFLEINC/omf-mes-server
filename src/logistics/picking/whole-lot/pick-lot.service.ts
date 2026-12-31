@@ -3,10 +3,10 @@ import { Prisma } from '@prisma/client';
 
 import { recordTerminalWorkerAudit } from '../../../audit/terminal-worker-audit';
 import { ConflictException, ERROR_CODE, field, one } from '../../../common/errors';
+import type { WriteTransaction } from '../../../common/master';
 import { REGRIND_MAX_PCT, regrindLimit, regrindOf } from '../../../core/bom';
 import { InventoryPostingService } from '../../../core/inventory-posting';
 import { releasePickedLines } from '../../../core/material-issue/whole-lot-picks';
-import { PrismaService } from '../../../prisma/prisma.service';
 import { LogisticsWriteActor } from '../../logistics-write-actor';
 import { assertMoments } from '../picking-pick.service';
 import { PickingQueryService } from '../picking-query.service';
@@ -52,14 +52,16 @@ const BLOCK_LABEL: Record<string, string> = {
 @Injectable()
 export class PickLotService {
   constructor(
-    private readonly prisma: PrismaService,
     private readonly posting: InventoryPostingService,
     private readonly queries: PickingQueryService,
   ) {}
 
-  async pickLot(pickingOrderId: number, body: PickingLotPick, actor: LogisticsWriteActor): Promise<PickingOrderDetail & { alreadyPicked: boolean }> {
+  async pickLot(
+    pickingOrderId: number, body: PickingLotPick, actor: LogisticsWriteActor,
+    transact: WriteTransaction<PickingOrderDetail & { alreadyPicked: boolean }>,
+  ): Promise<PickingOrderDetail & { alreadyPicked: boolean }> {
     assertMoments(body);
-    return this.prisma.$transaction(async (tx) => {
+    return transact(async (tx) => {
       const order = await lockWholeLotOrder(tx, pickingOrderId);
       await assertOpen(tx, order);
       // LOT 번호는 공장 안에서 유일하다(uq_lot) — 지시서 창고의 공장.
@@ -79,8 +81,10 @@ export class PickLotService {
     }, TRANSACTION_OPTIONS);
   }
 
-  async unpickLot(pickingOrderId: number, body: PickingLotUnpick, actor: LogisticsWriteActor): Promise<PickingOrderDetail> {
-    return this.prisma.$transaction(async (tx) => {
+  async unpickLot(
+    pickingOrderId: number, body: PickingLotUnpick, actor: LogisticsWriteActor, transact: WriteTransaction<PickingOrderDetail>,
+  ): Promise<PickingOrderDetail> {
+    return transact(async (tx) => {
       const order = await lockWholeLotOrder(tx, pickingOrderId);
       await assertOpen(tx, order);
       const lines = await tx.picking_line.findMany({ where: { picking_order_id: order.picking_order_id, lot_id: BigInt(body.lotId), picked_qty: { gt: 0 } } });

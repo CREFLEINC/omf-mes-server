@@ -9,6 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { expectOnceAfterFailure } from './support/resend-after-failure';
 import { Scene, WholeLotFixture } from './support/whole-lot-fixture';
 
 const PREFIX = `WLP${randomUUID().slice(0, 6)}`;
@@ -58,6 +59,14 @@ describe('생산 창고 LOT 통째 — 집기·집기 취소 (e2e)', () => {
     // FR-008 — 집은 LOT 은 잡아 둔다(가용 0): 이동·조정·다른 출고·다른 지시서 배정이 가져가지 못한다. 창고 재고는 그대로.
     const [row] = await fx.balance(a.lotId);
     expect([row.on_hand_qty.toNumber(), row.available_qty?.toNumber()]).toEqual([100, 0]);
+  });
+
+  it('⭐ 집기·집기 취소 — 저장이 실패하면 그대로이고, 같은 키로 다시 보내면 한 번만 처리한다', async () => {
+    const { a, orderId } = await q1();
+    const [pickKey, unpickKey, occurredAt] = [randomUUID(), randomUUID(), new Date().toISOString()];
+    await expectOnceAfterFailure(prisma, () => fx.pickLot(orderId, a.lotNo).set('Idempotency-Key', pickKey).send({ occurredAt }), 200, () => picked(a.lotId));
+    await expectOnceAfterFailure(prisma, () => fx.unpickLot(orderId, a.lotId).set('Idempotency-Key', unpickKey), 200, () => picked(a.lotId));
+    expect(await picked(a.lotId)).toBe(0);
   });
 
   it('US2-2 같은 LOT 이 위치 둘이면 위치마다 줄 — 스캔 한 번으로 전량', async () => {
