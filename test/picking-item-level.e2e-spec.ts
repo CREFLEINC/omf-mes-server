@@ -165,7 +165,7 @@ describe('품목 단위 피킹 (e2e)', () => {
     expect((await pick(order, lot, 200)).body.lines).toEqual([expect.objectContaining({ pickingLineId: line.pickingLineId, plannedQty: 20, pickedQty: 20 })]);
   });
 
-  it('대차 적재 수량이 있는 자재는 소포장이 있어도 대차마다 나누어 집고, 다시 찍으면 이어서 나눈다', async () => {
+  it('대차 적재 수량이 있는 자재는 소포장이 있어도 대차마다 나누어 집고, 다시 찍으면 덜 찬 대차부터 채운다', async () => {
     await prisma.item.update({ where: { item_id: fx.items.W }, data: { default_production_lot_size: 100, default_lot_storage_uom_id: fx.ids.uom, default_package_uom_id: fx.ids.uom, default_package_count: 10, cart_load_qty: 24 } });
     const lot = await fx.stock(mat, 'W', 100);
     const order = await itemLevelOrder([{ item: 'W', qty: 50 }]);
@@ -174,7 +174,7 @@ describe('품목 단위 피킹 (e2e)', () => {
     const [line] = (await pick(order, lot, 200)).body.lines;
 
     expect(line).toMatchObject({ plannedQty: 50, pickedQty: 50, lotId: Number(lot) });
-    expect(line.pickedLots.map((bag: { qty: number }) => bag.qty)).toEqual([20, 24, 6]);
+    expect(line.pickedLots.map((bag: { qty: number }) => bag.qty)).toEqual([20, 4, 24, 2]);
     expect(await balance(lot)).toEqual({ onHand: 50, picked: 0, available: 50 });
   });
 

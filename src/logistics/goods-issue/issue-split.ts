@@ -211,7 +211,7 @@ export interface BagLot {
   qty_per_package: Prisma.Decimal | null;
 }
 
-export interface Bag { size: Prisma.Decimal; uomId: bigint | null }
+export interface Bag { size: Prisma.Decimal; uomId: bigint | null; cart?: boolean }
 
 /**
  * 피킹 · 출고가 LOT 을 나누는 크기와 그 단위 — 자재 LOT 만(사용자 승인 2026-12-30). 대차로 나르는 품목은 대차 한 대, 아니면 소포장이다.
@@ -220,7 +220,7 @@ export interface Bag { size: Prisma.Decimal; uomId: bigint | null }
 export function bagOf(lot: BagLot | undefined, master: RequestUnit | undefined, uomId: bigint): Bag | null {
   if (lot?.lot_type_code !== MATERIAL_LOT) return null;
   const item = master?.stockUomId === uomId ? master : null;
-  if (item?.cart === true) return { size: item.size, uomId: null };
+  if (item?.cart === true) return { size: item.size, uomId: null, cart: true };
   const fromLot = lot.uom_id === uomId && lot.qty_per_package != null && lot.qty_per_package.greaterThan(0);
   const size = fromLot ? (lot.qty_per_package as Prisma.Decimal) : item?.size ?? null;
   if (size === null || size.equals(1)) return null;

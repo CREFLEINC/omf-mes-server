@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE } from '../../common/errors';
 import { DocumentStateService } from '../document-state';
+import { voidOpenCarts } from './picking-cart';
 import { lockOpenPickings } from './picking-lock';
 import { openQty, transferCoverage } from './planned-stock';
 import { openPickedLines, releasePickedLines } from './whole-lot-picks';
@@ -93,6 +94,7 @@ export async function closePickings(
 ): Promise<void> {
   await lockOpenPickings(tx, [requestId]);
   await releasePickedLines(tx, await openPickedLines(tx, requestId), { lenient: true });
+  await voidOpenCarts(tx, requestId, appUserId);
   await trimPickings(tx, documentState, requestId, appUserId);
 }
 

@@ -13,6 +13,7 @@ import { ISSUED_OUT } from '../../core/material-issue/issued-out';
 import { PickedLine, releasePickedLines } from '../../core/material-issue/whole-lot-picks';
 import { PrismaService } from '../../prisma/prisma.service';
 import { lockMaterialPick } from '../../core/material-issue/picking-lock';
+import { unloadCarts } from './picking-cart';
 import { assertMoments, PickContext } from './picking-pick.service';
 import { PickingQueryService } from './picking-query.service';
 import { PickingLineView } from './picking-view';
@@ -89,6 +90,7 @@ export class PickingUnpickLotsService {
       const releases: PickedLine[] = plan.bags.map((bag) => ({ ...at, lot_id: bag.lotId, picked_qty: bag.qty }));
       if (plan.boxQty !== null) releases.push({ ...at, lot_id: line.lot_id, picked_qty: plan.boxQty });
       await releasePickedLines(tx, releases);
+      await unloadCarts(tx, line.picking_line_id, releases.map((row) => row.lot_id), actorId == null ? null : BigInt(actorId));
       const bagIds = plan.bags.map((bag) => bag.lotId);
       if (bagIds.length > 0) {
         await mergeSplitLotWithin(tx, this.posting, {
