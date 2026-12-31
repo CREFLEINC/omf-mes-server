@@ -10,7 +10,7 @@
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { recordFailure } from './day-errors.mjs';
+import { completePicking, recordFailure } from './day-errors.mjs';
 import { pathTemplate, shiftDate, shiftInstant } from './day-dates.mjs';
 
 const DAY_OFFSET = Number(process.env.LOAD_DAY_OFFSET ?? 0);
@@ -176,9 +176,7 @@ async function pickAndIssue(ctx, tokens, workOrderId, worker) {
       const complete = (token, onConflict) => call('POST', `/logistics/picking-orders/${summary.pickingOrderId}:complete`, {
         as: 'pda', token: pda, worker, onConflict, body: { token, businessDate: ctx.today, occurredAt: nowIso(), confirmUnpicked: true },
       });
-      // 다른 지시서 완료로 목록이 바뀌면(409) 현장처럼 바뀐 목록을 보고 한 번 더 완료한다.
-      const result = await complete(preview.token, 'retryComplete');
-      if (result.counter === 'recompleted') await complete(result.preview.token);
+      await completePicking(preview.token, complete);
     }
   }
 }
