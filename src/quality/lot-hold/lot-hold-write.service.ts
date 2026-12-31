@@ -2,7 +2,7 @@ import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { ConflictException, ContractException, ERROR_CODE, field, one } from '../../common/errors';
-import { assertCodeValues, optional } from '../../common/master';
+import { WriteTransaction, assertCodeValues, optional } from '../../common/master';
 import { assertUpdated } from '../../common/optimistic-lock';
 import { LockedLot, LotHoldActor, LotHoldInput, LotHoldService, LotQualityStatusService, Tx } from '../../core/lot';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -51,7 +51,10 @@ export class LotHoldWriteService {
    * ⭐ 주체는 계정(관리웹) 또는 단말 작업자(POP P-02-14 · 장부 P-52)다. 보류·전이 코어가 둘 다 받는다
    * (`LotHoldActor` · `changedWorkerId`) — 검사 확정의 단말 갈래와 같은 모양이다.
    */
-  async create(body: LotHoldCreate, by: { appUserId: number } | { workerId: bigint }): Promise<LotHoldView[]> {
+  async create(
+    body: LotHoldCreate, by: { appUserId: number } | { workerId: bigint },
+    transact: WriteTransaction<LotHoldView[]> = (work, options) => this.prisma.$transaction(work, options),
+  ): Promise<LotHoldView[]> {
     // (0) 값 목록 대조는 트랜잭션 «밖»이다 — 코드 표를 읽는 커넥션을 업무 tx 가 쥐지 않는다.
     await assertCodeValues(this.prisma, [
       { field: 'reasonCode', value: body.reasonCode, groupCode: HOLD_REASON_GROUP },
@@ -65,7 +68,7 @@ export class LotHoldWriteService {
     const at = new Date();
     const actor: LotHoldActor = 'workerId' in by ? { workerId: by.workerId, at } : { by: BigInt(by.appUserId), at };
 
-    return this.prisma.$transaction(async (tx) => {
+    return transact(async (tx) => {
       // (a) ⭐⭐ 잠금이 먼저다 — 읽고 판정하고 쓰는 사이에 다른 등록·해제가 끼어들면 옛
       //     상태로 판정한다(R-5). 한 문장에 `lot_id` 오름차순이라 교착이 없다.
       const locked = await this.holds.lockLotsWithin(tx, lotIds);

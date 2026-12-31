@@ -4,7 +4,7 @@ import { Prisma } from '@prisma/client';
 import { recordTerminalWorkerAudit } from '../../audit/terminal-worker-audit';
 
 import { ConflictException, ERROR_CODE, field, one } from '../../common/errors';
-import { optional } from '../../common/master';
+import { WriteTransaction, optional } from '../../common/master';
 import { assertUpdated } from '../../common/optimistic-lock';
 import { NumberingService } from '../../core/numbering';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -81,9 +81,12 @@ export class InspectionResultWriteService {
     private readonly oqcResults: OqcLotResultService,
   ) {}
 
-  async create(body: InspectionResultCreate, context: InspectionResultWriteContext): Promise<InspectionResultView> {
+  async create(
+    body: InspectionResultCreate, context: InspectionResultWriteContext,
+    transact: WriteTransaction<InspectionResultView> = (work, options) => this.prisma.$transaction(work, options),
+  ): Promise<InspectionResultView> {
     // 출하 OQC 새 흐름(피처 010) — LOT 매칭·판정만·작성중으로만 선다.
-    const oqc = await this.oqcResults.create(body, context);
+    const oqc = await this.oqcResults.create(body, context, transact);
     if (oqc !== null) return oqc;
     await assertCodes(this.prisma, body.statusCode, body.overallJudgmentCode, body.measurements);
     // 물리 하한이 먼저다 — 여기서 안 막으면 CHECK 위반이 500 으로 나간다(작성중도 그대로 산다).
@@ -135,8 +138,7 @@ export class InspectionResultWriteService {
         ? await this.numbering.next(NUMBERING_DOCUMENT, null, inspectedAt.toISOString().slice(0, 10))
         : '';
 
-    return this.prisma
-      .$transaction(async (tx) => {
+    return transact(async (tx) => {
         if (inbound !== null) await lockInspectionPlanForWrite(tx, body.inspectionRequestId, (body.measurements ?? []).map((row) => row.inspectionItemSpecId), context.version);
         const created = draftResultId !== null
           ? await this.overwriteDraft(tx, draftResultId, { ...body, remarks }, { inspectorId, inspectedAt, confirmedAt: born?.changedAt, context })

@@ -20,7 +20,7 @@ import { TerminalAccess } from '../../auth/terminal-access';
 import { currentTerminal } from '../../auth/terminal-context';
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
-import { runIdempotent, runVersioned } from '../../common/master';
+import { runCreateIdempotent, runIdempotent, runVersioned } from '../../common/master';
 import { ifMatchVersion, setEtag } from '../../common/optimistic-lock';
 import { PagedResponse } from '../../common/pagination';
 import { INBOUND_RECEIPT_LINE_SOURCE, legacyInboundWriteClosed } from '../../core/lot';
@@ -192,7 +192,7 @@ export class LotController {
     };
     // ⛔ `setEtag` 를 부르지 않는다 — 계약이 `:complete` 200 에 ETag 를 선언하지 않았다(I-7 §1-1 ·
     //    I-6 §8-2 와 같은 가름). `version_no` 는 올라가므로 화면은 완료 뒤 `GET` 으로 새 토큰을 받는다(ⓦ).
-    return runIdempotent(this.idempotency, request, HttpStatus.OK, () => this.completes.complete(lotId, body, context));
+    return runCreateIdempotent(this.idempotency, request, HttpStatus.OK, (transact) => this.completes.complete(lotId, body, context, transact));
   }
 
   /**

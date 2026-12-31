@@ -15,6 +15,7 @@ import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { expectOnceAfterFailure, sameKey } from './support/resend-after-failure';
 
 const PREFIX = 'PDAH';
 const OWN_WAREHOUSE_ONLY = '지금 작업 창고에 있는 자재만 보류할 수 있습니다.';
@@ -47,7 +48,7 @@ describe('창고 PDA 의 LOT 보류 (e2e)', () => {
   });
 
   it('창고 PDA 가 자기 창고에 있는 LOT 을 보류하면 LOT 이 검사 대기가 되고 등록 작업자가 남는다', async () => {
-    const response = await hold(pda, lot.mine, { reasonCode: 'DAMAGED', remarks: '상자가 찌그러짐' }).expect(201);
+    const response = await expectOnceAfterFailure(prisma, sameKey(() => hold(pda, lot.mine, { reasonCode: 'DAMAGED', remarks: '상자가 찌그러짐' })), 201);
 
     expect(response.body).toEqual([expect.objectContaining({
       lotId: lot.mine, reasonCode: 'DAMAGED', lotStatusCode: 'INSPECTION_PENDING', heldWorkerNo: worker.worker_no, heldWorkerName: worker.worker_name,
@@ -100,7 +101,7 @@ describe('창고 PDA 의 LOT 보류 (e2e)', () => {
   describe('등록 취소', () => {
     it('건 작업자가 취소하면 LOT 이 정상으로 돌아가고 열린 보류가 남지 않는다', async () => {
       const holdId = await openHoldOf(lot.mine);
-      const response = await cancel(holdId).expect(200);
+      const response = await expectOnceAfterFailure(prisma, sameKey(() => cancel(holdId)), 200);
 
       expect(response.body).toMatchObject({
         lotHoldId: holdId, releaseReasonCode: 'REGISTRATION_CANCELLED', heldWorkerNo: worker.worker_no, releasedWorkerName: worker.worker_name,
