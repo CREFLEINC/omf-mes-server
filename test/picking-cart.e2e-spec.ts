@@ -319,6 +319,31 @@ describe('피킹 대차 (e2e)', () => {
       expect(await labels()).toEqual([[1, 18], [2, 18]]);
     });
 
+    it('⭐ 지시서 둘의 대차를 섞어 스캔해도 번호는 스캔 순서대로고, 출고마다 자기 대차의 LOT · 원장 거래만 갖는다', async () => {
+      const [a, b] = [await orderOf(LOAD * 2), await orderOf(LOAD)];
+      for (const [order, qty] of [[a, LOAD / 2], [a, LOAD / 2], [a, LOAD], [b, LOAD]] as const) await pick(order, await fx.stock(mat, 'X', qty), qty);
+      // LOT 이 둘 실린 대차가 먼저다 — 원장 줄을 줄 번호로만 읽으면 다음 대차의 줄과 섞인다.
+      const scanned = [await cartOf(a, 1), await cartOf(b, 1), await cartOf(a, 2)];
+      const { body } = await issue(scanned.map((cart) => Number(cart.picking_cart_id)));
+
+      const numbers = (body.items as { goodsIssueNo: string }[]).map((item) => item.goodsIssueNo);
+      expect(numbers).toEqual([...numbers].sort());
+      for (const [index, cart] of scanned.entries()) {
+        const { goodsIssueId } = body.items[index] as { goodsIssueId: number };
+        const made = await prisma.goods_issue.findUniqueOrThrow({ where: { goods_issue_id: goodsIssueId }, include: { goods_issue_line: { orderBy: { line_no: 'asc' } } } });
+        expect(made).toMatchObject({ goods_issue_no: numbers[index], source_document_id: cart.picking_order_id, status_code: 'POSTED', in_transit: true });
+        expect(made.goods_issue_line.map((line) => [line.line_no, line.lot_id, line.issue_qty.toNumber()]))
+          .toEqual(cart.picking_cart_lot.map((lot, at) => [at + 1, lot.lot_id, lot.qty.toNumber()]));
+        const posted = await prisma.inventory_transaction.findFirstOrThrow({ where: { transaction_no: numbers[index] }, include: { inventory_transaction_line: { orderBy: { line_no: 'asc' } } } });
+        expect(posted.source_document_id).toBe(made.goods_issue_id);
+        expect(posted.inventory_transaction_line.map((line) => [line.inventory_transaction_line_id, line.lot_id, line.qty.toNumber()]))
+          .toEqual(made.goods_issue_line.map((line) => [line.inventory_transaction_line_id, line.lot_id, line.issue_qty.toNumber()]));
+        expect(await prisma.audit_event.count({ where: { target_type_code: 'GOODS_ISSUE', target_id: made.goods_issue_id, event_type_code: 'CREATE' } })).toBe(1);
+      }
+      const orders = await prisma.picking_order.findMany({ where: { picking_order_id: { in: [a, b] } }, select: { status_code: true } });
+      expect(orders.map((row) => row.status_code)).toEqual(['POSTED', 'POSTED']);
+    });
+
     it('같은 요청을 두 번 보내도 한 번만 나간다', async () => {
       const order = await loadedOrder();
       const key = randomUUID();
