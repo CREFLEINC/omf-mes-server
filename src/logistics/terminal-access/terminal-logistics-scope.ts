@@ -198,6 +198,11 @@ export async function assertTerminalLogisticsScope(
         break;
       }
       await pickOrder(p.pickingOrderId); break;
+    case 'GET /logistics/picking-carts/{pickingCartId}':
+    case 'POST /logistics/picking-carts/{pickingCartId}:close':
+      await check(await prisma.picking_cart.findFirst({
+        where: { picking_cart_id: id(p.pickingCartId), picking_order: { warehouse: { plant_id: plant } } }, select: { picking_cart_id: true },
+      })); break;
     case 'POST /logistics/picking-orders/{pickingOrderId}:pick-item':
     case 'POST /logistics/picking-orders/{pickingOrderId}:pick-lot':
     case 'POST /logistics/picking-orders/{pickingOrderId}:unpick-lot':

@@ -14,6 +14,7 @@ import { closePickings } from '../src/core/material-issue/request-lifecycle';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { ItemKey } from './support/material-issue-fixture';
 import { Place, ReplenishmentFixture } from './support/replenishment-fixture';
+import { contractValidator } from './support/wip-lot-fixture';
 
 const PREFIX = `PCT${randomUUID().slice(0, 6)}`;
 const WORKER_NO = `${PREFIX}-WK`;
@@ -157,6 +158,49 @@ describe('피킹 대차 (e2e)', () => {
     expect(await carts(other)).toEqual([{ no: 1, load: LOAD, lots: [18] }]);
   });
 
+  describe('조회와 마감', () => {
+    it('덜 찬 대차를 마감하면 라벨을 찍을 수 있고, 다시 눌러도 그대로다', async () => {
+      const lot = await fx.stock(mat, 'X', 50);
+      const order = await orderOf(36);
+      await pick(order, lot, 7);
+      expect((await get(order, 1)).body).toMatchObject({ closed: false, printable: false });
+
+      for (let times = 0; times < 2; times += 1) expect((await close(order, 1)).body).toMatchObject({ closed: true, printable: true, qty: 7 });
+      expect(await prisma.audit_event.count({ where: { target_type_code: 'PICKING_CART', target_id: (await cartOf(order, 1)).picking_cart_id, event_type_code: 'CLOSE' } })).toBe(1);
+    });
+
+    it('실은 자재가 없는 대차는 마감하지 않는다', async () => {
+      const lot = await fx.stock(mat, 'X', 50);
+      const order = await orderOf(18);
+      await pick(order, lot, 5);
+      await unpick(order, await lotIdsOf(order, 1));
+      expect((await close(order, 1, 409)).body).toMatchObject({ code: 'STATE_LOCKED', message: '실은 자재가 없는 대차입니다.' });
+    });
+
+    it('대차 조회는 실은 LOT · 나가는 창고 · 도착 위치를 주고, 다른 공장 단말은 못 읽는다', async () => {
+      const lot = await fx.stock(mat, 'X', 18);
+      const order = await orderOf(18);
+      await pick(order, lot, 18);
+
+      const { body } = await get(order, 1);
+      expect(body).toMatchObject({
+        cartNo: 1, statusCode: 'READY', printable: true, closed: false, qty: 18, cartLoadQty: LOAD, lots: [{ lotId: Number(lot), qty: 18 }],
+        sourceWarehouse: { warehouseId: Number(mat.warehouseId) }, labelIssue: null, goodsIssueId: null,
+      });
+      expect(body.destination.warehouseCode).toBe(`${PREFIX}-PROD${body.sourceWarehouse.warehouseCode.slice(`${PREFIX}-MAT`.length)}`);
+      const validate = contractValidator('logistics-01자재창고.json', 'GET /logistics/picking-carts/{pickingCartId}');
+      expect(validate(body) ? [] : validate.errors).toEqual([]);
+      const plant = await fx.plant(`F${seq}`);
+      const foreign = await terminalToken(`F${seq}`, (await fx.warehouse(plant, `FW${seq}`)).warehouseId, 'MOBILE', plant);
+      await get(order, 1, foreign, 401);
+    });
+  });
+
+  const close = async (order: bigint, no: number, status = 200) => send(`picking-carts/${(await cartOf(order, no)).picking_cart_id}:close`, {}).expect(status);
+
+  const get = async (order: bigint, no: number, token = pda, status = 200) =>
+    request(app.getHttpServer()).get(`/api/logistics/picking-carts/${(await cartOf(order, no)).picking_cart_id}`).set('Authorization', `Bearer ${token}`).expect(status);
+
   /** 대차 번호 순 — 실은 수량(집은 순서)과 못 쓰게 된 이유. */
   async function carts(order: bigint) {
     const rows = await prisma.picking_cart.findMany({
@@ -219,12 +263,12 @@ describe('피킹 대차 (e2e)', () => {
     await send(`picking-orders/${order}/lines/${lineId}:unpick-lots`, { ...moments(), lotIds: lotIds.map(Number) }).expect(200);
   }
 
-  async function terminalToken(code: string, warehouseId: bigint): Promise<string> {
+  async function terminalToken(code: string, warehouseId: bigint, type = 'MOBILE', plantId = fx.ids.p1): Promise<string> {
     const terminal = await prisma.terminal.create({
-      data: { terminal_code: `${PREFIX}-${code}`, plant_id: fx.ids.p1, terminal_type_code: 'MOBILE', status_code: 'RUNNING', warehouse_id: warehouseId },
+      data: { terminal_code: `${PREFIX}-${code}`, plant_id: plantId, terminal_type_code: type, status_code: 'RUNNING', warehouse_id: warehouseId },
     });
     return app.get(JwtService).sign({
-      sub: Number(terminal.terminal_id), typ: 'terminal', tv: terminal.token_version, terminalCode: terminal.terminal_code, plantId: Number(fx.ids.p1),
+      sub: Number(terminal.terminal_id), typ: 'terminal', tv: terminal.token_version, terminalCode: terminal.terminal_code, plantId: Number(plantId),
     });
   }
 });

@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client';
 
-import { PICKING_CART_TARGET } from '../../core/material-issue/picking-cart';
+import { CART_PRINTED } from '../../core/material-issue/picking-cart';
 import { bagPieces } from '../goods-issue/issue-split';
 
 type Tx = Prisma.TransactionClient;
@@ -38,11 +38,6 @@ export async function openCarts(tx: Tx, owner: CartOwner): Promise<{ cartId: big
   return rows.map((row) => ({ cartId: row.picking_cart_id, room: new Prisma.Decimal(row.room) }));
 }
 
-/** 라벨을 찍은 대차(별칭 `c`) — 실패로 보고된 인쇄는 뺀다. */
-export const CART_PRINTED = Prisma.sql`EXISTS (
-  SELECT 1 FROM app.document_issue_log d
-   WHERE d.target_type_code = ${PICKING_CART_TARGET} AND d.target_id = c.picking_cart_id AND d.print_outcome_code IS DISTINCT FROM 'FAILED')`;
-
 /** 덜 찬 대차의 빈자리부터 채우고 나머지를 새 대차로 나눈다 — 18개 싣는 대차에 11개가 있을 때 25개를 집으면 7 · 18. */
 export function cartPieces(qty: Prisma.Decimal, open: readonly { cartId: bigint; room: Prisma.Decimal }[], loadQty: Prisma.Decimal): CartPiece[] {
   const pieces: CartPiece[] = [];
@@ -62,6 +57,8 @@ export async function loadCarts(
 ): Promise<void> {
   const fresh = pieces.filter((piece) => piece.cartId === null).length;
   const made = await newCarts(tx, owner, load, fresh);
+  const filled = pieces.flatMap((piece) => piece.cartId ?? []);
+  if (filled.length > 0) await tx.picking_cart.updateMany({ where: { picking_cart_id: { in: filled } }, data: { updated_at: new Date(), updated_by: load.createdBy } });
   await tx.picking_cart_lot.createMany({
     data: pieces.map((piece) => ({
       picking_cart_id: piece.cartId ?? (made.shift() as bigint), lot_id: piece.lotId, picking_line_id: load.pickingLineId, qty: piece.qty,
