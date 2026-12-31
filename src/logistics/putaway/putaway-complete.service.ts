@@ -2,7 +2,7 @@ import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { ConflictException, ContractException, ERROR_CODE, field, one } from '../../common/errors';
-import { assertCodeValues, assertWorkerNoExists } from '../../common/master';
+import { type WriteTransaction, assertCodeValues, assertWorkerNoExists } from '../../common/master';
 import { DocumentStateService } from '../../core/document-state';
 import { InventoryPostingService } from '../../core/inventory-posting';
 // ⛔ `index.ts` 가 재수출하지 않는다 — 코어를 한 줄도 안 고친다(피킹 선례).
@@ -63,6 +63,7 @@ export class PutawayCompleteService {
 
   async complete(
     putawayTaskId: number, body: PutawayTaskComplete, context: PutawayCompleteContext, mode: PutawayMode,
+    transact: WriteTransaction<PutawayTaskView & { movedQty: number }> = (work, options) => this.prisma.$transaction(work, options),
   ): Promise<PutawayTaskView & { movedQty: number }> {
     await assertWorkerNoExists(this.prisma, context.workerNo);
     if (mode === 'TEMPORARY') {
@@ -71,7 +72,7 @@ export class PutawayCompleteService {
       await assertCodeValues(this.prisma, [{ field: 'reasonCode', value, groupCode: TEMPORARY_REASON_GROUP }]);
       assertReason(body);
     }
-    return this.prisma.$transaction((tx) => this.commit(tx, putawayTaskId, body, context, mode));
+    return transact((tx) => this.commit(tx, putawayTaskId, body, context, mode));
   }
 
   private async commit(

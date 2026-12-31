@@ -2,7 +2,7 @@ import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { ConflictException, ContractException, ERROR_CODE, ErrorItem, field, one } from '../../common/errors';
-import { assertWorkerNoExists } from '../../common/master';
+import { type WriteTransaction, assertWorkerNoExists } from '../../common/master';
 import { assertUpdated } from '../../common/optimistic-lock';
 import { DocumentStateService } from '../../core/document-state';
 import { moveLotsToPlantWithin } from '../../core/lot';
@@ -73,7 +73,7 @@ export class TransferArriveService {
   ) {}
 
   async arrive(
-    stockTransferId: number, body: StockTransferArrive, context: ArriveContext,
+    stockTransferId: number, body: StockTransferArrive, context: ArriveContext, transact: WriteTransaction<StockTransferDetail>,
   ): Promise<StockTransferDetail> {
     // 관리웹(계정 세션)은 사번이 없다 — 행위자는 계정이다. 사번을 실었으면 단말과 같이 실재를 본다.
     const bySession = (context.actor?.appUserId ?? context.appUserId) !== undefined;
@@ -85,7 +85,7 @@ export class TransferArriveService {
     const inspections = await this.arrivalIqc.plan(stockTransferId, body);
     // 반송의 도착이면 보낸 공장에 세울 「돌아온 불량」 부적합의 번호도 같이 받는다.
     const returnedNo = await this.returnedDefect.plan(stockTransferId, body.businessDate);
-    return this.prisma.$transaction((tx) => this.commit(tx, stockTransferId, body, context, inspections, returnedNo));
+    return transact((tx) => this.commit(tx, stockTransferId, body, context, inspections, returnedNo));
   }
 
   /**

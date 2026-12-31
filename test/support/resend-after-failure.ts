@@ -7,7 +7,7 @@ const TABLES = [
   'inventory.inventory_transaction', 'inventory.inventory_adjustment', 'inventory.stock_direct_registration', 'logistics.goods_issue',
   'logistics.goods_receipt', 'logistics.material_issue_request', 'logistics.picking_line', 'logistics.recycle_entry', 'logistics.shipment',
   'logistics.stock_transfer', 'logistics.purchase_order', 'logistics.shipment_request', 'logistics.inbound_variance',
-  'planning.production_plan', 'production.work_order', 'production.precheck_decision', 'quality.defect_record',
+  'logistics.shopfloor_receipt', 'planning.production_plan', 'production.production_result', 'production.material_consumption', 'production.work_order', 'production.precheck_decision', 'quality.defect_record',
   'quality.inspection_request', 'trace.lot', 'app.approval_request', 'integration.integration_message',
 ];
 

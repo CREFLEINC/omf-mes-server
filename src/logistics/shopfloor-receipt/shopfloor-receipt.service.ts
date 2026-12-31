@@ -2,7 +2,7 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { ContractException, ERROR_CODE, ErrorItem, field, one } from '../../common/errors';
-import { PUTAWAY_STAGING, assertCodeValues, assertWorkerNoPresent } from '../../common/master';
+import { PUTAWAY_STAGING, type WriteTransaction, assertCodeValues, assertWorkerNoPresent } from '../../common/master';
 import { InventoryPostingService } from '../../core/inventory-posting';
 import { NumberingService } from '../../core/numbering';
 import { RepickService } from '../material-issue-request/repick.service';
@@ -75,16 +75,20 @@ export class ShopfloorReceiptService {
     input: ShopfloorReceiptCreate,
     actorOrUser: LogisticsWriteActor | number,
     workerNo: string | undefined,
+    transact?: WriteTransaction<ShopfloorReceiptDetail>,
   ): Promise<ShopfloorReceiptDetail> {
     const actor: LogisticsWriteActor = typeof actorOrUser === 'number' ? { appUserId: actorOrUser } : actorOrUser;
     assertWorkerNoPresent(workerNo);
-    return this.receive(input, actor);
+    return this.receive(input, actor, {}, transact);
   }
 
   /**
    * 수령 한 건 — 모바일(`M-01-09`)·웹 개별·일괄(W-02-12 · 피처 004)이 같은 함수를 탄다. 사번 헤더는 단말 경로만 본다.
    */
-  async receive(input: ShopfloorReceiptCreate, actor: LogisticsWriteActor, options: ReceiveOptions = {}): Promise<ShopfloorReceiptDetail> {
+  async receive(
+    input: ShopfloorReceiptCreate, actor: LogisticsWriteActor, options: ReceiveOptions = {},
+    transact: WriteTransaction<ShopfloorReceiptDetail> = (work, options) => this.prisma.$transaction(work, options),
+  ): Promise<ShopfloorReceiptDetail> {
     const plantId = await this.assertCreatable(input, options);
     const designations = await planLinePutaway(this.prisma, input);
     const putawayNos = await this.putawayNumbers(input, plantId);
@@ -92,7 +96,7 @@ export class ShopfloorReceiptService {
     //    둘 쥐어 풀 고갈 시 `P2024` 로 죽는다(I-2 R-2 · `material-issue-request.service.ts:62`
     //    그대로). 결번은 허용한다. 기간 축은 클라이언트가 준 `businessDate` 그대로다(C-8).
     const no = await this.numbering.next('SHOPFLOOR_RECEIPT', plantId, input.businessDate);
-    const detail = await this.prisma.$transaction((tx) => this.write(tx, input, no, actor, options, putawayNos, designations));
+    const detail = await transact((tx) => this.write(tx, input, no, actor, options, putawayNos, designations));
     // 창고 보충 수령(W/O 없음) — 생산 창고에 들어왔으면 덜 집은 배포 요청에 피킹 지시를 다시 낸다(W/O 배포 자재 부족 개편 ⑤).
     if (input.workOrderId == null && input.destinationLocationId != null) {
       await this.repicks.afterArrival({

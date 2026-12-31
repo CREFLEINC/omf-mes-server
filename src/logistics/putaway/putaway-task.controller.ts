@@ -7,7 +7,7 @@ import type { Request, Response } from 'express';
 
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
-import { runIdempotent } from '../../common/master';
+import { runCreateIdempotent } from '../../common/master';
 import { ifMatchVersion, setEtag } from '../../common/optimistic-lock';
 import { PagedResponse } from '../../common/pagination';
 import { assertTerminalLogisticsScope } from '../terminal-access/terminal-logistics-scope';
@@ -55,10 +55,10 @@ export class PutawayTaskController {
   complete(
     @Req() request: Request, @Param('putawayTaskId', ParseIntPipe) putawayTaskId: number,
     @Body() body: PutawayTaskComplete,
-  ): Promise<PutawayTaskView> {
-    return runIdempotent(this.idempotency, request, HttpStatus.OK, () =>
+  ): Promise<PutawayTaskView & { movedQty: number }> {
+    return runCreateIdempotent(this.idempotency, request, HttpStatus.OK, (transact) =>
       this.completes.complete(putawayTaskId, body,
-        contextOf(request, 'POST /logistics/putaway-tasks/{putawayTaskId}:complete'), 'NORMAL'),
+        contextOf(request, 'POST /logistics/putaway-tasks/{putawayTaskId}:complete'), 'NORMAL', transact),
     );
   }
 
@@ -70,10 +70,10 @@ export class PutawayTaskController {
   completeTemporary(
     @Req() request: Request, @Param('putawayTaskId', ParseIntPipe) putawayTaskId: number,
     @Body() body: PutawayTaskComplete,
-  ): Promise<PutawayTaskView> {
-    return runIdempotent(this.idempotency, request, HttpStatus.OK, () =>
+  ): Promise<PutawayTaskView & { movedQty: number }> {
+    return runCreateIdempotent(this.idempotency, request, HttpStatus.OK, (transact) =>
       this.completes.complete(putawayTaskId, body,
-        contextOf(request, 'POST /logistics/putaway-tasks/{putawayTaskId}:complete-temporary'), 'TEMPORARY'),
+        contextOf(request, 'POST /logistics/putaway-tasks/{putawayTaskId}:complete-temporary'), 'TEMPORARY', transact),
     );
   }
 }

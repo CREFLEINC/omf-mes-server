@@ -6,7 +6,7 @@ import { TerminalAccess } from '../../auth/terminal-access';
 import { currentTerminal } from '../../auth/terminal-context';
 import { Contract } from '../../common/contract';
 import { FAMILY_CONFLICT_CODE, IdempotencyService } from '../../common/idempotency';
-import { runIdempotent } from '../../common/master';
+import { runCreateIdempotent, runIdempotent } from '../../common/master';
 import type { PagedResponse } from '../../common/pagination';
 import { assertTerminalProductionScope } from '../terminal-access/terminal-production-scope';
 import { assertTerminalWorkOrderReadScope } from '../terminal-access/terminal-work-order-read-scope';
@@ -62,7 +62,7 @@ export class MaterialConsumptionController {
   @TerminalAccess(['POP', 'MOBILE'], assertTerminalProductionScope)
   create(@Req() request: Request, @Body() body: MaterialConsumptionCreate): Promise<MaterialConsumptionView> {
     const context = contextOf(request, CREATE);
-    return runIdempotent(this.idempotency, request, HttpStatus.CREATED, () => this.consumptions.create(body, context), FAMILY_CONFLICT_CODE);
+    return runCreateIdempotent(this.idempotency, request, HttpStatus.CREATED, (transact) => this.consumptions.create(body, context, transact), FAMILY_CONFLICT_CODE);
   }
 
   /** 투입 취소(#479) — 원 투입은 취소됨, 취소 기록을 덧붙인다. 오프라인 대상이라 멱등 키 필수(등록과 같다). */

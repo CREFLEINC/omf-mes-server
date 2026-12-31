@@ -30,6 +30,7 @@ import { PrismaService } from '../src/prisma/prisma.service';
 import { WorkOrderFinalizeService } from '../src/production/work-order/work-order-finalize.service';
 import { deleteIssuesByPrefix, ensureIssuedToWorkOrder } from './support/work-order-issue';
 import { preIssueLots } from './support/pre-issued-lots';
+import { expectOnceAfterFailure } from './support/resend-after-failure';
 
 const LOGIN_ID = 'e2e-pr-probe';
 const NOPERM_ID = 'e2e-pr-noperm';
@@ -332,13 +333,11 @@ describe('생산 실적 조회 · LOT 생명주기 이력 (e2e)', () => {
       expect(await prisma.production_result_lot_allocation.count({ where: { lot_id: waitingSlotId } })).toBe(2);
     });
 
-    it('등록 — 같은 멱등키 재전송이 행을 두 벌 만들지 않는다', async () => {
+    it('⭐ 등록 — 저장이 실패하면 아무것도 안 남고, 같은 키로 다시 보내면 한 번만 등록한다', async () => {
       const key = randomUUID();
 
-      const first = await register(resultBody({ goodQty: 4 }), { key }).expect(201);
-      const again = await register(resultBody({ goodQty: 4 }), { key }).expect(201);
+      await expectOnceAfterFailure(prisma, () => register(resultBody({ goodQty: 4 }), { key }), 201);
 
-      expect(again.body.productionResultId).toBe(first.body.productionResultId);
       // 헤더 값을 도메인 표에 그대로 담는다 — 멱등 기록이 만료된 뒤의 재전송을 이 UNIQUE 가 막는다(§4-4).
       expect(await prisma.production_result.count({ where: { idempotency_key: key } })).toBe(1);
     });
