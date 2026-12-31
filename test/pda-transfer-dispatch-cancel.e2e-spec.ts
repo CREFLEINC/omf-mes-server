@@ -18,6 +18,7 @@ import { seedRoute } from './approval-request.fixture';
 import { ItemKey } from './support/material-issue-fixture';
 import { Place, ReplenishmentFixture } from './support/replenishment-fixture';
 import { contractValidator } from './support/wip-lot-fixture';
+import { expectOnceAfterFailure, sameKey } from './support/resend-after-failure';
 
 const PREFIX = `TDC${randomUUID().slice(0, 6)}`;
 const DAY = '2026-11-05';
@@ -146,7 +147,7 @@ describe('받기 전 재고 이동 반출 취소 (e2e)', () => {
     await cancel(sent, 'GEN', sent.versionNo + 7).expect(409);
     expect(await stockOf(sent.lotId)).toEqual(['GEN2 IN_TRANSIT 5']);
 
-    const done = await cancel(sent, 'GEN').expect(200);
+    const done = await expectOnceAfterFailure(prisma, sameKey(() => cancel(sent, 'GEN')), 200);
     expect(done.body).toMatchObject({ stockTransferId: sent.id, statusCode: 'CANCELLED', receivedAt: null, versionNo: sent.versionNo + 1 });
     const validate = contractValidator('logistics-01자재창고.json', CANCEL);
     expect(validate(done.body)).toBe(true);

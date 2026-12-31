@@ -65,8 +65,8 @@ export class ShopfloorReceiptQueryService {
   }
 
   /** 없으면 404(계약 선언). 라인은 두 벌 — 바깥과 `shopfloorReceipt.lines` 가 같은 배열(§4-3). */
-  async get(shopfloorReceiptId: number): Promise<ShopfloorReceiptDetail> {
-    const row = await this.prisma.shopfloor_receipt.findUnique({
+  async get(shopfloorReceiptId: number, db: Prisma.TransactionClient = this.prisma): Promise<ShopfloorReceiptDetail> {
+    const row = await db.shopfloor_receipt.findUnique({
       where: { shopfloor_receipt_id: shopfloorReceiptId },
       include: SHOPFLOOR_RECEIPT_INCLUDE,
     });

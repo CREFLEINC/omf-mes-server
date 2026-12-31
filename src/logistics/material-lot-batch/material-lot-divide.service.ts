@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 
 import { recordTerminalWorkerAudit } from '../../audit/terminal-worker-audit';
 import { ContractException } from '../../common/errors';
+import { WriteTransaction } from '../../common/master';
 import { divideMaterialLotWithin, type MaterialLotBatchActor } from '../../core/lot';
 import { PrismaService } from '../../prisma/prisma.service';
 import { isDuplicateLotNo } from '../../trace/lot/lot-rules';
@@ -26,7 +27,9 @@ const AUDIT_EVENT = 'MATERIAL_LOT_DIVIDED';
 export class MaterialLotDivideService {
   constructor(private readonly prisma: PrismaService, private readonly tabs: MaterialLotTabService) {}
 
-  async divide(lotId: number, body: MaterialLotDivide, actor: MaterialLotWriteActor): Promise<{ items: MaterialLotTabRowView[] }> {
+  async divide(
+    lotId: number, body: MaterialLotDivide, actor: MaterialLotWriteActor, transact: WriteTransaction<{ items: MaterialLotTabRowView[] }>,
+  ): Promise<{ items: MaterialLotTabRowView[] }> {
     const lot = await this.prisma.lot.findUnique({ where: { lot_id: lotId }, select: { plant_id: true } });
     if (lot === null) throw new NotFoundException('없는 LOT 입니다.');
     const businessDate = await this.tabs.plantToday(Number(lot.plant_id));
@@ -35,7 +38,7 @@ export class MaterialLotDivideService {
       : { channel: 'POP', workerId: actor.workerId, terminalAudit: actor.terminalAudit };
     for (let attempt = 1; ; attempt += 1) {
       try {
-        const lotIds = await this.prisma.$transaction(async (tx) => {
+        return await transact(async (tx) => {
           const divided = await divideMaterialLotWithin(tx, BigInt(lotId), { lotQty: body.lotQty, businessDate }, batchActor);
           const pieces = await tx.lot.findMany({ where: { lot_id: { in: divided.lotIds } }, select: { lot_id: true, lot_no: true } });
           const noOf = new Map(pieces.map((piece) => [piece.lot_id, piece.lot_no]));
@@ -51,9 +54,8 @@ export class MaterialLotDivideService {
           if (actor.terminalAudit !== undefined) {
             await recordTerminalWorkerAudit(tx, { actor: actor.terminalAudit, targetTypeCode: 'LOT', targetId: BigInt(lotId), eventTypeCode: AUDIT_EVENT });
           }
-          return divided.lotIds;
+          return { items: await this.tabs.lotRows(divided.lotIds, tx) };
         }, { timeout: 20_000 });
-        return { items: await this.tabs.lotRows(lotIds) };
       } catch (error) {
         if (!isDuplicateLotNo(error)) throw error;
         if (attempt >= NUMBER_RETRY) {

@@ -15,6 +15,7 @@ import { TOKEN_TYPE } from '../src/auth/session-resolver.service';
 import { PERMISSIONS } from '../src/common/permissions/permissions';
 import { reviseMaterialLotWithin } from '../src/core/lot';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { expectOnceAfterFailure, sameKey } from './support/resend-after-failure';
 
 const PREFIX = 'E14RV';
 const TZ = 'Asia/Ho_Chi_Minh';
@@ -78,7 +79,7 @@ describe('피처 014 S4 — 출력 전 자재 관리 LOT 수정 (e2e)', () => {
   it('US3-1 Q6 100 → 80·패키징 8×10: 같은 LOT, 번호 수량 자리 80·새 일련, 감사 기록(옛·새 번호)', async () => {
     expect(lots.map((lot) => lot.lotQty)).toEqual([100, 100, 100, 100]);
     const target = lots[0];
-    const response = await popPost(revisePath(target.lotId)).send({ qty: 80, package: pack(8, 10) }).expect(200);
+    const response = await expectOnceAfterFailure(prisma, sameKey(() => popPost(revisePath(target.lotId)).send({ qty: 80, package: pack(8, 10) })), 200);
     expect(response.body).toMatchObject({
       lotId: target.lotId, lotNo: `${PREFIX}-A|80|${YYMMDD}|${PREFIX}-S|0001`, lotQty: 80,
       package: { uomId: Number(ids.box), count: 8, qtyPerPackage: 10 }, creationModeCode: 'AUTO', lifecycleStatusCode: 'WAITING',

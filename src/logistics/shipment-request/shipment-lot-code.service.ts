@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 
 import { recordTerminalWorkerAudit } from '../../audit/terminal-worker-audit';
 import { ConflictException, ERROR_CODE, field, one } from '../../common/errors';
-import { PrismaService } from '../../prisma/prisma.service';
+import { WriteTransaction } from '../../common/master';
 import type { LogisticsWriteActor } from '../logistics-write-actor';
 import { ShipmentRequestQueryService } from './shipment-request-query.service';
 import { ShipmentRequestLotView } from './shipment-request-view';
@@ -23,16 +23,17 @@ export interface ShipmentLotManagementCode {
 @Injectable()
 export class ShipmentLotCodeService {
   constructor(
-    private readonly prisma: PrismaService,
     private readonly queries: ShipmentRequestQueryService,
   ) {}
 
-  async save(shipmentRequestLotId: number, body: ShipmentLotManagementCode, actor: LogisticsWriteActor): Promise<ShipmentRequestLotView> {
+  async save(
+    shipmentRequestLotId: number, body: ShipmentLotManagementCode, actor: LogisticsWriteActor, transact: WriteTransaction<ShipmentRequestLotView>,
+  ): Promise<ShipmentRequestLotView> {
     const code = body.managementCode === null || body.managementCode.trim() === '' ? null : body.managementCode.trim();
     if (code !== null && code.length > MANAGEMENT_CODE_MAX) {
       throw one(field('managementCode', ERROR_CODE.RANGE, `${MANAGEMENT_CODE_MAX}자까지 넣을 수 있습니다.`));
     }
-    const requestId = await this.prisma.$transaction(async (tx) => {
+    return transact(async (tx) => {
       const [lot] = await tx.$queryRaw<{ status_code: string; shipment_request_id: bigint }[]>`
         SELECT srl.status_code, l.shipment_request_id
           FROM logistics.shipment_request_lot srl
@@ -60,11 +61,10 @@ export class ShipmentLotCodeService {
           actor: actor.terminalAudit, targetTypeCode: 'SHIPMENT_REQUEST_LOT', targetId: BigInt(shipmentRequestLotId), eventTypeCode: 'MANAGEMENT_CODE',
         });
       }
-      return lot.shipment_request_id;
+      const detail = await this.queries.getWithin(tx, lot.shipment_request_id);
+      const view = (detail.lines ?? []).flatMap((line) => line.lots).find((lot) => lot.shipmentRequestLotId === shipmentRequestLotId);
+      if (view === undefined) throw new Error('저장한 피킹 LOT 을 다시 읽지 못했다');
+      return view;
     });
-    const detail = await this.queries.get(Number(requestId));
-    const view = (detail.lines ?? []).flatMap((line) => line.lots).find((lot) => lot.shipmentRequestLotId === shipmentRequestLotId);
-    if (view === undefined) throw new Error('저장한 피킹 LOT 을 다시 읽지 못했다');
-    return view;
   }
 }

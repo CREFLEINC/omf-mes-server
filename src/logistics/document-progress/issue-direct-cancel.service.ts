@@ -2,8 +2,8 @@ import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 
 import { recordTerminalWorkerAudit, TerminalWorkerAuditActor } from '../../audit/terminal-worker-audit';
 import { ContractException, ERROR_CODE } from '../../common/errors';
+import { WriteTransaction } from '../../common/master';
 import { DocumentStateService } from '../../core/document-state';
-import { PrismaService } from '../../prisma/prisma.service';
 import { lockCancelledIssuePicking, restoreCancelledIssue } from '../goods-issue/issue-cancel-restore';
 import { lockIssueDocumentLifecycle } from '../goods-issue/issue-lifecycle-lock';
 import { CancelEligibilityService, IN_TRANSIT_RESOLVED_MESSAGE, RECEIVED_MESSAGE } from './cancel-eligibility.service';
@@ -37,18 +37,19 @@ const blocked = (code: string, message: string): ContractException =>
 @Injectable()
 export class IssueDirectCancelService {
   constructor(
-    private readonly prisma: PrismaService,
     private readonly requests: DocumentCancelService,
     private readonly executes: DocumentCancelExecuteService,
     private readonly documentState: DocumentStateService,
     private readonly eligibility: CancelEligibilityService,
   ) {}
 
-  async cancel(goodsIssueId: bigint, reason: string, actor: TerminalWorkerAuditActor): Promise<GoodsIssueCancelResult> {
+  async cancel(
+    goodsIssueId: bigint, reason: string, actor: TerminalWorkerAuditActor, transact: WriteTransaction<GoodsIssueCancelResult>,
+  ): Promise<GoodsIssueCancelResult> {
     const cancelledAt = new Date();
     const mapping = DOCUMENT_TYPES[TYPE];
 
-    return this.prisma.$transaction(async (tx) => {
+    return transact(async (tx) => {
       await lockIssueDocumentLifecycle(tx, goodsIssueId);
       const locked = await this.requests.lockDocument(tx, TYPE, goodsIssueId);
       if (locked === undefined) throw new NotFoundException('없는 출고입니다.');

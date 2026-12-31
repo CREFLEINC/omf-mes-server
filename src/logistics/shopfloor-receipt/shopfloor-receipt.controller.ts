@@ -17,7 +17,7 @@ import type { Request } from 'express';
 
 import { Contract } from '../../common/contract';
 import { IdempotencyService } from '../../common/idempotency';
-import { runCreateIdempotent, runIdempotent } from '../../common/master';
+import { runCreateIdempotent } from '../../common/master';
 import { PagedResponse } from '../../common/pagination';
 import { assertTerminalLogisticsScope } from '../terminal-access/terminal-logistics-scope';
 import {
@@ -93,6 +93,6 @@ export class ShopfloorReceiptController {
     @Body() body: ShopfloorReceiptCancel,
   ): Promise<ShopfloorReceiptDetail> {
     const actor = logisticsWriteActorOf(request, 'POST /logistics/shopfloor-receipts/{shopfloorReceiptId}:cancel');
-    return runIdempotent(this.idempotency, request, HttpStatus.OK, () => this.cancels.cancel(shopfloorReceiptId, body, actor));
+    return runCreateIdempotent(this.idempotency, request, HttpStatus.OK, (transact) => this.cancels.cancel(shopfloorReceiptId, body, actor, transact));
   }
 }

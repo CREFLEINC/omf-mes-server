@@ -5,7 +5,7 @@ import { TerminalAccess } from '../../auth/terminal-access';
 import { Contract } from '../../common/contract';
 import { ContractException, ERROR_CODE } from '../../common/errors';
 import { IdempotencyService } from '../../common/idempotency';
-import { runIdempotent } from '../../common/master';
+import { runCreateIdempotent } from '../../common/master';
 import { logisticsWriteActorOf } from '../logistics-write-actor';
 import { assertTerminalLogisticsScope } from '../terminal-access/terminal-logistics-scope';
 import { StockTransferView } from './stock-transfer-view';
@@ -38,8 +38,8 @@ export class TransferDispatchCancelController {
       ]);
     }
     const terminalActor = actor.terminalAudit;
-    return runIdempotent(this.idempotency, request, HttpStatus.OK, () =>
-      this.cancels.cancel(BigInt(stockTransferId), body.versionNo, body.cancelReason, terminalActor),
+    return runCreateIdempotent(this.idempotency, request, HttpStatus.OK, (transact) =>
+      this.cancels.cancel(BigInt(stockTransferId), body.versionNo, body.cancelReason, terminalActor, transact),
     );
   }
 }

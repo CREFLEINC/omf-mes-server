@@ -155,33 +155,33 @@ export class MaterialLotTabService {
   }
 
   /** LOT 하나의 화면 행 — 번호 스캔 찾기가 쓴다. */
-  async lotRow(lotId: bigint): Promise<MaterialLotTabRowView> {
-    return (await this.lotRows([lotId]))[0];
+  async lotRow(lotId: bigint, db: Prisma.TransactionClient = this.prisma): Promise<MaterialLotTabRowView> {
+    return (await this.lotRows([lotId], db))[0];
   }
 
   /** LOT 여럿의 화면 행 — 준 차례 그대로이고 `seq` 는 그 차례다. 나누기 응답이 쓴다. */
-  async lotRows(lotIds: readonly bigint[]): Promise<MaterialLotTabRowView[]> {
-    const rows = await this.prisma.$queryRaw<TabIdRow[]>`
+  async lotRows(lotIds: readonly bigint[], db: Prisma.TransactionClient = this.prisma): Promise<MaterialLotTabRowView[]> {
+    const rows = await db.$queryRaw<TabIdRow[]>`
       SELECT l.lot_id,
              (SELECT max(h.changed_at) FROM trace.lot_lifecycle_history h WHERE h.lot_id = l.lot_id AND h.to_lifecycle_status_code = 'ACTIVE') AS received_at,
              (SELECT max(h.changed_at) FROM trace.lot_lifecycle_history h WHERE h.lot_id = l.lot_id AND h.to_lifecycle_status_code = 'VOIDED') AS voided_at
         FROM trace.lot l WHERE l.lot_id IN (${Prisma.join(lotIds)})`;
     const rowOf = new Map(rows.map((row) => [row.lot_id, row]));
-    return this.rowViews(lotIds.flatMap((lotId) => rowOf.get(lotId) ?? []), 0);
+    return this.rowViews(lotIds.flatMap((lotId) => rowOf.get(lotId) ?? []), 0, db);
   }
 
   /** id 차례 그대로 화면 행으로 — 요약·만든 방식·P/O 라인을 모아 읽는다. */
-  async rowViews(rows: TabIdRow[], skip: number): Promise<MaterialLotTabRowView[]> {
+  async rowViews(rows: TabIdRow[], skip: number, db: Prisma.TransactionClient = this.prisma): Promise<MaterialLotTabRowView[]> {
     if (rows.length === 0) return [];
     const ids = rows.map((row) => row.lot_id);
     const [summaries, plans, units] = await Promise.all([
-      loadMaterialLotSummaries(this.prisma, { lot_id: { in: ids } }),
-      this.prisma.material_lot_po_plan.findMany({
+      loadMaterialLotSummaries(db, { lot_id: { in: ids } }),
+      db.material_lot_po_plan.findMany({
         where: { lot_id: { in: ids } },
         select: { lot_id: true, purchase_order_line: { select: { purchase_order_line_id: true, line_no: true,
           purchase_order: { select: { purchase_order_no: true } } } } },
       }),
-      this.prisma.lot.findMany({ where: { lot_id: { in: ids } }, select: { lot_id: true, uom: { select: { uom_code: true } } } }),
+      db.lot.findMany({ where: { lot_id: { in: ids } }, select: { lot_id: true, uom: { select: { uom_code: true } } } }),
     ]);
     const summaryOf = new Map(summaries.map((summary) => [summary.lotId, summary]));
     const planOf = new Map(plans.map((plan) => [plan.lot_id, plan.purchase_order_line]));

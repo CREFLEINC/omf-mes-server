@@ -17,6 +17,7 @@ import { configureApp } from '../src/app.setup';
 import { goodsIssueBuilder } from '../src/integration/erp/send/goods-issue.send';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { ShipmentSimplifiedFixture } from './support/shipment-simplified-fixture';
+import { expectOnceAfterFailure, sameKey } from './support/resend-after-failure';
 
 interface LotBody {
   shipmentRequestLotId: number;
@@ -118,7 +119,7 @@ describe('출하 공정 단순화 (e2e)', () => {
         { warehouse: 'wh2', qty: 20 }, { warehouse: 'defect', qty: 5 },
       ] });
 
-      const response = await f.pickLot(made, 0, { lotNo: lot.lotNo }).expect(200);
+      const response = await expectOnceAfterFailure(prisma, sameKey(() => f.pickLot(made, 0, { lotNo: lot.lotNo })), 200);
 
       expect(response.body.pickedLot.pickedQty).toBe(45);
       expect(response.body.pickedLot.portions).toEqual(expect.arrayContaining([
@@ -502,7 +503,7 @@ describe('출하 공정 단순화 (e2e)', () => {
       const { made, lotIds, oqc, lots } = await judgedThree();
       expect(lots.map((lot) => lot.oqcLotStatus)).toEqual(['ACCEPTED', 'ACCEPTED', 'REJECTED']);
 
-      const replaced = await f.replaceLot(lots[2].shipmentRequestLotId).expect(200);
+      const replaced = await expectOnceAfterFailure(prisma, sameKey(() => f.replaceLot(lots[2].shipmentRequestLotId)), 200);
 
       expect(replaced.body.replacedLot).toMatchObject({ statusCode: 'REPLACED', oqcLotStatus: null, replacement: { judgment: 'REJECTED' } });
       expect(replaced.body.replacedLot.replacement.worker).toMatchObject({ workerNo: f.pda.workerNo });
@@ -585,9 +586,9 @@ describe('출하 공정 단순화 (e2e)', () => {
   describe('피킹 빼기(:unpick · omf-all-around#403)', () => {
     it('#403-1 합격 LOT 을 빼면 예약이 풀려 가용으로 돌고 라인 합계가 준다 — LOT 품질·OQC 결과는 그대로, 이력은 unpickedLots', async () => {
       const { lotIds, lots } = await judgedThree();
-      await f.saveCode(lots[0].shipmentRequestLotId, 'BOX-1').expect(200);
+      await expectOnceAfterFailure(prisma, sameKey(() => f.saveCode(lots[0].shipmentRequestLotId, 'BOX-1')), 200);
 
-      const unpicked = await f.unpickLot(lots[0].shipmentRequestLotId, { reasonCode: 'FIFO_VIOLATION' }).expect(200);
+      const unpicked = await expectOnceAfterFailure(prisma, sameKey(() => f.unpickLot(lots[0].shipmentRequestLotId, { reasonCode: 'FIFO_VIOLATION' })), 200);
 
       expect(unpicked.body.unpickedLot).toMatchObject({
         shipmentRequestLotId: lots[0].shipmentRequestLotId, lotId: lotIds[0], pickedQty: 40, managementCode: 'BOX-1',
@@ -629,7 +630,7 @@ describe('출하 공정 단순화 (e2e)', () => {
       const right = await f.lot({ balances: [{ warehouse: 'wh1', qty: 50 }] });
       await f.pickLot(made, 0, { lotId: right.lotId }).expect(200);
       await f.oqcResult(made.oqcRequestIds.A, { matchedLotIds: [kept.lotId, right.lotId], overallJudgmentCode: 'ACCEPTED' }).expect(201);
-      const done = await f.complete(made).expect(200);
+      const done = await expectOnceAfterFailure(prisma, sameKey(() => f.complete(made)), 200);
 
       const allocations = await prisma.shipment_lot_allocation.findMany({ where: { shipment_line: { shipment_id: BigInt(done.body.shipmentId) } } });
       expect(allocations.map((row) => Number(row.lot_id)).sort()).toEqual([kept.lotId, right.lotId].sort());

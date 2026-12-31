@@ -3,10 +3,10 @@ import { Prisma } from '@prisma/client';
 
 import { recordTerminalWorkerAudit } from '../../audit/terminal-worker-audit';
 import { ConflictException } from '../../common/errors';
+import { WriteTransaction } from '../../common/master';
 import { InventoryPostingService } from '../../core/inventory-posting';
 import { LotQualityStatusService, productionRootOf } from '../../core/lot';
 import { NumberingService } from '../../core/numbering';
-import { PrismaService } from '../../prisma/prisma.service';
 import { createIqcNonconformanceWithin } from '../../quality/inspection/iqc-nonconformance';
 import { oqcLotDecidingResult, oqcLotStatusesOf } from '../../quality/inspection/oqc-lot-result';
 import type { LogisticsWriteActor } from '../logistics-write-actor';
@@ -36,18 +36,19 @@ export interface ShipmentLotReplaceResult {
 @Injectable()
 export class ShipmentLotReplaceService {
   constructor(
-    private readonly prisma: PrismaService,
     private readonly posting: InventoryPostingService,
     private readonly numbering: NumberingService,
     private readonly qualities: LotQualityStatusService,
     private readonly queries: ShipmentRequestQueryService,
   ) {}
 
-  async replace(shipmentRequestLotId: number, actor: LogisticsWriteActor): Promise<ShipmentLotReplaceResult> {
+  async replace(
+    shipmentRequestLotId: number, actor: LogisticsWriteActor, transact: WriteTransaction<ShipmentLotReplaceResult>,
+  ): Promise<ShipmentLotReplaceResult> {
     const now = new Date();
     // ⛔ 채번은 트랜잭션 «밖»이다(P2024). 교체가 막히면 결번이 남는다(결번 허용).
     const nonconformanceNo = await this.numbering.next('NONCONFORMANCE', null, siteToday(now));
-    const { requestId, lineId, created } = await this.prisma.$transaction(async (tx) => {
+    return transact(async (tx) => {
       const lot = await lockLot(tx, shipmentRequestLotId);
       const judged = await assertRejected(tx, lot);
       await releaseLotPicks(tx, this.posting, lot);
@@ -84,14 +85,12 @@ export class ShipmentLotReplaceService {
           actor: actor.terminalAudit, targetTypeCode: 'SHIPMENT_REQUEST_LOT', targetId: lot.shipment_request_lot_id, eventTypeCode: 'REPLACE',
         });
       }
-      return { requestId: lot.shipment_request_id, lineId: lot.shipment_request_line_id, created: ncId !== null };
+      const detail = await this.queries.getWithin(tx, lot.shipment_request_id);
+      const line = (detail.lines ?? []).find((row) => row.shipmentRequestLineId === Number(lot.shipment_request_line_id));
+      const replacedLot = line?.lots.find((row) => row.shipmentRequestLotId === shipmentRequestLotId);
+      if (line === undefined || replacedLot === undefined) throw new Error('교체한 피킹 LOT 을 다시 읽지 못했다');
+      return { replacedLot, nonconformanceNo: ncId !== null ? nonconformanceNo : null, line };
     });
-
-    const detail = await this.queries.get(Number(requestId));
-    const line = (detail.lines ?? []).find((row) => row.shipmentRequestLineId === Number(lineId));
-    const replacedLot = line?.lots.find((row) => row.shipmentRequestLotId === shipmentRequestLotId);
-    if (line === undefined || replacedLot === undefined) throw new Error('교체한 피킹 LOT 을 다시 읽지 못했다');
-    return { replacedLot, nonconformanceNo: created ? nonconformanceNo : null, line };
   }
 }
 
