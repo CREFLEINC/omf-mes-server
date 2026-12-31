@@ -5,7 +5,8 @@ import { InventoryPostingService } from '../../core/inventory-posting';
 import { LockedBalanceRow } from '../../core/inventory-posting/balance-lock';
 import { PICKING_SPLIT_SOURCE, lockLotSplitFamilies, splitLotsWithin } from '../../core/lot';
 import { requestUnits } from '../../core/material-issue/package-rounding';
-import { MAX_PIECES_PER_ISSUE, bagOf, bagPieces } from '../goods-issue/issue-split';
+import { CartOwner, CartPiece, cartPieces, loadCarts, openCarts } from './picking-cart';
+import { MAX_PIECES_PER_ISSUE, bagOf } from '../goods-issue/issue-split';
 
 type Tx = Prisma.TransactionClient;
 
@@ -26,6 +27,8 @@ export interface PickSplitInput {
   businessDate: string;
   occurredAt: Date;
   appUserId?: number;
+  /** 대차로 나르는 자재를 실을 자리. 요청 줄이 없는 피킹(출하)은 대차에 싣지 않는다. */
+  cartOwner: CartOwner | null;
 }
 
 /**
@@ -35,6 +38,7 @@ export interface PickSplitInput {
  * 소포장으로 옮기면 원래 LOT 의 집힘이 보유를 넘는다.
  * - 자재 LOT 만 나눈다. 크기는 `bagOf`(대차 → 소포장)이고, 둘 다 없으면 집은 양 전체가 한 LOT 이다.
  * - LOT 재고를 모두 집는데 LOT 전체가 한 조각 이하면 나눠도 실물이 그대로라 나누지 않는다 — 원래 라벨을 쓴다(출고 분할과 같다).
+ * - 대차로 나르는 자재는 덜 찬 대차의 빈자리부터 채운다(`cartPieces` · 사용자 승인 2026-12-31).
  * - 예약이 걸린 줄은 나누지 않는다 — 예약은 원래 LOT 에 걸려 있다(오늘은 거는 곳이 없다 · 문의 045).
  */
 export async function pickIntoBags(
@@ -51,19 +55,27 @@ export async function pickIntoBags(
     SELECT SUM(on_hand_qty) AS on_hand FROM inventory.inventory_balance WHERE lot_id = ${input.lotId}`;
   const total = new Prisma.Decimal(on_hand ?? 0);
   const size = bag?.size ?? total;
-  if (!total.greaterThan(input.delta) && !total.greaterThan(size)) return false;
+  const owner = bag?.cart === true ? input.cartOwner : null;
+  const open = owner === null ? [] : await openCarts(tx, owner);
+  const createdBy = input.appUserId == null ? null : BigInt(input.appUserId);
+  const load = (pieces: readonly (CartPiece & { lotId: bigint })[]) =>
+    owner === null ? undefined : loadCarts(tx, owner, { pickingLineId: input.pickingLineId, loadQty: size, createdBy }, pieces);
+  if (!total.greaterThan(input.delta) && !total.greaterThan(open[0]?.room ?? size)) {
+    await load([{ cartId: open[0]?.cartId ?? null, qty: input.delta, lotId: input.lotId }]);
+    return false;
+  }
 
   // 조각 배열은 상한 안에서만 만든다 — 소포장이 아주 작으면 배열부터 터무니없이 커진다(출고 분할과 같은 상한).
   const fullBags = input.delta.dividedToIntegerBy(size);
-  const count = fullBags.toNumber() + (input.delta.minus(size.times(fullBags)).greaterThan(0) ? 1 : 0);
+  const count = fullBags.toNumber() + (input.delta.minus(size.times(fullBags)).greaterThan(0) ? 1 : 0) + open.length;
   if (count > MAX_PIECES_PER_ISSUE) {
     throw one(field(FIELD, ERROR_CODE.RANGE,
       `${size.toString()}씩 나누면 ${MAX_PIECES_PER_ISSUE.toLocaleString('en-US')}개가 넘습니다. 한 번에 집는 양을 줄여서 여러 번에 집으세요.`));
   }
 
   await lockLotSplitFamilies(tx, [lot.lot_no]);
-  const createdBy = input.appUserId == null ? null : BigInt(input.appUserId);
-  const pieces = bagPieces(input.delta, size).map((qty) => ({
+  const planned = cartPieces(input.delta, open, size);
+  const pieces = planned.map(({ qty }) => ({
     qty, packaging: bag === null || bag.uomId === null ? null : { uomId: bag.uomId, count: 1, qtyPerPackage: qty },
   }));
   const children = await splitLotsWithin(tx, {
@@ -73,6 +85,7 @@ export async function pickIntoBags(
     occurredAt: input.occurredAt, createdBy,
   });
   const bags = children.map((child, index) => ({ lotId: child.lotId, qty: pieces[index].qty }));
+  await load(children.map((child, index) => ({ ...planned[index], lotId: child.lotId })));
 
   const row = input.balance;
   const at = {

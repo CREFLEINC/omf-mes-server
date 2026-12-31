@@ -37,6 +37,8 @@ export type PickContext = {
 /** ①의 `FOR UPDATE` 가 내리는 것 — 라인 축 + 지시의 창고(잔액 차원의 조직 3칸이 거기서 난다). */
 export interface LineRow {
   picking_line_id: bigint;
+  picking_order_id: bigint;
+  material_issue_request_line_id: bigint | null;
   picking_order_no: string;
   line_no: number;
   uom_id: bigint;
@@ -89,7 +91,7 @@ export class PickingPickService {
       await lockMaterialPick(tx, pickingOrderId);
       // 출고와 같은 라인 잠금으로 누적 수량과 LOT 변경을 보호한다.
       const [line] = await tx.$queryRaw<(LineRow & { whole_lot: boolean; item_level: boolean })[]>`
-        SELECT l.picking_line_id, o.picking_order_no, l.line_no, l.uom_id, l.item_id, l.lot_id, l.location_id, l.planned_qty,
+        SELECT l.picking_line_id, l.picking_order_id, l.material_issue_request_line_id, o.picking_order_no, l.line_no, l.uom_id, l.item_id, l.lot_id, l.location_id, l.planned_qty,
                l.picked_qty, l.inventory_reservation_id, l.version_no, o.warehouse_id, o.status_code AS order_status_code,
                o.whole_lot, o.item_level
           FROM logistics.picking_line l
@@ -190,6 +192,8 @@ export class PickingPickService {
       pickingLineId: line.picking_line_id, pickingOrderNo: line.picking_order_no, lineNo: line.line_no,
       lotId: line.lot_id, uomId: line.uom_id, delta, balance: row,
       businessDate: body.businessDate, occurredAt: new Date(body.occurredAt), appUserId,
+      cartOwner: line.material_issue_request_line_id === null
+        ? null : { pickingOrderId: line.picking_order_id, requestLineId: line.material_issue_request_line_id },
     }, line.inventory_reservation_id !== null);
     if (split) return;
     await this.posting.pick(tx, [
