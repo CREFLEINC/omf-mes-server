@@ -114,7 +114,7 @@ export async function assertCreatable(
  * 세 시각의 «형식»만 본다. ⛔ 정규식만으로는 `2026-13-39` 가 통과한다 — 저장은 안 되지만
  * 채번의 기간 축으로 들어가 `GI-20261339-0001` 이 전표 번호에 영구히 남는다.
  */
-function assertMoments(input: GoodsIssueCreate, errors: ErrorItem[]): void {
+export function assertMoments(input: Pick<GoodsIssueCreate, 'businessDate' | 'occurredAt' | 'issuedAt'>, errors: ErrorItem[]): void {
   if (
     !/^\d{4}-\d{2}-\d{2}$/.test(input.businessDate) ||
     Number.isNaN(Date.parse(`${input.businessDate}T00:00:00Z`))

@@ -49,14 +49,18 @@ describe('피킹 대차 (e2e)', () => {
     prod = await fx.warehouse(fx.ids.p1, `PROD${seq}`);
     mat = await fx.warehouse(fx.ids.p1, `MAT${seq}`);
     await fx.department(`D${seq}`, [prod.warehouseId]);
+    // 자재 창고 → 생산 창고 출고는 이동 중으로 나간다.
+    await prisma.warehouse.update({ where: { warehouse_id: prod.warehouseId }, data: { warehouse_type_code: 'PRODUCTION' } });
+    await prisma.warehouse.update({ where: { warehouse_id: mat.warehouseId }, data: { warehouse_type_code: 'MATERIAL' } });
     pda = await terminalToken(`T${seq}`, mat.warehouseId);
     pop = await terminalToken(`P${seq}`, mat.warehouseId, 'POP');
   });
 
   afterAll(async () => {
     await prisma.document_issue_log.deleteMany({ where: { target_type_code: 'PICKING_CART' } });
+    await prisma.lot_hold.deleteMany({ where: { held_by: fx.ids.user } });
     await fx.cleanup();
-    await prisma.worker.deleteMany({ where: { worker_no: WORKER_NO } });
+    await prisma.worker.deleteMany({ where: { worker_no: { startsWith: WORKER_NO } } });
     await app.close();
   });
 
@@ -242,6 +246,105 @@ describe('피킹 대차 (e2e)', () => {
       await get(order, 1, foreign, 401);
     });
   });
+
+  describe('출고', () => {
+    it('스캔한 대차마다 묶음 출고 한 건을 만들고, 실은 LOT 을 나누지 않고 그대로 낸다', async () => {
+      const order = await orderOf(36);
+      for (let times = 0; times < 2; times += 1) await pick(order, await fx.stock(mat, 'X', LOAD), LOAD);
+      const loaded = [await lotIdsOf(order, 1), await lotIdsOf(order, 2)];
+      // 실은 뒤에 품목의 대차 수량을 바꿔도 이미 실은 대차는 그대로다.
+      await prisma.item.update({ where: { item_id: fx.items.X }, data: { cart_load_qty: 5 } });
+      const { body } = await issue([await idOf(order, 2), await idOf(order, 1)]);
+      await prisma.item.update({ where: { item_id: fx.items.X }, data: { cart_load_qty: LOAD } });
+
+      const validate = contractValidator('logistics-01자재창고.json', 'POST /logistics/picking-carts:issue');
+      expect(validate(body) ? [] : validate.errors).toEqual([]);
+      expect(body.items.map((cart: { cartNo: number; statusCode: string }) => [cart.cartNo, cart.statusCode])).toEqual([[2, 'ISSUED'], [1, 'ISSUED']]);
+      for (const [index, cart] of [[1, body.items[0]], [0, body.items[1]]]) {
+        const made = await prisma.goods_issue.findUniqueOrThrow({ where: { goods_issue_id: cart.goodsIssueId }, include: { goods_issue_line: true } });
+        expect(made).toMatchObject({ status_code: 'POSTED', bundled: true, in_transit: true });
+        expect(made.goods_issue_line.map((line) => [line.lot_id, line.issue_qty.toNumber()])).toEqual([[loaded[index][0], LOAD]]);
+      }
+      const { picking_line: [line], status_code: closed } = await prisma.picking_order.findUniqueOrThrow({
+        where: { picking_order_id: order }, include: { picking_line: { include: { material_issue_request_line: true } } },
+      });
+      expect([line.material_issue_request_line?.issued_qty.toNumber(), closed]).toEqual([36, 'POSTED']);
+
+      // 대차 라벨이 이미 있으므로 묶음 라벨은 따로 나오지 않는다.
+      const bundles = await request(app.getHttpServer()).get('/api/logistics/goods-issue-bundles').query({ labelState: 'UNPRINTED', plantId: Number(fx.ids.p1) }).set('Authorization', `Bearer ${pop}`).expect(200);
+      expect(bundles.body.items).toEqual([]);
+      expect(await labels()).toEqual([[1, 18], [2, 18]]);
+    });
+
+    it('같은 요청을 두 번 보내도 한 번만 나간다', async () => {
+      const order = await loadedOrder();
+      const key = randomUUID();
+      const sent = { pickingCartIds: [await idOf(order, 1)], ...moments(), issuedAt: new Date().toISOString() };
+      const replies = [await send('picking-carts:issue', sent).set('Idempotency-Key', key), await send('picking-carts:issue', sent).set('Idempotency-Key', key)];
+      expect(replies.map((reply) => [reply.status, reply.body.items[0].goodsIssueId])).toEqual([[200, replies[0].body.items[0].goodsIssueId], [200, replies[0].body.items[0].goodsIssueId]]);
+      expect(await issuesOf(order)).toBe(1);
+      expect((await issue([await idOf(order, 1)], 409)).body).toMatchObject({ code: 'STATE_LOCKED', message: '이미 출고한 대차입니다.' });
+    });
+
+    it('보류된 LOT 이 실린 대차가 있으면 같이 스캔한 대차도 나가지 않는다', async () => {
+      const [order, held] = [await loadedOrder(), await loadedOrder()];
+      const [lotId] = await lotIdsOf(held, 1);
+      await prisma.lot_hold.create({ data: { lot_id: lotId, reason_code: 'QUALITY', status_code: 'HELD', held_at: new Date(), held_by: fx.ids.user } });
+      await issue([await idOf(order, 1), await idOf(held, 1)], 400);
+      expect([await issuesOf(order), await issuesOf(held)]).toEqual([0, 0]);
+      expect((await get(order, 1)).body).toMatchObject({ statusCode: 'READY' });
+    });
+
+    it('같은 대차를 두 번 스캔하거나 없는 대차 · 다른 공장 대차를 보내면 거절한다', async () => {
+      const order = await loadedOrder();
+      const id = await idOf(order, 1);
+      expect((await issue([id, id], 400)).body.errors[0].message).toBe('같은 대차를 두 번 스캔했습니다.');
+      expect((await issue([id, 999_999_999], 400)).body.errors[0].message).toBe('없는 대차입니다.');
+      const plant = await fx.plant(`G${seq}`);
+      const own = pda;
+      pda = await terminalToken(`G${seq}`, (await fx.warehouse(plant, `GW${seq}`)).warehouseId, 'MOBILE', plant);
+      const worker = await prisma.worker.create({ data: { worker_no: `${WORKER_NO}-G`, worker_name: '다른 공장 작업자', business_unit_id: fx.ids.unit, plant_id: plant, status_code: 'EMPLOYED' } });
+      const { status } = await send('picking-carts:issue', { pickingCartIds: [id], ...moments(), issuedAt: new Date().toISOString() }).set('X-Worker-No', worker.worker_no);
+      pda = own;
+      expect(status).toBe(401);
+      expect(await issuesOf(order)).toBe(0);
+    });
+
+    it('대차에 실은 LOT 은 LOT 라벨로 따로 출고하지 못하고, 피킹 상세가 실린 대차를 알려 준다', async () => {
+      const order = await loadedOrder();
+      const cart = await cartOf(order, 1);
+      const [loaded] = cart.picking_cart_lot;
+      const line = await prisma.picking_line.findUniqueOrThrow({ where: { picking_line_id: loaded.picking_line_id } });
+      const { status, body } = await send('goods-issues', {
+        issueTypeCode: 'PRODUCTION', sourceDocumentTypeCode: 'PICKING_ORDER', sourceDocumentId: Number(order), sourceWarehouseId: Number(mat.warehouseId),
+        issuedAt: new Date().toISOString(), postImmediately: true, ...moments(),
+        lines: [{ pickingLineId: Number(line.picking_line_id), itemId: Number(line.item_id), lotId: Number(loaded.lot_id), issueQty: LOAD, uomId: Number(line.uom_id), sourceLocationId: Number(line.location_id) }],
+      });
+      expect([status, body.errors[0].message]).toEqual([400, '대차에 실은 자재입니다. 대차 라벨을 스캔해 출고하세요.']);
+
+      const detail = await request(app.getHttpServer()).get(`/api/logistics/picking-orders/${order}`).set('Authorization', `Bearer ${pda}`).expect(200);
+      const validate = contractValidator('logistics-01자재창고.json', 'GET /logistics/picking-orders/{pickingOrderId}');
+      expect(validate(detail.body) ? [] : validate.errors).toEqual([]);
+      expect(detail.body.lines[0].pickedLots).toEqual([expect.objectContaining({
+        lotId: Number(loaded.lot_id),
+        cart: { pickingCartId: Number(cart.picking_cart_id), cartNo: 1, qty: LOAD, cartLoadQty: LOAD, closed: false, printable: true, labelPrinted: false },
+      })]);
+    });
+  });
+
+  /** 대차 한 대를 가득 채운 지시서. */
+  async function loadedOrder(): Promise<bigint> {
+    const order = await orderOf(LOAD);
+    await pick(order, await fx.stock(mat, 'X', 50), LOAD);
+    return order;
+  }
+
+  const idOf = async (order: bigint, no: number) => Number((await cartOf(order, no)).picking_cart_id);
+
+  const issue = (pickingCartIds: number[], status = 200) =>
+    send('picking-carts:issue', { pickingCartIds, ...moments(), issuedAt: new Date().toISOString() }).expect(status);
+
+  const issuesOf = (order: bigint) => prisma.goods_issue.count({ where: { source_document_type_code: 'PICKING_ORDER', source_document_id: order } });
 
   /** 창고 POP 의 대차 라벨 — [대차 번호, 수량]. */
   async function labels(query: object = {}): Promise<number[][]> {
