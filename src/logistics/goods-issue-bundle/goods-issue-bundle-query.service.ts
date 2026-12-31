@@ -111,7 +111,8 @@ export function bundleLabelRowsSql(plantId: bigint, warehouseIds: readonly bigin
         FROM logistics.goods_issue gi
         JOIN logistics.goods_issue_line gil ON gil.goods_issue_id = gi.goods_issue_id
         JOIN mdm.warehouse sw ON sw.warehouse_id = gi.source_warehouse_id
-       WHERE gi.bundled AND gi.status_code = ${POSTED} AND gi.cancelled_at IS NULL AND sw.plant_id = ${plantId}${narrowed}
+       -- 대차로 나간 출고의 라벨은 대차 라벨이다.
+       WHERE gi.bundled AND NOT EXISTS (SELECT 1 FROM logistics.picking_cart pc WHERE pc.goods_issue_id = gi.goods_issue_id) AND gi.status_code = ${POSTED} AND gi.cancelled_at IS NULL AND sw.plant_id = ${plantId}${narrowed}
        GROUP BY gi.goods_issue_id, gil.item_id, gil.uom_id
     )
     SELECT b.goods_issue_id, gi.goods_issue_no, gi.issued_at, i.item_id, i.item_code, i.item_name, i.erp_spec, u.uom_id, u.uom_code, b.qty,

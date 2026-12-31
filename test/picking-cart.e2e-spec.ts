@@ -25,6 +25,7 @@ describe('피킹 대차 (e2e)', () => {
   let prisma: PrismaService;
   let fx: ReplenishmentFixture;
   let pda: string;
+  let pop: string;
   let prod: Place;
   let mat: Place;
   let workerId: bigint;
@@ -49,6 +50,7 @@ describe('피킹 대차 (e2e)', () => {
     mat = await fx.warehouse(fx.ids.p1, `MAT${seq}`);
     await fx.department(`D${seq}`, [prod.warehouseId]);
     pda = await terminalToken(`T${seq}`, mat.warehouseId);
+    pop = await terminalToken(`P${seq}`, mat.warehouseId, 'POP');
   });
 
   afterAll(async () => {
@@ -158,7 +160,52 @@ describe('피킹 대차 (e2e)', () => {
     expect(await carts(other)).toEqual([{ no: 1, load: LOAD, lots: [18] }]);
   });
 
-  describe('조회와 마감', () => {
+  describe('조회 · 마감 · 라벨', () => {
+    it('가득 찬 대차는 바로, 덜 찬 대차는 마감하거나 다 집었을 때 인쇄 목록에 나온다', async () => {
+      const lot = await fx.stock(mat, 'X', 80);
+      const order = await orderOf(50);
+      await pick(order, lot, 25);
+      expect(await labels()).toEqual([[1, 18]]);
+      expect(await print(order, 2)).toEqual([422, '아직 덜 찬 대차입니다. PDA 에서 대차를 마감한 뒤 라벨을 찍으세요.']);
+
+      expect((await close(order, 2)).body).toMatchObject({ closed: true, printable: true, qty: 7 });
+      expect(await labels()).toEqual([[1, 18], [2, 7]]);
+
+      await pick(order, lot, 25);
+      expect(await labels()).toEqual([[1, 18], [2, 7], [3, 18], [4, 7]]);
+    });
+
+    it('찍으면 발행함으로 옮겨 가고, 라벨 QR · 실은 LOT 번호 · 피킹번호로 찾는다', async () => {
+      const lot = await fx.stock(mat, 'X', 50);
+      const order = await orderOf(36);
+      await pick(order, lot, 36);
+      expect(await print(order, 1)).toEqual([201, undefined]);
+
+      expect(await labels()).toEqual([[2, 18]]);
+      expect(await labels({ labelState: 'PRINTED' })).toEqual([[1, 18]]);
+      const { picking_order_no: no } = await prisma.picking_order.findUniqueOrThrow({ where: { picking_order_id: order } });
+      const cart = await cartOf(order, 1);
+      expect(await labels({ code: `OMF-CART|${cart.picking_cart_id}|${no}|1` })).toEqual([[1, 18]]);
+      expect(await labels({ code: `OMF-CART|${cart.picking_cart_id}|${no}|2` })).toEqual([]);
+      const { lot_no: lotNo } = await prisma.lot.findUniqueOrThrow({ where: { lot_id: (await lotIdsOf(order, 2))[0] } });
+      expect(await labels({ q: lotNo })).toEqual([[2, 18]]);
+      expect(await labels({ q: no })).toEqual([[2, 18]]);
+    });
+
+    it('못 쓰게 된 대차는 목록에 없고 찍을 수도 마감할 수도 없으며, 스캔하면 이유를 준다', async () => {
+      const lot = await fx.stock(mat, 'X', 50);
+      const order = await orderOf(18);
+      await pick(order, lot, 18);
+      await print(order, 1);
+      const [loaded] = await lotIdsOf(order, 1);
+      await unpick(order, [loaded]);
+
+      expect(await labels({ labelState: 'PRINTED' })).toEqual([]);
+      expect(await print(order, 1)).toEqual([422, '못 쓰게 된 대차입니다. 라벨 목록을 새로 고치세요.']);
+      expect((await close(order, 1, 409)).body).toMatchObject({ code: 'STATE_LOCKED', message: '못 쓰는 대차 라벨입니다. 라벨을 떼고 새 라벨을 붙이세요.' });
+      expect((await get(order, 1)).body).toMatchObject({ statusCode: 'VOIDED', voidReasonCode: 'UNPICKED', printable: false, lots: [] });
+    });
+
     it('덜 찬 대차를 마감하면 라벨을 찍을 수 있고, 다시 눌러도 그대로다', async () => {
       const lot = await fx.stock(mat, 'X', 50);
       const order = await orderOf(36);
@@ -195,6 +242,25 @@ describe('피킹 대차 (e2e)', () => {
       await get(order, 1, foreign, 401);
     });
   });
+
+  /** 창고 POP 의 대차 라벨 — [대차 번호, 수량]. */
+  async function labels(query: object = {}): Promise<number[][]> {
+    const { body } = await request(app.getHttpServer()).get('/api/logistics/print-labels').query({ kind: 'CART', sort: 'OLDEST', ...query })
+      .set('Authorization', `Bearer ${pop}`).expect(200);
+    const validate = contractValidator('logistics-01자재창고.json', 'GET /logistics/print-labels');
+    expect(validate(body) ? [] : validate.errors).toEqual([]);
+    const rows = (body.items as { cart: { cartNo: number; qty: number } | null }[]).flatMap((row) => (row.cart === null ? [] : [[row.cart.cartNo, row.cart.qty]]));
+    expect(body.kindCounts.cart).toBeGreaterThanOrEqual(rows.length);
+    return rows.sort(([a], [b]) => a - b);
+  }
+
+  /** POP 의 라벨 인쇄 — [응답 상태, 거절 문구]. */
+  async function print(order: bigint, no: number): Promise<[number, string | undefined]> {
+    const { status, body } = await request(app.getHttpServer()).post('/api/app/document-issues')
+      .set('Authorization', `Bearer ${pop}`).set('X-Worker-No', WORKER_NO).set('Idempotency-Key', randomUUID())
+      .send({ documentTypeCode: 'GOODS_ISSUE_QR', targets: [{ targetTypeCode: 'PICKING_CART', targetId: Number((await cartOf(order, no)).picking_cart_id) }] });
+    return [status, body.errors?.[0]?.message];
+  }
 
   const close = async (order: bigint, no: number, status = 200) => send(`picking-carts/${(await cartOf(order, no)).picking_cart_id}:close`, {}).expect(status);
 

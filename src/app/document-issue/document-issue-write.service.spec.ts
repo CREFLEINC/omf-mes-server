@@ -243,6 +243,7 @@ function fake(options: FakeOptions) {
     },
     inspection_result: { findMany: jest.fn(async () => []) },
     equipment: { findMany: jest.fn(async () => []) },
+    picking_cart: { findMany: jest.fn(async () => []) },
   };
   return {
     tx: tx as unknown as Prisma.TransactionClient,

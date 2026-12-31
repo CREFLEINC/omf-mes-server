@@ -109,6 +109,11 @@ export async function assertOwnedTarget(
         goods_issue_line_id: id, location: { warehouse: { plant_id: plantId } },
       }, select: { goods_issue_line_id: true } });
       break;
+    case 'PICKING_CART':
+      owned = !!await prisma.picking_cart.findFirst({
+        where: { picking_cart_id: id, picking_order: { warehouse: { plant_id: plantId } } }, select: { picking_cart_id: true },
+      });
+      break;
     case 'MOLD':
       owned = !!await prisma.mold.findFirst({ where: { mold_id: id, plant_id: plantId }, select: { mold_id: true } });
       break;
