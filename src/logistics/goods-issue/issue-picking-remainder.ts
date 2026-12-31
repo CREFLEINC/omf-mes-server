@@ -42,3 +42,16 @@ export async function assertPickingRemainder(
   });
   if (errors.length > 0) throw new ContractException(HttpStatus.BAD_REQUEST, errors);
 }
+
+/** 대차에 실은 LOT 은 대차 출고로만 낸다 — 따로 내면 대차 라벨의 수량이 실물과 달라진다(사용자 승인 2026-12-31). */
+export async function assertNotOnCart(
+  tx: Prisma.TransactionClient, sourceType: string, lines: readonly { pickingLineId?: bigint | null; lotId: bigint }[],
+): Promise<void> {
+  if (sourceType !== 'PICKING_ORDER') return;
+  const loaded = await tx.picking_cart_lot.findMany({
+    where: { lot_id: { in: lines.map((line) => line.lotId) }, picking_cart: { voided_at: null, goods_issue_id: null } }, select: { lot_id: true, picking_line_id: true },
+  });
+  if (loaded.length === 0) return;
+  const index = lines.findIndex((line) => loaded.some((lot) => lot.lot_id === line.lotId && (line.pickingLineId == null || lot.picking_line_id === line.pickingLineId)));
+  if (index >= 0) throw one(field(`lines[${index}].lotId`, ERROR_CODE.STATE_LOCKED, '대차에 실은 자재입니다. 대차 라벨을 스캔해 출고하세요.'));
+}

@@ -47512,7 +47512,8 @@
      "splitFromLot",
      "locationId",
      "locationCode",
-     "locationAliasName"
+     "locationAliasName",
+     "cart"
     ],
     "description": "피킹 라인이 집은 LOT 하나 — 피킹 때 나눈 봉지, 또는 나누지 않고 그대로 집힌 라인 LOT. 근거: 사용자 결정 2026-12-21(피킹 때 봉지 분할)",
     "properties": {

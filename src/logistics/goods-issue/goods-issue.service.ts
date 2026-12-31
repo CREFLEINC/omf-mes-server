@@ -46,7 +46,7 @@ const STATUS_COLUMN = 'logistics.goods_issue.status_code';
 const POST_ACTION = 'document-post';
 const SCAN_POST_ACTION = 'goods-issue-scan-post';
 /** 채번이 부딪히는 것은 사용자가 고칠 수 없는 값이라 다시 뽑는다(입고 선례). */
-const NUMBER_RETRY = 3;
+export const NUMBER_RETRY = 3;
 /** 계약이 언제나 이 유형이라 못박았다 — 본문이 승인 유형을 받지 않는다(계약 `:request-approval`).
  *  ⛔ 상신(`GoodsIssueUpdateService`)과 «같은 값»이어야 한다 — 갈리면 상신한 전표를 `:post` 의
  *  게이트가 못 찾아 승인 없이 나간다. 그래서 여기서 export 하고 한 벌만 둔다. */
@@ -340,7 +340,7 @@ interface HeaderRow {
 }
 
 /** `uq` 위반이 «번호» 때문인가 — 다른 유일 위반과 갈라야 재시도 판정이 선다(입고 선례). */
-function isDuplicateNo(error: unknown): boolean {
+export function isDuplicateNo(error: unknown): boolean {
   if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') {
     return false;
   }
