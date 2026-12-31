@@ -1,7 +1,7 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
-import { recordTerminalWorkerAudit } from '../../audit/terminal-worker-audit';
+import { recordTerminalWorkerAudits } from '../../audit/terminal-worker-audit';
 import { ConflictException, ContractException, ERROR_CODE, ErrorItem, field, one } from '../../common/errors';
 import type { WriteTransaction } from '../../common/master';
 import type { components } from '../../contracts/logistics';
@@ -15,7 +15,7 @@ import { cartsById, PickingCartView } from '../picking/picking-cart-view';
 import { assertReady } from '../picking/picking-cart.service';
 import { assertMoments } from './goods-issue-rules';
 import { isDuplicateNo, NUMBER_RETRY } from './goods-issue.service';
-import { createIssue } from './issue-create';
+import { createIssues } from './issue-create';
 import { resolveIssueDestination } from './issue-destination';
 import { finalizeIssue } from './issue-finalize';
 import { lockIssueLifecycle } from './issue-lifecycle-lock';
@@ -53,8 +53,7 @@ export class PickingCartIssueService {
     for (let attempt = 0; ; attempt += 1) {
       try {
         // ⛔ 채번은 트랜잭션 «밖»이다(P2024). 못 쓴 번호는 결번이다.
-        const numbers: string[] = [];
-        for (const id of ids) numbers.push(await this.numbering.next('GOODS_ISSUE', plantOf.get(id) ?? null, input.businessDate));
+        const numbers = await this.numbersOf(ids, plantOf, input.businessDate);
         return await transact((tx) => this.write(tx, ids, orderIds, numbers, input, actor), TRANSACTION_OPTIONS);
       } catch (error) {
         if (!isDuplicateNo(error)) throw error;
@@ -63,8 +62,19 @@ export class PickingCartIssueService {
     }
   }
 
+  /** 공장마다 한 번에 받아 스캔한 순서대로 붙인다. */
+  private async numbersOf(ids: readonly bigint[], plantOf: ReadonlyMap<bigint, bigint>, businessDate: string): Promise<Map<bigint, string>> {
+    const numbers = new Map<bigint, string>();
+    for (const plantId of new Set(plantOf.values())) {
+      const own = ids.filter((id) => plantOf.get(id) === plantId);
+      const next = await this.numbering.nextMany('GOODS_ISSUE', plantId, businessDate, own.length);
+      own.forEach((id, index) => numbers.set(id, next[index]));
+    }
+    return numbers;
+  }
+
   private async write(
-    tx: Prisma.TransactionClient, ids: readonly bigint[], orderIds: readonly bigint[], numbers: readonly string[], input: CartIssueInput, actor: LogisticsWriteActor,
+    tx: Prisma.TransactionClient, ids: readonly bigint[], orderIds: readonly bigint[], numbers: ReadonlyMap<bigint, string>, input: CartIssueInput, actor: LogisticsWriteActor,
   ): Promise<{ items: PickingCartView[] }> {
     // 피킹 · 피킹 취소 · 요청 닫기와 같은 순서(지시서 → 대차)로 잠근다 — 대차를 먼저 잡으면 서로 기다린다.
     for (const orderId of orderIds) {
@@ -78,40 +88,46 @@ export class PickingCartIssueService {
       where: { picking_cart_id: { in: [...ids] } }, orderBy: { lot_id: 'asc' },
       include: { picking_line: { select: { item_id: true, uom_id: true, location_id: true } } },
     });
-    for (const [index, cart] of carts.entries()) {
-      const lots = loaded.filter((lot) => lot.picking_cart_id === BigInt(cart.pickingCartId));
-      const goodsIssueId = await this.issueCart(tx, cart, lots, numbers[index], input, actor);
-      await tx.picking_cart.update({
-        where: { picking_cart_id: BigInt(cart.pickingCartId) },
-        data: { goods_issue_id: goodsIssueId, updated_at: new Date(), updated_by: actor.appUserId == null ? null : BigInt(actor.appUserId) },
-      });
+    const lotsOf = (cart: PickingCartView) => loaded.filter((lot) => lot.picking_cart_id === BigInt(cart.pickingCartId));
+    const issued: { cartId: bigint; goodsIssueId: bigint }[] = [];
+    for (const orderId of orderIds) {
+      issued.push(...await this.issueOrder(tx, orderId, carts.filter((cart) => BigInt(cart.pickingOrderId) === orderId)
+        .map((cart) => ({ cart, lots: lotsOf(cart), goodsIssueNo: numbers.get(BigInt(cart.pickingCartId)) as string })), input, actor));
+    }
+    await tx.$executeRaw`
+      UPDATE logistics.picking_cart AS c SET goods_issue_id = v.goods_issue_id, updated_at = ${new Date()}, updated_by = ${actor.appUserId ?? null}::bigint
+        FROM unnest(${issued.map((row) => row.cartId)}::bigint[], ${issued.map((row) => row.goodsIssueId)}::bigint[]) AS v(picking_cart_id, goods_issue_id)
+       WHERE c.picking_cart_id = v.picking_cart_id`;
+    if (actor.terminalAudit !== undefined) {
+      await recordTerminalWorkerAudits(tx, actor.terminalAudit, issued.map((row) => ({ targetTypeCode: 'GOODS_ISSUE', targetId: row.goodsIssueId, eventTypeCode: 'CREATE' })));
     }
     return { items: await cartsById(tx, ids) };
   }
 
-  private async issueCart(
-    tx: Prisma.TransactionClient, cart: PickingCartView, lots: readonly LoadedLot[], goodsIssueNo: string, input: CartIssueInput, actor: LogisticsWriteActor,
-  ): Promise<bigint> {
-    const lines = lots.map((lot) => ({
+  /** 한 지시서의 대차는 창고 · 도착지가 같다 — 출고는 대차마다 한 건이고, 검사 · 잠금 · 전기는 한 번에 한다. */
+  private async issueOrder(
+    tx: Prisma.TransactionClient, orderId: bigint, loads: readonly { cart: PickingCartView; lots: readonly LoadedLot[]; goodsIssueNo: string }[],
+    input: CartIssueInput, actor: LogisticsWriteActor,
+  ): Promise<{ cartId: bigint; goodsIssueId: bigint }[]> {
+    const documents = loads.map(({ lots, goodsIssueNo }) => ({ goodsIssueNo, lines: lots.map((lot) => ({
       pickingLineId: lot.picking_line_id, itemId: lot.picking_line.item_id, lotId: lot.lot_id, issueQty: lot.qty, uomId: lot.picking_line.uom_id,
       sourceLocationId: lot.picking_line.location_id,
-    }));
+    })) }));
     const source = {
-      issueTypeCode: ISSUE_TYPE_PRODUCTION, sourceDocumentTypeCode: PICKING_ORDER, sourceDocumentId: BigInt(cart.pickingOrderId),
-      sourceWarehouseId: BigInt(cart.sourceWarehouse.warehouseId),
+      issueTypeCode: ISSUE_TYPE_PRODUCTION, sourceDocumentTypeCode: PICKING_ORDER, sourceDocumentId: orderId,
+      sourceWarehouseId: BigInt(loads[0].cart.sourceWarehouse.warehouseId),
     };
-    const destination = await resolveIssueDestination(tx, { ...source, lines });
-    const header = { ...source, goodsIssueNo, destinationTypeCode: destination.typeCode, destinationId: destination.id };
-    const { issue, lines: written } = await createIssue(tx, {
-      ...header, issuedAt: new Date(input.issuedAt), bundled: true, createdBy: actor.appUserId == null ? null : BigInt(actor.appUserId), lines,
-    });
+    const destination = await resolveIssueDestination(tx, { ...source, lines: documents.flatMap((document) => document.lines) });
+    const header = { ...source, destinationTypeCode: destination.typeCode, destinationId: destination.id };
+    const issues = await createIssues(tx, {
+      ...header, issuedAt: new Date(input.issuedAt), bundled: true, createdBy: actor.appUserId == null ? null : BigInt(actor.appUserId),
+    }, documents);
     await finalizeIssue(tx, this.posting, this.documentState, {
-      header: { ...header, goodsIssueId: issue.goods_issue_id }, lines: written, businessDate: input.businessDate, occurredAt: new Date(input.occurredAt),
+      header: { ...header, goodsIssueId: issues[0].goodsIssueId, goodsIssueNo: issues[0].goodsIssueNo },
+      documents: issues.map((issue) => ({ goodsIssueId: issue.goodsIssueId, goodsIssueNo: issue.goodsIssueNo, lineCount: issue.lines.length })),
+      lines: issues.flatMap((issue) => issue.lines), businessDate: input.businessDate, occurredAt: new Date(input.occurredAt),
     }, { kind: 'CART', appUserId: actor.appUserId });
-    if (actor.terminalAudit !== undefined) {
-      await recordTerminalWorkerAudit(tx, { actor: actor.terminalAudit, targetTypeCode: 'GOODS_ISSUE', targetId: issue.goods_issue_id, eventTypeCode: 'CREATE' });
-    }
-    return issue.goods_issue_id;
+    return issues.map((issue, index) => ({ cartId: BigInt(loads[index].cart.pickingCartId), goodsIssueId: issue.goodsIssueId }));
   }
 }
 
