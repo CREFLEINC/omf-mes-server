@@ -5,6 +5,7 @@ import type { Request } from 'express';
 
 import { contractOperationOf } from '../common/contract';
 import { ContractException, ERROR_CODE, messageLocale } from '../common/errors';
+import { isCompletedRequest } from '../common/idempotency';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuthCache } from './auth-cache';
 import { readSessionCookie } from './session-cookie';
@@ -120,7 +121,13 @@ export class AuthenticationGuard implements CanActivate {
       throw wrongTerminalType(key, rule.types, terminal.terminalTypeCode, messageLocale(request.headers['accept-language']));
     }
     terminal = withRequestWarehouse(terminal, request.headers['x-warehouse-id']);
-    await rule.scope?.(this.prisma, request, key, terminal);
+    try {
+      await rule.scope?.(this.prisma, request, key, terminal);
+    } catch (error) {
+      // 이미 끝난 저장의 재전송은 범위를 다시 보지 않는다 — 시작 취소는 세션을 지우고 마감은 W/O 를 닫아, 성공한 요청이
+      // 자기 결과 때문에 범위 밖이 된다. 뒤의 멱등 기록이 처음 응답을 그대로 준다.
+      if (!(error instanceof ContractException) || !(await isCompletedRequest(this.prisma, request))) throw error;
+    }
     attachTerminal(request, terminal);
     return true;
   }

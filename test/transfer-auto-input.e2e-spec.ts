@@ -10,6 +10,7 @@ import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { FinalCloseFixture, PopTerminal } from './support/final-close-fixture';
+import { expectOnceAfterFailure, sameKey } from './support/resend-after-failure';
 import { contractValidator } from './support/wip-lot-fixture';
 
 const CONTRACT = 'production-02생산실행.json';
@@ -103,7 +104,7 @@ describe('이관 받은 LOT 자동 투입 (e2e)', () => {
     const { from, to, lot } = await pair();
     await transfer(from, to, lot, 30).expect(201);
     const first = await start(to);
-    await fx.asPop(fx.http().post(`/api/production/work-sessions/${first}:cancel-start`).set('Idempotency-Key', randomUUID()), pop).send().expect(204);
+    await expectOnceAfterFailure(prisma, sameKey(() => fx.asPop(fx.http().post(`/api/production/work-sessions/${first}:cancel-start`).set('Idempotency-Key', randomUUID()), pop).send()), 204);
     expect(await inputs(to)).toEqual([]);
 
     const second = await start(to);

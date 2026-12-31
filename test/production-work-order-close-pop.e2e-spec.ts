@@ -15,6 +15,7 @@ import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { SESSION_COOKIE } from '../src/auth/session-cookie';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { expectOnceAfterFailure } from './support/resend-after-failure';
 
 const PREFIX = 'WOCLOSE';
 const WORK_ORDERS = '/api/production/work-orders';
@@ -110,6 +111,16 @@ describe('POP 작업지시 마감 (e2e)', () => {
     } });
     const detail = await request(app.getHttpServer()).get(`${WORK_ORDERS}/${String(workOrderId)}`).set('Cookie', cookie).expect(200);
     expect(detail.body).toMatchObject({ closeJudgmentCode: 'UNDER', progress: { completionJudgmentCode: 'NORMAL' } });
+  });
+
+  it('마감에 성공한 요청을 같은 키로 다시 보내면 처음 응답을 받고, 본문이나 키가 다르면 마감된 W/O 라 401 이다', async () => {
+    const workOrderId = await workOrderWithLots('RESEND');
+    const body = { remainderDispositionCode: 'WRITE_OFF', reasonCode: 'MATERIAL_SHORTAGE' };
+    const key = randomUUID();
+    await expectOnceAfterFailure(prisma, () => close(open, workOrderId, body).set('Idempotency-Key', key), 200);
+
+    await close(open, workOrderId, { ...body, remainderDispositionCode: 'CARRY_OVER' }).set('Idempotency-Key', key).expect(401);
+    await close(open, workOrderId, body).expect(401);
   });
 
   it('다른 공장의 W/O·단말에 매핑되지 않은 공정의 W/O 는 401 이다', async () => {
