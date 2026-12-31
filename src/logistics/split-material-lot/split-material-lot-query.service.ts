@@ -206,17 +206,36 @@ function view(row: SplitLabelRow, supplier: LotSupplier | null, demand: DemandWo
   };
 }
 
+/** LOT `l` 에 남은 재고 — 창고를 가리지 않는다. */
+const ON_HAND = Prisma.sql`COALESCE((SELECT SUM(b.on_hand_qty) FROM inventory.inventory_balance b WHERE b.lot_id = l.lot_id), 0)`;
+
+/** 라벨이 없거나, 마지막 라벨 뒤에 LOT 을 나눠 숫자가 맞지 않거나, 인쇄에 실패한 줄. */
+const LABEL_OUTDATED = Prisma.sql`CASE l.row_kind
+             WHEN 'SPLIT' THEN (l.issue_count IS NULL OR l.last_outcome = ${FAILED})
+             -- 소포장을 모두 되돌리면 떼어 낸 분할이 없다(NULL) — 「찍음」 보기에서도 빠지지 않게 거짓으로 둔다.
+             ELSE (COALESCE(l.last_issued_at < l.child_live_split_at, false) OR ${mergedSinceLabelSql('l', Prisma.sql`l.last_issued_at`)} OR l.last_outcome = ${FAILED})
+                  AND ${ON_HAND} > 0
+           END`;
+
 /**
- * 묶음 라벨로 대신하는 분할 줄(사용자 결정 2026-12-23) — 묶음으로 나간 LOT 은 제 라벨을 찍지 않아 목록에 두지 않는다.
- * 출고 취소·되돌림으로 보낸 창고에 다시 있거나 반납된 LOT 은 묶음을 벗어났으니 제 라벨이 필요하다.
+ * 묶음으로 나간 LOT(사용자 결정 2026-12-23) — 출고 취소·되돌림으로 보낸 창고에 다시 있거나 반납된 LOT 은 묶음을 벗어났으니 제 라벨이
+ * 필요하다. 원래 LOT 은 마지막으로 나눈 뒤에 나간 것만이다 — 도착한 뒤 뜯은 박스는 남은 수량으로 다시 찍는다.
  */
-const COVERED_BY_BUNDLE_LABEL = Prisma.sql`(l.row_kind = 'SPLIT' AND (l.issue_count IS NULL OR l.last_outcome IS NOT DISTINCT FROM ${FAILED})
-  AND EXISTS (
+const SENT_IN_BUNDLE = Prisma.sql`(EXISTS (
     SELECT 1 FROM logistics.goods_issue_line gil JOIN logistics.goods_issue gi ON gi.goods_issue_id = gil.goods_issue_id
      WHERE gil.lot_id = l.lot_id AND gi.bundled AND ${ISSUED_OUT_SQL}
+       AND (l.row_kind = 'SPLIT' OR gi.issued_at >= l.child_split_at)
        AND NOT EXISTS (SELECT 1 FROM inventory.inventory_balance b
                         WHERE b.lot_id = l.lot_id AND b.warehouse_id = gi.source_warehouse_id AND b.on_hand_qty > 0))
   AND NOT EXISTS (SELECT 1 FROM production.material_return_line r WHERE r.lot_id = l.lot_id))`;
+
+/** 출고 전 대차에 실린 LOT(사용자 승인 2026-12-31) — 대차 라벨 한 장으로 나간다. 대차에서 내리면 제 라벨이 필요하다. */
+const LOADED_ON_CART = Prisma.sql`EXISTS (
+    SELECT 1 FROM logistics.picking_cart_lot cl JOIN logistics.picking_cart c ON c.picking_cart_id = cl.picking_cart_id
+     WHERE cl.lot_id = l.lot_id AND c.voided_at IS NULL AND c.goods_issue_id IS NULL)`;
+
+/** 묶음 라벨이나 대차 라벨 한 장으로 대신하는 미발행 줄 — 목록에 두지 않는다. 이미 제 라벨을 찍은 줄은 「찍음」 보기에 남는다. */
+const COVERED_BY_BUNDLE_LABEL = Prisma.sql`((${LABEL_OUTDATED}) AND (${SENT_IN_BUNDLE} OR ${LOADED_ON_CART})) IS TRUE`;
 
 /**
  * P-01-02 줄 — LOT 하나에 한 줄.
@@ -297,15 +316,9 @@ export function splitLabelRowsSql(plantId: bigint, warehouseIds: readonly bigint
            CASE l.row_kind WHEN 'SPLIT' THEN loc.location_code END AS location_code,
            CASE l.row_kind WHEN 'SPLIT' THEN loc.system_role_code END AS location_system_role_code,
            l.issue_count, l.last_issue_seq, l.last_outcome, l.last_issued_at,
-           CASE l.row_kind
-             WHEN 'SPLIT' THEN (l.issue_count IS NULL OR l.last_outcome = ${FAILED})
-             -- 소포장을 모두 되돌리면 떼어 낸 분할이 없다(NULL) — 「찍음」 보기에서도 빠지지 않게 거짓으로 둔다.
-             ELSE (COALESCE(l.last_issued_at < l.child_live_split_at, false) OR ${mergedSinceLabelSql('l', Prisma.sql`l.last_issued_at`)} OR l.last_outcome = ${FAILED})
-                  AND COALESCE((SELECT SUM(b.on_hand_qty) FROM inventory.inventory_balance b WHERE b.lot_id = l.lot_id), 0) > 0
-           END
+           ${LABEL_OUTDATED}
            -- 「수량 변경」(#458)도 다시 찍을 LOT 이다 — 붙일 실물이 남아 있으면 발행 대기에 둔다(찍음 보기는 출고일로 걸러 숨는다).
-           OR (l.label_qty_changed
-               AND COALESCE((SELECT SUM(b.on_hand_qty) FROM inventory.inventory_balance b WHERE b.lot_id = l.lot_id), 0) > 0) AS unprinted
+           OR (l.label_qty_changed AND ${ON_HAND} > 0) AS unprinted
       FROM kinded l
       JOIN mdm.item i ON i.item_id = l.item_id
       JOIN mdm.uom u ON u.uom_id = l.uom_id
@@ -350,7 +363,7 @@ export function splitLabelRowsSql(plantId: bigint, warehouseIds: readonly bigint
       LEFT JOIN mdm.location lloc ON lloc.location_id = label_at.location_id
       LEFT JOIN mdm.location loc ON gi.destination_type_code = 'LOCATION' AND loc.location_id = gi.destination_id
       LEFT JOIN mdm.warehouse w ON w.warehouse_id = loc.warehouse_id
-     WHERE l.row_kind IS NOT NULL AND NOT ${COVERED_BY_BUNDLE_LABEL}${narrowed}`;
+     WHERE l.row_kind IS NOT NULL AND NOT (${COVERED_BY_BUNDLE_LABEL})${narrowed}`;
 }
 
 export function labelState(value: string | undefined): LabelState {

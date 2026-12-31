@@ -144,6 +144,19 @@ describe('묶음 라벨 목록 (e2e)', () => {
       expect(await splitRows([cart.piece, cart.box])).toEqual(['REMAINING_PARENT']);
     });
 
+    it('나누고 남은 박스도 묶음으로 보냈으면 도착한 뒤에 나오지 않는다 — 보통 출고면 나온다', async () => {
+      const sendRest = async (bundled: boolean): Promise<bigint> => {
+        const { box, piece } = await openedBox(bundled);
+        await prisma.lot.update({ where: { lot_id: piece }, data: { created_at: new Date(Date.now() - 30_000) } });
+        await send([{ lotId: box, qty: 3 }], { bundled });
+        await prisma.inventory_balance.updateMany({ where: { lot_id: box }, data: { on_hand_qty: 0 } });
+        await stock(box, 3, { warehouse_id: fx.ids.g, location_id: fx.ids.s01 });
+        return box;
+      };
+      expect(await splitRows([await sendRest(true)])).toEqual([]);
+      expect(await splitRows([await sendRest(false)])).toEqual(['REMAINING_PARENT']);
+    });
+
     it('제 라벨을 쓰는 LOT 은 묶음으로 보냈어도 숨기지 않는다 — 이미 찍은 낱개, 도착한 뒤 뜯은 박스', async () => {
       const printed = await openedBox(true);
       await label(printed.piece, 1, new Date());
@@ -153,6 +166,8 @@ describe('묶음 라벨 목록 (e2e)', () => {
       const box = await fx.lot('A');
       await label(box.lotId, 1, new Date(Date.now() - 60_000));
       const arrived = await send([{ lotId: box.lotId, qty: 5 }]);
+      // 출고 시각은 이 PC 의 시계, 나눈 시각은 DB 의 시계다 — 몇 ms 차이로 순서가 뒤집히지 않게 벌린다.
+      await prisma.goods_issue.update({ where: { goods_issue_id: arrived.id }, data: { issued_at: new Date(Date.now() - 30_000) } });
       await stock(box.lotId, 3, { warehouse_id: fx.ids.g, location_id: fx.ids.s01 });
       await fx.lot('A', { parentLotId: box.lotId, source: ['GOODS_ISSUE_SPLIT', BigInt(arrived.lineIds[0])] });
       await label(box.lotId, 2, new Date(Date.now() + 60_000), '용지 걸림');
