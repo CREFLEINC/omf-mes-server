@@ -42,7 +42,12 @@ export async function finalizeIssue(
     ...(header.sourceDocumentTypeCode === 'PICKING_ORDER' ? {} : { splitWholeRows: true }),
   }, context.appUserId);
 
-  if (context.kind !== 'REGISTERED') {
+  if (input.documents !== undefined) {
+    await tx.goods_issue.updateMany({
+      where: { goods_issue_id: { in: input.documents.map((document) => document.goodsIssueId) } },
+      data: { status_code: 'POSTED', in_transit: inTransit },
+    });
+  } else if (context.kind !== 'REGISTERED') {
     await tx.goods_issue.update({
       where: { goods_issue_id: header.goodsIssueId },
       data: { status_code: 'POSTED', in_transit: inTransit },

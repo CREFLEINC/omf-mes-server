@@ -4,6 +4,7 @@ import { Prisma } from '@prisma/client';
 import { ContractException, ERROR_CODE, ErrorItem, field } from '../../common/errors';
 import { InventoryPostingService } from '../../core/inventory-posting';
 import type { ConsumeMove } from '../../core/inventory-posting';
+import type { PostingInput, PostingLine } from '../../core/inventory-posting/posting.types';
 import { rowsTakenWhole, withoutEmptyBalances, withoutInTransit } from '../../core/inventory-posting/balance-lock';
 import { lockLots } from '../../core/lot/lot-picking-lock';
 import { settlePutawayTasks } from '../putaway/putaway-settle';
@@ -77,9 +78,18 @@ export interface GoodsIssueLineWriteInput {
   pickingLineId?: bigint | null;
 }
 
+/** 한 번에 내는 출고 여러 건 가운데 하나 — `lines` 를 앞에서부터 `lineCount` 줄씩 나눠 갖는다. */
+export interface IssueDocument {
+  goodsIssueId: bigint;
+  goodsIssueNo: string;
+  lineCount: number;
+}
+
 export interface PostIssueInput {
   header: GoodsIssueHeaderWriteInput;
   lines: GoodsIssueLineWriteInput[];
+  /** 원천 · 창고 · 도착지가 같은 출고 여러 건을 한 번에 낸다(대차 여러 대) — 원장 거래는 건마다 하나다. 비우면 `header` 한 건이다. ⛔ 줄을 나누는 `split…` 과 같이 쓰지 않는다. */
+  documents?: readonly IssueDocument[];
   /** ⛔ 본문 값 그대로다 — 서버가 수신 시각으로 다시 잡지 않는다(C-8 · CLAUDE.md). */
   businessDate: string;
   /** ⛔ 본문 값 그대로다(C-1). 입고와 달리 `issued_at` 을 쓰지 않는다 — 본문이 직접 준다. */
@@ -251,70 +261,77 @@ export async function postIssue(
     rowParts.get(keyOf(fromKeys[index]))?.map(({ row, qty }) => ({ lotId: lines[index].lotId, qty, from: row })) ??
     [{ lotId: lines[index].lotId, qty: lines[index].issueQty }];
 
-  const posted = await posting.post(tx, {
+  const postingLine = (line: GoodsIssueLineWriteInput, index: number, piece: PostedPiece): PostingLine => {
+    const from = piece.from ?? (picked.get(keyOf(fromKeys[index])) as BalanceRow);
+    return {
+      itemId: Number(line.itemId),
+      lotId: Number(piece.lotId),
+      qty: Number(piece.qty),
+      uomId: Number(line.uomId),
+      // 출발지만 있고 도착지가 없다 — 그것이 「나갔다」의 표현이다.
+      from: {
+        warehouseId: Number(header.sourceWarehouseId),
+        locationId: Number(line.sourceLocationId),
+        // ⚠ 계약이 안 싣는 두 칸이라 «잠근 잔액 행»에서 되읽는다(§3-2 · 문의 031).
+        qualityStatusCode: from.quality_status_code,
+        inventoryStatusCode: from.inventory_status_code,
+      },
+      // ⭐ 도착 두 칸은 `from` 과 «같은 값»이다 — 이동에서 품질·재고 상태가 바뀌는 축이
+      //    계약에 없다. 값을 바꾸지 않는 것이 조용히 도출하지 않는 쪽이다(§3-2).
+      ...(destination === null
+        ? {}
+        : {
+            to: {
+              warehouseId: Number(destination.org.warehouseId),
+              locationId: Number(destination.locationId),
+              qualityStatusCode: from.quality_status_code,
+              inventoryStatusCode: input.inTransit === true ? IN_TRANSIT : from.inventory_status_code,
+            },
+          }),
+      ownershipTypeCode: from.ownership_type_code,
+      ...(from.owner_partner_id === null ? {} : { ownerPartnerId: Number(from.owner_partner_id) }),
+    };
+  };
+  const documents = input.documents ?? [{ goodsIssueId: header.goodsIssueId, goodsIssueNo: header.goodsIssueNo, lineCount: lines.length }];
+  const postingLines = lines.map((line, index) => piecesOf(index).map((piece) => postingLine(line, index, piece)));
+  let taken = 0;
+  const inputs = documents.map((document): PostingInput => ({
     businessDate: input.businessDate,
     occurredAt: input.occurredAt,
     transactionTypeCode: SOURCE_DOCUMENT_TYPE,
     // 전표 번호를 그대로 원장 번호로 쓴다(입고 선례) — 두 표를 사람이 맞대 볼 수 있다.
-    transactionNo: header.goodsIssueNo,
+    transactionNo: document.goodsIssueNo,
     statusCode: POSTED,
     // 이동 중 출고는 받은 양만 ERP 하루 합산으로 나간다 — 출고 때 재고이동(T02)을 보내지 않는다.
     ...(input.inTransit === true ? { erpMove: false } : {}),
     // 헤더에 `plant_id` 가 없다 — 출발 창고에서 푼다(I-4.md §8-3 ⓖ).
     plantId: Number(source.plantId),
     sourceDocumentTypeCode: SOURCE_DOCUMENT_TYPE,
-    sourceDocumentId: Number(header.goodsIssueId),
+    sourceDocumentId: Number(document.goodsIssueId),
     // 등록의 `postImmediately` 경로와 «같은» 키다. 전표 번호가 유일하고 키가 거기서 나오므로
     // 흡수는 «앞 전기가 이미 커밋됐다»는 뜻이고, 그때 헤더는 POSTED 라 상태 잠금이 먼저 막는다.
-    idempotencyKey: `${SOURCE_DOCUMENT_TYPE}:${header.goodsIssueNo}`,
+    idempotencyKey: `${SOURCE_DOCUMENT_TYPE}:${document.goodsIssueNo}`,
     createdBy: appUserId,
-    lines: lines.flatMap((line, index) => piecesOf(index).map((piece) => {
-      const from = piece.from ?? (picked.get(keyOf(fromKeys[index])) as BalanceRow);
-      return {
-        itemId: Number(line.itemId),
-        lotId: Number(piece.lotId),
-        qty: Number(piece.qty),
-        uomId: Number(line.uomId),
-        // 출발지만 있고 도착지가 없다 — 그것이 「나갔다」의 표현이다.
-        from: {
-          warehouseId: Number(header.sourceWarehouseId),
-          locationId: Number(line.sourceLocationId),
-          // ⚠ 계약이 안 싣는 두 칸이라 «잠근 잔액 행»에서 되읽는다(§3-2 · 문의 031).
-          qualityStatusCode: from.quality_status_code,
-          inventoryStatusCode: from.inventory_status_code,
-        },
-        // ⭐ 도착 두 칸은 `from` 과 «같은 값»이다 — 이동에서 품질·재고 상태가 바뀌는 축이
-        //    계약에 없다. 값을 바꾸지 않는 것이 조용히 도출하지 않는 쪽이다(§3-2).
-        ...(destination === null
-          ? {}
-          : {
-              to: {
-                warehouseId: Number(destination.org.warehouseId),
-                locationId: Number(destination.locationId),
-                qualityStatusCode: from.quality_status_code,
-                inventoryStatusCode: input.inTransit === true ? IN_TRANSIT : from.inventory_status_code,
-              },
-            }),
-        ownershipTypeCode: from.ownership_type_code,
-        ...(from.owner_partner_id === null ? {} : { ownerPartnerId: Number(from.owner_partner_id) }),
-      };
-    })),
-  });
+    lines: postingLines.slice(taken, (taken += document.lineCount)).flat(),
+  }));
+  const posted = inputs.length === 1 ? [await posting.post(tx, inputs[0])] : await posting.postMany(tx, inputs);
 
   // 그래도 흡수가 오면 잔액은 안 깎였는데 되짚기와 상태 전이가 그대로 돈다 — 조용히 지나느니 되돌린다.
-  if (posted.alreadyPosted) {
+  if (posted.some((result) => result.alreadyPosted)) {
     throw new Error(`원장이 이미 있다 — 상태 잠금을 지나쳤다: ${header.goodsIssueNo}`);
   }
 
-  // posting 은 라인을 받은 «순서»대로 `line_no` 를 매긴다 — 자리로 짝짓는다(입고와 같은 모양).
-  const ledger = await tx.inventory_transaction_line.findMany({
+  // posting 은 라인을 받은 «순서»대로 `line_no` 를 매긴다 — 자리로 짝짓는다(입고와 같은 모양). 여러 건이면 건의 순서가 먼저다.
+  const rankOf = new Map(posted.map((result, index) => [result.inventoryTransactionId, index]));
+  const rank = (row: { inventory_transaction_id: bigint }) => rankOf.get(row.inventory_transaction_id) ?? 0;
+  const ledger = (await tx.inventory_transaction_line.findMany({
     where: {
-      inventory_transaction_id: posted.inventoryTransactionId,
+      inventory_transaction_id: { in: posted.map((result) => result.inventoryTransactionId) },
       business_date: new Date(`${input.businessDate}T00:00:00.000Z`),
     },
     orderBy: { line_no: 'asc' },
-    select: { inventory_transaction_line_id: true },
-  });
+    select: { inventory_transaction_line_id: true, inventory_transaction_id: true },
+  })).sort((a, b) => rank(a) - rank(b));
   // 어긋나면 라인이 «남의 원장»을 가리키게 된다 — 조용히 어긋나느니 되돌린다.
   const pieceCount = lines.reduce((sum, _line, index) => sum + piecesOf(index).length, 0);
   if (ledger.length !== pieceCount) {
