@@ -1413,9 +1413,24 @@ model picking_order {
   worker                    worker?        @relation(fields: [assigned_worker_id], references: [worker_id], onDelete: NoAction, onUpdate: NoAction)
   warehouse                 warehouse      @relation(fields: [warehouse_id], references: [warehouse_id], onDelete: NoAction, onUpdate: NoAction)
   picking_cart              picking_cart[]
+  picking_zone_selection    picking_zone_selection[]
 
   @@index([warehouse_id], map: "ix_picking_order_warehouse")
   @@index([source_document_type_code, source_document_id], map: "ix_picking_order_source")
+  @@schema("logistics")
+}
+
+model picking_zone_selection {
+  picking_order_id BigInt
+  terminal_id      BigInt
+  worker_id        BigInt
+  zones            String[]      @db.VarChar(50)
+  updated_at       DateTime      @db.Timestamptz(6)
+  picking_order    picking_order @relation(fields: [picking_order_id], references: [picking_order_id], onDelete: Cascade, onUpdate: NoAction)
+  terminal         terminal      @relation(fields: [terminal_id], references: [terminal_id], onDelete: Cascade, onUpdate: NoAction)
+  worker           worker        @relation(fields: [worker_id], references: [worker_id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@id([picking_order_id, terminal_id])
   @@schema("logistics")
 }
 
@@ -2927,6 +2942,7 @@ model terminal {
   product_lot_split_split     product_lot_split[] @relation("product_lot_split_split_terminal")
   product_lot_split_confirmed product_lot_split[] @relation("product_lot_split_confirmed_terminal")
   document_cancellation document_cancellation[]
+  picking_zone_selection picking_zone_selection[]
 
   @@index([location_id], map: "ix_terminal_location")
   @@index([equipment_id], map: "ix_terminal_equipment")
@@ -3188,6 +3204,7 @@ model worker {
   inspection_request_event inspection_request_event[]
   work_order_transfer_plan       work_order_transfer_plan[]
   document_cancellation          document_cancellation[]
+  picking_zone_selection         picking_zone_selection[]
   @@index([department_id], map: "ix_worker_department")
   @@schema("mdm")
   shipment_completed            shipment[]             @relation("shipment_completed_worker")
