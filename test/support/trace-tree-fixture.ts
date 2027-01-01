@@ -199,6 +199,14 @@ export class TraceTreeFixture {
     } });
   }
 
+  /** 재고 직접 등록 한 건 — 봉지 LOT 들의 원천. 입하 LOT 이 없다. */
+  async registration(suffix: string, item: bigint, qty: number): Promise<bigint> {
+    return (await this.prisma.stock_direct_registration.create({ data: {
+      registration_no: this.no(suffix), plant_id: this.ids.plant, lot_type_code: 'MATERIAL', item_id: item, qty, uom_id: this.ids.uom,
+      warehouse_id: this.ids.plantWarehouse, location_id: this.ids.plantLocation, reason_code: 'INITIAL_STOCK', status_code: 'REGISTERED',
+    } })).stock_direct_registration_id;
+  }
+
   async supplierLotNo(lotId: bigint, value: string, supplier: bigint): Promise<void> {
     await this.prisma.lot_external_identifier.create({ data: { lot_id: lotId, identifier_type_code: 'SUPPLIER_LOT', external_identifier: value, partner_id: supplier } });
   }
@@ -324,6 +332,7 @@ export class TraceTreeFixture {
           OR component_serial_number_id IN (SELECT serial_number_id FROM trace.serial_number WHERE lot_id IN (${LOTS}))`,
       `DELETE FROM trace.serial_number WHERE lot_id IN (${LOTS})`,
       `DELETE FROM quality.inspection_request WHERE inspection_request_no LIKE '${P}-%'`,
+      `DELETE FROM trace.lot_hold WHERE lot_id IN (${LOTS})`,
       `DELETE FROM trace.lot_external_identifier WHERE lot_id IN (${LOTS})`,
       `DELETE FROM trace.lot_relation WHERE source_lot_id IN (${LOTS}) OR target_lot_id IN (${LOTS})`,
       `DELETE FROM production.production_result_lot_allocation WHERE lot_id IN (${LOTS})`,
@@ -335,6 +344,7 @@ export class TraceTreeFixture {
       `UPDATE logistics.inbound_receipt_line SET lot_id = NULL WHERE lot_id IN (${LOTS})`,
       `UPDATE trace.lot SET parent_lot_id = NULL, inbound_lot_id = NULL WHERE plant_id = ANY($1::bigint[])`,
       `DELETE FROM trace.lot WHERE plant_id = ANY($1::bigint[])`,
+      `DELETE FROM inventory.stock_direct_registration WHERE plant_id = ANY($1::bigint[])`,
       `DELETE FROM trace.inbound_lot WHERE plant_id = ANY($1::bigint[])`,
       `DELETE FROM logistics.inbound_receipt_line WHERE inbound_receipt_id IN (SELECT inbound_receipt_id FROM logistics.inbound_receipt WHERE plant_id = ANY($1::bigint[]))`,
       `DELETE FROM logistics.inbound_receipt WHERE plant_id = ANY($1::bigint[])`,

@@ -19345,6 +19345,17 @@
        "maximum": 100,
        "default": 100
       }
+     },
+     {
+      "name": "groupBy",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "INBOUND"
+       ]
+      },
+      "description": "INBOUND 면 자재를 입고 단위 한 줄로 묶는다 — 원래 LOT 의 입하 LOT, 직접 등록 재고는 등록 번호, 둘 다 없으면 원래 LOT(분할 LOT 은 원래 LOT 을 따른다). 줄마다 materialUnit 이 있고 page 의 건수도 묶음 수다. 최근 목록의 날짜는 묶음의 마지막 투입이다. 비우면 묶지 않는다. 근거: 사용자 결정 2027-01-01"
      }
     ],
     "security": [
@@ -44102,6 +44113,60 @@
      }
     }
    },
+   "TraceMaterialUnit": {
+    "type": "object",
+    "description": "자재를 입고 단위로 묶은 것 — 박스·소포장 LOT 은 창고 재고 관리용이라 추적에서는 한 줄로 보인다. 근거: 사용자 결정 2027-01-01",
+    "required": [
+     "kind",
+     "unitNo",
+     "lotCount",
+     "statuses",
+     "heldLotCount"
+    ],
+    "properties": {
+     "kind": {
+      "type": "string",
+      "enum": [
+       "INBOUND_LOT",
+       "DIRECT_REGISTRATION",
+       "LOT"
+      ],
+      "description": "INBOUND_LOT = 입하 LOT · DIRECT_REGISTRATION = 재고 직접 등록 한 건 · LOT = 둘 다 없는 원래 LOT",
+      "x-no-code-key": "서버 상수"
+     },
+     "unitNo": {
+      "type": "string",
+      "description": "입하 LOT 번호 · 등록 번호 · LOT 번호"
+     },
+     "lotCount": {
+      "type": "integer",
+      "description": "이 줄에 묶은 LOT 수(분할 LOT 포함, 폐번 제외)"
+     },
+     "heldLotCount": {
+      "type": "integer",
+      "description": "보류가 걸린 LOT 수 — 보류는 LOT 상태값이 아니라 보류 기록이라 statuses 에 없다"
+     },
+     "statuses": {
+      "type": "array",
+      "description": "묶은 LOT 의 상태별 수 — 불량이 섞였는지 보인다",
+      "items": {
+       "type": "object",
+       "required": [
+        "statusCode",
+        "lotCount"
+       ],
+       "properties": {
+        "statusCode": {
+         "type": "string"
+        },
+        "lotCount": {
+         "type": "integer"
+        }
+       }
+      }
+     }
+    }
+   },
    "TraceLotRow": {
     "type": "object",
     "description": "LOT 목록 한 줄(contracts §1·§2 공통 · FR-025). 피처 015 자재 기준 생산 추적·제품 기준 역추적 · omf-all-around#355",
@@ -44171,6 +44236,17 @@
        }
       ],
       "description": "CONSUMED = 마지막 생산 투입(정정된 원 투입 제외) · INBOUND = 입하일(입하 LOT 의 입하 문서 시각, 옛 입하는 첫 자재 입고) · SHIPPED = 마지막 출하 완료(조건 목록은 기간 안 마지막) · RECEIVED = 제품 창고 생산 입고"
+     },
+     "materialUnit": {
+      "oneOf": [
+       {
+        "$ref": "#/components/schemas/TraceMaterialUnit"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "groupBy=INBOUND 일 때만 있다 — 이 줄에 묶은 자재. 그때 lot 은 묶음의 대표 LOT(그 공장의 원래 LOT 중 가장 먼저 만든 것)이라 lotId 를 forward-tree 에 그대로 넘긴다. qty 는 원래 LOT 수량의 합이다. 묶지 않는 반제품 줄은 null"
      }
     }
    },

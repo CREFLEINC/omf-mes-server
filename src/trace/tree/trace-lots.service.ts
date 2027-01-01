@@ -6,6 +6,8 @@ import { LocalPeriod, localPeriod, localPeriodSql, plantToday } from '../../comm
 import { inboundLineLotSql } from '../../core/lot';
 import { PrismaService } from '../../prisma/prisma.service';
 import { LIVE_CONSUMPTION, RECEIPT_CANCELLED } from '../flow/flow-sql';
+import { GroupBy, unitKeysOf } from './material-unit';
+import { materialUnitRows } from './material-unit-rows';
 import { SHIPMENT_DONE, SortDateKind, SortOverride, TraceLotRow, TraceSide, traceLotRows } from './trace-lot-row';
 
 /** 목록 질의(contracts §1) — 조건이 없으면 최근, 공급사·고객 + 기간이면 조건. */
@@ -16,6 +18,8 @@ export interface TraceLotQuery {
   dateTo?: string;
   page?: number;
   size?: number;
+  /** 자재 목록만 — 봉지·소포장을 입고 단위 한 줄로 묶는다. */
+  groupBy?: GroupBy;
 }
 
 export interface TraceLotPage {
@@ -28,6 +32,8 @@ export interface TraceLotPage {
 export const TRACE_LIST_SIZE = 100;
 /** 최근 목록은 투입·출하·입고 줄을 시각 역순으로 이만큼씩 훑어 겹치지 않는 LOT 을 모은다. */
 const SCAN_BATCH = 1000;
+/** 묶을 때는 한 묶음에 봉지가 수백 개라 같은 줄 수를 모으려면 더 깊이 훑는다. */
+const GROUPED_SCAN_BATCH = 5000;
 
 interface Hit {
   lotId: bigint;
@@ -43,23 +49,25 @@ export class TraceLotsService {
   constructor(private readonly prisma: PrismaService) {}
 
   async materials(query: TraceLotQuery): Promise<TraceLotPage> {
+    const grouped = query.groupBy === 'INBOUND';
     const period = await this.period(query, '입하일');
     if (period === undefined) {
       const hits = await this.recent(
         `FROM production.material_consumption mc JOIN trace.lot lt ON lt.lot_id = mc.lot_id WHERE lt.plant_id = $1::bigint AND ${LIVE_CONSUMPTION}`,
-        { lot: 'mc.lot_id', at: 'mc.occurred_at', tie: 'mc.material_consumption_id' }, [query.plantId], TRACE_LIST_SIZE,
+        { lot: 'mc.lot_id', at: 'mc.occurred_at', tie: 'mc.material_consumption_id' }, [query.plantId], TRACE_LIST_SIZE, grouped,
       );
-      return this.recentPage(hits, 'MATERIAL', 'CONSUMED');
+      return this.recentPage(hits, query);
     }
     // 입하일 — 입하 LOT 의 입하일(공장 현지 날짜). 005 이전 LOT 은 입하 LOT 이 없어 첫 자재 입고일(공장 현지)로 본다.
     // 분할 자손은 빼고 입하에 직접 든 LOT 만 — 자손은 계보가 따라간다.
     const candidates = `
-      SELECT lt.lot_id, il.receiving_date AS d, ir.receipt_datetime AS at
+      SELECT ${grouped ? 'MIN(lt.lot_id)' : 'lt.lot_id'} AS lot_id, il.receiving_date AS d, ir.receipt_datetime AS at
         FROM trace.inbound_lot il
         JOIN trace.lot lt ON lt.inbound_lot_id = il.inbound_lot_id
         JOIN logistics.inbound_receipt_line irl ON irl.inbound_receipt_line_id = il.inbound_receipt_line_id
         JOIN logistics.inbound_receipt ir ON ir.inbound_receipt_id = irl.inbound_receipt_id
        WHERE il.plant_id = $1::bigint AND il.supplier_id = $2::bigint AND il.receiving_date BETWEEN $3::date AND $4::date
+       ${grouped ? 'GROUP BY il.inbound_lot_id, ir.receipt_datetime' : ''}
       UNION ALL
       SELECT lg.lot_id, (lg.first_at AT TIME ZONE p.timezone_code)::date, lg.first_at
         FROM (SELECT DISTINCT lt.lot_id, lt.plant_id, f.first_at
@@ -131,33 +139,41 @@ export class TraceLotsService {
     return { mode: 'RECENT', items, page: { page: 1, size: TRACE_LIST_SIZE, total: items.length } };
   }
 
-  private async recentPage(hits: Hit[], side: TraceSide, kind: SortDateKind): Promise<TraceLotPage> {
+  private async recentPage(hits: Hit[], query: TraceLotQuery): Promise<TraceLotPage> {
     const top = sortHits(hits).slice(0, TRACE_LIST_SIZE);
-    const sort: SortOverride = new Map(top.map((hit) => [hit.lotId, { at: hit.at, kind }]));
-    const items = await traceLotRows(this.prisma, top.map((hit) => hit.lotId), side, sort);
+    const sort: SortOverride = new Map(top.map((hit) => [hit.lotId, { at: hit.at, kind: 'CONSUMED' }]));
+    const items = await this.rows(query, top.map((hit) => hit.lotId), 'MATERIAL', sort);
     return { mode: 'RECENT', items, page: { page: 1, size: TRACE_LIST_SIZE, total: items.length } };
+  }
+
+  private rows(query: TraceLotQuery, lotIds: bigint[], side: TraceSide, sort: SortOverride): Promise<TraceLotRow[]> {
+    return side === 'MATERIAL' && query.groupBy === 'INBOUND'
+      ? materialUnitRows(this.prisma, query.plantId, lotIds, sort) : traceLotRows(this.prisma, lotIds, side, sort);
   }
 
   /**
    * `from`(FROM … WHERE …, `$1` 부터 `params`)의 줄을 `at`·`tie` 역순으로 훑어 LOT 마다 처음 본 시각(= 마지막 시각)을 모은다.
-   * 다음 묶음은 마지막 (at, tie) 뒤에서 이어 읽는다.
+   * 다음 묶음은 마지막 (at, tie) 뒤에서 이어 읽는다. `grouped` 면 자재 묶음마다 하나만 남긴다(가장 늦은 LOT).
    */
-  private async recent(from: string, columns: { lot: string; at: string; tie: string }, params: unknown[], need: number): Promise<Hit[]> {
-    const found = new Map<bigint, Date>();
+  private async recent(from: string, columns: { lot: string; at: string; tie: string }, params: unknown[], need: number, grouped = false): Promise<Hit[]> {
+    const found = new Map<bigint | string, Hit>();
+    const batch = grouped ? GROUPED_SCAN_BATCH : SCAN_BATCH;
     let cursor: { at: Date; tie: bigint } | null = null;
     const n = params.length;
     for (;;) {
       const rows: { lot_id: bigint; at: Date; tie: bigint }[] = await this.prisma.$queryRawUnsafe(
         `SELECT ${columns.lot} AS lot_id, ${columns.at} AS at, ${columns.tie} AS tie ${from}
             AND ($${n + 1}::timestamptz IS NULL OR (${columns.at}, ${columns.tie}) < ($${n + 1}::timestamptz, $${n + 2}::bigint))
-          ORDER BY ${columns.at} DESC, ${columns.tie} DESC LIMIT ${SCAN_BATCH}`,
+          ORDER BY ${columns.at} DESC, ${columns.tie} DESC LIMIT ${batch}`,
         ...params, cursor?.at ?? null, cursor?.tie ?? null,
       );
+      const units = grouped ? await unitKeysOf(this.prisma, rows.map((row) => row.lot_id)) : new Map<bigint, string>();
       for (const row of rows) {
-        if (!found.has(row.lot_id)) found.set(row.lot_id, row.at);
-        if (found.size >= need) return [...found].map(([lotId, at]) => ({ lotId, at }));
+        const key = units.get(row.lot_id) ?? row.lot_id;
+        if (!found.has(key)) found.set(key, { lotId: row.lot_id, at: row.at });
+        if (found.size >= need) return [...found.values()];
       }
-      if (rows.length < SCAN_BATCH) return [...found].map(([lotId, at]) => ({ lotId, at }));
+      if (rows.length < batch) return [...found.values()];
       const last = rows[rows.length - 1];
       cursor = { at: last.at, tie: last.tie };
     }
@@ -176,7 +192,7 @@ export class TraceLotsService {
       this.prisma.$queryRawUnsafe<{ total: bigint }[]>(`SELECT COUNT(*) AS total FROM (${candidates}) c`, ...params),
     ]);
     const sort: SortOverride = new Map(rows.map((row) => [row.lot_id, { at: row.at, kind }]));
-    const items = await traceLotRows(this.prisma, rows.map((row) => row.lot_id), side, sort);
+    const items = await this.rows(query, rows.map((row) => row.lot_id), side, sort);
     return { mode: 'CONDITION', items, page: { page: page.page, size: page.size, total: Number(count.total) } };
   }
 
