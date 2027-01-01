@@ -78,6 +78,10 @@ describe('PDA W/O 출고 취소 (e2e)', () => {
     } });
     const consumptionId = (await fx.consume(workOrderId, lot, 150, AT(1)).expect(201)).body.materialConsumptionId as number;
 
+    const demandOf = async () => (await fx.http().get(`/api/logistics/goods-issues/${issueId}`).set('Cookie', fx.cookie).expect(200))
+      .body.goodsIssue.demandWorkOrders.map((wo: { workOrderId: number }) => wo.workOrderId) as number[];
+    expect(await demandOf()).toEqual([Number(workOrderId)]);
+
     const refused = await cancelByPda(issueId, 409);
 
     expect(errorsOf(refused.body)).toEqual([expect.objectContaining({ code: 'SUCCESSOR_EXISTS', message: '이미 투입한 자재가 있어 출고를 취소할 수 없습니다. 투입을 먼저 취소하세요.' })]);
@@ -88,6 +92,8 @@ describe('PDA W/O 출고 취소 (e2e)', () => {
     const done = await cancelByPda(issueId, 200);
     expect(done.body).toMatchObject({ statusCode: 'CANCELLED', pickingOrderStatusCode: 'REGISTERED', repickable: true });
     expect([await statusOf(issueId), await fx.onHand(lot.lotId)]).toEqual(['CANCELLED', 200]);
+    // 취소하면 피킹 줄 연결이 지워진다 — 받을 것이 없어 빈 목록이다.
+    expect(await demandOf()).toEqual([]);
   });
 
   it.each([
