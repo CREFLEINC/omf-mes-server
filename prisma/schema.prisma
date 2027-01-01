@@ -668,6 +668,7 @@ model inventory_adjustment {
   approval_request          approval_request?           @relation(fields: [approval_request_id], references: [approval_request_id], onDelete: NoAction, onUpdate: NoAction, map: "fk_inventory_adjustment_approval")
   inventory_count           inventory_count?            @relation(fields: [inventory_count_id], references: [inventory_count_id], onDelete: NoAction, onUpdate: NoAction)
   inventory_adjustment_line inventory_adjustment_line[]
+  stock_shortage_line stock_shortage_line[]
 
   @@schema("inventory")
 }
@@ -706,11 +707,60 @@ model inventory_balance {
   plant                 plant         @relation(fields: [plant_id], references: [plant_id], onDelete: NoAction, onUpdate: NoAction)
   uom                   uom           @relation(fields: [uom_id], references: [uom_id], onDelete: NoAction, onUpdate: NoAction)
   warehouse             warehouse     @relation(fields: [warehouse_id], references: [warehouse_id], onDelete: NoAction, onUpdate: NoAction)
+  stock_shortage_line stock_shortage_line[]
 
   @@index([plant_id, warehouse_id, item_id, lot_id, quality_status_code, inventory_status_code], map: "ix_inventory_balance_lookup")
   @@index([location_id], map: "ix_inventory_balance_location")
   @@index([lot_id], map: "ix_inventory_balance_lot")
   @@index([warehouse_id, item_id, last_transaction_at], map: "ix_inventory_balance_recent")
+  @@schema("inventory")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model stock_shortage {
+  stock_shortage_id   BigInt                @id @default(autoincrement())
+  warehouse_id        BigInt
+  location_id         BigInt
+  item_id             BigInt
+  uom_id              BigInt
+  reason_code         String                @db.VarChar(50)
+  picking_order_id    BigInt?
+  worker_id           BigInt
+  terminal_id         BigInt
+  created_at          DateTime              @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+  item                item                  @relation(fields: [item_id], references: [item_id], onDelete: NoAction, onUpdate: NoAction)
+  location            location              @relation(fields: [location_id], references: [location_id], onDelete: NoAction, onUpdate: NoAction)
+  picking_order       picking_order?        @relation(fields: [picking_order_id], references: [picking_order_id], onUpdate: NoAction)
+  terminal            terminal              @relation(fields: [terminal_id], references: [terminal_id], onDelete: NoAction, onUpdate: NoAction)
+  uom                 uom                   @relation(fields: [uom_id], references: [uom_id], onDelete: NoAction, onUpdate: NoAction)
+  warehouse           warehouse             @relation(fields: [warehouse_id], references: [warehouse_id], onDelete: NoAction, onUpdate: NoAction)
+  worker              worker                @relation(fields: [worker_id], references: [worker_id], onDelete: NoAction, onUpdate: NoAction)
+  stock_shortage_line stock_shortage_line[]
+
+  @@index([warehouse_id, created_at], map: "ix_stock_shortage_warehouse")
+  @@schema("inventory")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model stock_shortage_line {
+  stock_shortage_line_id  BigInt                @id @default(autoincrement())
+  stock_shortage_id       BigInt
+  inventory_balance_id    BigInt
+  lot_id                  BigInt
+  qty                     Decimal               @db.Decimal(20, 6)
+  status_code             String                @default("OPEN") @db.VarChar(50)
+  released_at             DateTime?             @db.Timestamptz(6)
+  released_by             BigInt?
+  released_worker_id      BigInt?
+  inventory_adjustment_id BigInt?
+  inventory_adjustment    inventory_adjustment? @relation(fields: [inventory_adjustment_id], references: [inventory_adjustment_id], onUpdate: NoAction)
+  inventory_balance       inventory_balance     @relation(fields: [inventory_balance_id], references: [inventory_balance_id], onDelete: Cascade, onUpdate: NoAction)
+  lot                     lot                   @relation(fields: [lot_id], references: [lot_id], onDelete: Cascade, onUpdate: NoAction)
+  worker                  worker?               @relation(fields: [released_worker_id], references: [worker_id], onDelete: NoAction, onUpdate: NoAction)
+  stock_shortage          stock_shortage        @relation(fields: [stock_shortage_id], references: [stock_shortage_id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([stock_shortage_id], map: "ix_stock_shortage_line_header")
+  @@index([lot_id], map: "ix_stock_shortage_line_lot")
   @@schema("inventory")
 }
 
@@ -1414,6 +1464,7 @@ model picking_order {
   warehouse                 warehouse      @relation(fields: [warehouse_id], references: [warehouse_id], onDelete: NoAction, onUpdate: NoAction)
   picking_cart              picking_cart[]
   picking_zone_selection    picking_zone_selection[]
+  stock_shortage stock_shortage[]
 
   @@index([warehouse_id], map: "ix_picking_order_warehouse")
   @@index([source_document_type_code, source_document_id], map: "ix_picking_order_source")
@@ -2449,6 +2500,7 @@ model item {
   supplier_item_default supplier_item_default[]
   tracking_transmission_shortage tracking_transmission_shortage[]
   work_order_transfer_plan                             work_order_transfer_plan[]
+  stock_shortage stock_shortage[]
   @@index([item_type_code, is_active], map: "ix_item_type")
   @@schema("mdm")
 }
@@ -2597,6 +2649,7 @@ model location {
   product_lot_split product_lot_split[]
   lot_oqc_removal lot_oqc_removal[]
   lot_oqc_refill  lot_oqc_refill[]
+  stock_shortage stock_shortage[]
 
   @@unique([location_code], map: "uq_location_code")
   @@index([parent_location_id], map: "ix_location_parent")
@@ -2943,6 +2996,7 @@ model terminal {
   product_lot_split_confirmed product_lot_split[] @relation("product_lot_split_confirmed_terminal")
   document_cancellation document_cancellation[]
   picking_zone_selection picking_zone_selection[]
+  stock_shortage stock_shortage[]
 
   @@index([location_id], map: "ix_terminal_location")
   @@index([equipment_id], map: "ix_terminal_equipment")
@@ -3068,6 +3122,7 @@ model uom {
   product_lot_split product_lot_split[]
   work_order_transfer_plan                                      work_order_transfer_plan[]
   lot_oqc_removal lot_oqc_removal[]
+  stock_shortage stock_shortage[]
   @@schema("mdm")
   shipment_request_lot shipment_request_lot[]
 }
@@ -3130,6 +3185,7 @@ model warehouse {
   product_lot_split product_lot_split[]
   erp_move_day_erp_move_day_from_warehouse_idTowarehouse erp_move_day[] @relation("erp_move_day_from_warehouse_idTowarehouse")
   erp_move_day_erp_move_day_to_warehouse_idTowarehouse   erp_move_day[] @relation("erp_move_day_to_warehouse_idTowarehouse")
+  stock_shortage stock_shortage[]
 
   @@unique([plant_id, warehouse_code], map: "uq_warehouse")
   @@schema("mdm")
@@ -3205,6 +3261,8 @@ model worker {
   work_order_transfer_plan       work_order_transfer_plan[]
   document_cancellation          document_cancellation[]
   picking_zone_selection         picking_zone_selection[]
+  stock_shortage stock_shortage[]
+  stock_shortage_line stock_shortage_line[]
   @@index([department_id], map: "ix_worker_department")
   @@schema("mdm")
   shipment_completed            shipment[]             @relation("shipment_completed_worker")
@@ -5071,6 +5129,7 @@ model lot {
   lot_oqc_removal_defect lot_oqc_removal[] @relation("lot_oqc_removal_defect_lot")
   lot_oqc_refill_source  lot_oqc_refill[]
   picking_cart_lot picking_cart_lot[]
+  stock_shortage_line stock_shortage_line[]
   @@unique([plant_id, lot_no], map: "uq_lot")
   @@index([item_id, created_at(sort: Desc)], map: "ix_lot_item")
   @@index([created_at(sort: Desc), lot_id(sort: Desc)], map: "ix_lot_recent")

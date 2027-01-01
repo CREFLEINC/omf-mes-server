@@ -247,7 +247,8 @@ describe('계약 커버리지', () => {
     // 피킹 대차 마감 · 출고 2(사용자 승인 2026-12-31): 778 → 780.
     // 창고 입출고 내역 2(사용자 승인 2026-12-31): 780 → 782.
     // PDA 가 고른 구역 저장 1(사용자 승인 2026-12-31): 782 → 783.
-    expect(registry.size).toBe(783);
+    // PDA 실재고 부족 기록 · 취소 2(사용자 승인 2027-01-01): 783 → 785.
+    expect(registry.size).toBe(785);
     expect(implemented).toBeLessThanOrEqual(registry.size);
   });
 });

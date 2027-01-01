@@ -353,7 +353,8 @@ describe('X-Worker-No 판정 — 한 벌로 모은 자리', () => {
     // PDA 포장 단위 등록 `pick-units:register`(사용자 승인 2026-12-30) — 판정은 `:pick` 과 같은 `logisticsWriteActorOf`: 51 → 52.
     // 피킹 대차 마감 · 출고(사용자 승인 2026-12-31) — 판정은 `:pick` 과 같은 `logisticsWriteActorOf`: 52 → 54.
     // PDA 가 고른 구역 저장(사용자 승인 2026-12-31) — 단말 범위 검사가 푼 작업자를 쓴다(단말 전용): 54 → 55.
-    expect(required).toBe(55);
+    // PDA 실재고 부족 기록(사용자 승인 2027-01-01) — 단말 범위 검사가 푼 작업자를 쓴다(단말 전용): 55 → 56.
+    expect(required).toBe(56);
   });
 });
 
