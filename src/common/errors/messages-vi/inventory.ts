@@ -15,6 +15,13 @@ export const INVENTORY_VI: Readonly<Record<string, string>> = {
   '이 위치에 그 LOT 의 재고가 없습니다.': 'LOT này không có tồn kho ở vị trí này.',
   '구역과 「구역 없음」을 함께 고를 수 없습니다.': 'Không thể chọn đồng thời khu vực và “Không có khu vực”.',
 
+  // 실재고 부족 — thiếu hàng thực tế
+  'PDA 에서만 기록할 수 있습니다.': 'Chỉ có thể ghi nhận trên PDA.',
+  '이 창고의 피킹 지시가 아닙니다.': 'Không phải lệnh lấy hàng của kho này.',
+  '이 위치에는 집을 수 있는 이 자재의 재고가 없습니다.': 'Ở vị trí này không có tồn kho vật tư này để lấy.',
+  '그사이 재고 수량이 바뀌었습니다. 수량을 다시 확인하세요.': 'Số lượng tồn kho vừa thay đổi. Hãy kiểm tra lại số lượng.',
+  '이 위치의 이 LOT 에는 취소할 실재고 부족 기록이 없습니다.': 'LOT này ở vị trí này không có ghi nhận thiếu hàng thực tế để hủy.',
+
   // 재고조정
   '없는 재고 조정입니다.': 'Phiếu điều chỉnh tồn kho không tồn tại.',
   '조정번호를 매기지 못했습니다. 다시 시도해 주세요.': 'Không cấp được số phiếu điều chỉnh. Hãy thử lại.',

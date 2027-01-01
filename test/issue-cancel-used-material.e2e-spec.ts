@@ -364,14 +364,12 @@ describe('이미 쓴 자재의 출고 취소 (e2e)', () => {
     expect(await fx.onHand(lot.lotId)).toBe(200);
   });
 
-  it('전에 투입 스캔이 만든 자동 출고는 그보다 먼저 저장된 투입이라도 살아 있으면 취소되지 않는다 — 투입을 취소하면 취소된다', async () => {
+  it('투입 스캔이 만든 자동 출고는 투입이 살아 있으면 취소되지 않는다 — 투입을 취소하면 취소된다', async () => {
     const { workOrderId } = await fx.released('x_10', 100, 2);
-    const { lot, issueId } = await issued(workOrderId, 20);
+    const lot = await stocked('A', 20);
     await openSession(workOrderId);
     const consumptionId = (await fx.wip.consumeOnly(workOrderId, lot, 20, AT(1)).expect(201)).body.materialConsumptionId as number;
-    // 자동 출고는 투입을 먼저 저장하고 나서 출고를 적었다.
-    await prisma.material_consumption.update({ where: { material_consumption_id: consumptionId }, data: { recorded_at: new Date(Date.now() - 3_600_000) } });
-    await prisma.goods_issue.update({ where: { goods_issue_id: issueId }, data: { auto_consumption_id: consumptionId } });
+    const { goods_issue_id: issueId } = await prisma.goods_issue_line.findFirstOrThrow({ where: { lot_id: lot.lotId } });
 
     await expect(requestCancel(issueId)).rejects.toMatchObject(CONSUMED);
     expect(await fx.onHand(lot.lotId)).toBe(0);

@@ -53,6 +53,8 @@ export interface PickingOrderView {
   waitingLotCount: number;
   /** 피킹을 마친 품목 수 — `itemCount` 와 함께 「1/3」으로 보인다. 재고가 없어 더 못 집는 품목은 세지 않는다. */
   pickedItemCount: number;
+  /** 출고를 마친 품목 수 — `itemCount` 와 함께 출고 대기 막대로 보인다. 일부만 내보낸 품목은 세지 않는다. */
+  issuedItemCount: number;
   /** 집을 재고 있음 — 열린 통째 지시서만 거짓일 수 있다(집은 줄 없음 · 남은 품목의 집을 LOT 없음). PDA 홈 배지는 참만 센다. */
   stockAvailable: boolean;
   /** PDA 목록 카드 — 받는 창고 · 첫 줄 품목 · 요청 수량 합(단위가 하나일 때만). 출하 피킹은 null. */
@@ -144,6 +146,8 @@ export interface PickingItemView extends ItemPackaging, ItemReceiptView {
   noLotLeft: boolean;
   /** 품목 단위 지시서만 — 남은 수량 가운데 순서대로 나눈 재고로 못 채우는 양(사용자 결정 2026-12-26). */
   noStockQty?: number;
+  /** 품목 단위 지시서만 — `noStockQty` 가운데 「실재고 부족」으로 묶인 재고가 있는 양. */
+  shortageQty?: number;
   /** 품목 단위 지시서만 — 이 자재를 쓸 W/O 가 지시서의 `demandWorkOrders` 와 다를 때. 집기 전에는 줄이 없어 품목에 싣는다. */
   demandWorkOrders?: DemandWorkOrderView[];
   /** 위치 안내 — 열린 지시서의 남은 양만큼 지금 나갈 LOT 의 위치(오래된 순 · 같은 위치 합침 · LOT 번호 없음). */

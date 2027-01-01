@@ -22118,6 +22118,310 @@
     }
    }
   },
+  "/inventory/stock-shortages": {
+   "get": {
+    "x-screens": [
+     "W-01-07"
+    ],
+    "tags": [
+     "inventory"
+    ],
+    "summary": "실재고 부족 기록 목록",
+    "description": "PDA 에서 적은 실재고 부족을 LOT 마다 한 줄로 보인다. 최근 것부터다. 조정하거나 취소할 것은 statusCode=OPEN 이다. 근거: PDA 실재고 부족(사용자 승인 2027-01-01)",
+    "parameters": [
+     {
+      "name": "plantId",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "공장"
+     },
+     {
+      "name": "warehouseId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      }
+     },
+     {
+      "name": "locationId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      }
+     },
+     {
+      "name": "itemId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      }
+     },
+     {
+      "name": "lotId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      }
+     },
+     {
+      "name": "statusCode",
+      "in": "query",
+      "schema": {
+       "$ref": "#/components/schemas/StockShortageStatusCode"
+      }
+     },
+     {
+      "name": "page",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "default": 1
+      }
+     },
+     {
+      "name": "size",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "default": 50
+      }
+     }
+    ],
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "목록",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "items",
+          "page"
+         ],
+         "properties": {
+          "items": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/StockShortageLine"
+           }
+          },
+          "page": {
+           "$ref": "#/components/schemas/PageMeta"
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음 — W-01-07",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "x-screens": [
+     "M-01-08"
+    ],
+    "tags": [
+     "inventory"
+    ],
+    "summary": "실재고 부족 기록",
+    "description": "위치에 전산 재고는 있는데 실물을 집을 수 없을 때 그 위치 · 품목의 집을 수 있는 수량을 모두 묶는다. 묶은 수량은 보유에는 그대로 있고 가용에서만 빠져, 위치 안내 · 피킹 · 출고 요청 계산에서 바로 없는 재고가 된다. 일부만 모자라면 있는 만큼 먼저 집고 부른다. 재고는 줄지 않는다 — 나중에 재고 조정으로 줄이거나 :cancel 로 되돌린다. 이유(reasonCode)는 표시일 뿐 처리는 같다: 불량 창고 이동 · 품질 판정 · 폐기를 하지 않는다. PDA(MOBILE) 단말만 부른다. 근거: PDA 실재고 부족(사용자 승인 2027-01-01)",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/IdempotencyKey"
+     },
+     {
+      "$ref": "#/components/parameters/WorkerNo"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/StockShortageCreate"
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "201": {
+      "description": "기록함",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/StockShortage"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패 — locationId INVALID 그 위치에 집을 수 있는 이 품목의 재고가 없음 · pickingOrderId INVALID 그 창고의 피킹 지시가 아님",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "PDA 단말 토큰이 아니거나 사번이 없다 · 단말 창고가 아닌 위치",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음 — M-01-08",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "SHORTAGE_QTY_CHANGED — 화면에서 본 수량(expectedQty)과 지금 집을 수 있는 수량이 다르다. 아무것도 기록하지 않는다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/StockShortageConflictResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/inventory/stock-shortages:cancel": {
+   "post": {
+    "x-screens": [
+     "M-01-08",
+     "W-01-07"
+    ],
+    "tags": [
+     "inventory"
+    ],
+    "summary": "실재고 부족 취소",
+    "description": "실물을 찾았을 때 그 LOT · 위치의 열린 기록을 모두 풀어 다시 집을 수 있게 한다. 기록이 여러 건이어도 한 번에 푼다. 불량 창고로 옮길 때도 먼저 취소한다 — 묶인 수량은 옮길 수 없다. 근거: PDA 실재고 부족(사용자 승인 2027-01-01)",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/IdempotencyKey"
+     },
+     {
+      "$ref": "#/components/parameters/WorkerNoOptional"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/StockShortageCancel"
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "풀었음",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/StockShortageCancelResult"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "STATE_LOCKED — 그 LOT · 위치에 열린 기록이 없다(이미 취소했거나 조정함)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — 단말 토큰 · 사번 또는 세션 · 단말 창고가 아닌 위치",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음 — M-01-08 · W-01-07",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/inventory/in-transit": {
    "get": {
     "tags": [
@@ -30024,6 +30328,331 @@
      }
     }
    },
+   "StockShortageReasonCode": {
+    "type": "string",
+    "enum": [
+     "NOT_FOUND",
+     "DEFECTIVE"
+    ],
+    "description": "NOT_FOUND 못 찾음 · DEFECTIVE 불량이라 못 씀. 이유 표시이고 처리는 같다"
+   },
+   "StockShortageCreate": {
+    "type": "object",
+    "required": [
+     "locationId",
+     "itemId",
+     "reasonCode",
+     "expectedQty"
+    ],
+    "properties": {
+     "locationId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "itemId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "reasonCode": {
+      "$ref": "#/components/schemas/StockShortageReasonCode"
+     },
+     "expectedQty": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "description": "화면이 작업자에게 보인 수량 — 그 위치 · 품목의 LOT 가용 합(GET /inventory/balances 의 availableQty)"
+     },
+     "pickingOrderId": {
+      "type": "integer",
+      "format": "int64",
+      "description": "피킹 중에 적었으면 그 피킹 지시"
+     }
+    }
+   },
+   "StockShortage": {
+    "type": "object",
+    "required": [
+     "stockShortageId",
+     "lots"
+    ],
+    "properties": {
+     "stockShortageId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "lots": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "required": [
+        "lotId",
+        "lotNo",
+        "qty"
+       ],
+       "properties": {
+        "lotId": {
+         "type": "integer",
+         "format": "int64"
+        },
+        "lotNo": {
+         "type": "string"
+        },
+        "qty": {
+         "type": "number"
+        }
+       }
+      },
+      "description": "묶은 LOT 과 수량"
+     }
+    }
+   },
+   "StockShortageCancel": {
+    "type": "object",
+    "required": [
+     "lotId",
+     "locationId"
+    ],
+    "properties": {
+     "lotId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "locationId": {
+      "type": "integer",
+      "format": "int64"
+     }
+    }
+   },
+   "StockShortageCancelResult": {
+    "type": "object",
+    "required": [
+     "lotId",
+     "locationId",
+     "releasedQty"
+    ],
+    "properties": {
+     "lotId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "locationId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "releasedQty": {
+      "type": "number",
+      "description": "다시 집을 수 있게 된 수량"
+     }
+    }
+   },
+   "StockShortageStatusCode": {
+    "type": "string",
+    "enum": [
+     "OPEN",
+     "CANCELLED",
+     "ADJUSTED"
+    ],
+    "description": "OPEN 묶임 · CANCELLED 취소함 · ADJUSTED 재고 조정이 반영되며 풀림"
+   },
+   "StockShortageLine": {
+    "type": "object",
+    "required": [
+     "stockShortageLineId",
+     "stockShortageId",
+     "warehouseId",
+     "warehouseName",
+     "locationId",
+     "locationCode",
+     "locationAliasName",
+     "itemId",
+     "itemCode",
+     "itemName",
+     "lotId",
+     "lotNo",
+     "qty",
+     "uomId",
+     "reasonCode",
+     "statusCode",
+     "pickingOrderNo",
+     "workerNo",
+     "workerName",
+     "createdAt",
+     "releasedAt",
+     "inventoryAdjustmentId",
+     "inventoryAdjustmentNo"
+    ],
+    "properties": {
+     "stockShortageLineId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "stockShortageId": {
+      "type": "integer",
+      "format": "int64",
+      "description": "PDA 에서 한 번 적은 기록 — LOT 이 여럿이면 여러 줄이 같은 값이다"
+     },
+     "warehouseId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "warehouseName": {
+      "type": "string"
+     },
+     "locationId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "locationCode": {
+      "type": "string"
+     },
+     "locationAliasName": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "itemId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "itemCode": {
+      "type": "string"
+     },
+     "itemName": {
+      "type": "string"
+     },
+     "lotId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "lotNo": {
+      "type": "string"
+     },
+     "qty": {
+      "type": "number"
+     },
+     "uomId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "reasonCode": {
+      "$ref": "#/components/schemas/StockShortageReasonCode"
+     },
+     "statusCode": {
+      "$ref": "#/components/schemas/StockShortageStatusCode"
+     },
+     "pickingOrderNo": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "workerNo": {
+      "type": "string",
+      "description": "적은 작업자 사번"
+     },
+     "workerName": {
+      "type": "string"
+     },
+     "createdAt": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "releasedAt": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time",
+      "description": "취소하거나 조정으로 풀린 시각"
+     },
+     "inventoryAdjustmentId": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64"
+     },
+     "inventoryAdjustmentNo": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "이 기록을 푼 재고 조정. ADJUSTED 일 때만 있다"
+     }
+    }
+   },
+   "StockShortagePlace": {
+    "type": "object",
+    "required": [
+     "locationId",
+     "locationCode",
+     "locationAlias",
+     "shortageQty"
+    ],
+    "description": "LOT 에 「실재고 부족」이 적힌 위치. 근거: PDA 실재고 부족(사용자 승인 2027-01-01)",
+    "properties": {
+     "locationId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "locationCode": {
+      "type": "string"
+     },
+     "locationAlias": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "위치 별칭 — 없으면 null 이고 화면은 locationCode 를 보인다"
+     },
+     "shortageQty": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "description": "부족으로 묶인 수량"
+     }
+    }
+   },
+   "StockShortageConflictResponse": {
+    "type": "object",
+    "required": [
+     "conflictCause",
+     "message",
+     "code"
+    ],
+    "properties": {
+     "conflictCause": {
+      "type": "string",
+      "enum": [
+       "user"
+      ]
+     },
+     "message": {
+      "type": "string",
+      "description": "요청의 Accept-Language 첫 언어가 vi 이면 베트남어로 답한다"
+     },
+     "code": {
+      "type": "string",
+      "enum": [
+       "SHORTAGE_QTY_CHANGED",
+       "DUPLICATE_KEY",
+       "INVALID_STATE"
+      ]
+     },
+     "meta": {
+      "type": "object",
+      "description": "SHORTAGE_QTY_CHANGED 일 때만 있다",
+      "required": [
+       "availableQty"
+      ],
+      "properties": {
+       "availableQty": {
+        "type": "number",
+        "description": "지금 집을 수 있는 수량"
+       }
+      }
+     }
+    }
+   },
    "InventoryBalance": {
     "x-source-table": "inventory.inventory_balance",
     "type": "object",
@@ -30035,6 +30664,7 @@
      "reservedQty",
      "pickedQty",
      "blockedQty",
+     "shortageQty",
      "availableQty",
      "uomId",
      "inTransitQty",
@@ -30196,18 +30826,23 @@
       "description": "피킹으로 예약분에서 옮겨 온 수량. 서버 전기가 옮긴다. 근거: M-01-08 §5-5",
       "example": 0
      },
+     "shortageQty": {
+      "type": "number",
+      "minimum": 0,
+      "description": "PDA 「실재고 부족」으로 묶은 수량. 보유에는 들어 있고 가용과 보류(blockedQty)에는 없다 — 보유 = 예약 + 피킹 + 보류 + 실재고 부족 + 가용. 기록은 GET /inventory/stock-shortages. 근거: PDA 실재고 부족(사용자 승인 2027-01-01)"
+     },
      "blockedQty": {
       "x-source-column": "blocked_qty",
       "type": "number",
       "minimum": 0,
-      "description": "내보낼 수 없게 묶인 수량. 묶인 수량에 더해 출고 할당이 집지 않는 잔액(정상 품질이 아님 · 가용 상태가 아님 · 풀리지 않은 LOT 보류)의 나머지(보유 − 예약 − 피킹)를 센다(omf-all-around#285). LOT 이 있는 잔액의 품질은 LOT 판정을 따른다(omf-all-around#302). ⚠ 출고·출하·피킹의 차단 판정 정본은 이 값이 아니라 Lot Status 단일 지점이다(결정 10 · M-01-08 §5-2). 근거: M-01-08 §5-5",
+      "description": "내보낼 수 없는 수량. 출고 할당이 집지 않는 잔액(정상 품질이 아님 · 가용 상태가 아님 · 풀리지 않은 LOT 보류)의 나머지(보유 − 예약 − 피킹 − 실재고 부족)를 센다(omf-all-around#285). 실재고 부족은 shortageQty 로 따로 싣는다. LOT 이 있는 잔액의 품질은 LOT 판정을 따른다(omf-all-around#302). ⚠ 출고·출하·피킹의 차단 판정 정본은 이 값이 아니라 Lot Status 단일 지점이다(결정 10 · M-01-08 §5-2). 근거: M-01-08 §5-5",
       "example": 0
      },
      "availableQty": {
       "x-source-column": "available_qty",
       "type": "number",
       "readOnly": true,
-      "description": "보유 − 예약 − 피킹 − 보류. 보류에 집을 수 없는 잔액이 들어가므로 출고 할당(정상 품질 · 가용 상태 · LOT 보류 아님)과 같은 기준이다(omf-all-around#285). LOT 이 있는 잔액의 정상 품질은 LOT 판정이 정상이고 행 품질이 정상 또는 검사 대기인 것이다 — 검사 대기로 입고된 재고는 PQC 합격으로 가용이 되고, 정상 LOT 이 검사 대기 · 불량으로 바뀌면 보류가 된다(omf-all-around#302). 서버가 계산해 내려보내며 화면도 서버도 다시 빼지 않는다",
+      "description": "보유 − 예약 − 피킹 − 보류 − 실재고 부족. 보류에 집을 수 없는 잔액이 들어가므로 출고 할당(정상 품질 · 가용 상태 · LOT 보류 아님)과 같은 기준이다(omf-all-around#285). LOT 이 있는 잔액의 정상 품질은 LOT 판정이 정상이고 행 품질이 정상 또는 검사 대기인 것이다 — 검사 대기로 입고된 재고는 PQC 합격으로 가용이 되고, 정상 LOT 이 검사 대기 · 불량으로 바뀌면 보류가 된다(omf-all-around#302). 서버가 계산해 내려보내며 화면도 서버도 다시 빼지 않는다",
       "example": 80
      },
      "uomId": {
@@ -30367,6 +31002,7 @@
      "onHandQty",
      "availableQty",
      "blockedQty",
+     "shortageQty",
      "asOf",
      "inTransitQty"
     ],
@@ -30391,6 +31027,11 @@
       "type": "number",
       "description": "가용 합계",
       "example": 121200
+     },
+     "shortageQty": {
+      "type": "number",
+      "minimum": 0,
+      "description": "실재고 부족으로 묶은 수량 합계. 보류 합계(blockedQty)에 넣지 않는다. 근거: PDA 실재고 부족(사용자 승인 2027-01-01)"
      },
      "blockedQty": {
       "type": "number",
@@ -34218,6 +34859,7 @@
      "pickedLotCount",
      "waitingLotCount",
      "pickedItemCount",
+     "issuedItemCount",
      "stockAvailable",
      "toWarehouse",
      "toLocation",
@@ -34387,6 +35029,12 @@
       "minimum": 0,
       "example": 1,
       "description": "피킹을 마친 품목 수 — 이 지시서가 맡은 양을 다 집은 품목 수다. itemCount 와 함께 「1/3」으로 보인다. 맡은 양은 요청 수량에서 같은 요청의 다른 지시서(취소 아님)가 집은 양과 넘겨받아 채워진 양을 뺀 것이라, 다른 지시서가 다 집은 품목은 이 지시서에서도 마친 것으로 센다. 재생재로 집은 양은 신재 품목으로 센다. ⚠ 재고가 없어 더 못 집는 품목은 세지 않는다 — 상세 items[].fullyPicked(출고 완료 판정)와 다르다. 출고 요청이 원천이 아닌 지시서(출하 피킹)는 0. 근거: omf-mes-client#2758 · 사용자 결정 2026-12-25"
+     },
+     "issuedItemCount": {
+      "type": "integer",
+      "minimum": 0,
+      "example": 1,
+      "description": "출고를 마친 품목 수 — 이 지시서가 맡은 양을 다 출고한 품목 수다. itemCount 와 함께 「1/3」으로 보인다. 맡은 양은 pickedItemCount 와 같은 식이라 다른 지시서가 다 집은 품목은 이 지시서에서도 마친 것으로 센다. 일부만 출고한 품목은 세지 않는다. 취소를 요청한 출고는 취소가 끝나기 전까지 나간 것으로 본다. 항상 pickedItemCount 이하다. 출고 요청이 원천이 아닌 지시서(출하 피킹)는 0. 근거: omf-mes-client#3463 · 사용자 결정 2027-01-01"
      },
      "stockAvailable": {
       "type": "boolean",
@@ -44822,6 +45470,12 @@
       "description": "품목 단위 지시서(pickingOrder.itemLevel)만 — 남은 수량 가운데 자재 창고 재고로 채울 수 없는 양. 재고가 모자라면 긴급 → 도착 기한이 빠른 요청 순으로 재고를 배정해 보여 준다. 안내일 뿐이라 뒤 순서도 LOT 을 찍으면 집는다. 근거: 품목 단위 피킹 2단계 · 재고 없는 요청(사용자 결정 2026-12-26)",
       "example": 20
      },
+     "shortageQty": {
+      "type": "number",
+      "minimum": 0,
+      "description": "품목 단위 지시서(pickingOrder.itemLevel)만 — noStockQty 가운데 이 창고에 「실재고 부족」으로 묶인 재고가 있어 못 채우는 양. 묶인 양과 noStockQty 중 작은 값이라 noStockQty 를 넘지 않는다. 0 이면 재고 자체가 없는 것이다. 근거: PDA 실재고 부족(사용자 승인 2027-01-01)",
+      "example": 5
+     },
      "demandWorkOrders": {
       "type": "array",
       "items": {
@@ -44959,7 +45613,7 @@
        "LOT_HELD",
        "DISPOSAL_ALREADY_REQUESTED"
       ],
-      "description": "STATE_LOCKED — 통째 지시서에 지금 오퍼레이션(:pick · POST /logistics/goods-issues)을 썼거나, 통째 지시서가 아니거나(새 오퍼레이션), 완료·취소·닫힌 지시서다. 재로드로 풀리지 않는다. :pick-lot — ITEM_NOT_REQUIRED 이 지시서에 필요한 자재가 아니다 · NO_REMAINING_NEED 그 자재의 집을 양(요청 − 집은 합 · 재생재로 집은 양 포함)이 없다 · REGRIND_OVER_LIMIT 재생재 LOT 인데 그 신재 요청으로 이미 집은 재생재(같은 요청의 취소 아닌 지시서 전부) + 이 LOT 이 신재 요청의 90% 를 넘는다(meta.limitQty 상한 · pickedQty 집은 재생재 · lotQty 이 LOT · 사용자 결정 2026-12-16) · NOT_IN_WAREHOUSE 이 생산 창고의 LOT 이 아니다(meta.whereCode 판정 순서 — OTHER_WAREHOUSE 지시서 창고와 같은 공장의 다른 창고에 보유 재고가 있다(on_hand_qty > 0 합계가 가장 큰 창고, 동률이면 창고 코드 오름차순) · ISSUED 이 LOT 의 POSTED 출고 라인이 있다(issued_at 기준 최신 전표) · NO_STOCK 둘 다 아니다) · LOT_NOT_PICKABLE 피킹할 수 없는 LOT(meta.reasonCode = HELD 보류 · DEFECTIVE 불량 · PENDING 대기 · SCRAPPED 폐기 · NO_STOCK 재고 없음) · LOT_PICKED_ELSEWHERE 다른 열린 지시서가 집은 LOT(meta.pickingOrderNo = 그 피킹 지시 번호). :unpick-lot — LOT_NOT_PICKED 이 지시서가 집은 LOT 이 아니다. 화면 문구는 code 로 만든다. 출고 완료 — ALREADY_COMPLETED 이미 출고 완료(meta.completedByName·completedAt) · COMPLETION_CHANGED 확인 창 뒤 목록이 바뀜(preview 에 새 미리보기 · 피킹 없는 완료가 목록대로 집다가 다른 지시서와 겹쳐 막혀도 목록이 바뀌었으면 이것 · 확인 뒤 바뀐 LOT 수량·위치나 걸린 보류도 이것) · PICKING_INCOMPLETE 피킹을 시작했는데 다 집지 않은 자재(blockers) · LOT_HELD 집은 LOT 에 보류(blockers · 확인 뒤 걸린 보류도) · STATE_LOCKED 출고할 LOT 이 없음. POST /logistics/goods-issues(원천 DISPOSITION_DECISION) — DISPOSAL_ALREADY_REQUESTED 같은 처분 판정에 살아 있는 폐기 요청(등록·전기완료·취소요청, 결재 반려된 등록 전표 제외)이 이미 있다 · omf-all-around#375. 원천 GOODS_RECEIPT 의 기타 출고(OTHER)는 같은 입고 전표·같은 LOT 에 진행 중인 폐기 요청(등록, 결재 반려 제외)이 이미 있다 · omf-all-around#521. :pick-item — 같은 code 를 쓰고, LOT_LOCATION_REQUIRED 는 LOT 이 창고 안 여러 위치에 있어 locationId 가 필요하다(meta.locations). 창고는 지시서의 출발 창고다. 근거: 품목 단위 피킹 2단계 · 재고 없는 요청(사용자 결정 2026-12-26)."
+      "description": "STATE_LOCKED — 통째 지시서에 지금 오퍼레이션(:pick · POST /logistics/goods-issues)을 썼거나, 통째 지시서가 아니거나(새 오퍼레이션), 완료·취소·닫힌 지시서다. 재로드로 풀리지 않는다. :pick-lot — ITEM_NOT_REQUIRED 이 지시서에 필요한 자재가 아니다 · NO_REMAINING_NEED 그 자재의 집을 양(요청 − 집은 합 · 재생재로 집은 양 포함)이 없다 · REGRIND_OVER_LIMIT 재생재 LOT 인데 그 신재 요청으로 이미 집은 재생재(같은 요청의 취소 아닌 지시서 전부) + 이 LOT 이 신재 요청의 90% 를 넘는다(meta.limitQty 상한 · pickedQty 집은 재생재 · lotQty 이 LOT · 사용자 결정 2026-12-16) · NOT_IN_WAREHOUSE 이 생산 창고의 LOT 이 아니다(meta.whereCode 판정 순서 — OTHER_WAREHOUSE 지시서 창고와 같은 공장의 다른 창고에 보유 재고가 있다(on_hand_qty > 0 합계가 가장 큰 창고, 동률이면 창고 코드 오름차순) · ISSUED 이 LOT 의 POSTED 출고 라인이 있다(issued_at 기준 최신 전표) · NO_STOCK 둘 다 아니다) · LOT_NOT_PICKABLE 피킹할 수 없는 LOT(meta.reasonCode = HELD 보류 · DEFECTIVE 불량 · PENDING 대기 · SCRAPPED 폐기 · NO_STOCK 재고 없음 · SHORTAGE_RECORDED 집을 재고가 모두 「실재고 부족」으로 적힘 — meta.locations 에 적힌 위치와 수량. 보류 · 불량이면 그 사유가 먼저다 · 근거: PDA 실재고 부족(사용자 승인 2027-01-01)) · LOT_PICKED_ELSEWHERE 다른 열린 지시서가 집은 LOT(meta.pickingOrderNo = 그 피킹 지시 번호). :unpick-lot — LOT_NOT_PICKED 이 지시서가 집은 LOT 이 아니다. 화면 문구는 code 로 만든다. 출고 완료 — ALREADY_COMPLETED 이미 출고 완료(meta.completedByName·completedAt) · COMPLETION_CHANGED 확인 창 뒤 목록이 바뀜(preview 에 새 미리보기 · 피킹 없는 완료가 목록대로 집다가 다른 지시서와 겹쳐 막혀도 목록이 바뀌었으면 이것 · 확인 뒤 바뀐 LOT 수량·위치나 걸린 보류도 이것) · PICKING_INCOMPLETE 피킹을 시작했는데 다 집지 않은 자재(blockers) · LOT_HELD 집은 LOT 에 보류(blockers · 확인 뒤 걸린 보류도) · STATE_LOCKED 출고할 LOT 이 없음. POST /logistics/goods-issues(원천 DISPOSITION_DECISION) — DISPOSAL_ALREADY_REQUESTED 같은 처분 판정에 살아 있는 폐기 요청(등록·전기완료·취소요청, 결재 반려된 등록 전표 제외)이 이미 있다 · omf-all-around#375. 원천 GOODS_RECEIPT 의 기타 출고(OTHER)는 같은 입고 전표·같은 LOT 에 진행 중인 폐기 요청(등록, 결재 반려 제외)이 이미 있다 · omf-all-around#521. :pick-item — 같은 code 를 쓰고, LOT_LOCATION_REQUIRED 는 LOT 이 창고 안 여러 위치에 있어 locationId 가 필요하다(meta.locations). 집을 위치가 하나뿐이어도 「실재고 부족」이 적힌 다른 위치가 있으면 이 코드로 묻고 그 위치를 meta.shortageLocations 에 싣는다. 창고는 지시서의 출발 창고다. 근거: 품목 단위 피킹 2단계 · 재고 없는 요청(사용자 결정 2026-12-26)."
      },
      "meta": {
       "type": "object",
@@ -44980,11 +45634,25 @@
         "type": "string",
         "format": "date-time"
        },
+       "shortageLocations": {
+        "type": "array",
+        "description": "LOT_LOCATION_REQUIRED — 이 LOT 에 「실재고 부족」이 적혀 있고 집을 재고가 없는 위치. 거기서 찾았으면 POST /inventory/stock-shortages:cancel 로 푼 뒤 집는다. 없으면 이 칸이 없다. 근거: PDA 실재고 부족(사용자 승인 2027-01-01)",
+        "items": {
+         "$ref": "#/components/schemas/StockShortagePlace"
+        }
+       },
        "locations": {
         "type": "array",
-        "description": "LOT_LOCATION_REQUIRED — 그 LOT 을 집을 수 있는 위치",
+        "description": "LOT_LOCATION_REQUIRED — 그 LOT 을 집을 수 있는 위치(PickingItemLocation) · LOT_NOT_PICKABLE 의 SHORTAGE_RECORDED — 부족이 적힌 위치(StockShortagePlace)",
         "items": {
-         "$ref": "#/components/schemas/PickingItemLocation"
+         "anyOf": [
+          {
+           "$ref": "#/components/schemas/PickingItemLocation"
+          },
+          {
+           "$ref": "#/components/schemas/StockShortagePlace"
+          }
+         ]
         }
        }
       }
@@ -46389,6 +47057,7 @@
      "reservedQty",
      "pickedQty",
      "blockedQty",
+     "stockShortageQty",
      "inTransitQty",
      "openPurchaseQty",
      "lastTransactionAt",
@@ -46442,6 +47111,11 @@
      },
      "pickedQty": {
       "type": "number"
+     },
+     "stockShortageQty": {
+      "type": "number",
+      "minimum": 0,
+      "description": "PDA 「실재고 부족」으로 묶은 양 — 전산에는 있는데 실물을 집을 수 없는 양이다. 보류(blockedQty)에 넣지 않는다. shortageQty(필요량보다 모자란 양)와 다르다. 근거: PDA 실재고 부족(사용자 승인 2027-01-01)"
      },
      "blockedQty": {
       "type": "number",

@@ -1340,7 +1340,7 @@ describe('피킹 출고가 원천 전표를 닫고 기출고를 올린다 (PICK-
 
       describe('선반 재고가 모자라면 남은 양과 원인 하나를 알려 준다 (사용자 결정 2026-12-21)', () => {
         let seq = 0;
-        /** 다른 시험이 남긴 집힘과 섞이지 않게 새 LOT 을 만든다 — `rows` 는 [위치, 보유, 보류, 재고 상태]. */
+        /** 다른 시험이 남긴 집힘과 섞이지 않게 새 LOT 을 만든다 — `rows` 는 [위치, 보유, 실재고 부족, 재고 상태]. */
         async function freshLot(rows: [bigint, number, number?, string?][], bag?: number): Promise<{ lotId: bigint; lotNo: string }> {
           const box = await prisma.inventory_balance.findFirstOrThrow({ where: { lot_id: ids.lot, location_id: ids.materialLocation } });
           const base = await prisma.lot.findUniqueOrThrow({ where: { lot_id: ids.lot } });
@@ -1405,12 +1405,12 @@ describe('피킹 출고가 원천 전표를 닫고 기출고를 올린다 (PICK-
         });
 
         it.each([
-          ['보류가 걸려 있다', 'hold', '50', '보류가 걸린 양(50{u})은 집을 수 없습니다.'],
+          ['실재고 부족으로 적혀 있다', 'missing', '50', '실재고 부족으로 적힌 양(50{u})은 집을 수 없습니다.'],
           ['같은 LOT 이 다른 선반에 있다', 'elsewhere', '40', `이 LOT은 ${PREFIX}-M1-02 위치에도 있습니다. 그 위치를 확인하세요.`],
           ['묶인 양 없이 전산 재고가 적다', 'short', '40', '다른 피킹이나 보류로 묶인 양은 없습니다. 실물이 더 있으면 재고 조정을 요청하세요.'],
         ])('%s', async (_, kind, left, cause) => {
           const u = await uomCode();
-          const rows: [bigint, number, number?][] = kind === 'hold' ? [[ids.materialLocation, 100, 50]]
+          const rows: [bigint, number, number?][] = kind === 'missing' ? [[ids.materialLocation, 100, 50]]
             : kind === 'elsewhere' ? [[ids.materialLocation, 40], [await secondShelf(), 100]] : [[ids.materialLocation, 40]];
           const { lotId, lotNo } = await freshLot(rows);
           const { order, line } = await orderOn(lotId, 60);

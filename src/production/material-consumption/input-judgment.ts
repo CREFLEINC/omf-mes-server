@@ -5,11 +5,11 @@ import { BOM_COMPONENT_SELECT } from '../../core/bom';
 import { PRODUCTION_LOT_TYPE, WIP_LOT_TYPE } from '../../core/lot';
 import { workOrderIssueLines } from '../../core/material-issue/work-order-issues';
 import { PrismaService } from '../../prisma/prisma.service';
+import { BagSource, judgeBagTakeover, judgeIssuedBag } from './bag-takeover';
 import { holdsReceivedLot } from '../work-order/close-adjustment/close-adjustment-transfer';
 import { isTrackingSystemWorkOrder } from '../work-order/tracking-work-order';
 import { NO_IN_PROCESS_STOCK_MESSAGE, hasInProcessStock } from './in-process-input';
 import { LOT_NORMAL } from './material-consumption.constants';
-import { assertBagHeld, unheldReason } from './issued-bag';
 import { regrindComponentOf } from './regrind-input';
 import { assertWipInput } from './wip-input';
 
@@ -28,7 +28,13 @@ export const NOT_ISSUED_LOT_MESSAGE = '투입할 수 없는 자재입니다 — 
 /** 작업 시작 거절과 같은 문구다 — 편성 수정이 배포된 W/O 를 취소해도 목록을 새로 읽기 전의 POP 은 그 W/O 를 보인다(사용자 결정 2026-12-16). */
 export const CANCELLED_WORK_ORDER_MESSAGE = '취소된 W/O 입니다. W/O 목록을 새로 고쳐 확인하세요.';
 
+/**
+ * PDA 투입에만 거는 조건(사용자 결정 2026-12-26) — POP·관리웹 투입은 이 값이 없다.
+ * `warehouseIds` 는 그 PDA 에 지정된 창고 전부다(지금 작업 창고만이 아니다 — 한 W/O 의 자재가 생산 창고 여러 곳에서 온다).
+ */
+export interface MobileInput { warehouseIds: readonly bigint[] }
 export const MOBILE_NOT_STARTED_MESSAGE = '작업을 시작하지 않은 작업지시입니다. POP 에서 작업을 시작한 뒤 투입하세요.';
+export const MOBILE_OTHER_WAREHOUSE_MESSAGE = '이 기기에 지정되지 않은 창고의 자재입니다. 그 창고가 지정된 기기나 POP 에서 투입하세요.';
 
 /**
  * PDA 는 작업 중인(열린 작업 세션이 있는) W/O 에만 투입한다 — PDA 로는 작업을 시작할 수 없고, 투입 취소도 작업 중에만 된다.
@@ -37,6 +43,12 @@ export const MOBILE_NOT_STARTED_MESSAGE = '작업을 시작하지 않은 작업�
 export async function assertMobileStarted(db: Pick<Prisma.TransactionClient, 'work_session'>, workOrderId: bigint): Promise<void> {
   if ((await db.work_session.count({ where: { work_order_id: workOrderId, ended_at: null } })) > 0) return;
   throw one(field('workOrderId', ERROR_CODE.STATE_LOCKED, MOBILE_NOT_STARTED_MESSAGE));
+}
+
+/** PDA 는 자기에게 지정된 창고의 재고만 움직인다(사용자 결정 2026-12-09) — 출고하지 않은 봉지를 서버가 대신 출고할 창고가 그 PDA 의 창고여야 한다. */
+export function assertMobileWarehouse(takeover: BagSource | null, mobile: MobileInput): void {
+  if (takeover === null || mobile.warehouseIds.includes(takeover.warehouseId)) return;
+  throw one(field('lotId', ERROR_CODE.INVALID, MOBILE_OTHER_WAREHOUSE_MESSAGE));
 }
 
 /** 취소된 W/O 는 투입을 받지 않는다. 그 밖의 상태는 보지 않는다 — 마감 뒤 정정 투입은 최종 마감 판정이 맡는다. */
@@ -115,11 +127,11 @@ async function componentOf(prisma: PrismaService, bomId: bigint, itemId: bigint)
   return regrind;
 }
 
-/** 그 W/O 가 가진 LOT 인가 — 출고 · 받은 넘김 · 재공에 있는 생산 LOT. 아니면 거절한다. 미리 판정은 `inputQty` 가 null 이다. */
+/** 그 W/O 가 가진 LOT 인가 — 출고 · 받은 넘김 · 재공에 있는 생산 LOT. 아니면 자재를 가져올 곳(`takeover`)을 준다. 미리 판정은 `inputQty` 가 null 이다. */
 export async function judgeInputSource(
   prisma: PrismaService | Prisma.TransactionClient, workOrderId: bigint, lot: InputLot, inputQty: Prisma.Decimal | null,
-): Promise<{ receivedByTransfer: boolean; inProcess: boolean }> {
-  // 자재 LOT 은 W/O 로 출고된 것이어야 한다 — 일부를 반납·이관한 LOT 이 아니면 수량은 견주지 않는다(양은 최종 마감 대조가 본다 · 피처 020 FR-021·I-9).
+): Promise<{ receivedByTransfer: boolean; inProcess: boolean; takeover: BagSource | null }> {
+  // 자재 LOT 은 W/O 로 출고된 것이어야 한다 — 수량은 견주지 않는다(양은 최종 마감 대조가 본다 · 피처 020 FR-021·I-9).
   // 출고 취소와의 경합은 드물어 트랜잭션 안에서 다시 보지 않는다(R-6).
   // 추적 시스템 연동 W/O 는 검사하지 않는다 — 출고 요청 경로가 없고 자재는 백플러시로 나간다(FR-022c).
   // 자재 투입 스캔 끔 공정의 자재 LOT 은 `judgeInputItem` 이 이미 STATE_LOCKED 로 막아 여기까지 오지 않는다.
@@ -128,8 +140,9 @@ export async function judgeInputSource(
   // 넘겨받은 LOT 도 받는다(사용자 결정 2026-12-10) — 출고도 받은 넘김도 없을 때만 거절한다.
   const receivedByTransfer = noIssue && (await holdsReceivedLot(prisma, workOrderId, lot.lot_id));
   if (lot.lot_type_code === MATERIAL_LOT_TYPE && !(await isTrackingSystemWorkOrder(prisma, workOrderId))) {
-    if (noIssue && !receivedByTransfer) throw await unheldReason(prisma, workOrderId, lot);
-    await assertBagHeld(prisma, workOrderId, lot, inputQty);
+    const takeover = noIssue && !receivedByTransfer
+      ? await judgeBagTakeover(prisma, workOrderId, lot) : await judgeIssuedBag(prisma, workOrderId, lot, inputQty);
+    if (takeover !== null) return { receivedByTransfer: false, inProcess: false, takeover };
   }
   const unissued = noIssue && !receivedByTransfer;
   // 출고되지 않은 LOT 이라도 재공에 있는 생산 LOT 은 받는다 — 창고에 넣기 전이라 출고할 것이 없다(사용자 결정 2026-12-08).
@@ -138,5 +151,5 @@ export async function judgeInputSource(
   if (unissued && !inProcess) {
     throw one(field('lotId', ERROR_CODE.INVALID, lot.lot_type_code === PRODUCTION_LOT_TYPE ? NO_IN_PROCESS_STOCK_MESSAGE : NOT_ISSUED_LOT_MESSAGE));
   }
-  return { receivedByTransfer, inProcess };
+  return { receivedByTransfer, inProcess, takeover: null };
 }
