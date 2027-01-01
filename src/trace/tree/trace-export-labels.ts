@@ -6,7 +6,7 @@ export type ExportLanguage = 'ko' | 'vi';
 
 export type LineageStage =
   | 'MATERIAL_LOT' | 'SPLIT_LOT' | 'SEPARATED_LOT' | 'SPLIT_ORIGIN' | 'SEPARATED_ORIGIN' | 'WORK_ORDER' | 'PRODUCTION_LOT' | 'SEMI_LOT'
-  | 'SHIPMENT' | 'STOCK' | 'SERIAL' | 'COMPONENT_SERIAL' | 'INBOUND_LOT';
+  | 'SHIPMENT' | 'STOCK' | 'SERIAL' | 'COMPONENT_SERIAL' | 'INBOUND_LOT' | 'MATERIAL_UNIT';
 
 interface Labels {
   sheets: { end: string; lineage: string };
@@ -33,7 +33,7 @@ const KO: Labels = {
   stages: {
     MATERIAL_LOT: '자재 LOT', SPLIT_LOT: '분할 LOT', SEPARATED_LOT: '분리 LOT', SPLIT_ORIGIN: '분할된 원래 LOT', SEPARATED_ORIGIN: '분리된 원래 LOT',
     WORK_ORDER: 'W/O', PRODUCTION_LOT: '생산 LOT', SEMI_LOT: '반제품 LOT', SHIPMENT: '출하', STOCK: '재고', SERIAL: '시리얼',
-    COMPONENT_SERIAL: '부품 시리얼', INBOUND_LOT: '입하 LOT',
+    COMPONENT_SERIAL: '부품 시리얼', INBOUND_LOT: '입하 LOT', MATERIAL_UNIT: '자재(입고 단위)',
   },
   basis: { RECORDED: '기록', LOT_GENEALOGY_ESTIMATE: '추정(계보)', WORK_ORDER_ESTIMATE: '추정(W/O 단위)', FINAL_CLOSE_ESTIMATE: '추정(자재 사용 확정)' },
   fates: { SHIPPED: '출하', IN_STOCK: '재고', PARTIAL: '일부 출하', CONSUMED_OUT: '소진', VOIDED: '폐기', WIP_PENDING: '다음 공정 투입 전' },
@@ -56,6 +56,7 @@ const VI: Labels = {
     MATERIAL_LOT: 'LOT vật tư', SPLIT_LOT: 'LOT tách', SEPARATED_LOT: 'LOT chia', SPLIT_ORIGIN: 'LOT gốc đã tách', SEPARATED_ORIGIN: 'LOT gốc đã chia',
     WORK_ORDER: 'W/O', PRODUCTION_LOT: 'LOT sản xuất', SEMI_LOT: 'LOT bán thành phẩm', SHIPMENT: 'Xuất hàng', STOCK: 'Tồn kho',
     SERIAL: 'Sê-ri', COMPONENT_SERIAL: 'Sê-ri linh kiện', INBOUND_LOT: 'LOT nhập hàng',
+    MATERIAL_UNIT: 'Vật tư (theo lần nhập)',
   },
   basis: { RECORDED: 'Ghi nhận', LOT_GENEALOGY_ESTIMATE: 'Ước tính (phả hệ)', WORK_ORDER_ESTIMATE: 'Ước tính (theo W/O)', FINAL_CLOSE_ESTIMATE: 'Ước tính (chốt vật tư đã dùng)' },
   fates: { SHIPPED: 'Xuất hàng', IN_STOCK: 'Tồn kho', PARTIAL: 'Xuất một phần', CONSUMED_OUT: 'Đã dùng hết', VOIDED: 'Hủy bỏ', WIP_PENDING: 'Chờ đưa vào công đoạn sau' },

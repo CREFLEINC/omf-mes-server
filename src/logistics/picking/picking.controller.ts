@@ -28,6 +28,7 @@ import { PickingLinePick, PickingPickService } from './picking-pick.service';
 import { PickItemService, PickedItem, PickingItemPick } from './pick-item.service';
 import { PickingOrderQuery, PickingQueryService } from './picking-query.service';
 import { PickingLineLotUnpick, PickingUnpickLotsService } from './picking-unpick-lots.service';
+import { PickingIssueScanService, waitingScans } from './picking-issue-scan.service';
 import { PickingLineView, PickingOrderDetail } from './picking-view';
 import { PickingZoneService } from './picking-zone.service';
 import { CompletionPreview } from './whole-lot/completion-preview';
@@ -50,6 +51,7 @@ export class PickingController {
     private readonly lots: PickLotService,
     private readonly completions: PickingCompletionService,
     private readonly zones: PickingZoneService,
+    private readonly scans: PickingIssueScanService,
     private readonly idempotency: IdempotencyService,
   ) {}
 
@@ -67,13 +69,14 @@ export class PickingController {
   @TerminalAccess(['POP', 'MOBILE'], assertTerminalLogisticsScope)
   async get(
     @Param('pickingOrderId', ParseIntPipe) pickingOrderId: number,
-  ): Promise<PickingOrderDetail & { zoneSelections: components['schemas']['PickingZoneSelection'][] }> {
-    const [detail, zoneSelections] = await Promise.all([
+  ): Promise<PickingOrderDetail & { zoneSelections: components['schemas']['PickingZoneSelection'][]; issueScans: components['schemas']['PickingIssueScan'][] }> {
+    const [detail, zoneSelections, saved] = await Promise.all([
       // 통째 지시서의 「다 집음」은 이 창고에 더 집을 LOT 이 있는지까지 본다 — 집기 응답과 같은 되읽기.
       this.lots.detail(this.queries.db, { picking_order_id: BigInt(pickingOrderId) }),
       this.zones.list(pickingOrderId),
+      this.scans.list(pickingOrderId),
     ]);
-    return { ...detail, zoneSelections };
+    return { ...detail, zoneSelections, issueScans: waitingScans(saved, detail.lines) };
   }
 
   /** 이 PDA 가 고른 구역(사용자 승인 2026-12-31) — 덮어쓰기라 멱등 기록을 남기지 않는다. 기기마다 하나라 단말만 부른다. */
@@ -90,6 +93,22 @@ export class PickingController {
     const workerId = currentTerminalLogisticsWorkerId(request);
     if (terminal === undefined || workerId === undefined) throw new UnauthorizedException('단말 인증 범위 밖입니다.');
     return this.zones.save(pickingOrderId, terminal.terminalId, workerId, body.zones);
+  }
+
+  /** 이 PDA 가 스캔했고 아직 출고하지 않은 것(사용자 승인 2027-01-01) — 구역처럼 덮어쓰기라 멱등 기록을 남기지 않는다. */
+  @Put(':pickingOrderId/my-issue-scans')
+  @Contract('PUT /logistics/picking-orders/{pickingOrderId}/my-issue-scans')
+  @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
+  @HttpCode(HttpStatus.NO_CONTENT)
+  saveMyIssueScans(
+    @Req() request: Request,
+    @Param('pickingOrderId', ParseIntPipe) pickingOrderId: number,
+    @Body() body: components['schemas']['PickingIssueScanWrite'],
+  ): Promise<void> {
+    const terminal = currentTerminal(request);
+    const workerId = currentTerminalLogisticsWorkerId(request);
+    if (terminal === undefined || workerId === undefined) throw new UnauthorizedException('단말 인증 범위 밖입니다.');
+    return this.scans.save(pickingOrderId, terminal.terminalId, workerId, body);
   }
 
   /**

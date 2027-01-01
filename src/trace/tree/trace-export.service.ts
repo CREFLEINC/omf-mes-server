@@ -8,6 +8,8 @@ import { backwardEndRows } from './backward-end-rows';
 import { backwardExpand, serialKey } from './backward-expand';
 import { forwardEndRows } from './forward-end-rows';
 import { TraceEdge, forwardExpand } from './forward-expand';
+import { GroupBy, MaterialUnit } from './material-unit';
+import { followUnits, unitNodeKey } from './material-unit-graph';
 import { ExportLanguage, LineageStage, exportLabels, named } from './trace-export-labels';
 import { lotKey } from './trace-node-facts';
 import { TraceGraph, TraceNode, TraceTreeService } from './trace-tree.service';
@@ -17,6 +19,8 @@ export interface TraceExportBody {
   lotIds: number[];
   serialNos?: Record<string, string>;
   language?: ExportLanguage;
+  /** 자재를 입고 단위로 묶어 적는다 — 기준 LOT 도 그 묶음이다. */
+  groupBy?: GroupBy;
 }
 
 /** 「LOT 계보」 시트 줄 상한 — 넘으면 파일을 만들지 않는다(422). */
@@ -24,13 +28,15 @@ export const TRACE_EXPORT_ROW_CAP = 100_000;
 
 type Cell = string | number | null;
 /* eslint-disable @typescript-eslint/no-explicit-any -- 항목 칸은 종류마다 다르다(계약 TraceGraphNode) */
-const numberOf = (node: any): string => node.lot?.lotNo ?? node.workOrder?.workOrderNo ?? node.shipment?.shipmentNo ?? node.serialNo
+const numberOf = (node: any): string => node.materialUnit?.unitNo ?? node.lot?.lotNo ?? node.workOrder?.workOrderNo ?? node.shipment?.shipmentNo ?? node.serialNo
   ?? node.inboundLot?.inboundLotNo ?? (node.location === undefined ? node.nodeKey : `${named(node.warehouse)} / ${named(node.location)}`);
 
 /** 시트 문맥 — 언어 문구와 LOT 상태 코드 이름(LOT_STATUS 공통코드). */
 interface SheetContext {
   labels: ReturnType<typeof exportLabels>;
   status: (code: string | null | undefined) => string | null;
+  /** LOT 상태 칸 — 묶은 자재에 상태가 섞였으면 「불량 1, 정상 9」. */
+  lotStatus: (lot: { statusCode: string } | undefined, unit: MaterialUnit | undefined) => string | null;
   /** IQC 종합 판정 코드(ACCEPTED·REJECTED·HELD) → 공통코드 이름(INSPECTION_RESULT_OVERALL_JUDGMENT). */
   judgment: (code: string | null | undefined) => string | null;
 }
@@ -56,11 +62,15 @@ export class TraceExportService {
       const serialNo = direction === 'BACKWARD' ? body.serialNos?.[String(id)] : undefined;
       roots.push(serialNo === undefined ? lotKey(id) : serialKey(await this.trees.rootSerial(id, serialNo)));
     }
-    const raw = await followGraph({ roots, expand: direction === 'FORWARD' ? forwardExpand(this.prisma) : backwardExpand(this.prisma) });
-    const graph = await this.trees.assemble(roots, raw);
+    const expand = direction === 'FORWARD' ? forwardExpand(this.prisma) : backwardExpand(this.prisma);
+    const grouped = body.groupBy !== 'INBOUND' ? undefined
+      : await followUnits(this.prisma, direction === 'FORWARD' ? await this.trees.unitLots(lotIds) : roots, expand);
+    const raw = grouped?.graph ?? await followGraph({ roots, expand });
+    const keyOf = (key: string) => unitNodeKey(key, grouped?.unitOf ?? new Map());
+    const graph = grouped === undefined ? await this.trees.assemble(roots, raw) : await this.trees.assembleUnits(roots, raw, grouped.unitOf);
     const deepest = Math.max(...raw.depthOf.values());
     const stuck = raw.limit.exceeded || raw.limit.maxDepthReached
-      ? new Set([...raw.depthOf].filter(([, depth]) => depth === deepest).map(([key]) => key)) : new Set<string>();
+      ? new Set([...raw.depthOf].filter(([, depth]) => depth === deepest).map(([key]) => keyOf(key))) : new Set<string>();
     const nodes = new Map(graph.nodes.map((node) => [node.nodeKey, node]));
     const out = new Map<string, TraceEdge[]>();
     for (const edge of graph.edges) {
@@ -69,16 +79,24 @@ export class TraceExportService {
       else list.push(edge);
     }
     const tz = await this.plantZone(body.plantId);
-    const context: SheetContext = { labels: exportLabels(language), status: await this.codeNames('LOT_STATUS', language),
+    const status = await this.codeNames('LOT_STATUS', language);
+    const context: SheetContext = { labels: exportLabels(language), status,
+      lotStatus: (lot, unit) => (unit === undefined || unit.statuses.length < 2 ? status(unit?.statuses[0]?.statusCode ?? lot?.statusCode)
+        : unit.statuses.map((one) => `${status(one.statusCode)} ${one.lotCount}`).join(', ')),
       judgment: await this.codeNames('INSPECTION_RESULT_OVERALL_JUDGMENT', language) };
     const { labels } = context;
 
     const lineage: Cell[][] = [];
     const ends: Cell[][] = [];
-    roots.forEach((root, index) => {
+    const shown = new Set<string>();
+    roots.forEach((lotRoot, index) => {
+      const root = keyOf(lotRoot);
+      // 같은 묶음의 봉지를 둘 골랐으면 한 번만 적는다.
+      if (shown.has(root)) return;
+      shown.add(root);
       const within = reachableFrom(graph.edges, root);
       const partial = [...within].some((key) => stuck.has(key)) ? labels.partial : null;
-      const base = (nodes.get(lotKey(lotIds[index])) as any)?.lot?.lotNo as string;
+      const base = numberOf(nodes.get(keyOf(lotKey(lotIds[index]))));
       for (const row of lineageRows(root, nodes, out, base, partial, context)) {
         lineage.push(row);
         if (lineage.length > this.lineageRowCap) {
@@ -135,7 +153,7 @@ const hiddenEdge = (edge: TraceEdge, parentStage: LineageStage): boolean =>
 
 /** 기준 하나의 계보 줄 — 깊이 우선, 줄 순서는 그래프 줄 순서(화면 `graph-rows` 와 같다). */
 function lineageRows(
-  root: string, nodes: Map<string, TraceNode>, out: Map<string, TraceEdge[]>, base: string, partial: string | null, { labels, status }: SheetContext,
+  root: string, nodes: Map<string, TraceNode>, out: Map<string, TraceEdge[]>, base: string, partial: string | null, { labels, lotStatus }: SheetContext,
 ): Cell[][] {
   const rows: Cell[][] = [];
   const expanded = new Set<string>();
@@ -146,7 +164,7 @@ function lineageRows(
     const seq = stage === 'SEMI_LOT' ? (node?.lot?.operationSeq ?? null) : stage === 'WORK_ORDER' ? (node?.workOrder?.operationSeq ?? null) : null;
     const stageName = seq === null ? labels.stages[stage] : `${labels.stages[stage]} · ${labels.operation} ${seq}`;
     return [base, depth, stageName, node === undefined ? key : numberOf(node), node?.item?.code ?? null, node?.item?.name ?? null,
-      edge === null ? (node?.qty ?? null) : edge.qty, node?.uomCode ?? null, parent, edge === null ? null : labels.basis[edge.basis], status(node?.lot?.statusCode), note];
+      edge === null ? (node?.qty ?? null) : edge.qty, node?.uomCode ?? null, parent, edge === null ? null : labels.basis[edge.basis], lotStatus(node?.lot, node?.materialUnit && (edge?.materialUnit ?? node.materialUnit)), note];
   };
   const visit = (key: string, depth: number, edge: TraceEdge | null, parent: string | null, parentStage: LineageStage | null): void => {
     const stage = stageOf(nodes.get(key), edge, out, parentStage);
@@ -180,11 +198,11 @@ function forwardSheet(graph: TraceGraph, within: Set<string>, base: string, part
   });
 }
 
-function backwardSheet(graph: TraceGraph, within: Set<string>, base: string, partial: string | null, { labels, status, judgment }: SheetContext): Cell[][] {
+function backwardSheet(graph: TraceGraph, within: Set<string>, base: string, partial: string | null, { labels, lotStatus, judgment }: SheetContext): Cell[][] {
   return backwardEndRows(graph, within).endRows.map((row) => [
-    base, row.lot.lotNo, row.item.code, row.item.name, row.supplier?.name ?? null, row.supplierLotNo, row.inboundLot?.receivedDate ?? null,
+    base, row.materialUnit?.unitNo ?? row.lot.lotNo, row.item.code, row.item.name, row.supplier?.name ?? null, row.supplierLotNo, row.inboundLot?.receivedDate ?? null,
     judgment(row.inboundLot?.iqcJudgmentCode), row.workOrder.workOrderNo, row.productLots.join(', ') || null,
-    row.consumedQty, row.uomCode, labels.basis[row.basis], status(row.lot.statusCode), partial,
+    row.consumedQty, row.uomCode, labels.basis[row.basis], lotStatus(row.lot, row.materialUnit), partial,
   ]);
 }
 

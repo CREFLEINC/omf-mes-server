@@ -7391,6 +7391,75 @@
     }
    }
   },
+  "/logistics/picking-orders/{pickingOrderId}/my-issue-scans": {
+   "parameters": [
+    {
+     "name": "pickingOrderId",
+     "in": "path",
+     "required": true,
+     "schema": {
+      "type": "integer",
+      "format": "int64"
+     }
+    }
+   ],
+   "put": {
+    "x-screens": [
+     "M-01-08",
+     "M-01-16"
+    ],
+    "tags": [
+     "logistics"
+    ],
+    "summary": "이 PDA 가 출고하려고 스캔한 것 저장",
+    "description": "출고 화면에서 이 PDA 가 스캔했고 아직 출고하지 않은 소포장과 대차를 저장해 같은 지시서를 여는 다른 PDA 에 보여 준다(상세의 issueScans). 지시서 × 단말마다 하나이고 보낼 때마다 전체를 덮어쓴다. 둘 다 빈 배열이면 지운다. 마지막 저장 뒤 10분이 지나면 없는 것으로 보므로, 화면이 열려 있는 동안 다시 보낸다. 표시만 한다 — 다른 단말이 스캔한 것도 출고할 수 있고, 지시서 버전 · 재고 · 피킹 수량 · 출고 수량은 바뀌지 않는다. 이 지시서에 없는 번호가 섞여도 거절하지 않고 조회에서 뺀다. PDA(MOBILE) 단말만 부르고, 단말 공장의 지시서만 된다. 같은 값을 다시 보내도 결과가 같아 Idempotency-Key 를 받지 않는다. 오프라인 대기열에 넣지 않는다. 근거: 사용자 승인 2027-01-01",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/WorkerNo"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PickingIssueScanWrite"
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "저장됨"
+     },
+     "400": {
+      "description": "검증 실패. 고쳐야 풀린다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "PDA 단말 토큰이 아니거나 사번이 없다 · 다른 공장의 지시서",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/logistics/picking-orders/{pickingOrderId}/lines/{pickingLineId}:pick": {
    "parameters": [
     {
@@ -19345,6 +19414,17 @@
        "maximum": 100,
        "default": 100
       }
+     },
+     {
+      "name": "groupBy",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "INBOUND"
+       ]
+      },
+      "description": "INBOUND 면 자재를 입고 단위 한 줄로 묶는다 — 원래 LOT 의 입하 LOT, 직접 등록 재고는 등록 번호, 둘 다 없으면 원래 LOT(분할 LOT 은 원래 LOT 을 따른다). 줄마다 materialUnit 이 있고 page 의 건수도 묶음 수다. 최근 목록의 날짜는 묶음의 마지막 투입이다. 비우면 묶지 않는다. 근거: 사용자 결정 2027-01-01"
      }
     ],
     "security": [
@@ -19553,6 +19633,17 @@
        "maxLength": 200
       },
       "description": "번호 하나"
+     },
+     {
+      "name": "groupBy",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "INBOUND"
+       ]
+      },
+      "description": "FORWARD 만 쓴다(BACKWARD 는 무시). INBOUND 면 찾은 자재를 material-trace-lots 와 같은 묶음 줄로 주고, 직접 등록 번호(DIRECT_REGISTRATION_NO)도 찾는다. 봉지 번호로 찾아도 그 봉지가 든 묶음이 나온다. 200 상한도 묶음으로 센다. 비우면 묶지 않는다. 근거: 사용자 결정 2027-01-01"
      }
     ],
     "security": [
@@ -19642,6 +19733,17 @@
        "format": "int64"
       },
       "description": "기준 LOT 하나(아무 종류 — 반제품 포함)"
+     },
+     {
+      "name": "groupBy",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "INBOUND"
+       ]
+      },
+      "description": "INBOUND 면 lotId 가 든 자재 묶음(material-trace-lots 의 groupBy 와 같은 묶음) 전체에서 시작하고, 자재 LOT 을 MATERIAL_UNIT 항목 하나로 묶는다. 묶음 안의 분할 줄은 없고 투입·재고는 합친다. 생산·반제품 LOT 은 그대로다. LOT 상한도 묶음을 하나로 센다. 비우면 묶지 않는다. 근거: 사용자 결정 2027-01-01"
      }
     ],
     "security": [
@@ -19740,6 +19842,17 @@
        "maxLength": 150
       },
       "description": "시리얼로 들어온 줄을 골랐을 때 — 뿌리가 SERIAL 항목이고 조립 기록(부품 시리얼)을 한 단계 보인다"
+     },
+     {
+      "name": "groupBy",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "INBOUND"
+       ]
+      },
+      "description": "INBOUND 면 투입 자재를 묶음(material-trace-lots 의 groupBy 와 같은 묶음)마다 MATERIAL_UNIT 항목 하나로 묶고, endRows 는 묶음 × W/O 한 줄이다(투입량 합). 생산·반제품 LOT 은 그대로다. LOT 상한도 묶음을 하나로 센다. 비우면 묶지 않는다. 근거: 사용자 결정 2027-01-01"
      }
     ],
     "security": [
@@ -24539,7 +24652,7 @@
        "type": "string",
        "maxLength": 200
       },
-      "description": "부분 일치(대소문자 무시). 품목 코드 · 품목명과 함께 SPLIT 은 LOT 번호 · 원래 LOT 번호 · 출고번호(출고 전이면 피킹번호), BUNDLE 은 출고번호 · 묶인 LOT 번호 · QR 내용, CART 는 피킹번호 · 실은 LOT 번호 · QR 내용, DIRECT 는 LOT 번호 · 등록 번호 · 위치 코드 · 위치 별칭에서 찾는다"
+      "description": "부분 일치(대소문자 무시). 품목 코드 · 품목명과 함께 SPLIT 은 LOT 번호 · 원래 LOT 번호 · 출고번호(출고 전이면 피킹번호) · 출고 요청 번호, BUNDLE 은 출고번호 · 출고 요청 번호 · 묶인 LOT 번호 · QR 내용, CART 는 피킹번호 · 출고 요청 번호 · 실은 LOT 번호 · QR 내용, DIRECT 는 LOT 번호 · 등록 번호 · 위치 코드 · 위치 별칭에서 찾는다"
      },
      {
       "name": "code",
@@ -35360,6 +35473,13 @@
       },
       "description": "PDA 들이 지금 고른 구역. 부른 단말 자신의 것도 들어 있다. 마지막 저장 뒤 10분이 지난 것은 뺀다. 상세 조회(GET)에만 싣는다 — 피킹 · 완료 응답에는 키가 없다. 근거: 사용자 승인 2026-12-31"
      },
+     "issueScans": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/PickingIssueScan"
+      },
+      "description": "PDA 들이 출고하려고 스캔했고 아직 나가지 않은 것. 부른 단말 자신의 것도 들어 있다. 마지막 저장 뒤 10분이 지난 것, 다 출고했거나 피킹에서 뺀 소포장과 대차는 빼고, 남는 것이 없는 단말은 줄도 없다. 일부만 나간 LOT 은 남는다. 상세 조회(GET)에만 싣는다 — 피킹 · 완료 응답에는 키가 없다. 근거: 사용자 승인 2027-01-01"
+     },
      "completion": {
       "oneOf": [
        {
@@ -35370,6 +35490,86 @@
        }
       ],
       "description": "통째 지시서만 — 완료 전 null. 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374"
+     }
+    }
+   },
+   "PickingIssueScan": {
+    "type": "object",
+    "required": [
+     "terminalId",
+     "workerNo",
+     "lots",
+     "pickingCartIds"
+    ],
+    "properties": {
+     "terminalId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "workerNo": {
+      "type": "string",
+      "description": "마지막으로 저장한 작업자 사번"
+     },
+     "lots": {
+      "type": "array",
+      "maxItems": 2000,
+      "items": {
+       "$ref": "#/components/schemas/PickingIssueScanLot"
+      },
+      "description": "소포장. 대차에 실린 LOT 은 넣지 않는다 — 대차는 pickingCartIds 로 보낸다"
+     },
+     "pickingCartIds": {
+      "type": "array",
+      "maxItems": 200,
+      "items": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "대차"
+     }
+    }
+   },
+   "PickingIssueScanWrite": {
+    "type": "object",
+    "required": [
+     "lots",
+     "pickingCartIds"
+    ],
+    "properties": {
+     "lots": {
+      "type": "array",
+      "maxItems": 2000,
+      "items": {
+       "$ref": "#/components/schemas/PickingIssueScanLot"
+      },
+      "description": "소포장. 대차에 실린 LOT 은 넣지 않는다 — 대차는 pickingCartIds 로 보낸다"
+     },
+     "pickingCartIds": {
+      "type": "array",
+      "maxItems": 200,
+      "items": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "대차"
+     }
+    }
+   },
+   "PickingIssueScanLot": {
+    "type": "object",
+    "required": [
+     "pickingLineId",
+     "lotId"
+    ],
+    "properties": {
+     "pickingLineId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "lotId": {
+      "type": "integer",
+      "format": "int64",
+      "description": "그 줄의 pickedLots 에 나온 LOT"
      }
     }
    },
@@ -42839,6 +43039,7 @@
       "required": [
        "pickingOrderId",
        "pickingOrderNo",
+       "issueRequestNo",
        "pickingLineId",
        "lineNo"
       ],
@@ -42849,6 +43050,14 @@
        },
        "pickingOrderNo": {
         "type": "string"
+       },
+       "issueRequestNo": {
+        "type": [
+         "string",
+         "null"
+        ],
+        "description": "원천 출고 요청 번호. 출고 요청에서 나오지 않은 피킹이면 null. 근거: 사용자 결정 2027-01-01(작업자에게 보이는 번호를 출고 요청 번호로 통일)",
+        "example": "MIR-20261231-0001"
        },
        "pickingLineId": {
         "type": "integer",
@@ -44129,6 +44338,60 @@
      }
     }
    },
+   "TraceMaterialUnit": {
+    "type": "object",
+    "description": "자재를 입고 단위로 묶은 것 — 박스·소포장 LOT 은 창고 재고 관리용이라 추적에서는 한 줄로 보인다. 근거: 사용자 결정 2027-01-01",
+    "required": [
+     "kind",
+     "unitNo",
+     "lotCount",
+     "statuses",
+     "heldLotCount"
+    ],
+    "properties": {
+     "kind": {
+      "type": "string",
+      "enum": [
+       "INBOUND_LOT",
+       "DIRECT_REGISTRATION",
+       "LOT"
+      ],
+      "description": "INBOUND_LOT = 입하 LOT · DIRECT_REGISTRATION = 재고 직접 등록 한 건 · LOT = 둘 다 없는 원래 LOT",
+      "x-no-code-key": "서버 상수"
+     },
+     "unitNo": {
+      "type": "string",
+      "description": "입하 LOT 번호 · 등록 번호 · LOT 번호"
+     },
+     "lotCount": {
+      "type": "integer",
+      "description": "이 줄에 묶은 LOT 수(분할 LOT 포함, 폐번 제외)"
+     },
+     "heldLotCount": {
+      "type": "integer",
+      "description": "보류가 걸린 LOT 수 — 보류는 LOT 상태값이 아니라 보류 기록이라 statuses 에 없다"
+     },
+     "statuses": {
+      "type": "array",
+      "description": "묶은 LOT 의 상태별 수 — 불량이 섞였는지 보인다",
+      "items": {
+       "type": "object",
+       "required": [
+        "statusCode",
+        "lotCount"
+       ],
+       "properties": {
+        "statusCode": {
+         "type": "string"
+        },
+        "lotCount": {
+         "type": "integer"
+        }
+       }
+      }
+     }
+    }
+   },
    "TraceLotRow": {
     "type": "object",
     "description": "LOT 목록 한 줄(contracts §1·§2 공통 · FR-025). 피처 015 자재 기준 생산 추적·제품 기준 역추적 · omf-all-around#355",
@@ -44198,6 +44461,17 @@
        }
       ],
       "description": "CONSUMED = 마지막 생산 투입(정정된 원 투입 제외) · INBOUND = 입하일(입하 LOT 의 입하 문서 시각, 옛 입하는 첫 자재 입고) · SHIPPED = 마지막 출하 완료(조건 목록은 기간 안 마지막) · RECEIVED = 제품 창고 생산 입고"
+     },
+     "materialUnit": {
+      "oneOf": [
+       {
+        "$ref": "#/components/schemas/TraceMaterialUnit"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "groupBy=INBOUND 일 때만 있다 — 이 줄에 묶은 자재. 그때 lot 은 묶음의 대표 LOT(그 공장의 원래 LOT 중 가장 먼저 만든 것)이라 lotId 를 forward-tree 에 그대로 넘긴다. qty 는 원래 LOT 수량의 합이다. 묶지 않는 반제품 줄은 null"
      }
     }
    },
@@ -44246,11 +44520,12 @@
        "MATERIAL_LOT_NO",
        "INBOUND_LOT_NO",
        "SUPPLIER_LOT_NO",
+       "DIRECT_REGISTRATION_NO",
        "PRODUCT_LOT_NO",
        "SHIPMENT_NO",
        "SERIAL_NO"
       ],
-      "description": "FORWARD 는 MATERIAL_LOT_NO → INBOUND_LOT_NO → SUPPLIER_LOT_NO, BACKWARD 는 PRODUCT_LOT_NO → SHIPMENT_NO → SERIAL_NO 순으로 준다"
+      "description": "FORWARD 는 MATERIAL_LOT_NO → INBOUND_LOT_NO → SUPPLIER_LOT_NO → DIRECT_REGISTRATION_NO(groupBy=INBOUND 일 때만), BACKWARD 는 PRODUCT_LOT_NO → SHIPMENT_NO → SERIAL_NO 순으로 준다"
      },
      "label": {
       "type": "string",
@@ -44302,9 +44577,10 @@
        "STOCK",
        "SERIAL",
        "COMPONENT_SERIAL",
-       "INBOUND_LOT"
+       "INBOUND_LOT",
+       "MATERIAL_UNIT"
       ],
-      "description": "SPLIT_LOT = 008 부분 출고 분할·013 생산 LOT 분리 자식 · STOCK = 그 LOT 의 창고·위치 재고(on_hand > 0)"
+      "description": "SPLIT_LOT = 008 부분 출고 분할·013 생산 LOT 분리 자식 · STOCK = 그 LOT 의 창고·위치 재고(on_hand > 0) · MATERIAL_UNIT = groupBy=INBOUND 일 때 묶은 자재(nodeKey 머리글자 U) — lot 은 대표 LOT, qty 는 원래 LOT 수량의 합"
      },
      "lot": {
       "$ref": "#/components/schemas/TraceTreeLot"
@@ -44318,6 +44594,10 @@
      },
      "uomCode": {
       "type": "string"
+     },
+     "materialUnit": {
+      "$ref": "#/components/schemas/TraceMaterialUnit",
+      "description": "MATERIAL_UNIT 만. 정방향은 묶음의 LOT 전부, 역방향은 이 계보에서 투입한 LOT 만 센다"
      },
      "material": {
       "type": "object",
@@ -44634,6 +44914,10 @@
        "FINAL_CLOSE_ESTIMATE"
       ],
       "description": "연결 근거 — 투입·생산 이음만 추정(지금 규칙 그대로), 나머지는 RECORDED. 화면은 보이지 않고 내보낸 파일 근거 열에만 쓴다 FINAL_CLOSE_ESTIMATE = 최종 마감 일괄 매칭(투입 스캔·출고·앞 공정 반제품 순서로 덜어 냄, 추정 · 피처 017). 최종 마감 전 W/O 로는 잇지 않는다."
+     },
+     "materialUnit": {
+      "$ref": "#/components/schemas/TraceMaterialUnit",
+      "description": "groupBy=INBOUND 의 자재 CONSUMED 간선만 — 이 W/O 에 넣은 LOT 만 센 묶음"
      },
      "firstAt": {
       "type": "string",
@@ -44962,6 +45246,10 @@
      "item": {
       "$ref": "#/components/schemas/TraceTreeItem"
      },
+     "materialUnit": {
+      "$ref": "#/components/schemas/TraceMaterialUnit",
+      "description": "groupBy=INBOUND 일 때만 — 이 W/O 에 넣은 LOT 만 센 묶음. 그때 lot 은 대표 LOT, consumedQty 는 합이다"
+     },
      "supplier": {
       "oneOf": [
        {
@@ -45156,6 +45444,13 @@
        "maxLength": 150
       },
       "description": "backward 만 — 시리얼로 들어온 줄의 { lotId: serialNo }. 그 LOT 의 계보 줄 맨 위가 시리얼이다"
+     },
+     "groupBy": {
+      "type": "string",
+      "enum": [
+       "INBOUND"
+      ],
+      "description": "INBOUND 면 화면의 groupBy 와 같은 자재 묶음으로 적는다 — 정방향은 lotIds 가 든 묶음 전체에서 시작하고, 자재 번호 칸은 묶음 번호, LOT 상태 칸은 상태가 섞였으면 상태마다 수를 적는다. 같은 묶음의 LOT 이 둘이면 한 번만 적는다. 비우면 묶지 않는다. 근거: 사용자 결정 2027-01-01"
      },
      "language": {
       "type": "string",
@@ -45649,11 +45944,11 @@
        "LOT_HELD",
        "DISPOSAL_ALREADY_REQUESTED"
       ],
-      "description": "STATE_LOCKED — 통째 지시서에 지금 오퍼레이션(:pick · POST /logistics/goods-issues)을 썼거나, 통째 지시서가 아니거나(새 오퍼레이션), 완료·취소·닫힌 지시서다. 재로드로 풀리지 않는다. :pick-lot — ITEM_NOT_REQUIRED 이 지시서에 필요한 자재가 아니다 · NO_REMAINING_NEED 그 자재의 집을 양(요청 − 집은 합 · 재생재로 집은 양 포함)이 없다 · REGRIND_OVER_LIMIT 재생재 LOT 인데 그 신재 요청으로 이미 집은 재생재(같은 요청의 취소 아닌 지시서 전부) + 이 LOT 이 신재 요청의 90% 를 넘는다(meta.limitQty 상한 · pickedQty 집은 재생재 · lotQty 이 LOT · 사용자 결정 2026-12-16) · NOT_IN_WAREHOUSE 이 생산 창고의 LOT 이 아니다(meta.whereCode 판정 순서 — OTHER_WAREHOUSE 지시서 창고와 같은 공장의 다른 창고에 보유 재고가 있다(on_hand_qty > 0 합계가 가장 큰 창고, 동률이면 창고 코드 오름차순) · ISSUED 이 LOT 의 POSTED 출고 라인이 있다(issued_at 기준 최신 전표) · NO_STOCK 둘 다 아니다) · LOT_NOT_PICKABLE 피킹할 수 없는 LOT(meta.reasonCode = HELD 보류 · DEFECTIVE 불량 · PENDING 대기 · SCRAPPED 폐기 · NO_STOCK 재고 없음 · SHORTAGE_RECORDED 집을 재고가 모두 「실재고 부족」으로 적힘 — meta.locations 에 적힌 위치와 수량. 보류 · 불량이면 그 사유가 먼저다 · 근거: PDA 실재고 부족(사용자 승인 2027-01-01)) · LOT_PICKED_ELSEWHERE 다른 열린 지시서가 집은 LOT(meta.pickingOrderNo = 그 피킹 지시 번호). :unpick-lot — LOT_NOT_PICKED 이 지시서가 집은 LOT 이 아니다. 화면 문구는 code 로 만든다. 출고 완료 — ALREADY_COMPLETED 이미 출고 완료(meta.completedByName·completedAt) · COMPLETION_CHANGED 확인 창 뒤 목록이 바뀜(preview 에 새 미리보기 · 피킹 없는 완료가 목록대로 집다가 다른 지시서와 겹쳐 막혀도 목록이 바뀌었으면 이것 · 확인 뒤 바뀐 LOT 수량·위치나 걸린 보류도 이것) · PICKING_INCOMPLETE 피킹을 시작했는데 다 집지 않은 자재(blockers) · LOT_HELD 집은 LOT 에 보류(blockers · 확인 뒤 걸린 보류도) · STATE_LOCKED 출고할 LOT 이 없음. POST /logistics/goods-issues(원천 DISPOSITION_DECISION) — DISPOSAL_ALREADY_REQUESTED 같은 처분 판정에 살아 있는 폐기 요청(등록·전기완료·취소요청, 결재 반려된 등록 전표 제외)이 이미 있다 · omf-all-around#375. 원천 GOODS_RECEIPT 의 기타 출고(OTHER)는 같은 입고 전표·같은 LOT 에 진행 중인 폐기 요청(등록, 결재 반려 제외)이 이미 있다 · omf-all-around#521. :pick-item — 같은 code 를 쓰고, LOT_LOCATION_REQUIRED 는 LOT 이 창고 안 여러 위치에 있어 locationId 가 필요하다(meta.locations). 집을 위치가 하나뿐이어도 「실재고 부족」이 적힌 다른 위치가 있으면 이 코드로 묻고 그 위치를 meta.shortageLocations 에 싣는다. 창고는 지시서의 출발 창고다. 근거: 품목 단위 피킹 2단계 · 재고 없는 요청(사용자 결정 2026-12-26)."
+      "description": "STATE_LOCKED — 통째 지시서에 지금 오퍼레이션(:pick · POST /logistics/goods-issues)을 썼거나, 통째 지시서가 아니거나(새 오퍼레이션), 완료·취소·닫힌 지시서다. 재로드로 풀리지 않는다. :pick-lot — ITEM_NOT_REQUIRED 이 지시서에 필요한 자재가 아니다 · NO_REMAINING_NEED 그 자재의 집을 양(요청 − 집은 합 · 재생재로 집은 양 포함)이 없다 · REGRIND_OVER_LIMIT 재생재 LOT 인데 그 신재 요청으로 이미 집은 재생재(같은 요청의 취소 아닌 지시서 전부) + 이 LOT 이 신재 요청의 90% 를 넘는다(meta.limitQty 상한 · pickedQty 집은 재생재 · lotQty 이 LOT · 사용자 결정 2026-12-16) · NOT_IN_WAREHOUSE 이 생산 창고의 LOT 이 아니다(meta.whereCode 판정 순서 — OTHER_WAREHOUSE 지시서 창고와 같은 공장의 다른 창고에 보유 재고가 있다(on_hand_qty > 0 합계가 가장 큰 창고, 동률이면 창고 코드 오름차순) · ISSUED 이 LOT 의 POSTED 출고 라인이 있다(issued_at 기준 최신 전표) · NO_STOCK 둘 다 아니다) · LOT_NOT_PICKABLE 피킹할 수 없는 LOT(meta.reasonCode = HELD 보류 · DEFECTIVE 불량 · PENDING 대기 · SCRAPPED 폐기 · NO_STOCK 재고 없음 · SHORTAGE_RECORDED 집을 재고가 모두 「실재고 부족」으로 적힘 — meta.locations 에 적힌 위치와 수량. 보류 · 불량이면 그 사유가 먼저다 · 근거: PDA 실재고 부족(사용자 승인 2027-01-01)) · LOT_PICKED_ELSEWHERE 다른 열린 지시서가 집은 LOT(meta.pickingOrderNo = 그 피킹 지시 번호 · issueRequestNo = 그 출고 요청 번호). :unpick-lot — LOT_NOT_PICKED 이 지시서가 집은 LOT 이 아니다. 화면 문구는 code 로 만든다. 출고 완료 — ALREADY_COMPLETED 이미 출고 완료(meta.completedByName·completedAt) · COMPLETION_CHANGED 확인 창 뒤 목록이 바뀜(preview 에 새 미리보기 · 피킹 없는 완료가 목록대로 집다가 다른 지시서와 겹쳐 막혀도 목록이 바뀌었으면 이것 · 확인 뒤 바뀐 LOT 수량·위치나 걸린 보류도 이것) · PICKING_INCOMPLETE 피킹을 시작했는데 다 집지 않은 자재(blockers) · LOT_HELD 집은 LOT 에 보류(blockers · 확인 뒤 걸린 보류도) · STATE_LOCKED 출고할 LOT 이 없음. POST /logistics/goods-issues(원천 DISPOSITION_DECISION) — DISPOSAL_ALREADY_REQUESTED 같은 처분 판정에 살아 있는 폐기 요청(등록·전기완료·취소요청, 결재 반려된 등록 전표 제외)이 이미 있다 · omf-all-around#375. 원천 GOODS_RECEIPT 의 기타 출고(OTHER)는 같은 입고 전표·같은 LOT 에 진행 중인 폐기 요청(등록, 결재 반려 제외)이 이미 있다 · omf-all-around#521. :pick-item — 같은 code 를 쓰고, LOT_LOCATION_REQUIRED 는 LOT 이 창고 안 여러 위치에 있어 locationId 가 필요하다(meta.locations). 집을 위치가 하나뿐이어도 「실재고 부족」이 적힌 다른 위치가 있으면 이 코드로 묻고 그 위치를 meta.shortageLocations 에 싣는다. 창고는 지시서의 출발 창고다. 근거: 품목 단위 피킹 2단계 · 재고 없는 요청(사용자 결정 2026-12-26)."
      },
      "meta": {
       "type": "object",
-      "description": "code 의 자리값 — NOT_IN_WAREHOUSE: whereCode 별로 OTHER_WAREHOUSE 는 warehouseCode · warehouseName, ISSUED 는 goodsIssueNo · pickingOrderNo(해당 출고 라인에 연결된 피킹 지시가 없으면 키 생략), NO_STOCK 은 추가 값 없음 · LOT_NOT_PICKABLE: reasonCode · LOT_PICKED_ELSEWHERE: pickingOrderNo.",
+      "description": "code 의 자리값 — NOT_IN_WAREHOUSE: whereCode 별로 OTHER_WAREHOUSE 는 warehouseCode · warehouseName, ISSUED 는 goodsIssueNo · pickingOrderNo · issueRequestNo(해당 출고 라인에 연결된 피킹 지시가 없으면 두 키 생략), NO_STOCK 은 추가 값 없음 · LOT_NOT_PICKABLE: reasonCode · LOT_PICKED_ELSEWHERE: pickingOrderNo · issueRequestNo.",
       "properties": {
        "reasonCode": {
         "type": "string",
@@ -45662,6 +45957,11 @@
        "pickingOrderNo": {
         "type": "string",
         "example": "PK-20261201-0001"
+       },
+       "issueRequestNo": {
+        "type": "string",
+        "description": "그 피킹 지시의 출고 요청 번호 — 화면에는 이 번호를 보인다. 출고 요청에서 나오지 않았으면 키 생략. 근거: 사용자 결정 2027-01-01(작업자에게 보이는 번호를 출고 요청 번호로 통일)",
+        "example": "MIR-20261201-0001"
        },
        "completedByName": {
         "type": "string"
@@ -48515,6 +48815,7 @@
      "cartNo",
      "pickingOrderId",
      "pickingOrderNo",
+     "issueRequestNo",
      "statusCode",
      "voidReasonCode",
      "closed",
@@ -48552,6 +48853,14 @@
      "pickingOrderNo": {
       "type": "string",
       "example": "PK-20261231-0001"
+     },
+     "issueRequestNo": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "원천 출고 요청 번호 — 작업자 화면에 보이는 번호다. 근거: 사용자 결정 2027-01-01(작업자에게 보이는 번호를 출고 요청 번호로 통일)",
+      "example": "MIR-20261231-0001"
      },
      "statusCode": {
       "type": "string",

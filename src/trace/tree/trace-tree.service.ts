@@ -2,12 +2,14 @@ import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 
 import { ContractException, ERROR_CODE, field } from '../../common/errors';
 
-import { GraphLimit, TraceGraphResult, followGraph } from '../../core/lot';
+import { GraphLimit, GraphStep, TraceGraphResult, followGraph } from '../../core/lot';
 import { PrismaService } from '../../prisma/prisma.service';
 import { BackwardEndRow, BackwardSummary, backwardEndRows } from './backward-end-rows';
 import { backwardExpand, serialKey } from './backward-expand';
 import { ForwardEndRow, ForwardSummary, forwardEndRows } from './forward-end-rows';
 import { TraceEdge, TraceNodeBody, TraceOtherNode, forwardExpand } from './forward-expand';
+import { GroupBy, unitKeysOf, unitMembers, unitNumbers } from './material-unit';
+import { MaterialUnitNode, collapseUnits, followUnits } from './material-unit-graph';
 import { SHIPMENT_DONE } from './trace-lot-row';
 import { TraceLotNode, lotKey, lotNodes } from './trace-node-facts';
 
@@ -15,6 +17,8 @@ export interface TraceTreeQuery {
   plantId: number;
   lotId: number;
   serialNo?: string;
+  /** 자재 LOT 을 입고 단위 한 항목으로 묶는다. 정방향은 기준 LOT 이 든 묶음 전체에서 시작한다. */
+  groupBy?: GroupBy;
 }
 
 /** 고른 LOT 의 출하(출하 완료분) — 역방향 화면 요약에 보인다. 계보에는 넣지 않는다. */
@@ -25,7 +29,7 @@ export interface RootShipment {
   qty: number;
 }
 
-export type TraceNode = TraceLotNode | TraceNodeBody;
+export type TraceNode = TraceLotNode | MaterialUnitNode | TraceNodeBody;
 
 export interface TraceGraph {
   root: string;
@@ -49,15 +53,37 @@ export class TraceTreeService {
 
   async forward(query: TraceTreeQuery): Promise<TraceGraph & { endRows: ForwardEndRow[]; summary: ForwardSummary }> {
     const root = await this.rootLot(query);
-    const graph = await this.assemble(lotKey(root), await followGraph({ roots: [lotKey(root)], expand: forwardExpand(this.prisma) }));
+    const graph = await this.follow(query, lotKey(root), query.groupBy === 'INBOUND' ? await this.unitLots([root]) : [lotKey(root)], forwardExpand(this.prisma));
     return { ...graph, ...forwardEndRows(graph) };
   }
 
   async backward(query: TraceTreeQuery): Promise<TraceGraph & { endRows: BackwardEndRow[]; summary: BackwardSummary; rootShipments: RootShipment[] }> {
     const lot = await this.rootLot(query);
     const root = query.serialNo === undefined ? lotKey(lot) : serialKey(await this.rootSerial(lot, query.serialNo));
-    const graph = await this.assemble(root, await followGraph({ roots: [root], expand: backwardExpand(this.prisma) }));
+    const graph = await this.follow(query, root, [root], backwardExpand(this.prisma));
     return { ...graph, ...backwardEndRows(graph), rootShipments: await this.rootShipments(lot) };
+  }
+
+  private async follow(query: TraceTreeQuery, root: string, roots: string[], expand: (frontier: string[]) => Promise<GraphStep<TraceOtherNode, TraceEdge>>): Promise<TraceGraph> {
+    if (query.groupBy !== 'INBOUND') return this.assemble(root, await followGraph({ roots, expand }));
+    const { graph, unitOf } = await followUnits(this.prisma, roots, expand);
+    return this.assembleUnits([root, ...roots], graph, unitOf);
+  }
+
+  /** LOT 들이 든 묶음의 LOT 키 전부 — 자재가 아니면(반제품) 자기 하나. */
+  async unitLots(lotIds: readonly bigint[]): Promise<string[]> {
+    const unitOf = await unitKeysOf(this.prisma, lotIds);
+    const members = await unitMembers(this.prisma, [...new Set(unitOf.values())]);
+    return [...lotIds.filter((id) => !unitOf.has(id)).map(lotKey), ...[...members.values()].flat().map((member) => lotKey(member.lot_id))];
+  }
+
+  async assembleUnits(roots: string[], graph: TraceGraphResult<TraceOtherNode, TraceEdge>, unitOf: Map<string, string>): Promise<TraceGraph> {
+    const [raw, numbers, holds] = await Promise.all([
+      this.assemble(roots, graph), unitNumbers(this.prisma, [...new Set(unitOf.values())]),
+      this.prisma.$queryRawUnsafe<{ lot_id: bigint }[]>('SELECT DISTINCT lot_id FROM trace.lot_hold WHERE lot_id = ANY($1::bigint[]) AND released_at IS NULL',
+        [...unitOf.keys()].map((key) => BigInt(key.slice(2)))),
+    ]);
+    return collapseUnits(raw, unitOf, numbers, new Set(holds.map((row) => Number(row.lot_id))));
   }
 
   /** 시리얼로 들어온 줄 — 그 LOT 의 시리얼이어야 한다(아니면 400, 없으면 404). */

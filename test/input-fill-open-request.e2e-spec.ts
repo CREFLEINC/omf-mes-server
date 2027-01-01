@@ -135,22 +135,20 @@ describe('POP 투입 — 생산 창고 봉지가 출고 요청을 채운다 (e2e
     expect(await requestState(requestId)).toEqual(['REGISTERED', 30]);
   });
 
-  it('이미 출고된 봉지와 맞바꾸면 요청은 그대로다 · 맞바꿀 봉지로 모자라면 요청을 채우고 넘는 만큼만 되돌린다', async () => {
+  it('출고해 두고 안 쓴 봉지가 있어도 요청을 채우고 그 봉지는 그대로 둔다 · 다 채운 뒤에는 요청을 새로 만든다', async () => {
     const { workOrderId, requestId, orderId } = await scene();
     const own = await fx.issuedLot(workOrderId, 30, AT(0));
-    const same = await stocked(30);
+    const requests = () => prisma.material_issue_request.count({ where: { work_order_id: workOrderId } });
+    const before = await requests();
+    const [same, big, extra] = [await stocked(30), await stocked(120), await stocked(10)];
     await scan(workOrderId, same).expect(201);
-    expect(await requestState(requestId)).toEqual(['REGISTERED', 0]);
-    expect(await fx.onHand(own.lotId)).toBe(30);
-
-    const spare = await fx.issuedLot(workOrderId, 50, AT(1));
-    const big = await stocked(120);
+    expect(await requestState(requestId)).toEqual(['REGISTERED', 30]);
     await scan(workOrderId, big).expect(201);
-    expect(await requestState(requestId)).toEqual(['POSTED', 120]);
-    expect(await orderStatus(orderId)).toBe('CANCELLED');
-    expect(await fx.onHand(spare.lotId)).toBe(20);
+    expect([await requestState(requestId), await orderStatus(orderId), await requests()]).toEqual([['POSTED', 150], 'CANCELLED', before]);
+    await scan(workOrderId, extra).expect(201);
+    expect([await requestState(requestId), await requests(), await fx.onHand(own.lotId)]).toEqual([['POSTED', 150], before + 1, 0]);
     expect(Object.fromEntries((await issuedLots(workOrderId)).items.filter((row) => row.remainingQty > 0).map((row) => [row.lotId, row.remainingQty])))
-      .toEqual({ [String(same.lotId)]: 30, [String(spare.lotId)]: 30, [String(big.lotId)]: 120 });
+      .toEqual({ [String(own.lotId)]: 30, [String(same.lotId)]: 30, [String(big.lotId)]: 120, [String(extra.lotId)]: 10 });
   });
 
   it('배포 전 요청도 채운다 — 배포하면 나머지만 지시하고, 다 나갔으면 지시서 없이 끝난다', async () => {
@@ -205,9 +203,9 @@ describe('POP 투입 — 생산 창고 봉지가 출고 요청을 채운다 (e2e
       } });
     });
     expect(await scanning).toBe(201);
-    // PDA 가 요청을 다 집었다 — 채울 것이 없어 맞바꿀 수 있는 만큼만 되돌리고 요청은 그대로다.
+    // PDA 가 요청을 다 집었다 — 채울 것이 없어 요청을 새로 만들고, 원래 요청과 안 쓴 봉지는 그대로다.
     expect(await requestState(requestId)).toEqual(['REGISTERED', 0]);
     expect(await orderStatus(orderId)).toBe('REGISTERED');
-    expect(await fx.onHand(spare.lotId)).toBe(20);
+    expect([await fx.onHand(spare.lotId), await fx.onHand(bag.lotId)]).toEqual([0, 0]);
   });
 });

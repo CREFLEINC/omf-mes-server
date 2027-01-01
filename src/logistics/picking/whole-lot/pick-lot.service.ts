@@ -143,7 +143,13 @@ export class PickLotService {
     const reason = await lotBlockReason(tx, locked ?? lot);
     if (reason !== null) throw notPickable(reason);
     const elsewhere = await pickedElsewhere(tx, lot.lot_id, order.picking_order_id);
-    if (elsewhere !== null) throw conflict('LOT_PICKED_ELSEWHERE', `다른 지시서에서 집은 LOT 입니다(${elsewhere}).`, { pickingOrderNo: elsewhere });
+    if (elsewhere !== null) {
+      const { pickingOrderNo, issueRequestNo } = elsewhere;
+      // 작업자가 화면에서 보는 번호는 출고 요청 번호 하나다(사용자 결정 2027-01-01).
+      throw conflict('LOT_PICKED_ELSEWHERE', `다른 지시서에서 집은 LOT 입니다(${issueRequestNo ?? pickingOrderNo}).`, {
+        pickingOrderNo, ...(issueRequestNo === null ? {} : { issueRequestNo }),
+      });
+    }
     if (pickable.length === 0) throw noStock(await shortagePlaces(tx, order.warehouse_id, lot.lot_id));
     if (ownLines[0].item_id !== lot.item_id) {
       await assertRegrindRoom(tx, order, ownLines, lot.item_id, pickable.reduce((sum, row) => sum.plus(row.available_qty as Prisma.Decimal), new Prisma.Decimal(0)));
