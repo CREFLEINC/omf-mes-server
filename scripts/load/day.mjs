@@ -1,4 +1,5 @@
 // 하루치 생산을 부하 서버 API 로 실제로 돌린다(성능 계획 #1395 0-3a-2). ⛔ 부하 DB(load-db.sh) 전용 · 공장 PL11.
+// 업무일을 옮기면 서버가 실적 시각을 거절한다 — 반복 점검은 LOAD_PLAN_OFFSET_DAYS 를 쓴다
 //
 //   node scripts/load/day.mjs     ERP W/O(사출기 × 2교대) → 계획·확정·배포 → 생산창고 LOT 통째 피킹·출고
 //                                 → POP 작업·투입·실적·LOT 완료 → 작업 끝 → W/O 마감
@@ -9,7 +10,10 @@
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { completePicking, recordFailure } from './day-errors.mjs';
+import { pathTemplate, shiftDate, shiftInstant } from './day-dates.mjs';
 
+const DAY_OFFSET = Number(process.env.LOAD_DAY_OFFSET ?? 0);
 const API = process.env.LOAD_API ?? 'http://localhost:3196/api';
 const CONTAINER = process.env.LOAD_DB_CONTAINER ?? 'omf-mes-load-postgres-1';
 const ADMIN = { loginId: 'admin', password: process.env.LOAD_ADMIN_PASSWORD ?? 'load-admin-1234' };
@@ -28,24 +32,29 @@ function sql(query) {
 }
 
 const rows = (text) => (text === '' ? [] : text.split('\n').map((line) => line.split('\t')));
-const nowIso = () => new Date().toISOString();
+const nowIso = () => shiftInstant(new Date().toISOString(), DAY_OFFSET);
 
 let cookie = '';
-const stats = { calls: 0, skippedPicks: 0, iqcSkipped: 0, recompleted: 0 };
+const summary = { calls: 0, errors: {}, handled: { skippedPicks: 0, recompleted: 0 }, workOrders: 0, lots: 0 };
+let iqcSkipped = 0;
 
-async function call(method, path, { as = 'admin', token, worker, ifMatch, body } = {}) {
+async function call(method, path, { as = 'admin', token, worker, ifMatch, body, onConflict } = {}) {
   const headers = { 'content-type': 'application/json', 'accept-language': 'ko' };
   if (method !== 'GET') headers['idempotency-key'] = randomUUID();
   if (as === 'admin') headers.cookie = cookie;
   else if (token) headers.authorization = `Bearer ${token}`;
   if (worker) headers['x-worker-no'] = worker;
   if (ifMatch !== undefined && ifMatch !== null) headers['if-match'] = String(ifMatch);
-  stats.calls += 1;
+  summary.calls += 1;
   if (PACE_MS > 0) await new Promise((resolve) => setTimeout(resolve, PACE_MS));
   const response = await fetch(API + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
   const text = await response.text();
   if (VERBOSE) console.log(method, path, response.status, text.slice(0, 300));
-  if (!response.ok) throw Object.assign(new Error(`${method} ${path} → ${response.status} ${text.slice(0, 600)}`), { status: response.status, body: text });
+  if (!response.ok) {
+    const action = recordFailure(summary, `${method} ${pathTemplate(path)}`, response.status, text, onConflict);
+    if (action) return action;
+    throw Object.assign(new Error(`${method} ${path} → ${response.status} ${text.slice(0, 600)}`), { status: response.status, body: text });
+  }
   return { json: text ? JSON.parse(text) : null, etag: response.headers.get('etag'), headers: response.headers };
 }
 
@@ -55,7 +64,7 @@ async function login() {
 }
 
 function context() {
-  const [[plantId, today, businessUnitId]] = rows(sql(`
+  const [[plantId, plantDate, businessUnitId]] = rows(sql(`
     SELECT p.plant_id, (now() AT TIME ZONE p.timezone_code)::date, p.business_unit_id
       FROM mdm.plant p WHERE p.plant_code = 'PL11'`));
   const shifts = rows(sql(`SELECT shift_id FROM mdm.shift WHERE plant_id = ${plantId} AND is_active ORDER BY start_time`)).map(([id]) => Number(id));
@@ -95,7 +104,8 @@ function context() {
        AND i.item_code NOT LIKE '%|%' ORDER BY i.item_code`)).map(([itemId, code, uomId]) => ({ itemId: Number(itemId), code, uomId: Number(uomId) }));
   const [supplier, customer] = rows(sql(`SELECT partner_id, partner_code FROM mdm.partner WHERE is_active AND partner_code NOT LIKE '%|%' ORDER BY partner_code LIMIT 2`))
     .map(([id, code]) => ({ partnerId: Number(id), code }));
-  const planDate = new Date(Date.parse(`${today}T00:00:00Z`) + PLAN_OFFSET_DAYS * 86_400_000).toISOString().slice(0, 10);
+  const today = shiftDate(plantDate, DAY_OFFSET);
+  const planDate = shiftDate(today, PLAN_OFFSET_DAYS);
   return { plantId: Number(plantId), today, planDate, businessUnitId: Number(businessUnitId), shifts, items, lines, workers, pdaByWarehouse, where, parts, supplier, customer };
 }
 
@@ -158,23 +168,15 @@ async function pickAndIssue(ctx, tokens, workOrderId, worker) {
       for (const lotNo of new Set(picking.lines.map((line) => line.lotNo).filter(Boolean))) {
         // 다른 지시서가 먼저 집었거나 다른 생산창고 LOT 이면(409) 현장처럼 건너뛰고 나머지로 완료한다.
         await call('POST', `/logistics/picking-orders/${summary.pickingOrderId}:pick-lot`, {
-          as: 'pda', token: pda, worker, body: { lotNo, businessDate: ctx.today, occurredAt: nowIso() },
-        }).catch((error) => {
-          if (!/ → 409 /.test(error.message)) throw error;
-          stats.skippedPicks += 1;
+          as: 'pda', token: pda, worker, onConflict: 'skipPick',
+          body: { lotNo, businessDate: ctx.today, occurredAt: nowIso() },
         });
       }
       const { json: preview } = await call('GET', `/logistics/picking-orders/${summary.pickingOrderId}/completion-preview`, { as: 'pda', token: pda });
-      const complete = (token) => call('POST', `/logistics/picking-orders/${summary.pickingOrderId}:complete`, {
-        as: 'pda', token: pda, worker, body: { token, businessDate: ctx.today, occurredAt: nowIso(), confirmUnpicked: true },
+      const complete = (token, onConflict) => call('POST', `/logistics/picking-orders/${summary.pickingOrderId}:complete`, {
+        as: 'pda', token: pda, worker, onConflict, body: { token, businessDate: ctx.today, occurredAt: nowIso(), confirmUnpicked: true },
       });
-      // 다른 지시서 완료로 목록이 바뀌면(409) 현장처럼 바뀐 목록을 보고 한 번 더 완료한다.
-      await complete(preview.token).catch((error) => {
-        const changed = error.status === 409 ? JSON.parse(error.body) : null;
-        if (changed?.code !== 'COMPLETION_CHANGED') throw error;
-        stats.recompleted += 1;
-        return complete(changed.preview.token);
-      });
+      await completePicking(preview.token, complete);
     }
   }
 }
@@ -214,10 +216,6 @@ async function runWorkOrder(ctx, tokens, order, index) {
       JOIN logistics.material_issue_request request ON request.material_issue_request_id = request_line.material_issue_request_id
      WHERE request.work_order_id = ${wo.workOrderId} AND issue.status_code = 'POSTED' ORDER BY 1, 2`));
   for (let slotIndex = 0; slotIndex < LOTS_PER_WO; slotIndex += 1) {
-    // POP 처럼 «지금 LOT» 하나씩 — 완료하면 다음 칸이 지금 LOT 이 된다.
-    const { json: current } = await call('GET', `/trace/lots?workOrderId=${wo.workOrderId}&currentOnly=true`, { as: 'pop', token: pop });
-    const slot = current.items[0];
-    if (!slot) throw new Error(`W/O ${wo.workOrderId} 의 ${slotIndex + 1}번째 LOT 칸이 없다`);
     for (let k = 0; issued.length > 0 && k < 2; k += 1) {
       const [itemId, lotId, uomId] = issued[(slotIndex * 2 + k) % issued.length];
       await call('POST', '/production/material-consumptions', {
@@ -225,16 +223,20 @@ async function runWorkOrder(ctx, tokens, order, index) {
         body: { workOrderId: wo.workOrderId, workSessionId: sessionId, itemId: Number(itemId), lotId: Number(lotId), inputQty: 0.01, uomId: Number(uomId), occurredAt: nowIso() },
       });
     }
-    await call('POST', '/production/production-results', {
+    // 일반 W/O 는 배포 때 LOT 을 만들지 않는다. 실적 응답에서 새 LOT 번호를 받는다.
+    const { json: result } = await call('POST', '/production/production-results', {
       as: 'pop', token: pop, worker,
       body: {
         workOrderId: wo.workOrderId, workSessionId: sessionId, goodQty: LOT_SIZE, uomId: item.uomId, resultSourceCode: 'MANUAL',
-        occurredAt: nowIso(), equipmentId: line.equipmentId, lotAllocations: [{ lotId: slot.lotId, allocatedQty: LOT_SIZE }],
+        occurredAt: nowIso(), equipmentId: line.equipmentId, newLot: true,
       },
     });
-    const lot = await call('GET', `/trace/lots/${slot.lotId}`, { as: 'pop', token: pop });
-    await call('POST', `/trace/lots/${slot.lotId}:complete`, { as: 'pop', token: pop, worker, ifMatch: lot.etag, body: { businessDate: ctx.today, occurredAt: nowIso() } });
-    completed.push(slot.lotId);
+    const lotId = result.lotAllocations?.[0]?.lotId;
+    if (!lotId) throw new Error(`W/O ${wo.workOrderId} 의 ${slotIndex + 1}번째 실적 응답에 LOT ID가 없다`);
+    const lot = await call('GET', `/trace/lots/${lotId}`, { as: 'pop', token: pop });
+    await call('POST', `/trace/lots/${lotId}:complete`, { as: 'pop', token: pop, worker, ifMatch: lot.etag, body: { businessDate: ctx.today, occurredAt: nowIso() } });
+    completed.push(lotId);
+    summary.lots += 1;
   }
   await call('POST', `/production/work-sessions/${sessionId}:end`, { as: 'pop', token: pop, worker, body: { endedAt: nowIso() } });
   const current = await call('GET', `/production/work-orders/${wo.workOrderId}`, { as: 'pop', token: pop });
@@ -257,6 +259,7 @@ async function runWorkOrder(ctx, tokens, order, index) {
       as: 'pda', token: pda, worker, body: { actualLocationId: ctx.where.WH10.locationId, businessDate: ctx.today, occurredAt: nowIso() },
     });
   }
+  summary.workOrders += 1;
   return { itemId: item.itemId, uomId: item.uomId, lotIds: completed };
 }
 
@@ -302,7 +305,7 @@ async function runInbound(ctx, tokens, part, index, run, perItem) {
     const fresh = await call('GET', `/quality/inspection-requests/${requestId}`);
     await call('POST', `/quality/inspection-requests/${requestId}:confirm`, { body: { versionNo: fresh.json.versionNo } });
   } else {
-    stats.iqcSkipped += 1;
+    iqcSkipped += 1;
   }
   for (const lotId of lotIds) {
     await call('POST', `/logistics/putaway-pending-lots/${lotId}:putaway`, {
@@ -346,8 +349,9 @@ async function runShipment(ctx, tokens, output, index, run) {
   await call('POST', `/logistics/shipment-requests/${requestId}:complete`, { as: 'pop', token: pop, worker, body: { businessDate: ctx.today, occurredAt: nowIso() } });
 }
 
+const started = Date.now();
 async function main() {
-  const started = Date.now();
+  if (!Number.isSafeInteger(DAY_OFFSET)) throw new Error('LOAD_DAY_OFFSET은 정수여야 합니다.');
   await login();
   const ctx = context();
   const run = Date.now().toString(36);
@@ -366,10 +370,20 @@ async function main() {
   const shipped = await runAll('출하', outputs, (output, index) => runShipment(ctx, tokens, output, index, run), failures);
 
   const inboundLots = inbound.results.reduce((sum, n) => sum + (n ?? 0), 0);
-  console.log(`날짜 ${ctx.today} · W/O ${production.done}/${orders.length} · 입하 LOT ${inboundLots}(IQC 건너뜀 ${stats.iqcSkipped}) · 출하 ${shipped.done}/${outputs.length}`);
-  console.log(`API ${stats.calls}건 · 피킹 건너뜀 ${stats.skippedPicks} · 다시 완료 ${stats.recompleted} · ${((Date.now() - started) / 1000).toFixed(0)}초`);
+  console.log(`날짜 ${ctx.today} · W/O ${production.done}/${orders.length} · 입하 LOT ${inboundLots}(IQC 건너뜀 ${iqcSkipped}) · 출하 ${shipped.done}/${outputs.length}`);
+  console.log(`API ${summary.calls}건 · 피킹 건너뜀 ${summary.handled.skippedPicks} · 다시 완료 ${summary.handled.recompleted} · ${((Date.now() - started) / 1000).toFixed(0)}초`);
   for (const failure of failures.slice(0, 5)) console.log(`실패 ${failure}`);
   if (failures.length > 0) process.exitCode = 1;
 }
 
-await main();
+try {
+  await main();
+} catch (error) {
+  console.error(error.message);
+  process.exitCode = 1;
+} finally {
+  if (process.env.LOAD_SUMMARY_JSON === '1') {
+    const seconds = (Date.now() - started) / 1000;
+    console.log('SUMMARY ' + JSON.stringify({ ...summary, seconds, ok: !process.exitCode }));
+  }
+}
