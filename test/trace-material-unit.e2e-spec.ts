@@ -8,6 +8,7 @@
  */
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import { Workbook } from 'exceljs';
 import request from 'supertest';
 
 import { AppModule } from '../src/app.module';
@@ -168,6 +169,41 @@ describe('자재를 입고 단위로 묶는 추적 (e2e)', () => {
       const plain = await get('backward-tree', { lotId: Number(lot.p1) });
       expect(plain.endRows).toHaveLength(5);
       expect(plain.endRows.every((row: Body) => !('materialUnit' in row))).toBe(true);
+    });
+  });
+
+  describe('엑셀', () => {
+    const sheets = async (path: string, lotIds: bigint[]): Promise<{ end: unknown[][]; lineage: unknown[][] }> => {
+      const response = await request(app.getHttpServer()).post(`/api/trace/${path}`).set('Cookie', cookie)
+        .send({ plantId: Number(fx.ids.plant), lotIds: lotIds.map(Number), language: 'ko', ...INBOUND })
+        .buffer(true).parse((stream, done) => {
+          const chunks: Buffer[] = [];
+          stream.on('data', (chunk: Buffer) => chunks.push(chunk));
+          stream.on('end', () => done(null, Buffer.concat(chunks)));
+        }).expect(200);
+      const book = new Workbook();
+      await book.xlsx.load(response.body as ArrayBuffer);
+      const rows = (name: string) => {
+        const found: unknown[][] = [];
+        book.getWorksheet(name)?.eachRow((row, index) => { if (index > 1) found.push((row.values as unknown[]).slice(1)); });
+        return found;
+      };
+      return { end: rows('최종 LOT'), lineage: rows('LOT 계보') };
+    };
+    const no = (value: string) => `${PREFIX}-${value}`;
+
+    it('정방향 — 같은 묶음의 봉지 둘은 한 번만, 기준은 묶음 번호, 섞인 상태는 수로 적는다', async () => {
+      const { end, lineage } = await sheets('forward-exports', [lot.b2, lot.b1s2]);
+      expect(end.map((row) => [row[0], row[1]])).toEqual([[no('IL-1'), no('P1')], [no('IL-1'), no('P2')]]);
+      expect(lineage[0].slice(0, 4)).toEqual([no('IL-1'), 0, '자재(입고 단위)', no('IL-1')]);
+      expect(lineage[0][10]).toBe('불량 1, 정상 3');
+      expect(lineage.filter((row) => row[2] === 'W/O · 공정 10').map((row) => row[10] ?? null)).toEqual([null, null]);
+    });
+
+    it('역방향 — 자재 줄이 화면 최종 줄과 같다', async () => {
+      const { end, lineage } = await sheets('backward-exports', [lot.p1]);
+      expect(end.map((row) => [row[1], row[10]])).toEqual([[no('IL-1'), 70], [no('REG-1'), 20], [no('X'), 5]]);
+      expect(lineage.filter((row) => row[2] === '자재(입고 단위)').map((row) => [row[3], row[6]])).toEqual(expect.arrayContaining([[no('IL-1'), 70], [no('REG-1'), 20], [no('X'), 5]]));
     });
   });
 });
