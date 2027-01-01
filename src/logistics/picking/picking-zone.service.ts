@@ -4,7 +4,7 @@ import type { components } from '../../contracts/logistics';
 import { PrismaService } from '../../prisma/prisma.service';
 
 /** PDA 는 화면이 열려 있는 동안 3분마다 다시 보낸다 — 화면을 닫은 기기의 선택은 이 시간 뒤 사라진다. */
-const EXPIRES_MS = 10 * 60_000;
+export const EXPIRES_MS = 10 * 60_000;
 
 /** PDA 가 고른 구역 — 다른 PDA 에 보여 주기만 한다. 지시서(version_no) · 재고 · 피킹 수량은 건드리지 않는다. */
 @Injectable()

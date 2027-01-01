@@ -7391,6 +7391,75 @@
     }
    }
   },
+  "/logistics/picking-orders/{pickingOrderId}/my-issue-scans": {
+   "parameters": [
+    {
+     "name": "pickingOrderId",
+     "in": "path",
+     "required": true,
+     "schema": {
+      "type": "integer",
+      "format": "int64"
+     }
+    }
+   ],
+   "put": {
+    "x-screens": [
+     "M-01-08",
+     "M-01-16"
+    ],
+    "tags": [
+     "logistics"
+    ],
+    "summary": "이 PDA 가 출고하려고 스캔한 것 저장",
+    "description": "출고 화면에서 이 PDA 가 스캔했고 아직 출고하지 않은 소포장과 대차를 저장해 같은 지시서를 여는 다른 PDA 에 보여 준다(상세의 issueScans). 지시서 × 단말마다 하나이고 보낼 때마다 전체를 덮어쓴다. 둘 다 빈 배열이면 지운다. 마지막 저장 뒤 10분이 지나면 없는 것으로 보므로, 화면이 열려 있는 동안 다시 보낸다. 표시만 한다 — 다른 단말이 스캔한 것도 출고할 수 있고, 지시서 버전 · 재고 · 피킹 수량 · 출고 수량은 바뀌지 않는다. 이 지시서에 없는 번호가 섞여도 거절하지 않고 조회에서 뺀다. PDA(MOBILE) 단말만 부르고, 단말 공장의 지시서만 된다. 같은 값을 다시 보내도 결과가 같아 Idempotency-Key 를 받지 않는다. 오프라인 대기열에 넣지 않는다. 근거: 사용자 승인 2027-01-01",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/WorkerNo"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PickingIssueScanWrite"
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "저장됨"
+     },
+     "400": {
+      "description": "검증 실패. 고쳐야 풀린다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "PDA 단말 토큰이 아니거나 사번이 없다 · 다른 공장의 지시서",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/logistics/picking-orders/{pickingOrderId}/lines/{pickingLineId}:pick": {
    "parameters": [
     {
@@ -35346,6 +35415,13 @@
       },
       "description": "PDA 들이 지금 고른 구역. 부른 단말 자신의 것도 들어 있다. 마지막 저장 뒤 10분이 지난 것은 뺀다. 상세 조회(GET)에만 싣는다 — 피킹 · 완료 응답에는 키가 없다. 근거: 사용자 승인 2026-12-31"
      },
+     "issueScans": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/PickingIssueScan"
+      },
+      "description": "PDA 들이 출고하려고 스캔했고 아직 나가지 않은 것. 부른 단말 자신의 것도 들어 있다. 마지막 저장 뒤 10분이 지난 것, 다 출고했거나 피킹에서 뺀 소포장과 대차는 빼고, 남는 것이 없는 단말은 줄도 없다. 일부만 나간 LOT 은 남는다. 상세 조회(GET)에만 싣는다 — 피킹 · 완료 응답에는 키가 없다. 근거: 사용자 승인 2027-01-01"
+     },
      "completion": {
       "oneOf": [
        {
@@ -35356,6 +35432,86 @@
        }
       ],
       "description": "통째 지시서만 — 완료 전 null. 근거: 피처 021 생산 창고 LOT 통째 출고 · omf-all-around#374"
+     }
+    }
+   },
+   "PickingIssueScan": {
+    "type": "object",
+    "required": [
+     "terminalId",
+     "workerNo",
+     "lots",
+     "pickingCartIds"
+    ],
+    "properties": {
+     "terminalId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "workerNo": {
+      "type": "string",
+      "description": "마지막으로 저장한 작업자 사번"
+     },
+     "lots": {
+      "type": "array",
+      "maxItems": 2000,
+      "items": {
+       "$ref": "#/components/schemas/PickingIssueScanLot"
+      },
+      "description": "소포장. 대차에 실린 LOT 은 넣지 않는다 — 대차는 pickingCartIds 로 보낸다"
+     },
+     "pickingCartIds": {
+      "type": "array",
+      "maxItems": 200,
+      "items": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "대차"
+     }
+    }
+   },
+   "PickingIssueScanWrite": {
+    "type": "object",
+    "required": [
+     "lots",
+     "pickingCartIds"
+    ],
+    "properties": {
+     "lots": {
+      "type": "array",
+      "maxItems": 2000,
+      "items": {
+       "$ref": "#/components/schemas/PickingIssueScanLot"
+      },
+      "description": "소포장. 대차에 실린 LOT 은 넣지 않는다 — 대차는 pickingCartIds 로 보낸다"
+     },
+     "pickingCartIds": {
+      "type": "array",
+      "maxItems": 200,
+      "items": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "대차"
+     }
+    }
+   },
+   "PickingIssueScanLot": {
+    "type": "object",
+    "required": [
+     "pickingLineId",
+     "lotId"
+    ],
+    "properties": {
+     "pickingLineId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "lotId": {
+      "type": "integer",
+      "format": "int64",
+      "description": "그 줄의 pickedLots 에 나온 LOT"
      }
     }
    },
