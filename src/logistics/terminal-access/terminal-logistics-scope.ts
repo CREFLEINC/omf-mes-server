@@ -217,6 +217,7 @@ export async function assertTerminalLogisticsScope(
       }) > 0) throw denied(OWN_ISSUE_ONLY);
       break;
     case 'PUT /logistics/picking-orders/{pickingOrderId}/my-zones':
+    case 'PUT /logistics/picking-orders/{pickingOrderId}/my-issue-scans':
     case 'POST /logistics/picking-orders/{pickingOrderId}:pick-item':
     case 'POST /logistics/picking-orders/{pickingOrderId}:pick-lot':
     case 'POST /logistics/picking-orders/{pickingOrderId}:unpick-lot':
@@ -344,10 +345,13 @@ export async function assertTerminalLogisticsScope(
 
   if (isWrite(key)) await checkBodyResources(b, { warehouse, location, lot, worker, issue, inbound, inboundLine, pickOrder, putaway, shipment, transfer, workOrder, purchaseOrderLine, goodsReceiptLine, goodsIssueLine, pickingLine, shipmentLine, stockTransferLine, shipmentAllocation }, plant,
     // 반출의 도착 창고 · 도착 위치는 다른 공장일 수 있다 — 위에서 따로 본다(위치가 그 창고 것인지는 서비스가 본다).
-    key === 'POST /logistics/stock-transfers' ? TRANSFER_DESTINATION_KEYS : NO_KEYS);
+    key === 'POST /logistics/stock-transfers' ? TRANSFER_DESTINATION_KEYS
+      // 표시용 스캔은 거절하지 않는다 — 상세가 이 지시서의 피킹과 맞는 것만 보여 준다. 여기서 보면 소포장마다 질의가 두 번이다.
+      : key === 'PUT /logistics/picking-orders/{pickingOrderId}/my-issue-scans' ? ISSUE_SCAN_KEYS : NO_KEYS);
 }
 
 const NO_KEYS: ReadonlySet<string> = new Set();
+const ISSUE_SCAN_KEYS: ReadonlySet<string> = new Set(['lots']);
 const TRANSFER_DESTINATION_KEYS: ReadonlySet<string> = new Set(['toWarehouseId', 'toLocationId']);
 
 async function checkBodyResources(
