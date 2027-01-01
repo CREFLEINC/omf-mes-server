@@ -45409,6 +45409,13 @@
       },
       "description": "backward 만 — 시리얼로 들어온 줄의 { lotId: serialNo }. 그 LOT 의 계보 줄 맨 위가 시리얼이다"
      },
+     "groupBy": {
+      "type": "string",
+      "enum": [
+       "INBOUND"
+      ],
+      "description": "INBOUND 면 화면의 groupBy 와 같은 자재 묶음으로 적는다 — 정방향은 lotIds 가 든 묶음 전체에서 시작하고, 자재 번호 칸은 묶음 번호, LOT 상태 칸은 상태가 섞였으면 상태마다 수를 적는다. 같은 묶음의 LOT 이 둘이면 한 번만 적는다. 비우면 묶지 않는다. 근거: 사용자 결정 2027-01-01"
+     },
      "language": {
       "type": "string",
       "enum": [
