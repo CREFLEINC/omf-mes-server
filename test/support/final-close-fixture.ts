@@ -226,6 +226,22 @@ export class FinalCloseFixture {
       .send({ businessDate: occurredAt.slice(0, 10), occurredAt, lines: [{ lotId: Number(lotId), returnQty: qty }] });
   }
 
+  /**
+   * 2026-12-23 ~ 2027-01-01 에 투입 스캔이 만들던 자동 맞교환 기록 — `a` 가 `b` 의 봉지를 스캔해 두 봉지가 서로 바뀐 상태다.
+   * 지금 서버는 만들지 않지만 이미 쌓인 기록은 읽는다.
+   */
+  async autoSwap(a: { workOrderId: bigint; lot: { lotId: bigint; itemId: bigint } }, b: { workOrderId: bigint; lot: { lotId: bigint; itemId: bigint } }, qty: number): Promise<void> {
+    const worker = await this.prisma.worker.findUniqueOrThrow({ where: { worker_no: this.wip.workerNo } });
+    const scan = await this.prisma.material_consumption.create({ data: {
+      consumption_no: `${this.prefix}-SWAP-${this.wip.next()}`, work_order_id: a.workOrderId, item_id: b.lot.itemId, lot_id: b.lot.lotId, consumption_type_code: 'NORMAL',
+      input_qty: qty, uom_id: this.uom, occurred_at: new Date(), status_code: 'RECORDED', idempotency_key: randomUUID(), worker_id: worker.worker_id,
+    } });
+    await this.prisma.work_order_close_adjustment.createMany({ data: ([[b, a], [a, b]] as const).map(([from, to]) => ({
+      work_order_id: from.workOrderId, to_work_order_id: to.workOrderId, kind_code: 'TRANSFER', item_id: from.lot.itemId, lot_id: from.lot.lotId, qty, uom_id: this.uom,
+      reason_text: '투입 스캔으로 자동 교환', auto_consumption_id: scan.material_consumption_id, worker_id: worker.worker_id, terminal_kind_code: 'POP',
+    })) });
+  }
+
   /** 자재 투입 — 그 W/O 로 출고되지 않은 자재 LOT 이면 투입량만큼 출고를 먼저 심는다(피처 020 FR-021). */
   consume(workOrderId: bigint, lot: { lotId: bigint; itemId: bigint }, qty: number, occurredAt: string): PreparedTest {
     return this.wip.consume(workOrderId, lot, qty, occurredAt);

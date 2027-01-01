@@ -47,7 +47,7 @@ export async function assertMobileStarted(db: Pick<Prisma.TransactionClient, 'wo
 
 /** PDA 는 자기에게 지정된 창고의 재고만 움직인다(사용자 결정 2026-12-09) — 출고하지 않은 봉지를 서버가 대신 출고할 창고가 그 PDA 의 창고여야 한다. */
 export function assertMobileWarehouse(takeover: BagSource | null, mobile: MobileInput): void {
-  if (takeover === null || takeover.warehouseId === null || mobile.warehouseIds.includes(takeover.warehouseId)) return;
+  if (takeover === null || mobile.warehouseIds.includes(takeover.warehouseId)) return;
   throw one(field('lotId', ERROR_CODE.INVALID, MOBILE_OTHER_WAREHOUSE_MESSAGE));
 }
 

@@ -7,14 +7,13 @@ import { type WriteTransaction, optional, resolveWorkerId } from '../../common/m
 import { DocumentStateService } from '../../core/document-state';
 import { InventoryPostingService } from '../../core/inventory-posting';
 import { CONSUMPTION_TYPE_CANCEL } from '../../core/lot/counted-consumption';
-import { MaterialIssueRepicker } from '../../core/material-issue/repick';
 import { NumberingService } from '../../core/numbering';
 import { localDate } from '../../planning/production-plan/plan-window';
 import { PrismaService } from '../../prisma/prisma.service';
 import { holdsReceivedLot } from '../work-order/close-adjustment/close-adjustment-transfer';
 import { assertNotFinalized } from '../work-order/final-close-guard';
 import { autoIssueNumbers, type AutoIssueNumbers } from './bag-auto-issue';
-import { BagSource, assertBagHeld, repickAfterTakeover, takeOverBag } from './bag-takeover';
+import { BagSource, assertBagHeld, takeOverBag } from './bag-takeover';
 import { postInProcessInput } from './in-process-input';
 import {
   INPUT_LOT_SELECT, INPUT_WORK_ORDER_SELECT, InputLot, MobileInput, NOT_ISSUED_LOT_MESSAGE, assertMobileStarted, assertMobileWarehouse, assertNotCancelled,
@@ -80,9 +79,9 @@ interface Resolved {
   wip: boolean;
   /** 재공에 있는 생산 LOT 을 출고 없이 투입하는가 — 그렇다면 트랜잭션 안에서 재공 재고를 뺀다. 그 영업일(투입 시각의 공장 현지 날짜). */
   inProcessBusinessDate: string | null;
-  /** 이 W/O 로 출고되지 않은 봉지면 가져올 곳 — 투입을 적은 뒤 가져온다(`bag-takeover.ts`). */
+  /** 이 W/O 로 출고되지 않은 생산 창고 봉지면 그 창고 — 투입을 적은 뒤 출고한다(`bag-takeover.ts`). */
   takeover: BagSource | null;
-  /** 투입 시각의 공장 현지 날짜 — 자동 출고 · 반납 원장의 영업일. */
+  /** 투입 시각의 공장 현지 날짜 — 자동 출고 원장의 영업일. */
   businessDate: string;
   lot: InputLot;
   /** 출고가 아니라 받은 넘김으로 가진 자재 LOT 인가 — 그렇다면 트랜잭션 안에서 LOT 을 잡고 넘김이 살아 있는지 다시 본다. */
@@ -107,7 +106,6 @@ export class MaterialConsumptionService {
     private readonly numbering: NumberingService,
     private readonly posting: InventoryPostingService,
     private readonly documentState: DocumentStateService,
-    private readonly repicker: MaterialIssueRepicker,
   ) {}
 
   async create(
@@ -127,11 +125,8 @@ export class MaterialConsumptionService {
     //    안 실어 C-8 미해당이고, 서버가 「오늘」로 다시 잡으면 재전송이 하루 뒤 번호를 받는다.
     const period = resolved.occurredAt.toISOString().slice(0, 10);
     const consumptionNo = await this.numbering.next(NUMBERING_DOCUMENT, resolved.plantId, period);
-    const issueNumbers = resolved.takeover === null || resolved.takeover.warehouseId === null
-      ? null : await autoIssueNumbers(this.numbering, resolved.plantId, resolved.businessDate);
-    const view = await transact((tx) => this.write(tx, body, context, resolved, consumptionNo, issueNumbers));
-    if (resolved.takeover !== null) await repickAfterTakeover({ prisma: this.prisma, numbering: this.numbering, repicker: this.repicker }, BigInt(body.lotId), resolved.takeover, context.appUserId);
-    return view;
+    const issueNumbers = resolved.takeover === null ? null : await autoIssueNumbers(this.numbering, resolved.plantId, resolved.businessDate);
+    return transact((tx) => this.write(tx, body, context, resolved, consumptionNo, issueNumbers));
   }
 
   /** 최종 마감 판정 → (반제품이면 LOT 잠금·남은 수량) → ⑧ INSERT → (재공 투입이면 재공 차감) → ⑨ 같은 tx 되읽기(§3-1). */
@@ -159,7 +154,7 @@ export class MaterialConsumptionService {
     if (resolved.receivedByTransfer && !(await holdsReceivedLot(tx, BigInt(body.workOrderId), BigInt(body.lotId), true))) {
       throw one(field('lotId', ERROR_CODE.INVALID, NOT_ISSUED_LOT_MESSAGE));
     }
-    // 가진 봉지도 잠그고 다시 본다 — 판정 뒤 다른 W/O 의 스캔이 바꿔 갔거나 반납됐으면 다시 스캔하게 한다.
+    // 가진 봉지도 잠그고 다시 본다 — 판정 뒤 이관됐거나 반납됐으면 다시 스캔하게 한다.
     if (resolved.lot.lot_type_code === 'MATERIAL' && resolved.takeover === null) {
       await tx.$queryRaw`SELECT lot_id FROM trace.lot WHERE lot_id = ${BigInt(body.lotId)} FOR SHARE`;
       await assertBagHeld(tx, BigInt(body.workOrderId), resolved.lot, new Prisma.Decimal(body.inputQty));
@@ -201,11 +196,10 @@ export class MaterialConsumptionService {
       },
       select: { material_consumption_id: true },
     });
-    if (resolved.takeover !== null) {
+    if (issueNumbers !== null) {
       await takeOverBag(tx, { posting: this.posting, documentState: this.documentState }, {
         workOrderId: BigInt(body.workOrderId), bag: resolved.lot, consumptionId: created.material_consumption_id,
-        workerId: resolved.workerId, appUserId: context.appUserId, terminal: context.terminalAudit !== undefined,
-        plantId: resolved.plantId, numbers: issueNumbers, businessDate: resolved.businessDate, occurredAt: resolved.occurredAt,
+        appUserId: context.appUserId, plantId: resolved.plantId, numbers: issueNumbers, businessDate: resolved.businessDate, occurredAt: resolved.occurredAt,
       });
     }
     if (resolved.inProcessBusinessDate !== null) {
