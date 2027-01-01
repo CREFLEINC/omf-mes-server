@@ -19633,6 +19633,17 @@
        "maxLength": 200
       },
       "description": "번호 하나"
+     },
+     {
+      "name": "groupBy",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "INBOUND"
+       ]
+      },
+      "description": "FORWARD 만 쓴다(BACKWARD 는 무시). INBOUND 면 찾은 자재를 material-trace-lots 와 같은 묶음 줄로 주고, 직접 등록 번호(DIRECT_REGISTRATION_NO)도 찾는다. 봉지 번호로 찾아도 그 봉지가 든 묶음이 나온다. 200 상한도 묶음으로 센다. 비우면 묶지 않는다. 근거: 사용자 결정 2027-01-01"
      }
     ],
     "security": [
@@ -44451,11 +44462,12 @@
        "MATERIAL_LOT_NO",
        "INBOUND_LOT_NO",
        "SUPPLIER_LOT_NO",
+       "DIRECT_REGISTRATION_NO",
        "PRODUCT_LOT_NO",
        "SHIPMENT_NO",
        "SERIAL_NO"
       ],
-      "description": "FORWARD 는 MATERIAL_LOT_NO → INBOUND_LOT_NO → SUPPLIER_LOT_NO, BACKWARD 는 PRODUCT_LOT_NO → SHIPMENT_NO → SERIAL_NO 순으로 준다"
+      "description": "FORWARD 는 MATERIAL_LOT_NO → INBOUND_LOT_NO → SUPPLIER_LOT_NO → DIRECT_REGISTRATION_NO(groupBy=INBOUND 일 때만), BACKWARD 는 PRODUCT_LOT_NO → SHIPMENT_NO → SERIAL_NO 순으로 준다"
      },
      "label": {
       "type": "string",

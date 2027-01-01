@@ -107,4 +107,19 @@ describe('자재를 입고 단위로 묶는 추적 (e2e)', () => {
       expect(plain.items.every((row: Body) => !('materialUnit' in row))).toBe(true);
     });
   });
+
+  describe('번호 찾기', () => {
+    it.each([['B1-S2', 'MATERIAL_LOT_NO', 'IL-1'], ['IL-1', 'INBOUND_LOT_NO', 'IL-1'], ['SUP-1', 'SUPPLIER_LOT_NO', 'IL-1'],
+      ['R3', 'MATERIAL_LOT_NO', 'REG-1'], ['REG-1', 'DIRECT_REGISTRATION_NO', 'REG-1']])('%s 로 찾아도 그 묶음 한 줄이다', async (q, matchedBy, unitNo) => {
+      const body = await get('trace-starts', { direction: 'FORWARD', q: `${PREFIX}-${q}`, ...INBOUND });
+      expect(body.matches).toHaveLength(1);
+      expect(body.matches[0]).toMatchObject({ matchedBy, truncated: false });
+      expect(units(body.matches[0].lots)).toEqual([unitNo]);
+      expect(body.matches[0].lots[0].sortDate).toBe((unitNo === 'IL-1' ? at('2026-09-04', 8) : at('2026-09-03', 10)).toISOString());
+    });
+
+    it('등록 번호는 묶지 않으면 찾지 않는다', async () => {
+      expect((await get('trace-starts', { direction: 'FORWARD', q: `${PREFIX}-REG-1` })).matches).toEqual([]);
+    });
+  });
 });
