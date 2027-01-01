@@ -11,7 +11,7 @@ import { ADJUSTMENT_KIND, usableQty } from '../work-order/close-adjustment/close
 import { ConflictException, ERROR_CODE } from '../../common/errors';
 import { loadIssuedLots } from '../work-order/issued-lots';
 import { INPUT_LOT_SELECT, INPUT_WORK_ORDER_SELECT, inputLotError, judgeInputItem } from './input-judgment';
-import { CONSUMPTION_STATUS, CONSUMPTION_TYPE_DEFAULT } from './material-consumption.constants';
+import { CONSUMPTION_STATUS, CONSUMPTION_TYPE_DEFAULT, TRANSFER_INPUT_PATH } from './material-consumption.constants';
 import { assertRegrindInputRoom } from './regrind-input';
 
 /**
@@ -21,7 +21,6 @@ import { assertRegrindInputRoom } from './regrind-input';
  * 스캔 투입과 같은 기록(`NORMAL`)이라 작업자가 [투입 취소]할 수 있고, 취소하면 이관도 취소할 수 있다.
  * 스캔 투입과 같은 판정(자재 명세·재생재 상한)을 타고, 걸리는 LOT 은 건너뛴다 — 작업 시작·이관을 막지 않고 스캔으로 넘긴다.
  */
-export const TRANSFER_INPUT_PATH = 'TRANSFER';
 const NUMBERING_DOCUMENT = 'MATERIAL_CONSUMPTION';
 const logger = new Logger('TransferAutoInput');
 

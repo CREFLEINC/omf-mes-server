@@ -13,5 +13,7 @@
 export const CONSUMPTION_TYPE_DEFAULT = 'NORMAL';
 /** 추적 시스템 실적이 자재를 출고하며 남기는 투입(`integration/tracking-system/backflush.ts`). */
 export const CONSUMPTION_TYPE_BACKFLUSH = 'BACKFLUSH';
+/** 이관 받은 LOT 을 서버가 대신 적은 투입의 길(`transfer-auto-input.ts`). */
+export const TRANSFER_INPUT_PATH = 'TRANSFER';
 export const CONSUMPTION_STATUS = 'RECORDED';
 export const LOT_NORMAL = 'NORMAL';

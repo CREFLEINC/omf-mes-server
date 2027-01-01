@@ -5,7 +5,7 @@ import { BOM_COMPONENT_SELECT } from '../../core/bom';
 import { PRODUCTION_LOT_TYPE, WIP_LOT_TYPE } from '../../core/lot';
 import { workOrderIssueLines } from '../../core/material-issue/work-order-issues';
 import { PrismaService } from '../../prisma/prisma.service';
-import { BagSource, judgeBagTakeover, judgeIssuedBag } from './bag-takeover';
+import { BagSource, assertNotInputByTransfer, judgeBagTakeover, judgeIssuedBag } from './bag-takeover';
 import { holdsReceivedLot } from '../work-order/close-adjustment/close-adjustment-transfer';
 import { isTrackingSystemWorkOrder } from '../work-order/tracking-work-order';
 import { NO_IN_PROCESS_STOCK_MESSAGE, hasInProcessStock } from './in-process-input';
@@ -151,5 +151,6 @@ export async function judgeInputSource(
   if (unissued && !inProcess) {
     throw one(field('lotId', ERROR_CODE.INVALID, lot.lot_type_code === PRODUCTION_LOT_TYPE ? NO_IN_PROCESS_STOCK_MESSAGE : NOT_ISSUED_LOT_MESSAGE));
   }
+  if (!unissued) await assertNotInputByTransfer(prisma, workOrderId, lot.lot_id, inputQty);
   return { receivedByTransfer, inProcess, takeover: null };
 }

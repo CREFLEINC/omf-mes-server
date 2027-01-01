@@ -13,7 +13,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { holdsReceivedLot } from '../work-order/close-adjustment/close-adjustment-transfer';
 import { assertNotFinalized } from '../work-order/final-close-guard';
 import { autoIssueNumbers, type AutoIssueNumbers } from './bag-auto-issue';
-import { BagSource, assertBagHeld, takeOverBag } from './bag-takeover';
+import { BagSource, assertBagHeld, assertNotInputByTransfer, takeOverBag } from './bag-takeover';
 import { postInProcessInput } from './in-process-input';
 import {
   INPUT_LOT_SELECT, INPUT_WORK_ORDER_SELECT, InputLot, MobileInput, NOT_ISSUED_LOT_MESSAGE, assertMobileStarted, assertMobileWarehouse, assertNotCancelled,
@@ -159,6 +159,8 @@ export class MaterialConsumptionService {
       await tx.$queryRaw`SELECT lot_id FROM trace.lot WHERE lot_id = ${BigInt(body.lotId)} FOR SHARE`;
       await assertBagHeld(tx, BigInt(body.workOrderId), resolved.lot, new Prisma.Decimal(body.inputQty));
     }
+    // 판정 뒤 이관이 들어와 서버가 투입을 먼저 적었을 수 있다 — 위 LOT 자물쇠가 이관과 줄을 세운다.
+    if (resolved.takeover === null) await assertNotInputByTransfer(tx, BigInt(body.workOrderId), BigInt(body.lotId), new Prisma.Decimal(body.inputQty));
     const created = await tx.material_consumption.create({
       data: {
         consumption_no: consumptionNo,
