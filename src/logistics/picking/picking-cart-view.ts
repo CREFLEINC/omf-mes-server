@@ -10,7 +10,7 @@ export type PickingCartView = components['schemas']['PickingCart'];
 export interface CartRow {
   picking_cart_id: bigint; cart_no: number; cart_load_qty: Prisma.Decimal; closed: boolean; void_reason_code: PickingCartView['voidReasonCode'];
   goods_issue_id: bigint | null; goods_issue_no: string | null; changed_at: Date;
-  picking_order_id: bigint; picking_order_no: string; request_id: bigint; request_line_id: bigint;
+  picking_order_id: bigint; picking_order_no: string; request_id: bigint; issue_request_no: string; request_line_id: bigint;
   item_id: bigint; item_code: string; item_name: string; erp_spec: string | null; uom_id: bigint; uom_code: string; qty: Prisma.Decimal; printable: boolean;
   source_warehouse_id: bigint; source_warehouse_code: string; source_warehouse_name: string;
   warehouse_code: string | null; location_code: string | null; system_role_code: 'PUTAWAY_STAGING' | 'WAREHOUSE_WHOLE' | null;
@@ -20,7 +20,7 @@ export interface CartRow {
 /** `filter` 는 대차(`c`) · 지시서(`o`) · 나가는 창고(`sw`)를 본다. */
 export function cartRowsSql(filter: Prisma.Sql): Prisma.Sql {
   return Prisma.sql`
-    SELECT c.picking_cart_id, c.cart_no, c.cart_load_qty, c.closed_at IS NOT NULL AS closed, c.void_reason_code, c.goods_issue_id, gi.goods_issue_no,
+    SELECT c.picking_cart_id, c.cart_no, r.issue_request_no, c.cart_load_qty, c.closed_at IS NOT NULL AS closed, c.void_reason_code, c.goods_issue_id, gi.goods_issue_no,
            c.updated_at AS changed_at, o.picking_order_id, o.picking_order_no,
            rl.material_issue_request_id AS request_id, rl.material_issue_request_line_id AS request_line_id,
            i.item_id, i.item_code, i.item_name, i.erp_spec, u.uom_id, u.uom_code, ${CART_QTY} AS qty, ${CART_PRINTABLE} AS printable,
@@ -68,6 +68,7 @@ export async function cartViews(db: Prisma.TransactionClient, rows: readonly Car
     cartNo: row.cart_no,
     pickingOrderId: Number(row.picking_order_id),
     pickingOrderNo: row.picking_order_no,
+    issueRequestNo: row.issue_request_no,
     statusCode: row.void_reason_code !== null ? 'VOIDED' : row.goods_issue_id !== null ? 'ISSUED' : 'READY',
     voidReasonCode: row.void_reason_code,
     closed: row.closed,

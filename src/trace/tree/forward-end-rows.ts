@@ -38,7 +38,7 @@ export function forwardEndRows(graph: { nodes: readonly { nodeKey: string; kind:
   const edges = graph.edges.filter((edge) => inside(edge.from) && inside(edge.to));
   const out = group(edges, (edge) => edge.from);
   const into = group(edges, (edge) => edge.to);
-  const lots = [...nodes.values()].filter((node) => node.nodeKey.startsWith('L:')) as unknown as TraceLotNode[];
+  const lots = [...nodes.values()].filter((node) => node.nodeKey.startsWith('L:') || node.kind === 'MATERIAL_UNIT') as unknown as TraceLotNode[];
 
   const produced = (lot: TraceLotNode): boolean => lot.kind === 'PRODUCTION_LOT' || (lot.kind === 'SPLIT_LOT' && lot.lot.lotTypeCode !== 'MATERIAL')
     || (into.get(lot.nodeKey) ?? []).some((edge) => edge.kind === 'PRODUCED' || edge.kind === 'REFILL');

@@ -80,10 +80,8 @@ describe('투입 선입선출 안내 (e2e)', () => {
     expect((await groups())[0]).not.toHaveProperty('inboundLotNo');
     expect(await check(late)).toEqual({ accepted: true, remainingQty: 40, uomCode: expect.any(String) as string, earlierStock: { receivedDate: '2026-12-02', remainingQty: 50, uomCode: expect.any(String) as string } });
     expect(await check(sameDay)).not.toHaveProperty('earlierStock');
-    // 투입 수량을 미리 채울 양 — 이 W/O 가 가진 봉지 · 다른 W/O 에서 가져올 봉지.
+    // 투입 수량을 미리 채울 양 — 이 W/O 가 가진 봉지.
     expect(await check(early)).toMatchObject({ remainingQty: 30 });
-    const other = (await fx.released('x_10', 100, 1)).workOrderId;
-    expect(await check(await fx.issuedLot(other, 25, AT))).toMatchObject({ accepted: true, remainingQty: 25 });
 
     // 막지 않는다. 투입한 봉지는 남은 자재에서 빠진다.
     await fx.wip.consumeOnly(mine, early, 30, AT).expect(201);

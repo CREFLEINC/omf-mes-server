@@ -1,6 +1,7 @@
 import { inboundLineLotSql, inboundLotOfSql, madeQtySqlText, splitAncestors } from '../../core/lot';
 import { PrismaService } from '../../prisma/prisma.service';
 import { LIVE_CONSUMPTION, RECEIPT_CANCELLED } from '../flow/flow-sql';
+import type { MaterialUnit } from './material-unit';
 
 /**
  * 피처 015 목록 줄 `TraceLotRow`(contracts 머리) — 목록 둘과 번호 풀기가 같은 줄을 쓴다.
@@ -18,6 +19,8 @@ export interface TraceLotRow {
   inboundLotNo: string | null;
   sortDate: string | null;
   sortDateKind: SortDateKind | null;
+  /** `groupBy=INBOUND` 일 때만 — 자재 묶음, 반제품 줄은 null. */
+  materialUnit?: MaterialUnit | null;
 }
 
 /** 목록이 정한 정렬 날짜 — 없으면 줄 만들기가 최근 규칙(자재: 마지막 투입, 제품: 마지막 출하 없으면 입고)으로 구한다. */

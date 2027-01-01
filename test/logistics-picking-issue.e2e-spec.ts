@@ -1375,15 +1375,16 @@ describe('피킹 출고가 원천 전표를 닫고 기출고를 올린다 (PICK-
         }
 
         /** 피킹 줄의 LOT 을 `lotId` 로 바꾼 지시 — 아직 아무것도 집지 않았다. */
-        async function orderOn(lotId: bigint, qty: number): Promise<{ order: bigint; line: bigint; orderNo: string }> {
+        async function orderOn(lotId: bigint, qty: number): Promise<{ order: bigint; line: bigint; requestNo: string }> {
           const { order, lines: [line] } = await releaseAndPick(qty, 0);
           await prisma.picking_line.update({ where: { picking_line_id: line }, data: { lot_id: lotId } });
-          return { order, line, orderNo: (await prisma.picking_order.findUniqueOrThrow({ where: { picking_order_id: order } })).picking_order_no };
+          const { source_document_id: requestId } = await prisma.picking_order.findUniqueOrThrow({ where: { picking_order_id: order } });
+          return { order, line, requestNo: (await prisma.material_issue_request.findUniqueOrThrow({ where: { material_issue_request_id: requestId } })).issue_request_no };
         }
 
         const uomCode = async () => (await prisma.uom.findUniqueOrThrow({ where: { uom_id: ids.uom } })).uom_code;
 
-        it('다른 피킹 지시가 먼저 집어 갔으면 그 지시 번호를 알려 준다 — 베트남어 단말에는 베트남어로', async () => {
+        it('다른 피킹 지시가 먼저 집어 갔으면 그 출고 요청 번호를 알려 준다 — 베트남어 단말에는 베트남어로', async () => {
           const u = await uomCode();
           const { lotId, lotNo } = await freshLot([[ids.materialLocation, 100]], 25);
           const first = await orderOn(lotId, 75);
@@ -1395,10 +1396,10 @@ describe('피킹 출고가 원천 전표를 닫고 기출고를 올린다 (PICK-
 
           expect(ko.body.errors).toEqual([expect.objectContaining({
             field: 'pickedQty', code: 'NEGATIVE_BALANCE',
-            message: `선반 재고가 모자랍니다. ${PREFIX}-M1-01 위치의 LOT ${lotNo}에서 75${u}만큼 집으려 했지만 남은 양은 25${u}입니다. 다른 피킹 지시(${first.orderNo})가 먼저 집어 갔습니다.`,
+            message: `선반 재고가 모자랍니다. ${PREFIX}-M1-01 위치의 LOT ${lotNo}에서 75${u}만큼 집으려 했지만 남은 양은 25${u}입니다. 다른 피킹 지시(${first.requestNo})가 먼저 집어 갔습니다.`,
           })]);
           expect(vi.body.errors[0].message).toBe(
-            `Tồn kho trên kệ không đủ. Định lấy 75${u} từ LOT ${lotNo} ở vị trí ${PREFIX}-M1-01 nhưng chỉ còn 25${u}. Lệnh lấy hàng khác (${first.orderNo}) đã lấy trước.`,
+            `Tồn kho trên kệ không đủ. Định lấy 75${u} từ LOT ${lotNo} ở vị trí ${PREFIX}-M1-01 nhưng chỉ còn 25${u}. Lệnh lấy hàng khác (${first.requestNo}) đã lấy trước.`,
           );
           expect(await bagsOf(second.line)).toHaveLength(0);
           expect((await prisma.picking_line.findUniqueOrThrow({ where: { picking_line_id: second.line } })).picked_qty.toNumber()).toBe(0);
