@@ -233,7 +233,7 @@ export class FinalCloseFixture {
   async autoSwap(a: { workOrderId: bigint; lot: { lotId: bigint; itemId: bigint } }, b: { workOrderId: bigint; lot: { lotId: bigint; itemId: bigint } }, qty: number): Promise<void> {
     const worker = await this.prisma.worker.findUniqueOrThrow({ where: { worker_no: this.wip.workerNo } });
     const scan = await this.prisma.material_consumption.create({ data: {
-      consumption_no: `${this.prefix}-SWAP-${this.wip.next()}`, work_order_id: a.workOrderId, item_id: b.lot.itemId, lot_id: b.lot.lotId, consumption_type_code: 'NORMAL',
+      consumption_no: `${this.prefix}-${this.run}-SWAP-${this.wip.next()}`, work_order_id: a.workOrderId, item_id: b.lot.itemId, lot_id: b.lot.lotId, consumption_type_code: 'NORMAL',
       input_qty: qty, uom_id: this.uom, occurred_at: new Date(), status_code: 'RECORDED', idempotency_key: randomUUID(), worker_id: worker.worker_id,
     } });
     await this.prisma.work_order_close_adjustment.createMany({ data: ([[b, a], [a, b]] as const).map(([from, to]) => ({

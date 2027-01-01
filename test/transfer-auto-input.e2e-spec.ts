@@ -54,6 +54,12 @@ describe('이관 받은 LOT 자동 투입 (e2e)', () => {
       .send({ workOrderId: Number(workOrderId), startedAt: AT(1) }).expect(201);
     return BigInt(response.body.workSessionId);
   };
+  const INPUT_BY_TRANSFER = '이관할 때 이미 투입된 자재입니다. 등록 전 목록에서 취소하세요.';
+  const register = (workOrderId: bigint, workSessionId: bigint, lot: { lotId: bigint; itemId: bigint }, inputQty: number) =>
+    post('material-consumptions').set('X-Worker-No', pop.workerNo).send({
+      workOrderId: Number(workOrderId), workSessionId: Number(workSessionId), itemId: Number(lot.itemId), lotId: Number(lot.lotId),
+      inputQty, uomId: Number(fx.uom), occurredAt: AT(2),
+    });
   const inputs = (workOrderId: bigint) => prisma.material_consumption.findMany({
     where: { work_order_id: workOrderId, status_code: 'RECORDED', NOT: { consumption_type_code: 'CANCEL' } },
     orderBy: { material_consumption_id: 'asc' },
@@ -138,6 +144,47 @@ describe('이관 받은 LOT 자동 투입 (e2e)', () => {
     await cancelStart().expect(400);
     await cancelTransfer(started, sent.body.adjustmentId).expect(200);
     await cancelStart().expect(204);
+  });
+
+  it('이관할 때 투입된 봉지를 또 등록하면 400 이다 — 자동으로 적히지 않은 나머지는 받고, 자동 투입을 취소하면 다시 받는다', async () => {
+    const { from, to, lot } = await pair();
+    const workSessionId = await start(to);
+    await transfer(from, to, lot, 10).expect(201);
+    const check = async () => (await fx.http().get(`/api/production/work-orders/${to}/input-check`).query({ lotId: Number(lot.lotId) }).set('Cookie', fx.cookie).expect(200)).body;
+    const refused = { code: 'INVALID', field: 'lotId', message: INPUT_BY_TRANSFER };
+
+    expect((await register(to, workSessionId, lot, 10).expect(400)).body.errors[0]).toMatchObject(refused);
+    expect(await check()).toMatchObject({ accepted: false, ...refused });
+
+    // 같은 봉지에서 이 W/O 로 직접 출고된 몫은 자동으로 적히지 않는다 — 그만큼은 작업자가 등록한다.
+    await fx.issue(lot.lotId, 20, to, AT(0, 30));
+    expect(await check()).toMatchObject({ accepted: true });
+    await register(to, workSessionId, lot, 21).expect(400);
+    await register(to, workSessionId, lot, 20).expect(201);
+    expect((await inputs(to)).map((row) => row.input_qty.toNumber())).toEqual([10, 20]);
+
+    const [auto] = await inputs(to);
+    await fx.asPop(fx.http().post(`/api/production/material-consumptions/${auto.material_consumption_id}:cancel`).set('Idempotency-Key', randomUUID()), pop)
+      .send({ reasonCode: 'WRONG_LOT', occurredAt: AT(3) }).expect(200);
+    await register(to, workSessionId, lot, 10).expect(201);
+  });
+
+  it('등록이 LOT 을 기다리는 사이 이관이 투입을 먼저 적으면 거절한다', async () => {
+    const { from, to, lot } = await pair();
+    const workSessionId = await start(to);
+    await transfer(from, to, lot, 10).expect(201);
+    const [auto] = await inputs(to);
+    await prisma.material_consumption.update({ where: { material_consumption_id: auto.material_consumption_id }, data: { input_path_code: 'SCAN' } });
+
+    let registering: Promise<{ status: number; message?: string }> = Promise.resolve({ status: 0 });
+    await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT lot_id FROM trace.lot WHERE lot_id = ${lot.lotId} FOR NO KEY UPDATE`;
+      registering = register(to, workSessionId, lot, 10).then((response) => ({ status: response.status, message: response.body.errors?.[0]?.message }));
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      await tx.material_consumption.update({ where: { material_consumption_id: auto.material_consumption_id }, data: { input_path_code: 'TRANSFER' } });
+    }, { timeout: 10_000 });
+    expect(await registering).toEqual({ status: 400, message: INPUT_BY_TRANSFER });
+    expect(await inputs(to)).toHaveLength(1);
   });
 
   it('스캔으로 이미 투입한 LOT 은 다시 적지 않는다', async () => {

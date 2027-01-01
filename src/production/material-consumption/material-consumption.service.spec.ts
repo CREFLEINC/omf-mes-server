@@ -102,6 +102,7 @@ function stub(options: StubOptions = {}) {
     // 지연 입력 계보(#166) — 이 시각 이후 실적이 없다.
     production_result: { findMany: () => Promise.resolve([]) },
     material_consumption: {
+      findMany: () => Promise.resolve([]),
       create: ({ data }: { data: Row }) => {
         order.push('insert');
         created.push(data);
@@ -145,7 +146,7 @@ function stub(options: StubOptions = {}) {
     work_order_close_adjustment: { count: () => Promise.resolve(options.received?.before ?? 0) },
     uom: { count: () => Promise.resolve(1) },
     work_session: { findUnique: () => Promise.resolve(options.session ?? null) },
-    material_consumption: { findUnique: () => Promise.resolve(options.replaced ?? null) },
+    material_consumption: { findMany: () => Promise.resolve([]), findUnique: () => Promise.resolve(options.replaced ?? null) },
     bom_component: {
       findFirst: (args: Row) => {
         componentArgs.push(args);

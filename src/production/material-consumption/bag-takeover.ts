@@ -7,6 +7,7 @@ import { PRODUCTION_WAREHOUSE } from '../../core/material-issue/production-wareh
 import { holdingsOf, issueCandidates, latestWorkOrderIssues } from '../material-return/return-attribution';
 import { cancelFilledPickings, lockOpenRequests, openRequestLineFor } from './open-request-fill';
 import { AutoIssueDeps, AutoIssueInput, issueBag } from './bag-auto-issue';
+import { TRANSFER_INPUT_PATH } from './material-consumption.constants';
 import { ADJUSTMENT_KIND, blockedLotReasons, heldQty, inputStateOf, usableQty, returnNotReceived } from '../work-order/close-adjustment/close-adjustment-rules';
 import { finalizedWorkOrderIds } from '../work-order/final-close-guard';
 import { IssuedLot, loadIssuedLots } from '../work-order/issued-lots';
@@ -32,6 +33,7 @@ export const BAG_MESSAGES = {
   PICKED: '다른 출고로 피킹한 자재입니다. 다른 자재를 스캔하세요.',
   NOT_MOVED: '아직 생산 창고로 옮기지 않은 자재입니다. 자재 창고에 이동 처리를 요청하세요.',
   USED_ELSEWHERE: '다른 작업지시에서 이미 쓴 자재입니다. 다른 자재를 스캔하세요.',
+  INPUT_BY_TRANSFER: '이관할 때 이미 투입된 자재입니다. 등록 전 목록에서 취소하세요.',
   CHANGED: '그사이 이 자재의 상태가 바뀌었습니다. 다시 스캔하세요.',
   EMPTY: '남은 수량이 없는 자재입니다. 다른 자재를 스캔하세요.',
 } as const;
@@ -77,6 +79,22 @@ export async function judgeIssuedBag(db: Db, workOrderId: bigint, bag: Bag, qty:
 export async function assertBagHeld(tx: Db, workOrderId: bigint, bag: Bag, qty: Prisma.Decimal): Promise<void> {
   const missing = await missingBag(tx, workOrderId, bag.lot_id, qty);
   if (missing === 'ALL' || (missing === 'SOME' && (await productionStockOf(tx, workOrderId, bag)) !== null)) throw refuse(BAG_MESSAGES.CHANGED, ERROR_CODE.STATE_LOCKED);
+}
+
+/**
+ * 이관 때 서버가 이미 투입으로 적은 봉지를 또 투입하는가(사용자 결정 2027-01-01) — 거절된 스캔이 POP 에 남아 있다가 이관 뒤 다시 등록되면 두 번 적힌다.
+ * 이관 자동 투입이 살아 있는 봉지만 본다. 그 밖의 투입은 지금처럼 수량을 견주지 않는다(최종 마감 대조가 본다).
+ * 수량을 모르는 미리 판정(`qty` null)은 쓸 수 있는 양을 이미 다 투입했을 때만 거절한다.
+ */
+export async function assertNotInputByTransfer(db: Db, workOrderId: bigint, lotId: bigint, qty: Prisma.Decimal | null): Promise<void> {
+  const inputs = await db.material_consumption.findMany({
+    where: { work_order_id: workOrderId, lot_id: lotId, ...COUNTED_CONSUMPTION }, select: { input_qty: true, input_path_code: true },
+  });
+  if (!inputs.some((row) => row.input_path_code === TRANSFER_INPUT_PATH)) return;
+  const lot = (await loadIssuedLots(db, workOrderId)).lots.find((row) => row.lotId === lotId);
+  const usable = lot === undefined ? new Prisma.Decimal(0) : usableQty(lot.tally);
+  const used = sumOf(inputs.map((row) => row.input_qty));
+  if (qty === null ? used.greaterThanOrEqualTo(usable) : used.plus(qty).greaterThan(usable)) throw refuse(BAG_MESSAGES.INPUT_BY_TRANSFER);
 }
 
 /** 그 봉지를 어디서 가져오나. 받을 수 없으면 까닭을 400 으로 던진다. 생산 창고 재고가 있으면 그쪽이 먼저다 — 봉지가 창고로 돌아온 것이다. */
