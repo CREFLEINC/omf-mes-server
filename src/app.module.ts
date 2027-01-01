@@ -11,6 +11,7 @@ import { PermissionModule } from './common/permissions';
 import { HealthModule } from './health/health.module';
 import { IntegrationModule } from './integration/integration.module';
 import { InventoryModule } from './inventory/inventory.module';
+import { StockShortageModule } from './inventory/stock-shortage/stock-shortage.module';
 import { LogisticsModule } from './logistics/logistics.module';
 import { MaintenanceModule } from './maintenance/maintenance.module';
 import { MdmModule } from './mdm/mdm.module';
@@ -45,6 +46,7 @@ import { PrismaModule } from './prisma/prisma.module';
     QualityModule,
     LogisticsModule,
     InventoryModule,
+    StockShortageModule,
     TraceModule,
     IntegrationModule,
     MaintenanceModule,

@@ -1,0 +1,132 @@
+/**
+ * PDA 「실재고 부족」(사용자 승인 2027-01-01) — 실물이 없는 수량을 묶어 가용에서 빼고, 찾으면 되돌린다.
+ */
+import { INestApplication } from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
+import { Test } from '@nestjs/testing';
+import { randomUUID } from 'node:crypto';
+import request from 'supertest';
+
+import { AppModule } from '../src/app.module';
+import { configureApp } from '../src/app.setup';
+import { PrismaService } from '../src/prisma/prisma.service';
+import { Place, ReplenishmentFixture } from './support/replenishment-fixture';
+import { contractValidator } from './support/wip-lot-fixture';
+
+const PREFIX = `SSH${randomUUID().slice(0, 6)}`;
+const WORKER_NO = `${PREFIX}-WK`;
+
+describe('실재고 부족 (e2e)', () => {
+  let app: INestApplication;
+  let prisma: PrismaService;
+  let fx: ReplenishmentFixture;
+  let mat: Place;
+  let pda: string;
+  let seq = 0;
+
+  beforeAll(async () => {
+    const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    app = moduleRef.createNestApplication();
+    configureApp(app, 'api');
+    await app.init();
+    prisma = app.get(PrismaService);
+    fx = new ReplenishmentFixture(app, prisma, PREFIX);
+    await fx.setup();
+    fx.ids.p1 = await fx.plant('P1');
+    await prisma.worker.create({ data: { worker_no: WORKER_NO, worker_name: '자재 창고 작업자', business_unit_id: fx.ids.unit, plant_id: fx.ids.p1, status_code: 'EMPLOYED' } });
+  });
+
+  beforeEach(async () => {
+    seq += 1;
+    mat = await fx.warehouse(fx.ids.p1, `MAT${seq}`);
+    pda = await terminalToken(`T${seq}`, mat.warehouseId);
+  });
+
+  afterAll(async () => {
+    await prisma.stock_shortage.deleteMany({ where: { warehouse: { warehouse_code: { startsWith: PREFIX } } } });
+    await prisma.lot_hold.deleteMany({ where: { held_by: fx.ids.user } });
+    await fx.cleanup();
+    await prisma.worker.deleteMany({ where: { worker_no: WORKER_NO } });
+    await app.close();
+  });
+
+  it('위치 · 품목의 가용을 모두 묶고, LOT 하나를 취소하면 그 LOT 만 되돌린다', async () => {
+    const [a, b] = [await fx.stock(mat, 'X', 30), await fx.stock(mat, 'X', 20)];
+    const other = await fx.stock(mat, 'Y', 7);
+
+    const made = await record({ expectedQty: 50 });
+    expect(made.status).toBe(201);
+    expect(contractValidator('logistics-01자재창고.json', 'POST /inventory/stock-shortages', 201)(made.body)).toBe(true);
+    expect(made.body.lots.map((lot: { lotId: number; qty: number }) => [lot.lotId, lot.qty])).toEqual([[Number(a), 30], [Number(b), 20]]);
+    expect(await qty(a)).toEqual([30, 30, 0]);
+    expect(await qty(other)).toEqual([7, 0, 7]);
+
+    const cancelled = await cancel(a);
+    expect([cancelled.status, cancelled.body]).toEqual([200, { lotId: Number(a), locationId: Number(mat.locationId), releasedQty: 30 }]);
+    expect([await qty(a), await qty(b)]).toEqual([[30, 0, 30], [20, 20, 0]]);
+    expect((await cancel(a)).body.errors[0].code).toBe('STATE_LOCKED');
+  });
+
+  it('같은 저장을 다시 보내면 처음 응답을 주고 두 번 묶지 않는다', async () => {
+    const lot = await fx.stock(mat, 'X', 30);
+    const key = randomUUID();
+    const [first, again] = [await record({ expectedQty: 30 }, key), await record({ expectedQty: 30 }, key)];
+    expect([again.status, again.body]).toEqual([first.status, first.body]);
+    expect(await qty(lot)).toEqual([30, 30, 0]);
+  });
+
+  it('화면에서 본 수량과 다르면 409 로 지금 수량을 알리고 아무것도 묶지 않는다', async () => {
+    const lot = await fx.stock(mat, 'X', 30);
+    const refused = await record({ expectedQty: 25 });
+    expect(refused.status).toBe(409);
+    expect(contractValidator('logistics-01자재창고.json', 'POST /inventory/stock-shortages', 409)(refused.body)).toBe(true);
+    expect(refused.body).toMatchObject({ code: 'SHORTAGE_QTY_CHANGED', meta: { availableQty: 30 } });
+    expect(await qty(lot)).toEqual([30, 0, 30]);
+  });
+
+  it('보류한 LOT 은 이미 집을 수 없어 묶지 않는다', async () => {
+    const [free, held] = [await fx.stock(mat, 'X', 30), await fx.stock(mat, 'X', 20)];
+    await prisma.lot_hold.create({ data: { lot_id: held, reason_code: 'ETC', status_code: 'HELD', held_by: fx.ids.user, held_at: new Date() } });
+    expect((await record({ expectedQty: 30 })).status).toBe(201);
+    expect([await qty(free), await qty(held)]).toEqual([[30, 30, 0], [20, 0, 20]]);
+  });
+
+  it('동시에 둘이 적어도 한 번만 묶는다', async () => {
+    const lot = await fx.stock(mat, 'X', 30);
+    const results = await Promise.all([record({ expectedQty: 30 }), record({ expectedQty: 30 })]);
+    expect(results.map((res) => res.status).sort()).toEqual([201, 400]);
+    expect(await qty(lot)).toEqual([30, 30, 0]);
+  });
+
+  it('다른 창고의 PDA 는 적지도 풀지도 못한다', async () => {
+    const lot = await fx.stock(mat, 'X', 30);
+    const outsider = await terminalToken(`O${seq}`, (await fx.warehouse(fx.ids.p1, `OTH${seq}`)).warehouseId);
+    expect((await record({ expectedQty: 30 }, randomUUID(), outsider)).status).toBe(401);
+    expect((await record({ expectedQty: 30 })).status).toBe(201);
+    expect((await cancel(lot, outsider)).status).toBe(401);
+  });
+
+  function post(path: string, body: object, token: string, key: string = randomUUID()): request.Test {
+    return request(app.getHttpServer()).post(`/api/inventory/${path}`).set('Authorization', `Bearer ${token}`)
+      .set('X-Worker-No', WORKER_NO).set('Idempotency-Key', key).send(body);
+  }
+  function record(body: { expectedQty: number }, key?: string, token = pda): request.Test {
+    return post('stock-shortages', { locationId: Number(mat.locationId), itemId: Number(fx.items.X), reasonCode: 'NOT_FOUND', ...body }, token, key);
+  }
+  function cancel(lotId: bigint, token = pda): request.Test {
+    return post('stock-shortages:cancel', { lotId: Number(lotId), locationId: Number(mat.locationId) }, token);
+  }
+  /** [보유, 묶임, 가용]. */
+  async function qty(lotId: bigint): Promise<number[]> {
+    const row = await prisma.inventory_balance.findFirstOrThrow({ where: { lot_id: lotId, location_id: mat.locationId } });
+    return [row.on_hand_qty, row.blocked_qty, row.available_qty].map(Number);
+  }
+  async function terminalToken(code: string, warehouseId: bigint): Promise<string> {
+    const terminal = await prisma.terminal.create({
+      data: { terminal_code: `${PREFIX}-${code}`, plant_id: fx.ids.p1, terminal_type_code: 'MOBILE', status_code: 'RUNNING', warehouse_id: warehouseId },
+    });
+    return app.get(JwtService).sign({
+      sub: Number(terminal.terminal_id), typ: 'terminal', tv: terminal.token_version, terminalCode: terminal.terminal_code, plantId: Number(fx.ids.p1),
+    });
+  }
+});

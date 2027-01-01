@@ -101,6 +101,12 @@ export async function assertTerminalInventoryScope(
         ...array(body.lines).flatMap((line) => [ownLocation(object(line).locationId), optional(ownLot, object(line).lotId)]),
       ]);
       break;
+    case 'POST /inventory/stock-shortages':
+    case 'POST /inventory/stock-shortages:cancel':
+      // PDA 는 자기 창고의 재고만 묶고 푼다 — 위치 이동과 같은 범위다.
+      if (terminal.warehouseId == null || await prisma.location.count({ where: { location_id: positiveId(body.locationId) ?? 0n, warehouse_id: terminal.warehouseId } }) === 0) throw denied();
+      await optional(ownLot, body.lotId);
+      break;
     default:
       throw denied();
   }
