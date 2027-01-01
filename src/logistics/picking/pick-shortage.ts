@@ -21,7 +21,7 @@ export interface ShortageInput {
 
 /**
  * 선반 재고가 모자랄 때의 안내(사용자 결정 2026-12-21) — 남은 양과 원인 하나를 알려 작업자가 원인을 바로 찾게 한다.
- * 원인은 다른 피킹 지시가 먼저 집음 → 보류 → 같은 LOT 이 다른 위치에 있음 → 그 밖(전산 재고가 원래 적음) 순서로 하나만 고른다.
+ * 원인은 다른 피킹 지시가 먼저 집음 → 보류 → 실재고 부족 → 같은 LOT 이 다른 위치에 있음 → 그 밖(전산 재고가 원래 적음) 순서로 하나만 고른다.
  * 문장마다 베트남어 표(`messages-vi/logistics.ts`)에 있다 — 원인 문장은 바깥 문장의 값 자리에 들어가 함께 번역된다.
  */
 export async function pickShortage(tx: Tx, input: ShortageInput, path = 'pickedQty'): Promise<ContractException> {
@@ -37,9 +37,8 @@ export async function pickShortage(tx: Tx, input: ShortageInput, path = 'pickedQ
   const qty = (value: Prisma.Decimal): string => `${value.toString()}${uom.uom_code}`;
   const place = location.alias_name ?? location.location_code;
   const onHand = stock._sum.on_hand_qty ?? ZERO;
-  const held = (stock._sum.reserved_qty ?? ZERO).plus(stock._sum.blocked_qty ?? ZERO);
 
-  const cause = await causeOf(tx, input, onHand, held, qty);
+  const cause = await causeOf(tx, input, onHand, stock._sum.reserved_qty ?? ZERO, stock._sum.blocked_qty ?? ZERO, qty);
   const message = onHand.greaterThan(0)
     ? `선반 재고가 모자랍니다. ${place} 위치의 LOT ${lot.lot_no}에서 ${qty(input.delta)}만큼 집으려 했지만 남은 양은 ${qty(stock._sum.available_qty ?? ZERO)}입니다. ${cause}`
     : `${place} 위치에 LOT ${lot.lot_no} 재고가 없습니다. ${cause}`;
@@ -48,11 +47,12 @@ export async function pickShortage(tx: Tx, input: ShortageInput, path = 'pickedQ
 
 /** 원인 문장 하나 — 앞의 것이 있으면 뒤는 보지 않는다. */
 async function causeOf(
-  tx: Tx, input: ShortageInput, onHand: Prisma.Decimal, held: Prisma.Decimal, qty: (value: Prisma.Decimal) => string,
+  tx: Tx, input: ShortageInput, onHand: Prisma.Decimal, held: Prisma.Decimal, missing: Prisma.Decimal, qty: (value: Prisma.Decimal) => string,
 ): Promise<string> {
   const holders = await otherHolders(tx, input);
   if (holders.length > 0) return `다른 피킹 지시(${holders.join(', ')})가 먼저 집어 갔습니다.`;
   if (held.greaterThan(0)) return `보류가 걸린 양(${qty(held)})은 집을 수 없습니다.`;
+  if (missing.greaterThan(0)) return `실재고 부족으로 적힌 양(${qty(missing)})은 집을 수 없습니다.`;
   const elsewhere = await otherPlaces(tx, input);
   if (elsewhere.length > 0) return `이 LOT은 ${elsewhere.join(', ')} 위치에도 있습니다. 그 위치를 확인하세요.`;
   return onHand.greaterThan(0)

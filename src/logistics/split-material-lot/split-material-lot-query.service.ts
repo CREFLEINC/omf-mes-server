@@ -206,8 +206,8 @@ function view(row: SplitLabelRow, supplier: LotSupplier | null, demand: DemandWo
   };
 }
 
-/** LOT `l` 에 남은 재고 — 창고를 가리지 않는다. */
-const ON_HAND = Prisma.sql`COALESCE((SELECT SUM(b.on_hand_qty) FROM inventory.inventory_balance b WHERE b.lot_id = l.lot_id), 0)`;
+/** LOT `l` 에 남은 실물 — 창고를 가리지 않는다. 「실재고 부족」으로 적힌 양은 라벨 붙일 실물이 없어 뺀다(사용자 승인 2027-01-01). */
+const ON_HAND = Prisma.sql`COALESCE((SELECT SUM(b.on_hand_qty - b.blocked_qty) FROM inventory.inventory_balance b WHERE b.lot_id = l.lot_id), 0)`;
 
 /** 라벨이 없거나, 마지막 라벨 뒤에 LOT 을 나눠 숫자가 맞지 않거나, 인쇄에 실패한 줄. */
 const LABEL_OUTDATED = Prisma.sql`CASE l.row_kind

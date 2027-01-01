@@ -10,6 +10,7 @@ import { releasePickedLines } from '../../../core/material-issue/whole-lot-picks
 import { LogisticsWriteActor } from '../../logistics-write-actor';
 import { assertMoments } from '../picking-pick.service';
 import { PickingQueryService } from '../picking-query.service';
+import { ShortagePlace, shortagePlaces } from '../shortage-places';
 import { PickingOrderDetail } from '../picking-view';
 import { lockLotInWarehouse, lockLots, lotBlockReason, pickableLots, pickedElsewhere } from './lot-balances';
 import { notInWarehouseReason } from './not-in-warehouse-reason';
@@ -41,7 +42,7 @@ const REGISTERED = 'REGISTERED';
 const TRANSACTION_OPTIONS = { timeout: 15_000, maxWait: 5_000 };
 /** 피킹할 수 없는 사유 — 계약 `LOT_NOT_PICKABLE` 의 `detail`. */
 const BLOCK_LABEL: Record<string, string> = {
-  HELD: '보류', DEFECTIVE: '불량', PENDING: '대기', SCRAPPED: '폐기', NO_STOCK: '재고 없음',
+  HELD: '보류', DEFECTIVE: '불량', PENDING: '대기', SCRAPPED: '폐기', NO_STOCK: '재고 없음', SHORTAGE_RECORDED: '실재고 부족',
 };
 
 /**
@@ -143,7 +144,7 @@ export class PickLotService {
     if (reason !== null) throw notPickable(reason);
     const elsewhere = await pickedElsewhere(tx, lot.lot_id, order.picking_order_id);
     if (elsewhere !== null) throw conflict('LOT_PICKED_ELSEWHERE', `다른 지시서에서 집은 LOT 입니다(${elsewhere}).`, { pickingOrderNo: elsewhere });
-    if (pickable.length === 0) throw notPickable('NO_STOCK');
+    if (pickable.length === 0) throw noStock(await shortagePlaces(tx, order.warehouse_id, lot.lot_id));
     if (ownLines[0].item_id !== lot.item_id) {
       await assertRegrindRoom(tx, order, ownLines, lot.item_id, pickable.reduce((sum, row) => sum.plus(row.available_qty as Prisma.Decimal), new Prisma.Decimal(0)));
     }
@@ -265,6 +266,11 @@ export function conflict(
   return new ConflictException('user', message, { code, ...(meta === undefined ? {} : { meta }), ...(extra as object) });
 }
 
-export function notPickable(reason: string): ConflictException {
-  return conflict('LOT_NOT_PICKABLE', `피킹할 수 없는 LOT 입니다(${BLOCK_LABEL[reason] ?? reason}).`, { reasonCode: reason });
+export function notPickable(reason: string, meta: Record<string, object[]> = {}): ConflictException {
+  return conflict('LOT_NOT_PICKABLE', `피킹할 수 없는 LOT 입니다(${BLOCK_LABEL[reason] ?? reason}).`, { reasonCode: reason, ...meta });
+}
+
+/** 집을 재고가 없을 때의 409 — 부족으로 적어 둔 LOT 이면 그 위치를 알려 PDA 가 「찾았어요」로 풀게 한다. */
+export function noStock(places: readonly ShortagePlace[]): ConflictException {
+  return places.length === 0 ? notPickable('NO_STOCK') : notPickable('SHORTAGE_RECORDED', { locations: [...places] });
 }
