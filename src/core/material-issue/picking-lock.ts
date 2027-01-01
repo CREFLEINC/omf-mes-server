@@ -1,5 +1,7 @@
 import { Prisma } from '@prisma/client';
 
+import { ACTIVE_REQUEST_STATUSES } from './planned-stock';
+
 type Tx = Prisma.TransactionClient;
 
 /** 같은 지시서의 피킹끼리 직렬화한다 — 분할 라인의 line_no 배정. 출고 취소의 피킹 복원도 라인을 넣으므로 함께 잡는다. */
@@ -23,4 +25,20 @@ export async function lockOpenPickings(tx: Tx, requestIds: readonly bigint[]): P
   await tx.$queryRaw`
     SELECT picking_order_id FROM logistics.picking_order WHERE picking_order_id = ANY(${orders.map((order) => order.picking_order_id)}::bigint[])
      ORDER BY picking_order_id FOR UPDATE`;
+}
+
+/** 그 W/O 의 열린 출고 요청을 잠근다 — PDA 집기 · 출고 완료와 같은 차례(지시서 → 요청 → LOT)라 LOT 보다 먼저 부른다. */
+export async function lockOpenRequests(tx: Tx, workOrderId: bigint): Promise<void> {
+  const requests = await tx.material_issue_request.findMany({
+    where: {
+      work_order_id: workOrderId, request_type_code: 'WORK_ORDER', whole_lot: true, status_code: { in: ACTIVE_REQUEST_STATUSES }, closed_at: null, cancelled_at: null,
+    },
+    select: { material_issue_request_id: true },
+  });
+  if (requests.length === 0) return;
+  const ids = requests.map((row) => row.material_issue_request_id);
+  await lockOpenPickings(tx, ids);
+  await tx.$queryRaw`
+    SELECT material_issue_request_id FROM logistics.material_issue_request WHERE material_issue_request_id = ANY(${ids}::bigint[])
+     ORDER BY material_issue_request_id FOR UPDATE`;
 }

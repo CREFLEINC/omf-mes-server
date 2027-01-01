@@ -11,7 +11,7 @@ import { workDateAfter } from '../src/core/calendar/issue-work-date';
 import { readinessLines } from '../src/logistics/material-readiness/readiness-allocation';
 import { ReplenishmentRunService } from '../src/logistics/replenishment/replenishment-run.service';
 import { PrismaService } from '../src/prisma/prisma.service';
-import { AUTO_ISSUE_REMARK } from '../src/production/material-consumption/bag-auto-issue';
+import { AUTO_ISSUE_REMARK } from '../src/logistics/material-readiness/line-leftover';
 import { HANOI, Place, Scene, WholeLotFixture } from './support/whole-lot-fixture';
 
 const PREFIX = `LLO${randomUUID().slice(0, 6)}`;

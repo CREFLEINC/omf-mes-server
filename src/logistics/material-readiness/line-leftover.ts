@@ -1,12 +1,13 @@
 import { Prisma } from '@prisma/client';
 
-import { AUTO_ISSUE_REMARK } from '../../production/material-consumption/bag-auto-issue';
 import { blockedLotReasons, usableQty } from '../../production/work-order/close-adjustment/close-adjustment-rules';
 import { loadIssuedLotsMany } from '../../production/work-order/issued-lots';
 
 const ZERO = new Prisma.Decimal(0);
 const RUNNING = ['RELEASED', 'IN_PROGRESS', 'SUSPENDED'];
 const ENDED = ['COMPLETED', 'CLOSED'];
+/** 2026-12-23 ~ 2027-01-01 에 투입 스캔이 만든 출고 요청의 비고 — 지금은 만들지 않지만 남아 있다. */
+export const AUTO_ISSUE_REMARK = '투입 스캔으로 자동 출고';
 
 /** W/O 의 라인과 그 라인에서의 차례 — 계획 시작 순, 같으면 W/O id 순(이관 예정과 같다). */
 export interface LineTurn {
