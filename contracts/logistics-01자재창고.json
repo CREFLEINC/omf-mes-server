@@ -35008,6 +35008,8 @@
      "itemCount",
      "pickedLotCount",
      "waitingLotCount",
+     "waitingLabelCount",
+     "scannedLabelCount",
      "pickedItemCount",
      "issuedItemCount",
      "stockAvailable",
@@ -35173,6 +35175,18 @@
       "minimum": 0,
       "description": "출고 대기 LOT 수 — 집었지만 아직 출고하지 않은 LOT 의 수. 상세 lines[].pickedLots 가운데 qty 가 issuedQty 보다 큰 것의 수와 같다. 끝나거나 취소된 지시서는 0. pickedLotCount 는 피킹 때 나눈 LOT 을 세지 않는다. 근거: 사용자 승인 2026-12-30(피킹 라벨 규칙 · 포장 단위 등록 · 출고 대기 조회)",
       "example": 3
+     },
+     "waitingLabelCount": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "출고하려면 스캔해야 하는 라벨 수 — 출고 대기 LOT 가운데 대차에 실리지 않은 것의 수 + 그 LOT 이 실린 대차 수(한 대가 라벨 하나). 상세 lines[].pickedLots 가운데 qty 가 issuedQty 보다 큰 것에서, cart 가 null 인 줄의 수 + 서로 다른 cart.pickingCartId 수와 같다. 끝나거나 취소된 지시서는 0. 근거: 사용자 승인 2027-01-02",
+      "example": 79
+     },
+     "scannedLabelCount": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "waitingLabelCount 가운데 PDA 들이 지금 스캔해 둔 라벨 수. 모든 단말의 것을 합치고 같은 라벨은 한 번만 센다 — 상세 issueScans 의 lots 와 pickingCartIds 를 중복 없이 합친 수와 같다. 마지막 저장 뒤 10분이 지난 것, 이미 출고했거나 피킹에서 뺀 것은 세지 않는다. 늘 waitingLabelCount 이하다. 끝나거나 취소된 지시서는 0. 근거: 사용자 승인 2027-01-02",
+      "example": 1
      },
      "pickedItemCount": {
       "type": "integer",

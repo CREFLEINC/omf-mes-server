@@ -51,6 +51,9 @@ export interface PickingOrderView {
   pickedLotCount: number;
   /** 출고 대기 LOT 수 — 집었지만 내지 않은 LOT(피킹 때 나눈 LOT 포함). 끝난 지시서는 0. */
   waitingLotCount: number;
+  /** 출고하려면 스캔할 라벨 수(대차 한 대가 하나)와 그 가운데 PDA 들이 스캔해 둔 수 — 목록과 안쪽이 같은 「1/79」를 보인다. */
+  waitingLabelCount: number;
+  scannedLabelCount: number;
   /** 피킹을 마친 품목 수 — `itemCount` 와 함께 「1/3」으로 보인다. 재고가 없어 더 못 집는 품목은 세지 않는다. */
   pickedItemCount: number;
   /** 출고를 마친 품목 수 — `itemCount` 와 함께 출고 대기 막대로 보인다. 일부만 내보낸 품목은 세지 않는다. */

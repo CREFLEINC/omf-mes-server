@@ -659,11 +659,27 @@ describe('피킹 대차 (e2e)', () => {
       request(app.getHttpServer()).put(`/api/logistics/picking-orders/${order}/my-issue-scans`)
         .set('Authorization', `Bearer ${token}`).set('X-Worker-No', WORKER_NO).send(scans).expect(status);
 
+    /** 상세에서 센 라벨 수 — 목록의 [waitingLabelCount, scannedLabelCount] 가 늘 이 값이어야 한다. */
+    function labelsOf(body: { issueScans: Scans[]; lines: { pickedLots: { qty: number; issuedQty: number; cart: { pickingCartId: number } | null }[] }[] }): number[] {
+      const waiting = body.lines.flatMap((line) => line.pickedLots).filter((lot) => lot.qty > lot.issuedQty);
+      const carts = new Set(waiting.flatMap((lot) => lot.cart?.pickingCartId ?? []));
+      const scanned = new Set(body.issueScans.flatMap((scan) => [
+        ...scan.lots.map((lot) => `${lot.pickingLineId}|${lot.lotId}`), ...scan.pickingCartIds.map((id) => `cart ${id}`),
+      ]));
+      return [waiting.filter((lot) => lot.cart === null).length + carts.size, scanned.size];
+    }
+    async function listedLabels(order: bigint): Promise<number[]> {
+      const { body } = await request(app.getHttpServer()).get('/api/logistics/picking-orders').query({ size: 200 }).set('Authorization', `Bearer ${pda}`).expect(200);
+      const row = (body.items as { pickingOrderId: number; waitingLabelCount: number; scannedLabelCount: number }[]).find((each) => each.pickingOrderId === Number(order));
+      return [row?.waitingLabelCount ?? -1, row?.scannedLabelCount ?? -1];
+    }
+
     /** 다른 PDA 가 여는 상세의 스캔 — 저장한 단말 순서. */
     async function seen(order: bigint, token = pda): Promise<Scans[]> {
       const { body } = await request(app.getHttpServer()).get(`/api/logistics/picking-orders/${order}`).set('Authorization', `Bearer ${token}`).expect(200);
       const validate = contractValidator('logistics-01자재창고.json', 'GET /logistics/picking-orders/{pickingOrderId}');
       expect(validate(body) ? [] : validate.errors).toEqual([]);
+      expect(await listedLabels(order)).toEqual(labelsOf(body));
       return (body.issueScans as (Scans & { workerNo: string })[]).map(({ workerNo, lots, pickingCartIds }) => {
         expect(workerNo).toBe(WORKER_NO);
         return { lots, pickingCartIds };
@@ -733,6 +749,28 @@ describe('피킹 대차 (e2e)', () => {
       expect(await seen(order)).toEqual([{ lots: [], pickingCartIds: [two] }]);
       await unpick(order, [loaded]);
       expect(await seen(order)).toEqual([]);
+    });
+
+    it('목록은 라벨 수로 센다 — 대차 한 대가 하나, 두 PDA 가 스캔한 같은 라벨은 한 번, 취소한 지시서는 0', async () => {
+      const order = await orderOf(36);
+      for (const qty of [10, 8, 18]) await pick(order, await fx.stock(mat, 'X', qty), qty);
+      const [one, two] = [await idOf(order, 1), await idOf(order, 2)];
+      const other = await terminalToken(`O${seq}`, mat.warehouseId);
+      expect(await lotIdsOf(order, 1)).toHaveLength(2);
+      expect(await listedLabels(order)).toEqual([2, 0]);
+      await save(order, { lots: [], pickingCartIds: [one] });
+      await save(order, { lots: [], pickingCartIds: [one] }, other);
+      expect(await listedLabels(order)).toEqual([2, 1]);
+      await save(order, { lots: [], pickingCartIds: [one, two] }, other);
+      expect(await listedLabels(order)).toEqual([2, 2]);
+
+      const bags = await bagged(5, 7);
+      const third = await terminalToken(`O${seq}`, mat.warehouseId);
+      await save(bags.order, { lots: [bags.lots[0]], pickingCartIds: [] });
+      await save(bags.order, { lots: bags.lots, pickingCartIds: [] }, third);
+      expect(await listedLabels(bags.order)).toEqual([2, 2]);
+      await prisma.picking_order.update({ where: { picking_order_id: bags.order }, data: { status_code: 'CANCELLED' } });
+      expect(await listedLabels(bags.order)).toEqual([0, 0]);
     });
 
     it('마지막 저장 뒤 10분이 지나면 안 보인다', async () => {

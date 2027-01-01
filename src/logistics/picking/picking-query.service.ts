@@ -27,7 +27,7 @@ import { pickedItemCounts } from './picked-item-count';
 import { ItemReceiptView, NO_ITEM_RECEIPT, OrderReceipt, itemReceipts, orderReceipts, waitingReceipts } from './order-receipt';
 import { PickingProgressCounts, WaitingReceipts, needsReceipts, needsRequestOrder, orderedPickings, progressCountsOf, progressWhere } from './picking-list-order';
 import { pickedLotsByLine } from './picking-picked-lots';
-import { waitingLotCounts } from './picking-waiting-lots';
+import { waitingCounts } from './picking-waiting-lots';
 import { completionOf } from './whole-lot/completion-record';
 import { LocationGuide, locationGuide } from './whole-lot/location-guide';
 import { PickableLot, exhaustedOf, pickableLots } from './whole-lot/lot-balances';
@@ -95,7 +95,7 @@ export class PickingQueryService {
 
   private async issueWaitingWhere(query: PickingOrderQuery): Promise<Prisma.picking_orderWhereInput> {
     if (query.issueWaiting !== true && query.issueWaiting !== 'true' && query.waitingLotNo === undefined) return {};
-    const counts = await waitingLotCounts(this.prisma, { lotNo: query.waitingLotNo });
+    const counts = await waitingCounts(this.prisma, { lotNo: query.waitingLotNo });
     return { picking_order_id: { in: [...counts.keys()] } };
   }
 
@@ -244,13 +244,14 @@ async function orderMeta(
     ordersWithoutStock(db, rows, stock?.shares),
     pickedItemCounts(db, rows),
     orderReceipts(db, rows.map((row) => row.picking_order_id)),
-    waitingLotCounts(db, { orderIds: rows.map((row) => row.picking_order_id) }),
+    waitingCounts(db, { orderIds: rows.map((row) => row.picking_order_id) }),
     firstOrderOf(db, requestIds),
   ]);
   const nameOf = new Map(warehouses.map((row) => [row.warehouse_id, row.warehouse_name]));
   const requestOf = new Map(requests.map((row) => [row.material_issue_request_id, row]));
   return (row) => {
     const request = row.source_document_type_code === 'MATERIAL_ISSUE_REQUEST' ? requestOf.get(row.source_document_id) : undefined;
+    const waiting = waitingLots.get(row.picking_order_id);
     return {
       wholeLot: row.whole_lot,
       itemLevel: row.item_level,
@@ -260,7 +261,9 @@ async function orderMeta(
       ...workOrderPlan(request?.work_order ?? null, request?.demand_work_order ?? null),
       itemCount: new Set(request?.material_issue_request_line.map((line) => line.item_id) ?? []).size,
       pickedLotCount: new Set(picked.filter((line) => line.picking_order_id === row.picking_order_id).map((line) => line.lot_id)).size,
-      waitingLotCount: waitingLots.get(row.picking_order_id) ?? 0,
+      waitingLotCount: waiting?.lots ?? 0,
+      waitingLabelCount: waiting?.labels ?? 0,
+      scannedLabelCount: waiting?.scannedLabels ?? 0,
       pickedItemCount: doneItems.get(row.picking_order_id)?.picked ?? 0,
       issuedItemCount: doneItems.get(row.picking_order_id)?.issued ?? 0,
       stockAvailable: !empty.has(row.picking_order_id),
