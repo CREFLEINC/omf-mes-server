@@ -4,6 +4,7 @@ import { Prisma } from '@prisma/client';
 import { ContractException, ERROR_CODE, ErrorItem, field } from '../../common/errors';
 import { InventoryPostingService } from '../../core/inventory-posting';
 import { InventoryWriteActor } from '../inventory-write-actor';
+import { releaseShortages } from '../../core/inventory-posting/shortage-block';
 import { BalanceLockKey, withoutEmptyBalances, withoutInTransit } from '../../core/inventory-posting/balance-lock';
 import { FOUND_LOT_SELECT, FoundStockStatus, NO_LOT_STATUS, foundStockStatus } from './count-found-stock';
 import {
@@ -64,6 +65,7 @@ export interface PostAdjustmentInput {
  * 가른다(§3-4).
  */
 interface LockedRow extends BalanceLockKey {
+  inventory_balance_id: bigint;
   inventory_status_code: string;
   ownership_type_code: string;
   owner_partner_id: bigint | null;
@@ -100,7 +102,16 @@ export async function postAdjustment(
   const org = (line: AdjustmentLineWriteInput): LocationOrg => orgs.get(Number(line.locationId)) as LocationOrg;
 
   const keys = lines.map((line) => balanceKey(line, org(line)));
-  const locked = await lockBalances(tx, keys);
+  let locked = await lockBalances(tx, keys);
+  // 실재고 부족으로 묶은 수량은 조정이 대신한다(사용자 승인 2027-01-01) — 먼저 풀어야 아래 손검사가 그 수량을 보류로 세지 않는다.
+  const blocked = locked.filter((row) => row.blocked_qty.greaterThan(ZERO));
+  if (blocked.length > 0) {
+    await releaseShortages(tx, blocked.map((row) => row.inventory_balance_id), {
+      statusCode: 'ADJUSTED', releasedBy: actor.appUserId === undefined ? null : BigInt(actor.appUserId),
+      releasedWorkerId: actor.workerId ?? null, inventoryAdjustmentId: input.inventoryAdjustmentId,
+    });
+    locked = await lockBalances(tx, keys);
+  }
   const found = new Map<string, LockedRow[]>();
   for (const row of locked) found.set(keyOf(row), [...(found.get(keyOf(row)) ?? []), row]);
 
@@ -301,7 +312,7 @@ async function lockBalances(tx: Tx, keys: BalanceLockKey[]): Promise<LockedRow[]
     SELECT legal_entity_id AS "legalEntityId", business_unit_id AS "businessUnitId",
            plant_id AS "plantId", warehouse_id AS "warehouseId", location_id AS "locationId",
            item_id AS "itemId", COALESCE(lot_id, 0) AS "lotKey",
-           inventory_status_code, ownership_type_code, owner_partner_id,
+           inventory_balance_id, inventory_status_code, ownership_type_code, owner_partner_id,
            on_hand_qty, reserved_qty, picked_qty, blocked_qty
       FROM inventory.inventory_balance
      WHERE (legal_entity_id, business_unit_id, plant_id, warehouse_id, location_id, item_id,
