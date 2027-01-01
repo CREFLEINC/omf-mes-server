@@ -24359,7 +24359,7 @@
      "logistics"
     ],
     "summary": "덜 찬 대차 마감",
-    "description": "재고가 모자라 덜 찬 대차를 더 싣지 않기로 한다(PDA 「이대로 대차 마감」). 마감하면 라벨이 인쇄 목록에 나오고, 뒤에 집는 자재는 새 대차에 실린다. 이미 마감했거나 가득 찬 대차에 다시 불러도 그대로 성공한다. 근거: 사용자 승인 2026-12-31(대차 라벨을 출고 전에 인쇄)",
+    "description": "재고가 모자라 덜 찬 대차를 더 싣지 않기로 한다(PDA 「이대로 대차 마감」). 마감하면 라벨이 인쇄 목록에 나온다. 뒤에 더 집으면 마감이 풀리고 이 대차부터 이어 싣는다(근거: 사용자 승인 2027-01-01(대차 이어 채우기)). 이미 마감했거나 가득 찬 대차에 다시 불러도 그대로 성공한다. 근거: 사용자 승인 2026-12-31(대차 라벨을 출고 전에 인쇄)",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -35414,6 +35414,36 @@
      "lines"
     ],
     "properties": {
+     "changedCarts": {
+      "type": "array",
+      "description": ":pick-item 응답에만 있다 — 이번에 실은 것이 바뀌어 번호가 바뀐 대차. 라벨을 찍은 대차에 이어 실으면 그 라벨은 못 쓰게 되고(voidReasonCode=RELOADED) 실은 것은 새 번호의 대차로 옮겨진다 — 옛 라벨을 떼고 새 라벨을 붙인다. 없으면 빈 배열. 근거: 사용자 승인 2027-01-01(대차 이어 채우기)",
+      "items": {
+       "type": "object",
+       "required": [
+        "oldCartNo",
+        "newCartNo",
+        "qty"
+       ],
+       "properties": {
+        "oldCartNo": {
+         "type": "integer",
+         "minimum": 1,
+         "example": 2
+        },
+        "newCartNo": {
+         "type": "integer",
+         "minimum": 1,
+         "example": 4
+        },
+        "qty": {
+         "type": "number",
+         "minimum": 0,
+         "description": "새 대차에 실린 수량 합",
+         "example": 18
+        }
+       }
+      }
+     },
      "pickingOrder": {
       "$ref": "#/components/schemas/PickingOrder"
      },
@@ -48845,14 +48875,15 @@
       "enum": [
        "UNPICKED",
        "REQUEST_CLOSED",
+       "RELOADED",
        null
       ],
-      "description": "못 쓰게 된 이유 — UNPICKED 라벨을 찍은 뒤 자재를 뺐다(남은 자재는 새 대차에 있다) · REQUEST_CLOSED 출고 요청이 닫혔다",
+      "description": "못 쓰게 된 이유 — UNPICKED 라벨을 찍은 뒤 자재를 뺐다(남은 자재는 새 대차에 있다) · REQUEST_CLOSED 출고 요청이 닫혔다 · RELOADED 라벨을 찍은 뒤 이어 실어 새 번호로 옮겼다(근거: 사용자 승인 2027-01-01(대차 이어 채우기))",
       "x-no-code-key": "코드 그룹이 아니다 — 서버가 적는 구분이다"
      },
      "closed": {
       "type": "boolean",
-      "description": "덜 찬 채로 마감했다"
+      "description": "덜 찬 채로 마감했다. 이어 실으면 false 로 돌아간다"
      },
      "printable": {
       "type": "boolean",

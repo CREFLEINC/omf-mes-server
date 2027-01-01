@@ -25,7 +25,7 @@ import type { components } from '../../contracts/logistics';
 import { assertTerminalLogisticsScope, currentTerminalLogisticsWorkerId } from '../terminal-access/terminal-logistics-scope';
 import { terminalListScope } from '../terminal-list-scope';
 import { PickingLinePick, PickingPickService } from './picking-pick.service';
-import { PickItemService, PickingItemPick } from './pick-item.service';
+import { PickItemService, PickedItem, PickingItemPick } from './pick-item.service';
 import { PickingOrderQuery, PickingQueryService } from './picking-query.service';
 import { PickingLineLotUnpick, PickingUnpickLotsService } from './picking-unpick-lots.service';
 import { PickingIssueScanService, waitingScans } from './picking-issue-scan.service';
@@ -171,7 +171,7 @@ export class PickingController {
     @Req() request: Request,
     @Param('pickingOrderId', ParseIntPipe) pickingOrderId: number,
     @Body() body: PickingItemPick,
-  ): Promise<PickingOrderDetail> {
+  ): Promise<PickedItem> {
     const actor = logisticsWriteActorOf(request, 'POST /logistics/picking-orders/{pickingOrderId}:pick-item');
     return runCreateIdempotent(this.idempotency, request, HttpStatus.OK, (transact) => this.items.pickItem(pickingOrderId, body, actor, transact));
   }

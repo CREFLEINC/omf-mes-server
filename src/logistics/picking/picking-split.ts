@@ -5,7 +5,7 @@ import { InventoryPostingService } from '../../core/inventory-posting';
 import { LockedBalanceRow } from '../../core/inventory-posting/balance-lock';
 import { PICKING_SPLIT_SOURCE, lockLotSplitFamilies, splitLotsWithin } from '../../core/lot';
 import { requestUnits } from '../../core/material-issue/package-rounding';
-import { CartOwner, CartPiece, cartPieces, loadCarts, openCarts } from './picking-cart';
+import { CartOwner, CartPiece, RenumberedCarts, cartPieces, loadCarts, openCarts } from './picking-cart';
 import { MAX_PIECES_PER_ISSUE, bagOf } from '../goods-issue/issue-split';
 
 type Tx = Prisma.TransactionClient;
@@ -29,6 +29,8 @@ export interface PickSplitInput {
   appUserId?: number;
   /** 대차로 나르는 자재를 실을 자리. 요청 줄이 없는 피킹(출하)은 대차에 싣지 않는다. */
   cartOwner: CartOwner | null;
+  /** 이어 싣느라 번호가 바뀐 대차를 여기에 더한다. */
+  renumbered: RenumberedCarts;
 }
 
 /**
@@ -59,7 +61,7 @@ export async function pickIntoBags(
   const open = owner === null ? [] : await openCarts(tx, owner);
   const createdBy = input.appUserId == null ? null : BigInt(input.appUserId);
   const load = (pieces: readonly (CartPiece & { lotId: bigint })[]) =>
-    owner === null ? undefined : loadCarts(tx, owner, { pickingLineId: input.pickingLineId, loadQty: size, createdBy }, pieces);
+    owner === null ? undefined : loadCarts(tx, owner, { pickingLineId: input.pickingLineId, loadQty: size, createdBy }, pieces, input.renumbered);
   if (!total.greaterThan(input.delta) && !total.greaterThan(open[0]?.room ?? size)) {
     await load([{ cartId: open[0]?.cartId ?? null, qty: input.delta, lotId: input.lotId }]);
     return false;
