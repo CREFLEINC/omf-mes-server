@@ -24246,7 +24246,7 @@
      "logistics"
     ],
     "summary": "덜 찬 대차 마감",
-    "description": "재고가 모자라 덜 찬 대차를 더 싣지 않기로 한다(PDA 「이대로 대차 마감」). 마감하면 라벨이 인쇄 목록에 나온다. 뒤에 더 집으면 마감이 풀리고 이 대차부터 이어 싣는다(근거: 사용자 승인 2027-01-01(대차 이어 채우기)). 이미 마감했거나 가득 찬 대차에 다시 불러도 그대로 성공한다. 근거: 사용자 승인 2026-12-31(대차 라벨을 출고 전에 인쇄)",
+    "description": "재고가 모자라 덜 찬 대차를 더 싣지 않기로 한다(PDA 「이대로 대차 마감」). 마감하면 라벨이 인쇄 목록에 나온다. 뒤에 더 집으면 마감이 풀리고 이 대차부터 이어 싣는다(근거: 사용자 승인 2027-01-01(대차 이어 채우기)). 마감할 때 같은 요청 줄의 덜 찬 대차를 한 대로 모으고 남은 덜 찬 대차를 모두 마감한다 — 7 · 6 이면 13 한 대, 17 · 6 이면 18 · 5 다. 이 대차에 실은 것이 모두 옮겨 갔으면 옮겨 간 대차를 준다. 번호가 바뀐 대차는 changedCarts 에 있다(근거: 사용자 승인 2027-01-01(마감할 때 모으기)). 이미 마감했거나 가득 찬 대차에 다시 불러도 그대로 성공한다. 근거: 사용자 승인 2026-12-31(대차 라벨을 출고 전에 인쇄)",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -24255,6 +24255,16 @@
       "$ref": "#/components/parameters/WorkerNo"
      }
     ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PickingCartClose"
+       }
+      }
+     }
+    },
     "security": [
      {
       "omfSession": []
@@ -24266,7 +24276,26 @@
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/PickingCart"
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/PickingCart"
+          },
+          {
+           "type": "object",
+           "required": [
+            "changedCarts"
+           ],
+           "properties": {
+            "changedCarts": {
+             "type": "array",
+             "description": "모으느라 번호가 바뀐 대차 — 뜻은 :pick-item 응답의 changedCarts 와 같다. 없으면 빈 배열",
+             "items": {
+              "$ref": "#/components/schemas/ChangedCart"
+             }
+            }
+           }
+          }
+         ]
         }
        }
       }
@@ -24323,7 +24352,7 @@
      "logistics"
     ],
     "summary": "대차 출고",
-    "description": "스캔한 대차들을 한 번에 출고한다. 대차마다 묶음 출고(goodsIssue.bundled) 한 건을 만들고 전기까지 한다. 하나라도 낼 수 없으면 모두 취소된다. 대차에 실린 LOT 은 이 요청으로만 나간다 — POST /logistics/goods-issues 로 따로 내면 거절한다. 출고를 취소하면 피킹과 대차가 그대로 남아 같은 라벨로 다시 출고한다. PDA 와 창고 POP(P-01-02)이 부른다 — POP 은 단말에 지정된 창고의 대차만 내고, 창고가 없는 POP 이나 다른 창고 대차가 섞이면 401 이며 한 대도 나가지 않는다. 근거: 사용자 승인 2026-12-31(대차 라벨을 출고 전에 인쇄)",
+    "description": "스캔한 대차들을 한 번에 출고한다. 대차마다 묶음 출고(goodsIssue.bundled) 한 건을 만들고 전기까지 한다. 하나라도 낼 수 없으면 모두 취소된다. 덜 찬 대차는 마감했거나 그 요청 줄을 다 집었을 때만 나간다 — 피킹을 빼면(:unpick-lots) 같은 요청 줄의 출고 전 대차는 라벨을 찍었어도 마감이 풀린다(근거: 사용자 승인 2027-01-01(마감할 때 모으기)). 대차에 실린 LOT 은 이 요청으로만 나간다 — POST /logistics/goods-issues 로 따로 내면 거절한다. 출고를 취소하면 피킹과 대차가 그대로 남아 같은 라벨로 다시 출고한다. PDA 와 창고 POP(P-01-02)이 부른다 — POP 은 단말에 지정된 창고의 대차만 내고, 창고가 없는 POP 이나 다른 창고 대차가 섞이면 401 이며 한 대도 나가지 않는다. 근거: 사용자 승인 2026-12-31(대차 라벨을 출고 전에 인쇄)",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -24400,7 +24429,7 @@
       }
      },
      "409": {
-      "description": "STATE_LOCKED — 이미 출고했거나 못 쓰게 된 대차 · 실은 자재가 없는 대차",
+      "description": "STATE_LOCKED — 이미 출고했거나 못 쓰게 된 대차 · 실은 자재가 없는 대차 · 덜 찼는데 마감하지 않았고 요청 줄도 다 집지 않은 대차",
       "content": {
        "application/json": {
         "schema": {
@@ -35305,30 +35334,7 @@
       "type": "array",
       "description": ":pick-item 응답에만 있다 — 이번에 실은 것이 바뀌어 번호가 바뀐 대차. 라벨을 찍은 대차에 이어 실으면 그 라벨은 못 쓰게 되고(voidReasonCode=RELOADED) 실은 것은 새 번호의 대차로 옮겨진다 — 옛 라벨을 떼고 새 라벨을 붙인다. qty 가 0 이면 실은 것이 모두 앞 대차로 옮겨 가 붙일 라벨이 없다. 없으면 빈 배열. 근거: 사용자 승인 2027-01-01(대차 이어 채우기)",
       "items": {
-       "type": "object",
-       "required": [
-        "oldCartNo",
-        "newCartNo",
-        "qty"
-       ],
-       "properties": {
-        "oldCartNo": {
-         "type": "integer",
-         "minimum": 1,
-         "example": 2
-        },
-        "newCartNo": {
-         "type": "integer",
-         "minimum": 1,
-         "example": 4
-        },
-        "qty": {
-         "type": "number",
-         "minimum": 0,
-         "description": "새 대차에 실린 수량 합",
-         "example": 18
-        }
-       }
+       "$ref": "#/components/schemas/ChangedCart"
       }
      },
      "pickingOrder": {
@@ -48756,6 +48762,51 @@
        "$ref": "#/components/schemas/DemandWorkOrder"
       },
       "description": "이 대차의 자재를 쓸 W/O"
+     }
+    }
+   },
+   "ChangedCart": {
+    "type": "object",
+    "description": "번호가 바뀐 대차 — 옛 라벨을 떼고 새 라벨을 붙인다",
+    "required": [
+     "oldCartNo",
+     "newCartNo",
+     "qty"
+    ],
+    "properties": {
+     "oldCartNo": {
+      "type": "integer",
+      "minimum": 1,
+      "example": 2
+     },
+     "newCartNo": {
+      "type": "integer",
+      "minimum": 1,
+      "example": 4
+     },
+     "qty": {
+      "type": "number",
+      "minimum": 0,
+      "description": "새 대차에 실린 수량 합",
+      "example": 18
+     }
+    }
+   },
+   "PickingCartClose": {
+    "type": "object",
+    "description": "마감하며 대차를 모을 때 LOT 을 합치고 나눈 기록에 남는다",
+    "required": [
+     "businessDate",
+     "occurredAt"
+    ],
+    "properties": {
+     "businessDate": {
+      "type": "string",
+      "format": "date"
+     },
+     "occurredAt": {
+      "type": "string",
+      "format": "date-time"
      }
     }
    },

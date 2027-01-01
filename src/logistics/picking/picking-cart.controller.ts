@@ -10,7 +10,7 @@ import { PickingCartIssueService } from '../goods-issue/picking-cart-issue.servi
 import { logisticsWriteActorOf } from '../logistics-write-actor';
 import { assertTerminalLogisticsScope } from '../terminal-access/terminal-logistics-scope';
 import { PickingCartView } from './picking-cart-view';
-import { PickingCartService } from './picking-cart.service';
+import { ClosedCart, PickingCartService } from './picking-cart.service';
 
 const CLOSE = 'POST /logistics/picking-carts/{pickingCartId}:close';
 const ISSUE = 'POST /logistics/picking-carts:issue';
@@ -33,9 +33,9 @@ export class PickingCartController {
   @HttpCode(HttpStatus.OK)
   @Contract(CLOSE)
   @TerminalAccess(['MOBILE'], assertTerminalLogisticsScope)
-  close(@Req() request: Request, @Param('pickingCartId', ParseIntPipe) pickingCartId: number): Promise<PickingCartView> {
+  close(@Req() request: Request, @Param('pickingCartId', ParseIntPipe) pickingCartId: number, @Body() body: components['schemas']['PickingCartClose']): Promise<ClosedCart> {
     const actor = logisticsWriteActorOf(request, CLOSE);
-    return runCreateIdempotent(this.idempotency, request, HttpStatus.OK, (transact) => this.carts.close(pickingCartId, actor, transact));
+    return runCreateIdempotent(this.idempotency, request, HttpStatus.OK, (transact) => this.carts.close(pickingCartId, body, actor, transact));
   }
 
   @Post('picking-carts\\:issue')

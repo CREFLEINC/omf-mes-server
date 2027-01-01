@@ -24,21 +24,24 @@ interface Loaded { lot_id: bigint; qty: Prisma.Decimal; picking_line: Prisma.pic
  * 덜 찬 대차를 하나만 남긴다(사용자 승인 2027-01-01) — 덜 실린 대차에서 꺼내 더 실린 대차를 채운다. 17 · 6 이면 18 · 5 다.
  * 피킹을 빼서 대차 중간이 비었다가 다시 집을 때 생긴다. 피킹할 때마다 모아야 마감하지 않고 먼저 내보낸 대차도 맞는다.
  * 어느 LOT 을 꺼냈는지는 모른다 — LOT 번호가 큰(대체로 나중에 나눈) 것부터 옮긴 것으로 적는다. 같은 입고 단위 안에서 바뀌는 것은 추적에 문제가 없다.
+ * 다 비운 대차 → 그 짐이 옮겨 간 대차를 돌려준다.
  */
-export async function gatherCarts(tx: Tx, posting: InventoryPostingService, picks: PickingPickService, input: CartGather): Promise<void> {
+export async function gatherCarts(tx: Tx, posting: InventoryPostingService, picks: PickingPickService, input: CartGather): Promise<Map<bigint, bigint>> {
+  const emptied = new Map<bigint, bigint>();
   const userId = input.appUserId === undefined ? null : BigInt(input.appUserId);
   for (;;) {
     const partial = (await openCarts(tx, input.owner)).filter((cart) => cart.load.greaterThan(0));
-    if (partial.length < 2) return;
+    if (partial.length < 2) return emptied;
     const [target, donor] = [partial[0], partial[partial.length - 1]];
     const { whole, split } = take(await loadedOf(tx, donor.cartId), Prisma.Decimal.min(target.room, donor.load));
-    if (whole.length === 0 && split === undefined) return;
+    if (whole.length === 0 && split === undefined) return emptied;
 
     await reopenCarts(tx, [target.cartId, donor.cartId], userId, input.renumbered);
     const now = (cartId: bigint): bigint => input.renumbered.get(cartId) ?? cartId;
     await tx.picking_cart_lot.updateMany({
       where: { picking_cart_id: now(donor.cartId), lot_id: { in: whole.map((lot) => lot.lot_id) } }, data: { picking_cart_id: now(target.cartId) },
     });
+    if (whole.reduce((sum, lot) => sum.plus(lot.qty), new Prisma.Decimal(0)).equals(donor.load)) emptied.set(now(donor.cartId), now(target.cartId));
     if (split !== undefined) await repick(tx, posting, picks, input, split);
   }
 }
