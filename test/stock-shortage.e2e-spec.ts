@@ -33,6 +33,8 @@ describe('실재고 부족 (e2e)', () => {
     fx = new ReplenishmentFixture(app, prisma, PREFIX);
     await fx.setup();
     fx.ids.p1 = await fx.plant('P1');
+    const { role_id: roleId } = await prisma.user_role.findFirstOrThrow({ where: { app_user_id: fx.ids.user } });
+    await prisma.role_permission.createMany({ data: ['W-01-07', 'W-01-12'].map((code) => ({ role_id: roleId, permission_code: code })), skipDuplicates: true });
     await prisma.worker.create({ data: { worker_no: WORKER_NO, worker_name: '자재 창고 작업자', business_unit_id: fx.ids.unit, plant_id: fx.ids.p1, status_code: 'EMPLOYED' } });
   });
 
@@ -43,6 +45,8 @@ describe('실재고 부족 (e2e)', () => {
   });
 
   afterAll(async () => {
+    await prisma.inventory_adjustment_line.deleteMany({ where: { inventory_adjustment: { inventory_adjustment_no: { startsWith: PREFIX } } } });
+    await prisma.inventory_adjustment.deleteMany({ where: { inventory_adjustment_no: { startsWith: PREFIX } } });
     await prisma.stock_shortage.deleteMany({ where: { warehouse: { warehouse_code: { startsWith: PREFIX } } } });
     await prisma.lot_hold.deleteMany({ where: { held_by: fx.ids.user } });
     await fx.cleanup();
@@ -98,6 +102,28 @@ describe('실재고 부족 (e2e)', () => {
     expect(await qty(lot)).toEqual([30, 30, 0]);
   });
 
+  describe('재고 조정 반영', () => {
+    it('조정한 LOT 의 기록을 같은 저장에서 풀고, 덜 줄인 만큼은 다시 가용이 된다 — 조정하지 않은 LOT 은 그대로다', async () => {
+      const [a, b] = [await fx.stock(mat, 'X', 30), await fx.stock(mat, 'X', 20)];
+      await record({ expectedQty: 50 });
+
+      const adjustmentId = await adjust(a, -18);
+
+      expect([await qty(a), await qty(b)]).toEqual([[12, 0, 12], [20, 20, 0]]);
+      const lines = await prisma.stock_shortage_line.findMany({ where: { lot_id: { in: [a, b] } }, orderBy: { lot_id: 'asc' } });
+      expect(lines.map((line) => [line.status_code, line.inventory_adjustment_id])).toEqual([['ADJUSTED', adjustmentId], ['OPEN', null]]);
+      expect((await cancel(a)).body.errors[0].code).toBe('STATE_LOCKED');
+    });
+
+    it('반영이 거절되면 기록도 풀리지 않는다', async () => {
+      const lot = await fx.stock(mat, 'X', 30);
+      await record({ expectedQty: 30 });
+      await adjust(lot, -31, 400);
+      expect(await qty(lot)).toEqual([30, 30, 0]);
+      expect(await prisma.stock_shortage_line.count({ where: { lot_id: lot, status_code: 'OPEN' } })).toBe(1);
+    });
+  });
+
   it('다른 창고의 PDA 는 적지도 풀지도 못한다', async () => {
     const lot = await fx.stock(mat, 'X', 30);
     const outsider = await terminalToken(`O${seq}`, (await fx.warehouse(fx.ids.p1, `OTH${seq}`)).warehouseId);
@@ -115,6 +141,22 @@ describe('실재고 부족 (e2e)', () => {
   }
   function cancel(lotId: bigint, token = pda): request.Test {
     return post('stock-shortages:cancel', { lotId: Number(lotId), locationId: Number(mat.locationId) }, token);
+  }
+  async function adjust(lotId: bigint, adjustmentQty: number, status = 200): Promise<bigint> {
+    const balance = await prisma.inventory_balance.findFirstOrThrow({ where: { lot_id: lotId, location_id: mat.locationId } });
+    const made = await prisma.inventory_adjustment.create({
+      data: {
+        inventory_adjustment_no: `${PREFIX}-ADJ-${randomUUID().slice(0, 8)}`, reason_code: 'COUNT_DIFFERENCE', status_code: 'REGISTERED',
+        inventory_adjustment_line: { create: {
+          line_no: 1, location_id: mat.locationId, item_id: fx.items.X, lot_id: lotId, uom_id: balance.uom_id, adjustment_qty: adjustmentQty,
+          quality_status_code: balance.quality_status_code, inventory_status_code: balance.inventory_status_code, reason_code: 'COUNT_DIFFERENCE',
+        } },
+      },
+    });
+    const res = await request(app.getHttpServer()).post(`/api/inventory/adjustments/${made.inventory_adjustment_id}:post`).set('Cookie', fx.cookie)
+      .set('Idempotency-Key', randomUUID()).set('If-Match', '"1"').send({ businessDate: '2027-01-01', occurredAt: '2027-01-01T03:00:00Z' });
+    expect([res.status, res.body.errors?.[0]?.code]).toEqual([status, status === 200 ? undefined : 'NEGATIVE_BALANCE']);
+    return made.inventory_adjustment_id;
   }
   /** [보유, 묶임, 가용]. */
   async function qty(lotId: bigint): Promise<number[]> {

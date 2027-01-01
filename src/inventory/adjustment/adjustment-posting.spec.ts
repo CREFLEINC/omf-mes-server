@@ -133,6 +133,8 @@ function fake(
       },
     },
     $queryRaw: async (strings: TemplateStringsArray) => {
+      // 실재고 부족 풀기 — 여기서는 풀 기록이 없다.
+      if (strings.join('?').includes('stock_shortage_line')) return [{ qty: new Prisma.Decimal(0) }];
       recorded.lockSql = strings.join('?');
       return seed.balances ?? [balance()];
     },
