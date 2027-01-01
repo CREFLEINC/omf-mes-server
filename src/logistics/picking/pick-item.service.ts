@@ -11,9 +11,10 @@ import { pickShortage } from './pick-shortage';
 import { PickingPickService, assertMoments } from './picking-pick.service';
 import { PickingQueryService } from './picking-query.service';
 import { PickingOrderDetail } from './picking-view';
+import { shortagePlaces } from './shortage-places';
 import { lockLotInWarehouse, lockLots, lotBlockReason } from './whole-lot/lot-balances';
 import { notInWarehouseReason } from './whole-lot/not-in-warehouse-reason';
-import { conflict, notPickable } from './whole-lot/pick-lot.service';
+import { conflict, noStock, notPickable } from './whole-lot/pick-lot.service';
 import { stateLocked } from './whole-lot/whole-lot-order';
 
 /** 계약 `PickingItemPick`. */
@@ -116,17 +117,23 @@ async function pickPlace(
   if (reason !== null) throw notPickable(reason);
   const places = new Map<bigint, Prisma.Decimal>();
   for (const row of pickable) places.set(row.locationId, (places.get(row.locationId) ?? ZERO).plus(row.available_qty as LockedBalanceRow['on_hand_qty']));
-  if (places.size === 0) throw notPickable('NO_STOCK');
+  // 부족으로 적힌 자리 — 집을 재고가 함께 있는 자리는 그냥 집으면 되므로 뺀다.
+  const shortages = (await shortagePlaces(tx, warehouseId, lot.lot_id)).filter((place) => !places.has(BigInt(place.locationId)));
+  if (places.size === 0) throw noStock(shortages);
   if (wanted !== undefined) {
     const available = places.get(BigInt(wanted));
+    const recorded = shortages.filter((place) => place.locationId === wanted);
+    if (available === undefined && recorded.length > 0) throw noStock(recorded);
     if (available === undefined) throw one(field('locationId', ERROR_CODE.INVALID, '이 위치에는 집을 수 있는 이 LOT 의 재고가 없습니다.'));
     return { locationId: BigInt(wanted), available };
   }
   const [[locationId, available]] = places;
-  if (places.size === 1) return { locationId, available };
-  const codes = await tx.location.findMany({ where: { location_id: { in: [...places.keys()] } }, select: { location_id: true, location_code: true }, orderBy: { location_code: 'asc' } });
+  // 부족으로 적힌 자리에서 찾은 LOT 일 수 있다 — 한 곳만 남았어도 묻는다. 그냥 집으면 다른 선반의 재고가 빠진다.
+  if (places.size === 1 && shortages.length === 0) return { locationId, available };
+  const codes = await tx.location.findMany({ where: { location_id: { in: [...places.keys()] } }, select: { location_id: true, location_code: true, alias_name: true }, orderBy: { location_code: 'asc' } });
   throw conflict('LOT_LOCATION_REQUIRED', '이 LOT 은 여러 위치에 있습니다. 집는 위치를 고르세요.', {
-    locations: codes.map((row) => ({ locationId: Number(row.location_id), locationCode: row.location_code, qty: (places.get(row.location_id) as Prisma.Decimal).toNumber() })),
+    locations: codes.map((row) => ({ locationId: Number(row.location_id), locationCode: row.location_code, locationAlias: row.alias_name, qty: (places.get(row.location_id) as Prisma.Decimal).toNumber() })),
+    ...(shortages.length === 0 ? {} : { shortageLocations: shortages }),
   });
 }
 

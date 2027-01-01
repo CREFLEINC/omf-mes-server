@@ -195,6 +195,7 @@ export const LOGISTICS_VI: Readonly<Record<string, string>> = {
   '불량': 'lỗi',
   '폐기': 'đã hủy',
   '재고 없음': 'hết tồn kho',
+  '실재고 부족': 'thiếu hàng thực tế',
   '검사 대기': 'chờ kiểm tra',
   '출고 목록이 바뀌었습니다. 바뀐 목록을 확인하세요.': 'Danh sách xuất kho đã thay đổi. Hãy kiểm tra danh sách mới.',
   '보류된 LOT 이 있습니다 — 집기 취소 뒤 다른 LOT 을 집으세요.': 'Có LOT đang tạm giữ. Hãy hủy lấy rồi lấy LOT khác.',
@@ -246,6 +247,7 @@ export const LOGISTICS_VI: Readonly<Record<string, string>> = {
   '{0} 위치에 LOT {1} 재고가 없습니다. {2}': 'Vị trí {0} không có tồn kho của LOT {1}. {2}',
   '다른 피킹 지시({0})가 먼저 집어 갔습니다.': 'Lệnh lấy hàng khác ({0}) đã lấy trước.',
   '보류가 걸린 양({0})은 집을 수 없습니다.': 'Không lấy được phần đang tạm giữ ({0}).',
+  '실재고 부족으로 적힌 양({0})은 집을 수 없습니다.': 'Không lấy được phần đã ghi nhận thiếu hàng thực tế ({0}).',
   '이 LOT은 {0} 위치에도 있습니다. 그 위치를 확인하세요.': 'LOT này còn ở vị trí {0}. Hãy kiểm tra vị trí đó.',
   '다른 피킹이나 보류로 묶인 양은 없습니다. 실물이 더 있으면 재고 조정을 요청하세요.':
     'Không có phần nào bị lệnh lấy hàng khác hay tạm giữ chiếm. Nếu thực tế còn nhiều hơn, hãy yêu cầu điều chỉnh tồn kho.',

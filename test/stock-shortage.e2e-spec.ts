@@ -119,6 +119,51 @@ describe('실재고 부족 (e2e)', () => {
     expect(stocks.body.items.find((row: { itemId: number }) => row.itemId === Number(fx.items.X))).toMatchObject({ ...numbers, stockShortageQty: 30 });
   });
 
+  describe('피킹 스캔', () => {
+    it('부족으로 적힌 LOT 은 적힌 위치를 알리며 막고, 취소하면 집힌다 — 보류가 걸렸으면 보류가 먼저다', async () => {
+      const lot = await fx.stock(mat, 'X', 30);
+      const order = await orderOf(50);
+      await record({ expectedQty: 30 });
+
+      const refused = await pick(order, lot);
+      expect(refused.status).toBe(409);
+      expect(contractValidator('logistics-01자재창고.json', 'POST /logistics/picking-orders/{pickingOrderId}:pick-item', 409)(refused.body)).toBe(true);
+      const place = { locationId: Number(mat.locationId), shortageQty: 30 };
+      expect(refused.body).toMatchObject({ code: 'LOT_NOT_PICKABLE', meta: { reasonCode: 'SHORTAGE_RECORDED', locations: [place] } });
+      expect((await pick(order, lot, mat.locationId)).body).toMatchObject({ meta: { reasonCode: 'SHORTAGE_RECORDED', locations: [place] } });
+
+      // 50 요청에 집을 것이 없다 — 그중 30 은 적힌 부족 때문이다.
+      const detail = await request(app.getHttpServer()).get(`/api/logistics/picking-orders/${order}`).set('Authorization', `Bearer ${pda}`);
+      expect(detail.body.items).toMatchObject([{ noStockQty: 50, shortageQty: 30 }]);
+
+      const hold = await prisma.lot_hold.create({ data: { lot_id: lot, reason_code: 'ETC', status_code: 'HELD', held_by: fx.ids.user, held_at: new Date() } });
+      expect((await pick(order, lot)).body).toMatchObject({ code: 'LOT_NOT_PICKABLE', meta: { reasonCode: 'HELD' } });
+      await prisma.lot_hold.delete({ where: { lot_hold_id: hold.lot_hold_id } });
+
+      await cancel(lot);
+      expect((await pick(order, lot)).status).toBe(200);
+      expect(await picked(lot)).toEqual([[Number(mat.locationId), 30]]);
+    });
+
+    it('집을 위치가 하나 남았어도 다른 위치에 부족이 적혀 있으면 어디서 집는지 묻는다', async () => {
+      const lot = await fx.stock(mat, 'X', 30);
+      const order = await orderOf(50);
+      await record({ expectedQty: 30 });
+      const shelf = await prisma.location.create({ data: { warehouse_id: mat.warehouseId, location_code: `${PREFIX}-S${seq}`, location_name: '다른 선반', location_type_code: 'DEFAULT' } });
+      const { inventory_balance_id: _id, available_qty: _available, ...same } = await prisma.inventory_balance.findFirstOrThrow({ where: { lot_id: lot } });
+      await prisma.inventory_balance.create({ data: { ...same, location_id: shelf.location_id, on_hand_qty: 10, blocked_qty: 0 } });
+
+      const asked = await pick(order, lot);
+      expect(contractValidator('logistics-01자재창고.json', 'POST /logistics/picking-orders/{pickingOrderId}:pick-item', 409)(asked.body)).toBe(true);
+      expect(asked.body).toMatchObject({
+        code: 'LOT_LOCATION_REQUIRED',
+        meta: { locations: [{ locationId: Number(shelf.location_id), qty: 10 }], shortageLocations: [{ locationId: Number(mat.locationId), shortageQty: 30 }] },
+      });
+      expect((await pick(order, lot, shelf.location_id)).status).toBe(200);
+      expect(await picked(lot)).toEqual([[Number(shelf.location_id), 10]]);
+    });
+  });
+
   describe('재고 조정 반영', () => {
     it('조정한 LOT 의 기록을 같은 저장에서 풀고, 덜 줄인 만큼은 다시 가용이 된다 — 조정하지 않은 LOT 은 그대로다', async () => {
       const [a, b] = [await fx.stock(mat, 'X', 30), await fx.stock(mat, 'X', 20)];
@@ -165,6 +210,33 @@ describe('실재고 부족 (e2e)', () => {
   }
   function cancel(lotId: bigint, token = pda): request.Test {
     return post('stock-shortages:cancel', { lotId: Number(lotId), locationId: Number(mat.locationId) }, token);
+  }
+  async function pick(order: bigint, lotId: bigint, locationId?: bigint): Promise<request.Response> {
+    const { lot_no: lotNo } = await prisma.lot.findUniqueOrThrow({ where: { lot_id: lotId } });
+    return request(app.getHttpServer()).post(`/api/logistics/picking-orders/${order}:pick-item`).set('Authorization', `Bearer ${pda}`)
+      .set('X-Worker-No', WORKER_NO).set('Idempotency-Key', randomUUID())
+      .send({ lotNo, businessDate: '2027-01-01', occurredAt: new Date().toISOString(), ...(locationId === undefined ? {} : { locationId: Number(locationId) }) });
+  }
+  async function picked(lotId: bigint): Promise<number[][]> {
+    const rows = await prisma.inventory_balance.findMany({ where: { lot: { OR: [{ lot_id: lotId }, { parent_lot_id: lotId }] }, picked_qty: { gt: 0 } } });
+    return rows.map((row) => [Number(row.location_id), row.picked_qty.toNumber()]);
+  }
+  async function orderOf(requested: number): Promise<bigint> {
+    const no = randomUUID().slice(0, 8);
+    const made = await prisma.material_issue_request.create({
+      data: {
+        issue_request_no: `${PREFIX}-MIR-${no}`, request_type_code: 'REPLENISHMENT', replenishment_origin_code: 'DIRECT', status_code: 'REGISTERED',
+        source_warehouse_id: mat.warehouseId, destination_location_id: mat.locationId, released_at: new Date(),
+        material_issue_request_line: { create: [{ line_no: 1, item_id: fx.items.X, requested_qty: requested, uom_id: fx.ids.uom }] },
+      },
+    });
+    const order = await prisma.picking_order.create({
+      data: {
+        picking_type_code: 'MATERIAL', picking_order_no: `${PREFIX}-PK-${no}`, source_document_type_code: 'MATERIAL_ISSUE_REQUEST',
+        source_document_id: made.material_issue_request_id, warehouse_id: mat.warehouseId, status_code: 'REGISTERED', item_level: true,
+      },
+    });
+    return order.picking_order_id;
   }
   function list(query: object): request.Test {
     return request(app.getHttpServer()).get('/api/inventory/stock-shortages').set('Cookie', fx.cookie)

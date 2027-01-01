@@ -134,6 +134,12 @@ describe('생산 창고 LOT 통째 — 집기·집기 취소 (e2e)', () => {
       await prisma.lot.update({ where: { lot_id: lot.lotId }, data: { status_code: status } });
       expect((await fx.pickLot(orderId, lot.lotNo).expect(409)).body).toMatchObject({ code: 'LOT_NOT_PICKABLE', meta: { reasonCode: reason } });
     }
+    // PDA 「실재고 부족」으로 모두 묶인 LOT 은 「재고 없음」이 아니라 적힌 위치를 알린다(사용자 승인 2027-01-01).
+    const missing = await fx.lot(s.l1, 'X', 10, '2026-10-06T00:00:00Z');
+    await prisma.inventory_balance.updateMany({ where: { lot_id: missing.lotId }, data: { blocked_qty: 10 } });
+    expect((await fx.pickLot(orderId, missing.lotNo).expect(409)).body).toMatchObject({
+      code: 'LOT_NOT_PICKABLE', meta: { reasonCode: 'SHORTAGE_RECORDED', locations: [{ locationId: Number(s.l1.locationId), shortageQty: 10 }] },
+    });
     expect((await fx.pickLot(orderId, `${PREFIX}-NOPE`).expect(400)).body.errors[0]).toMatchObject({ field: 'lotNo', code: 'INVALID' });
   });
 
