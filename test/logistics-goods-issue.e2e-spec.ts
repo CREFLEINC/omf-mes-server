@@ -166,6 +166,7 @@ describe('출고 7건 — 조회 3 · 전기 · 등록 · 라인 치환 · 상�
       .expect(200);
     const ids = response.body.items.map((row: IssueBody) => row.goodsIssueId);
     expect(ids).toContain(target.goodsIssueId);
+    expect(response.body.items[0].demandWorkOrders).toEqual([]);
     expect(ids).not.toContain(other.goodsIssueId);
   });
 

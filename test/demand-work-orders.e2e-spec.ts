@@ -88,6 +88,16 @@ describe('자재를 쓸 W/O (e2e)', () => {
     return { header: ids(pda.pickingOrder), webLines: byItem(web.lines), pdaLines: pda.pickingOrder.itemLevel ? byItem(pda.items, pda.pickingOrder) : byItem(pda.lines), first: pda.pickingOrder.demandWorkOrders[0], pickingId };
   }
 
+  /** PDA 생산창고 입고가 읽는 출고 — 목록과 상세가 같다. */
+  async function issueSeen(goodsIssueId: unknown) {
+    const { goodsIssue } = await get(`goods-issues/${goodsIssueId}`, 'goods-issues/{goodsIssueId}');
+    // 같은 창고에서 나간 출고를 함께 읽는다 — 다른 출고의 W/O 가 섞이지 않는지 본다.
+    const { items } = await get('goods-issues', 'goods-issues', { sourceWarehouseId: goodsIssue.sourceWarehouseId, size: 200 });
+    const listed = (items as (Row & { goodsIssueId: number })[]).find((row) => row.goodsIssueId === goodsIssueId);
+    expect(listed?.demandWorkOrders).toEqual(goodsIssue.demandWorkOrders);
+    return { workOrderNo: goodsIssue.workOrderNo, demand: ids(goodsIssue) };
+  }
+
   it('W/O 출고 요청은 그 W/O — 번호 · 계획 날짜 · 라인 · 만들 품목을 함께 싣는다', async () => {
     const s = await site('S1');
     await fx.stock(s.prod, 'X', 100);
@@ -121,6 +131,12 @@ describe('자재를 쓸 W/O (e2e)', () => {
     await prisma.material_issue_request.update({ where: { material_issue_request_id: requestId }, data: { demand_work_order_id: wo } });
     const tracked = await seen(requestId);
     expect([tracked.header, tracked.webLines.get(fx.items.X), tracked.pdaLines.get(fx.items.X)]).toEqual([[wo], [wo], [wo]]);
+
+    await fx.pick(requestId, 5);
+    const { goodsIssueId } = (await fx.issue(requestId, 5)).body.goodsIssue;
+    expect(await issueSeen(goodsIssueId)).toEqual({ workOrderNo: null, demand: [wo] });
+    await prisma.material_issue_request.update({ where: { material_issue_request_id: requestId }, data: { demand_work_order_id: null } });
+    expect(await issueSeen(goodsIssueId)).toEqual({ workOrderNo: null, demand: [] });
   });
 
   describe('자재 준비 화면에서 만든 요청 하나 — X 는 두 W/O, Y 는 한 W/O 가 쓴다', () => {
@@ -166,7 +182,7 @@ describe('자재를 쓸 W/O (e2e)', () => {
       expect((await seen(requestId)).header).toEqual([early, late]);
     });
 
-    it('봉지 라벨과 묶음 라벨은 그 자재를 쓸 W/O — 창고에 남은 원래 LOT 은 빈 목록', async () => {
+    it('나눠 낸 출고 · 봉지 라벨 · 묶음 라벨은 실린 자재를 쓸 W/O — 창고에 남은 원래 LOT 은 빈 목록', async () => {
       // 100 개짜리 LOT 에서 40 · 10 만 나가 봉지가 나뉜다. 원래 LOT 은 라벨이 이미 붙어 있다.
       for (const line of await prisma.material_issue_request_line.findMany({ where: { material_issue_request_id: requestId } })) {
         await fx.pickingLineFor(line.material_issue_request_line_id);
@@ -180,17 +196,23 @@ describe('자재를 쓸 W/O (e2e)', () => {
         await prisma.picking_line.update({ where: { picking_line_id: line.picking_line_id }, data: { picked_qty: line.planned_qty } });
         await prisma.inventory_balance.updateMany({ where: { lot_id: line.lot_id }, data: { picked_qty: line.planned_qty } });
       }
-      const res = await request(app.getHttpServer()).post('/api/logistics/goods-issues').set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID())
+      const ship = async (line: (typeof order.picking_line)[number]) => (await request(app.getHttpServer()).post('/api/logistics/goods-issues').set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID())
         .send({
           issueTypeCode: 'PRODUCTION', sourceDocumentTypeCode: 'PICKING_ORDER', sourceDocumentId: Number(order.picking_order_id),
           sourceWarehouseId: Number(order.warehouse_id), issuedAt: new Date().toISOString(), postImmediately: true, businessDate: '2026-11-05',
           occurredAt: new Date().toISOString(),
-          lines: order.picking_line.map((line) => ({
+          lines: [{
             pickingLineId: Number(line.picking_line_id), itemId: Number(line.item_id), lotId: Number(line.lot_id), issueQty: Number(line.planned_qty),
             uomId: Number(line.uom_id), sourceLocationId: Number(line.location_id),
-          })),
+          }],
         })
-        .expect(201);
+        .expect(201)).body.goodsIssue.goodsIssueId as number;
+      // 한 요청을 X · Y 두 번에 나눠 낸다.
+      const issueIds: number[] = [];
+      for (const item of [fx.items.X, fx.items.Y]) {
+        for (const line of order.picking_line.filter((each) => each.item_id === item)) issueIds.push(await ship(line));
+      }
+      expect([(await issueSeen(issueIds[0])).demand, (await issueSeen(issueIds[1])).demand]).toEqual([[early, late], [late]]);
 
       const labels = (await get('split-material-lots', 'split-material-lots', { plantId: Number(s.plantId), size: 200 })).items as Row[];
       const split = byItem(labels.filter((row) => row.rowKind === 'SPLIT'));
@@ -198,7 +220,7 @@ describe('자재를 쓸 W/O (e2e)', () => {
       const remaining = byItem(labels.filter((row) => row.rowKind === 'REMAINING_PARENT'));
       expect([remaining.get(fx.items.X), remaining.get(fx.items.Y)]).toEqual([[], []]);
 
-      await prisma.goods_issue.update({ where: { goods_issue_id: BigInt(res.body.goodsIssue.goodsIssueId) }, data: { bundled: true } });
+      await prisma.goods_issue.updateMany({ where: { goods_issue_id: { in: issueIds } }, data: { bundled: true } });
       const bundles = byItem((await get('goods-issue-bundles', 'goods-issue-bundles', { plantId: Number(s.plantId), size: 200 })).items as Row[]);
       expect([bundles.get(fx.items.X), bundles.get(fx.items.Y)]).toEqual([[early, late], [late]]);
     });

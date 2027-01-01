@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 
+import { DemandWorkOrderView, demandWorkOrdersByPickingLine } from '../demand-work-orders';
 import type { GoodsIssueRow } from './goods-issue-view';
 
 /** PDA 생산창고 입고 목록 카드(점검 29) — 도착 창고 · 첫 줄 품목 · 품목 수 · LOT 수 · 출고 요청 번호 · W/O 번호. */
@@ -10,6 +11,8 @@ export interface GoodsIssueSummary {
   lotCount: number;
   issueRequestNo: string | null;
   workOrderNo: string | null;
+  /** 이 출고에 실린 줄의 자재를 쓸 W/O — 나눠 낸 요청은 출고마다 다르다. 취소한 출고는 피킹 줄 연결이 지워져 빈 목록이다. */
+  demandWorkOrders: DemandWorkOrderView[];
   /** 공급사 반품만 — 반품 처분의 구분(반품만 · 교환 · 공급처 재작업). 처분 없이 낸 반품 · 구분을 안 적은 처분이면 null. */
   returnPlanCode: string | null;
   /** 공급사 반품만 — 교환품으로 다시 들어온 수량(입하 LOT 의 교환품 표시 합). */
@@ -22,7 +25,8 @@ export interface GoodsIssueSummary {
 
 const PARTNER_DESTINATION_TYPES = ['PARTNER', 'DISPOSAL_SITE'];
 
-type Db = Pick<Prisma.TransactionClient, 'location' | 'goods_issue_line' | 'picking_order' | 'material_issue_request' | 'disposition_decision' | 'inbound_lot_replacement' | 'app_user' | 'worker' | 'partner'>;
+type Db = Pick<Prisma.TransactionClient, 'location' | 'goods_issue_line' | 'picking_order' | 'material_issue_request' | 'disposition_decision' | 'inbound_lot_replacement' | 'app_user' | 'worker' | 'partner'
+  | 'picking_line' | 'material_issue_request_line_demand' | 'work_order'>;
 
 /** 출고 전표 여럿의 요약을 한 번에 — 목록이 줄마다 lines 를 다시 부르지 않게 한다. */
 export async function goodsIssueSummaries(db: Db, rows: readonly GoodsIssueRow[]): Promise<(row: GoodsIssueRow) => GoodsIssueSummary> {
@@ -36,7 +40,7 @@ export async function goodsIssueSummaries(db: Db, rows: readonly GoodsIssueRow[]
     rows.length === 0 ? [] : db.goods_issue_line.findMany({
       where: { goods_issue_id: { in: rows.map((row) => row.goods_issue_id) } },
       orderBy: [{ goods_issue_id: 'asc' }, { line_no: 'asc' }],
-      select: { goods_issue_id: true, item_id: true, lot_id: true, item: { select: { item_code: true, item_name: true } } },
+      select: { goods_issue_id: true, item_id: true, lot_id: true, picking_line_id: true, item: { select: { item_code: true, item_name: true } } },
     }),
     pickingOrderIds.length === 0 ? [] : db.picking_order.findMany({
       where: { picking_order_id: { in: [...new Set(pickingOrderIds)] }, source_document_type_code: 'MATERIAL_ISSUE_REQUEST' },
@@ -47,6 +51,8 @@ export async function goodsIssueSummaries(db: Db, rows: readonly GoodsIssueRow[]
     where: { material_issue_request_id: { in: [...new Set(pickingOrders.map((order) => order.source_document_id))] } },
     select: { material_issue_request_id: true, issue_request_no: true, work_order: { select: { work_order_no: true } } },
   });
+
+  const demandOf = await demandWorkOrdersByPickingLine(db, lines.flatMap((line) => line.picking_line_id ?? []));
 
   // 공급사 반품이 없는 목록(대부분)은 아래 두 조회를 하지 않는다.
   const returns = rows.filter((row) => row.issue_type_code === 'SUPPLIER_RETURN');
@@ -97,6 +103,7 @@ export async function goodsIssueSummaries(db: Db, rows: readonly GoodsIssueRow[]
       lotCount: new Set(own.map((line) => line.lot_id)).size,
       issueRequestNo: request?.issue_request_no ?? null,
       workOrderNo: request?.work_order?.work_order_no ?? null,
+      demandWorkOrders: demandOf(own.flatMap((line) => line.picking_line_id ?? [])),
       returnPlanCode: row.source_document_type_code === 'DISPOSITION_DECISION' ? planOf.get(row.source_document_id) ?? null : null,
       replacedQty: replacedOf.get(row.goods_issue_id) ?? 0,
       postedByName: (row.posted_worker_id == null ? undefined : workerNameOf.get(row.posted_worker_id))
