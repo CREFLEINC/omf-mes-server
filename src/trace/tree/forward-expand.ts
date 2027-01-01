@@ -4,6 +4,7 @@ import { FINAL_CLOSE_BASIS, TraceBasis } from '../lot/lot-genealogy-query.servic
 import { LIVE_CONSUMPTION, SHIPMENT_CANCELLED, forwardLinksSql } from '../flow/flow-sql';
 import { NOT_FINALIZED } from '../lot/final-close-state';
 import { defectPoolLinks } from './defect-pool-links';
+import type { MaterialUnit } from './material-unit';
 import { refillLinks } from './refill-links';
 import { lotKey } from './trace-node-facts';
 
@@ -17,6 +18,8 @@ export interface TraceEdge extends StepEdge {
   materialQty?: number | null;
   materialUomCode?: string | null;
   allocationMethodCode?: string | null;
+  /** CONSUMED 간선만, 자재를 묶어 볼 때 — 이 W/O 에 넣은 LOT 만 센 묶음. */
+  materialUnit?: MaterialUnit;
 }
 
 /** LOT 이 아닌 항목(W/O·출하·포장·재고·시리얼·입하 LOT) — LOT 항목은 따라간 뒤 `lotNodes` 가 채운다. */
