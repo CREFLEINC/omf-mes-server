@@ -2,7 +2,7 @@ import { Prisma } from '@prisma/client';
 
 type Reason =
   | { whereCode: 'OTHER_WAREHOUSE'; warehouseCode: string; warehouseName: string }
-  | { whereCode: 'ISSUED'; goodsIssueNo: string; pickingOrderNo?: string }
+  | { whereCode: 'ISSUED'; goodsIssueNo: string; pickingOrderNo?: string; issueRequestNo?: string }
   | { whereCode: 'NO_STOCK' };
 
 export async function notInWarehouseReason(tx: Prisma.TransactionClient, warehouseId: bigint, lotId: bigint): Promise<Reason> {
@@ -24,13 +24,17 @@ export async function notInWarehouseReason(tx: Prisma.TransactionClient, warehou
     orderBy: [{ goods_issue: { issued_at: 'desc' } }, { goods_issue_id: 'desc' }, { goods_issue_line_id: 'desc' }],
     select: {
       goods_issue: { select: { goods_issue_no: true } },
-      picking_line: { select: { picking_order: { select: { picking_order_no: true } } } },
+      picking_line: { select: { picking_order: { select: { picking_order_no: true, source_document_type_code: true, source_document_id: true } } } },
     },
   });
   if (!line) return { whereCode: 'NO_STOCK' };
-  const pickingOrderNo = line.picking_line?.picking_order.picking_order_no;
+  const order = line.picking_line?.picking_order;
+  const request = order?.source_document_type_code === 'MATERIAL_ISSUE_REQUEST'
+    ? await tx.material_issue_request.findUnique({ where: { material_issue_request_id: order.source_document_id }, select: { issue_request_no: true } })
+    : null;
   return {
     whereCode: 'ISSUED', goodsIssueNo: line.goods_issue.goods_issue_no,
-    ...(pickingOrderNo === undefined ? {} : { pickingOrderNo }),
+    ...(order === undefined ? {} : { pickingOrderNo: order.picking_order_no }),
+    ...(request === null ? {} : { issueRequestNo: request.issue_request_no }),
   };
 }

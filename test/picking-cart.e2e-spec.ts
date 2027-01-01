@@ -288,6 +288,42 @@ describe('피킹 대차 (e2e)', () => {
       await lotLabel((await lotIdsOf(order, 1))[0]);
       expect(await kinds(box, 'PRINTED')).toContain('SPLIT');
     });
+
+    it('작업자가 PDA 에서 본 출고 요청 번호로 대차 · 소포장 · 묶음 라벨을 출고 전후 모두 찾는다(사용자 결정 2027-01-01)', async () => {
+      const requestNoOf = async (order: bigint) => {
+        const { source_document_id: id } = await prisma.picking_order.findUniqueOrThrow({ where: { picking_order_id: order } });
+        return (await prisma.material_issue_request.findUniqueOrThrow({ where: { material_issue_request_id: id } })).issue_request_no;
+      };
+      /** 찾은 라벨 — [종류, 응답의 출고 요청 번호]. */
+      const found = async (q: string) => {
+        const { body } = await request(app.getHttpServer()).get('/api/logistics/print-labels').query({ q }).set('Authorization', `Bearer ${pop}`).expect(200);
+        const validate = contractValidator('logistics-01자재창고.json', 'GET /logistics/print-labels');
+        expect(validate(body) ? [] : validate.errors).toEqual([]);
+        type Row = { kind: string; cart: { issueRequestNo: string } | null; split: { pickingOrder: { issueRequestNo: string } } | null };
+        return (body.items as Row[]).map((row) => [row.kind, row.cart?.issueRequestNo ?? row.split?.pickingOrder.issueRequestNo]);
+      };
+      const cart = await loadedOrder();
+      const cartNo = await requestNoOf(cart);
+      expect(await found(cartNo)).toEqual([['CART', cartNo]]);
+      await issue([await idOf(cart, 1)]);
+      expect(await found(cartNo)).toEqual([['CART', cartNo]]);
+
+      const bag = await orderOf(5, 'Y');
+      await pick(bag, await fx.stock(mat, 'Y', 50), 5);
+      const bagNo = await requestNoOf(bag);
+      expect(await found(bagNo)).toEqual([['SPLIT', bagNo]]);
+      const line = await prisma.picking_line.findFirstOrThrow({ where: { picking_order_id: bag } });
+      const split = await prisma.lot.findFirstOrThrow({ where: { source_type_code: 'PICKING_SPLIT', source_id: line.picking_line_id } });
+      const { body } = await send('goods-issues', {
+        issueTypeCode: 'PRODUCTION', sourceDocumentTypeCode: 'PICKING_ORDER', sourceDocumentId: Number(bag), sourceWarehouseId: Number(mat.warehouseId),
+        issuedAt: new Date().toISOString(), postImmediately: true, ...moments(),
+        lines: [{ pickingLineId: Number(line.picking_line_id), itemId: Number(line.item_id), lotId: Number(split.lot_id), issueQty: 5, uomId: Number(line.uom_id), sourceLocationId: Number(line.location_id) }],
+      }).expect(201);
+      expect(await found(bagNo)).toEqual([['SPLIT', bagNo]]);
+      // 같은 출고를 묶음으로 보냈으면 소포장 대신 묶음 라벨 한 장이다.
+      await prisma.goods_issue.update({ where: { goods_issue_id: BigInt(body.goodsIssue.goodsIssueId) }, data: { bundled: true } });
+      expect(await found(bagNo)).toEqual([['BUNDLE', undefined]]);
+    });
   });
 
   describe('출고', () => {

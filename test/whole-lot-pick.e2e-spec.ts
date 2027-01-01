@@ -98,10 +98,11 @@ describe('생산 창고 LOT 통째 — 집기·집기 취소 (e2e)', () => {
     const preview = await fx.preview(orderId).expect(200);
     const { body } = await fx.complete(orderId, { token: preview.body.token }).expect(200);
     const order = await prisma.picking_order.findUniqueOrThrow({ where: { picking_order_id: BigInt(orderId) } });
+    const { issue_request_no: issueRequestNo } = await prisma.material_issue_request.findUniqueOrThrow({ where: { material_issue_request_id: order.source_document_id } });
     const next = await q1();
     expect((await fx.pickLot(next.orderId, a.lotNo).expect(409)).body).toMatchObject({
       code: 'NOT_IN_WAREHOUSE',
-      meta: { whereCode: 'ISSUED', goodsIssueNo: body.goodsIssueNo, pickingOrderNo: order.picking_order_no },
+      meta: { whereCode: 'ISSUED', goodsIssueNo: body.goodsIssueNo, pickingOrderNo: order.picking_order_no, issueRequestNo },
     });
   });
 
@@ -143,7 +144,7 @@ describe('생산 창고 LOT 통째 — 집기·집기 취소 (e2e)', () => {
     expect((await fx.pickLot(orderId, `${PREFIX}-NOPE`).expect(400)).body.errors[0]).toMatchObject({ field: 'lotNo', code: 'INVALID' });
   });
 
-  it('Q10·I-1 다른 지시서가 집은 LOT 은 LOT_PICKED_ELSEWHERE(그 지시서 번호) — 동시 집기도 하나만', async () => {
+  it('Q10·I-1 다른 지시서가 집은 LOT 은 LOT_PICKED_ELSEWHERE(문구는 그 출고 요청 번호) — 동시 집기도 하나만', async () => {
     const s = await fx.scene();
     const a = await fx.lot(s.l1, 'X', 100);
     const x = await fx.released(s.lineId, 'X20');
@@ -152,7 +153,11 @@ describe('생산 창고 LOT 통째 — 집기·집기 취소 (e2e)', () => {
     expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
     const winner = results[0].status === 200 ? x : y;
     const loser = results.find((r) => r.status === 409);
-    expect(loser?.body).toMatchObject({ code: 'LOT_PICKED_ELSEWHERE', meta: { pickingOrderNo: winner.order.picking_order_no } });
+    const { issue_request_no: issueRequestNo } = await prisma.material_issue_request.findUniqueOrThrow({ where: { material_issue_request_id: winner.order.source_document_id } });
+    expect(loser?.body).toMatchObject({
+      code: 'LOT_PICKED_ELSEWHERE', message: `다른 지시서에서 집은 LOT 입니다(${issueRequestNo}).`,
+      meta: { pickingOrderNo: winner.order.picking_order_no, issueRequestNo },
+    });
     expect(await picked(a.lotId)).toBe(100);
   });
 

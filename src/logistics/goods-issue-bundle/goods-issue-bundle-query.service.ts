@@ -29,7 +29,7 @@ export type GoodsIssueBundleList = PagedResponse<GoodsIssueBundleView> & { unpri
 
 /** 묶음 라벨 줄 — 묶음 목록과 합친 라벨 목록이 같이 쓴다. */
 export interface BundleLabelRow {
-  goods_issue_id: bigint; goods_issue_no: string; issued_at: Date;
+  goods_issue_id: bigint; goods_issue_no: string; issue_request_no: string | null; issued_at: Date;
   item_id: bigint; item_code: string; item_name: string; erp_spec: string | null; uom_id: bigint; uom_code: string; qty: Prisma.Decimal;
   label_line_id: bigint; label_line_no: number;
   source_warehouse_id: bigint; source_warehouse_code: string; source_warehouse_name: string;
@@ -115,7 +115,7 @@ export function bundleLabelRowsSql(plantId: bigint, warehouseIds: readonly bigin
        WHERE gi.bundled AND NOT EXISTS (SELECT 1 FROM logistics.picking_cart pc WHERE pc.goods_issue_id = gi.goods_issue_id) AND gi.status_code = ${POSTED} AND gi.cancelled_at IS NULL AND sw.plant_id = ${plantId}${narrowed}
        GROUP BY gi.goods_issue_id, gil.item_id, gil.uom_id
     )
-    SELECT b.goods_issue_id, gi.goods_issue_no, gi.issued_at, i.item_id, i.item_code, i.item_name, i.erp_spec, u.uom_id, u.uom_code, b.qty,
+    SELECT b.goods_issue_id, gi.goods_issue_no, mir.issue_request_no, gi.issued_at, i.item_id, i.item_code, i.item_name, i.erp_spec, u.uom_id, u.uom_code, b.qty,
            b.label_line_id, b.label_line_no,
            sw.warehouse_id AS source_warehouse_id, sw.warehouse_code AS source_warehouse_code, sw.warehouse_name AS source_warehouse_name,
            w.warehouse_code, loc.location_code, loc.system_role_code,
@@ -126,6 +126,8 @@ export function bundleLabelRowsSql(plantId: bigint, warehouseIds: readonly bigin
       JOIN mdm.warehouse sw ON sw.warehouse_id = gi.source_warehouse_id
       JOIN mdm.item i ON i.item_id = b.item_id
       JOIN mdm.uom u ON u.uom_id = b.uom_id
+      LEFT JOIN logistics.picking_order po ON gi.source_document_type_code = 'PICKING_ORDER' AND po.picking_order_id = gi.source_document_id
+      LEFT JOIN logistics.material_issue_request mir ON po.source_document_type_code = 'MATERIAL_ISSUE_REQUEST' AND mir.material_issue_request_id = po.source_document_id
       LEFT JOIN mdm.location loc ON gi.destination_type_code = 'LOCATION' AND loc.location_id = gi.destination_id
       LEFT JOIN mdm.warehouse w ON w.warehouse_id = loc.warehouse_id
       LEFT JOIN LATERAL (
