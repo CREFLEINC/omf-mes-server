@@ -113,6 +113,13 @@ describe('실재고 부족 (e2e)', () => {
       const lines = await prisma.stock_shortage_line.findMany({ where: { lot_id: { in: [a, b] } }, orderBy: { lot_id: 'asc' } });
       expect(lines.map((line) => [line.status_code, line.inventory_adjustment_id])).toEqual([['ADJUSTED', adjustmentId], ['OPEN', null]]);
       expect((await cancel(a)).body.errors[0].code).toBe('STATE_LOCKED');
+
+      const all = await list({});
+      expect(contractValidator('logistics-01자재창고.json', 'GET /inventory/stock-shortages')(all.body)).toBe(true);
+      expect(all.body.items.map((line: { lotId: number; qty: number; statusCode: string }) => [line.lotId, line.qty, line.statusCode]))
+        .toEqual([[Number(b), 20, 'OPEN'], [Number(a), 30, 'ADJUSTED']]);
+      expect((await list({ statusCode: 'OPEN' })).body).toMatchObject({ page: { total: 1 }, items: [{ lotId: Number(b), workerNo: WORKER_NO, reasonCode: 'NOT_FOUND' }] });
+      expect((await list({ lotId: Number(a), statusCode: 'OPEN' })).body.items).toEqual([]);
     });
 
     it('반영이 거절되면 기록도 풀리지 않는다', async () => {
@@ -141,6 +148,10 @@ describe('실재고 부족 (e2e)', () => {
   }
   function cancel(lotId: bigint, token = pda): request.Test {
     return post('stock-shortages:cancel', { lotId: Number(lotId), locationId: Number(mat.locationId) }, token);
+  }
+  function list(query: object): request.Test {
+    return request(app.getHttpServer()).get('/api/inventory/stock-shortages').set('Cookie', fx.cookie)
+      .query({ plantId: Number(fx.ids.p1), warehouseId: Number(mat.warehouseId), ...query });
   }
   async function adjust(lotId: bigint, adjustmentQty: number, status = 200): Promise<bigint> {
     const balance = await prisma.inventory_balance.findFirstOrThrow({ where: { lot_id: lotId, location_id: mat.locationId } });
