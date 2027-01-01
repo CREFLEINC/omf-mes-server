@@ -211,18 +211,20 @@ const FREE_QTY = '(b.on_hand_qty - b.reserved_qty - b.picked_qty - b.blocked_qty
 
 /**
  * 가용 · 보류 합. 집을 수 없는 행(불량 · 보류 상태 · LOT 보류)의 나머지는 가용에서 빼 보류로 옮긴다 —
- * `보유 = 예약 + 피킹 + 보류 + 가용` 이 그대로 선다. 나머지가 음수(보유 음수)면 옮기지 않는다.
+ * `보유 = 예약 + 피킹 + 보류 + 실재고 부족 + 가용` 이 그대로 선다. 나머지가 음수(보유 음수)면 옮기지 않는다.
  */
 /**
  * 이동 중(IN_TRANSIT) 행은 받을 창고에 세워져 있어도 그 창고 재고가 아니다(사용자 결정 2026-12-20) — 보유 · 예약 · 피킹 ·
- * 보류 · 가용 어디에도 넣지 않고 이동 중으로만 센다. 그래야 `보유 = 예약 + 피킹 + 보류 + 가용` 이 그대로 선다.
+ * 보류 · 가용 어디에도 넣지 않고 이동 중으로만 센다. 그래야 `보유 = 예약 + 피킹 + 보류 + 실재고 부족 + 가용` 이 그대로 선다.
  */
 const STOCKED = `FILTER (WHERE b.inventory_status_code <> '${INVENTORY_IN_TRANSIT}')`;
 const ON_HAND_SUM = `coalesce(sum(b.on_hand_qty) ${STOCKED}, 0)`;
 const IN_TRANSIT_SUM = `coalesce(sum(b.on_hand_qty) FILTER (WHERE b.inventory_status_code = '${INVENTORY_IN_TRANSIT}'), 0)`;
 const AVAILABLE_SUM = `coalesce(sum(CASE WHEN ${PICKABLE_ROW} THEN ${FREE_QTY} ELSE least(${FREE_QTY}, 0) END) ${STOCKED}, 0)`;
-const BLOCKED = `sum(b.blocked_qty + CASE WHEN ${PICKABLE_ROW} THEN 0 ELSE greatest(${FREE_QTY}, 0) END) ${STOCKED}`;
+const BLOCKED = `sum(CASE WHEN ${PICKABLE_ROW} THEN 0 ELSE greatest(${FREE_QTY}, 0) END) ${STOCKED}`;
 const BLOCKED_SUM = `coalesce(${BLOCKED}, 0)`;
+/** 「실재고 부족」으로 묶은 수량 — 칸 `blocked_qty` 를 쓰는 것은 이 기록뿐이라 보류(LOT 상태)와 따로 센다(사용자 승인 2027-01-01). */
+const SHORTAGE_SUM = `coalesce(sum(b.blocked_qty) ${STOCKED}, 0)`;
 
 /** 품목 마스터 조건 — `FROM` 에 품목이 없어 품목 id 로 거른다. 품목은 어느 묶음에서도 키라 줄 단위와 결과가 같다. */
 function itemWhere(condition: string): string {
@@ -375,7 +377,7 @@ function groupedRows(groupBy: GroupBy, filters: BalanceFilters, where: string): 
                ${ON_HAND_SUM} AS on_hand_qty,
                coalesce(sum(b.reserved_qty) ${STOCKED}, 0) AS reserved_qty,
                coalesce(sum(b.picked_qty) ${STOCKED}, 0) AS picked_qty,
-               ${BLOCKED_SUM} AS blocked_qty,
+               ${BLOCKED_SUM} AS blocked_qty, ${SHORTAGE_SUM} AS shortage_qty,
                ${AVAILABLE_SUM} AS available_qty,
                ${IN_TRANSIT_SUM} AS in_transit_qty,
                max(b.last_transaction_at) AS last_transaction_at,
@@ -402,7 +404,7 @@ function withMasters(groupBy: GroupBy, rows: string): string {
            loc.location_code,
            loc.location_name,
            loc.alias_name AS location_alias_name,
-           g.inventory_balance_id, g.uom_id, g.on_hand_qty, g.reserved_qty, g.picked_qty, g.blocked_qty, g.available_qty,
+           g.inventory_balance_id, g.uom_id, g.on_hand_qty, g.reserved_qty, g.picked_qty, g.blocked_qty, g.shortage_qty, g.available_qty,
            g.in_transit_qty,
            g.last_transaction_at, g.earliest_expiry_date, g.manufactured_at, g.held_lot_count
       FROM (${rows}
@@ -476,7 +478,7 @@ export function balanceSummaryQuery(groupBy: GroupBy, filters: BalanceFilters): 
            count(DISTINCT b.lot_id)::int AS lot_count,
            ${ON_HAND_SUM} AS on_hand_qty,
            ${AVAILABLE_SUM} AS available_qty,
-           ${BLOCKED_SUM} AS blocked_qty,
+           ${BLOCKED_SUM} AS blocked_qty, ${SHORTAGE_SUM} AS shortage_qty,
            ${IN_TRANSIT_SUM} AS in_transit_qty,
            count(DISTINCT CASE WHEN b.lot_id IS NOT NULL AND l.expiry_date IS NULL THEN b.lot_id END)::int
              AS expiry_unknown_count
@@ -513,7 +515,7 @@ export function itemStockQuery(scope: { plantId: bigint; warehouseId?: number })
   // 다 쓴 LOT 의 0 줄(1년 치의 96.6%)은 수량을 더하기 전에 뺀다. 최근 입출고 시각은 0 줄도 보고, 0 줄만 있는 품목도 0 으로 남는다.
   const sql = `
     SELECT t.item_id, coalesce(q.on_hand_qty, 0) AS on_hand_qty, coalesce(q.reserved_qty, 0) AS reserved_qty,
-           coalesce(q.picked_qty, 0) AS picked_qty, coalesce(q.blocked_qty, 0) AS blocked_qty,
+           coalesce(q.picked_qty, 0) AS picked_qty, coalesce(q.blocked_qty, 0) AS blocked_qty, coalesce(q.shortage_qty, 0) AS shortage_qty,
            coalesce(q.available_qty, 0) AS available_qty, coalesce(q.in_transit_qty, 0) AS in_transit_qty, t.last_transaction_at
       FROM (SELECT p.item_id, max((SELECT max(b.last_transaction_at) FROM inventory.inventory_balance b
                                     WHERE b.warehouse_id = p.warehouse_id AND b.item_id = p.item_id)) AS last_transaction_at
@@ -523,7 +525,7 @@ export function itemStockQuery(scope: { plantId: bigint; warehouseId?: number })
                ${ON_HAND_SUM} AS on_hand_qty,
                coalesce(sum(b.reserved_qty) ${STOCKED}, 0) AS reserved_qty,
                coalesce(sum(b.picked_qty) ${STOCKED}, 0) AS picked_qty,
-               ${BLOCKED_SUM} AS blocked_qty,
+               ${BLOCKED_SUM} AS blocked_qty, ${SHORTAGE_SUM} AS shortage_qty,
                ${AVAILABLE_SUM} AS available_qty,
                ${IN_TRANSIT_SUM} AS in_transit_qty
           ${FROM_JUDGED}

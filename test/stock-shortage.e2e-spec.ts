@@ -102,6 +102,23 @@ describe('실재고 부족 (e2e)', () => {
     expect(await qty(lot)).toEqual([30, 30, 0]);
   });
 
+  it('재고 조회는 보류와 따로 싣고, 보유 = 예약 + 피킹 + 보류 + 실재고 부족 + 가용이 맞는다', async () => {
+    const held = await fx.stock(mat, 'X', 20);
+    await fx.stock(mat, 'X', 30);
+    await prisma.lot_hold.create({ data: { lot_id: held, reason_code: 'ETC', status_code: 'HELD', held_by: fx.ids.user, held_at: new Date() } });
+    await record({ expectedQty: 30 });
+    const numbers = { onHandQty: 50, reservedQty: 0, pickedQty: 0, blockedQty: 20, availableQty: 0 };
+
+    const balances = await request(app.getHttpServer()).get('/api/inventory/balances').set('Cookie', fx.cookie)
+      .query({ warehouseId: Number(mat.warehouseId), itemId: Number(fx.items.X) });
+    expect(contractValidator('logistics-01자재창고.json', 'GET /inventory/balances')(balances.body)).toBe(true);
+    expect(balances.body).toMatchObject({ summary: { onHandQty: 50, blockedQty: 20, shortageQty: 30, availableQty: 0 }, items: [{ ...numbers, shortageQty: 30 }] });
+
+    const stocks = await request(app.getHttpServer()).get('/api/inventory/material-stocks').set('Cookie', fx.cookie)
+      .query({ plantId: Number(fx.ids.p1), warehouseId: Number(mat.warehouseId), size: 200 });
+    expect(stocks.body.items.find((row: { itemId: number }) => row.itemId === Number(fx.items.X))).toMatchObject({ ...numbers, stockShortageQty: 30 });
+  });
+
   describe('재고 조정 반영', () => {
     it('조정한 LOT 의 기록을 같은 저장에서 풀고, 덜 줄인 만큼은 다시 가용이 된다 — 조정하지 않은 LOT 은 그대로다', async () => {
       const [a, b] = [await fx.stock(mat, 'X', 30), await fx.stock(mat, 'X', 20)];

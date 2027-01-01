@@ -30633,6 +30633,7 @@
      "reservedQty",
      "pickedQty",
      "blockedQty",
+     "shortageQty",
      "availableQty",
      "uomId",
      "inTransitQty",
@@ -30794,18 +30795,23 @@
       "description": "피킹으로 예약분에서 옮겨 온 수량. 서버 전기가 옮긴다. 근거: M-01-08 §5-5",
       "example": 0
      },
+     "shortageQty": {
+      "type": "number",
+      "minimum": 0,
+      "description": "PDA 「실재고 부족」으로 묶은 수량. 보유에는 들어 있고 가용과 보류(blockedQty)에는 없다 — 보유 = 예약 + 피킹 + 보류 + 실재고 부족 + 가용. 기록은 GET /inventory/stock-shortages. 근거: PDA 실재고 부족(사용자 승인 2027-01-01)"
+     },
      "blockedQty": {
       "x-source-column": "blocked_qty",
       "type": "number",
       "minimum": 0,
-      "description": "내보낼 수 없게 묶인 수량. 묶인 수량에 더해 출고 할당이 집지 않는 잔액(정상 품질이 아님 · 가용 상태가 아님 · 풀리지 않은 LOT 보류)의 나머지(보유 − 예약 − 피킹)를 센다(omf-all-around#285). LOT 이 있는 잔액의 품질은 LOT 판정을 따른다(omf-all-around#302). ⚠ 출고·출하·피킹의 차단 판정 정본은 이 값이 아니라 Lot Status 단일 지점이다(결정 10 · M-01-08 §5-2). 근거: M-01-08 §5-5",
+      "description": "내보낼 수 없는 수량. 출고 할당이 집지 않는 잔액(정상 품질이 아님 · 가용 상태가 아님 · 풀리지 않은 LOT 보류)의 나머지(보유 − 예약 − 피킹 − 실재고 부족)를 센다(omf-all-around#285). 실재고 부족은 shortageQty 로 따로 싣는다. LOT 이 있는 잔액의 품질은 LOT 판정을 따른다(omf-all-around#302). ⚠ 출고·출하·피킹의 차단 판정 정본은 이 값이 아니라 Lot Status 단일 지점이다(결정 10 · M-01-08 §5-2). 근거: M-01-08 §5-5",
       "example": 0
      },
      "availableQty": {
       "x-source-column": "available_qty",
       "type": "number",
       "readOnly": true,
-      "description": "보유 − 예약 − 피킹 − 보류. 보류에 집을 수 없는 잔액이 들어가므로 출고 할당(정상 품질 · 가용 상태 · LOT 보류 아님)과 같은 기준이다(omf-all-around#285). LOT 이 있는 잔액의 정상 품질은 LOT 판정이 정상이고 행 품질이 정상 또는 검사 대기인 것이다 — 검사 대기로 입고된 재고는 PQC 합격으로 가용이 되고, 정상 LOT 이 검사 대기 · 불량으로 바뀌면 보류가 된다(omf-all-around#302). 서버가 계산해 내려보내며 화면도 서버도 다시 빼지 않는다",
+      "description": "보유 − 예약 − 피킹 − 보류 − 실재고 부족. 보류에 집을 수 없는 잔액이 들어가므로 출고 할당(정상 품질 · 가용 상태 · LOT 보류 아님)과 같은 기준이다(omf-all-around#285). LOT 이 있는 잔액의 정상 품질은 LOT 판정이 정상이고 행 품질이 정상 또는 검사 대기인 것이다 — 검사 대기로 입고된 재고는 PQC 합격으로 가용이 되고, 정상 LOT 이 검사 대기 · 불량으로 바뀌면 보류가 된다(omf-all-around#302). 서버가 계산해 내려보내며 화면도 서버도 다시 빼지 않는다",
       "example": 80
      },
      "uomId": {
@@ -30965,6 +30971,7 @@
      "onHandQty",
      "availableQty",
      "blockedQty",
+     "shortageQty",
      "asOf",
      "inTransitQty"
     ],
@@ -30989,6 +30996,11 @@
       "type": "number",
       "description": "가용 합계",
       "example": 121200
+     },
+     "shortageQty": {
+      "type": "number",
+      "minimum": 0,
+      "description": "실재고 부족으로 묶은 수량 합계. 보류 합계(blockedQty)에 넣지 않는다. 근거: PDA 실재고 부족(사용자 승인 2027-01-01)"
      },
      "blockedQty": {
       "type": "number",
@@ -45427,6 +45439,12 @@
       "description": "품목 단위 지시서(pickingOrder.itemLevel)만 — 남은 수량 가운데 자재 창고 재고로 채울 수 없는 양. 재고가 모자라면 긴급 → 도착 기한이 빠른 요청 순으로 재고를 배정해 보여 준다. 안내일 뿐이라 뒤 순서도 LOT 을 찍으면 집는다. 근거: 품목 단위 피킹 2단계 · 재고 없는 요청(사용자 결정 2026-12-26)",
       "example": 20
      },
+     "shortageQty": {
+      "type": "number",
+      "minimum": 0,
+      "description": "품목 단위 지시서(pickingOrder.itemLevel)만 — noStockQty 가운데 이 창고에 「실재고 부족」으로 묶인 재고가 있어 못 채우는 양. 묶인 양과 noStockQty 중 작은 값이라 noStockQty 를 넘지 않는다. 0 이면 재고 자체가 없는 것이다. 근거: PDA 실재고 부족(사용자 승인 2027-01-01)",
+      "example": 5
+     },
      "demandWorkOrders": {
       "type": "array",
       "items": {
@@ -46994,6 +47012,7 @@
      "reservedQty",
      "pickedQty",
      "blockedQty",
+     "stockShortageQty",
      "inTransitQty",
      "openPurchaseQty",
      "lastTransactionAt",
@@ -47047,6 +47066,11 @@
      },
      "pickedQty": {
       "type": "number"
+     },
+     "stockShortageQty": {
+      "type": "number",
+      "minimum": 0,
+      "description": "PDA 「실재고 부족」으로 묶은 양 — 전산에는 있는데 실물을 집을 수 없는 양이다. 보류(blockedQty)에 넣지 않는다. shortageQty(필요량보다 모자란 양)와 다르다. 근거: PDA 실재고 부족(사용자 승인 2027-01-01)"
      },
      "blockedQty": {
       "type": "number",

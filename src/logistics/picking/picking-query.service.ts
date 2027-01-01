@@ -335,10 +335,11 @@ async function itemViews(
   const open = order.status_code === 'REGISTERED';
   // 줄 피킹 지시서는 위치 안내가 없다(위치는 줄에 있다). 「집을 LOT 없음」은 열린 지시서만 그 창고의 집을 수 있는 LOT 으로 본다.
   const needItem = needItemOf(requestLines);
-  const [guide, receiptOf, packagingOf]: [LocationGuide | null, (itemId: bigint) => ItemReceiptView, (itemId: bigint) => ItemPackaging] = await Promise.all([
+  const [guide, receiptOf, packagingOf, shortageOf]: [LocationGuide | null, (itemId: bigint) => ItemReceiptView, (itemId: bigint) => ItemPackaging, Map<bigint, Prisma.Decimal>] = await Promise.all([
     open && (order.whole_lot || order.item_level) ? locationGuide(db, order, requestLines, lines, stock?.shares) : null,
     toOtherWarehouse ? itemReceipts(db, order.picking_order_id, needItem) : () => NO_ITEM_RECEIPT,
     itemPackaging(db, order.warehouse_id, requestLines),
+    order.item_level ? shortageByItem(db, order.warehouse_id, itemIds) : new Map(),
   ]);
   const exhausted = pickable !== null
     ? exhaustedOf(itemIds, pickable)
@@ -361,6 +362,7 @@ async function itemViews(
   return needs.map((need) => {
     const own = requestLines.filter((row) => row.item_id === need.itemId);
     const line = own.at(0);
+    const noStock = own.reduce((sum, row) => sum.plus(stock?.shares.get(row.material_issue_request_line_id)?.noStockQty ?? 0), new Prisma.Decimal(0));
     const itemDemand = demand.ofLines(own.map((row) => ({ requestId: order.source_document_id, requestLineId: row.material_issue_request_line_id })));
     return {
       itemId: Number(need.itemId),
@@ -380,7 +382,8 @@ async function itemViews(
       ...receiptOf(need.itemId),
       ...(order.item_level
         ? {
-            noStockQty: own.reduce((sum, row) => sum.plus(stock?.shares.get(row.material_issue_request_line_id)?.noStockQty ?? 0), new Prisma.Decimal(0)).toNumber(),
+            noStockQty: noStock.toNumber(),
+            shortageQty: Prisma.Decimal.min(noStock, shortageOf.get(need.itemId) ?? 0).toNumber(),
             // 품목의 W/O 는 지시서 W/O 의 일부라 수가 같으면 같은 값이다 — 품목 646개짜리 요청에서 응답의 40%가 이 반복이었다.
             ...(itemDemand.length === orderDemand.length ? {} : { demandWorkOrders: itemDemand }),
           }
@@ -388,6 +391,14 @@ async function itemViews(
       locations: guide?.locations.get(need.itemId) ?? [],
     };
   });
+}
+
+/** 이 창고에 「실재고 부족」으로 묶인 수량 — 품목마다. */
+async function shortageByItem(db: Prisma.TransactionClient, warehouseId: bigint, itemIds: bigint[]): Promise<Map<bigint, Prisma.Decimal>> {
+  const rows = await db.inventory_balance.groupBy({
+    by: ['item_id'], where: { warehouse_id: warehouseId, item_id: { in: itemIds }, blocked_qty: { gt: 0 } }, _sum: { blocked_qty: true },
+  });
+  return new Map(rows.map((row) => [row.item_id, row._sum.blocked_qty ?? new Prisma.Decimal(0)]));
 }
 
 /** LOT id 집합으로 **한 번** 판다 — 라인마다 돌면 지시 하나에 질의가 N 개 난다(I-4.md R-7 모양). */

@@ -65,6 +65,8 @@ export interface BalanceView {
   reservedQty: number;
   pickedQty: number;
   blockedQty: number;
+  /** 「실재고 부족」으로 묶은 수량 — 보류에 넣지 않는다. */
+  shortageQty: number;
   availableQty: number;
   /** 이동 중 — 보유 · 가용에 넣지 않는다(사용자 결정 2026-12-20). */
   inTransitQty: number;
@@ -98,6 +100,8 @@ interface BalanceSummary {
   onHandQty: number;
   availableQty: number;
   blockedQty: number;
+  /** 「실재고 부족」으로 묶은 수량 — 보류에 넣지 않는다. */
+  shortageQty: number;
   inTransitQty: number;
   asOf: string;
 }
@@ -171,6 +175,7 @@ export class InventoryBalanceService {
         onHandQty: num(s.on_hand_qty),
         availableQty: num(s.available_qty),
         blockedQty: num(s.blocked_qty),
+        shortageQty: num(s.shortage_qty),
         inTransitQty: num(s.in_transit_qty),
         // 「서버 집계 기준 시각 — 브라우저 수신 시각이 아니다」(계약 · 공유계약 L-5).
         asOf: new Date().toISOString(),
@@ -388,6 +393,7 @@ function view(row: RawRow, groupBy: GroupBy): SortableRow {
     reservedQty: num(row.reserved_qty),
     pickedQty: num(row.picked_qty),
     blockedQty: num(row.blocked_qty),
+    shortageQty: num(row.shortage_qty),
     availableQty: num(row.available_qty),
     inTransitQty: num(row.in_transit_qty),
     uomId: Number(row.uom_id),
