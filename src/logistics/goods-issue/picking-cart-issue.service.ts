@@ -7,12 +7,14 @@ import type { WriteTransaction } from '../../common/master';
 import type { components } from '../../contracts/logistics';
 import { DocumentStateService } from '../../core/document-state';
 import { InventoryPostingService } from '../../core/inventory-posting';
+import { CART_SETTLED } from '../../core/material-issue/picking-cart';
 import { lockMaterialPick } from '../../core/material-issue/picking-lock';
 import { NumberingService } from '../../core/numbering';
 import { PrismaService } from '../../prisma/prisma.service';
 import { LogisticsWriteActor } from '../logistics-write-actor';
 import { cartsById, PickingCartView } from '../picking/picking-cart-view';
 import { assertReady } from '../picking/picking-cart.service';
+import { stateLocked } from '../picking/whole-lot/whole-lot-order';
 import { assertMoments } from './goods-issue-rules';
 import { isDuplicateNo, NUMBER_RETRY } from './goods-issue.service';
 import { createIssues } from './issue-create';
@@ -84,6 +86,7 @@ export class PickingCartIssueService {
     await tx.$queryRaw`SELECT 1 AS locked FROM logistics.picking_cart WHERE picking_cart_id = ANY(${[...ids]}::bigint[]) ORDER BY picking_cart_id FOR UPDATE`;
     const carts = await cartsById(tx, ids);
     assertReady(carts);
+    await assertSettled(tx, ids);
     const loaded = await tx.picking_cart_lot.findMany({
       where: { picking_cart_id: { in: [...ids] } }, orderBy: { lot_id: 'asc' },
       include: { picking_line: { select: { item_id: true, uom_id: true, location_id: true } } },
@@ -129,6 +132,12 @@ export class PickingCartIssueService {
     }, { kind: 'CART', appUserId: actor.appUserId });
     return issues.map((issue, index) => ({ cartId: BigInt(loads[index].cart.pickingCartId), goodsIssueId: issue.goodsIssueId }));
   }
+}
+
+/** 피킹을 빼고 아직 채우지 않은 요청 줄의 덜 찬 대차는 내보내지 않는다(사용자 승인 2027-01-01) — 먼저 나가면 덜 찬 대차가 둘이 된다. */
+async function assertSettled(tx: Prisma.TransactionClient, ids: readonly bigint[]): Promise<void> {
+  const open = await tx.$queryRaw<unknown[]>`SELECT 1 FROM logistics.picking_cart c WHERE c.picking_cart_id = ANY(${[...ids]}::bigint[]) AND NOT ${CART_SETTLED} LIMIT 1`;
+  if (open.length > 0) throw stateLocked('덜 찬 대차입니다. 자재를 마저 피킹하거나 대차를 마감한 뒤 출고하세요.');
 }
 
 type LoadedLot = Prisma.picking_cart_lotGetPayload<{ include: { picking_line: { select: { item_id: true; uom_id: true; location_id: true } } } }>;

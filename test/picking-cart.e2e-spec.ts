@@ -175,6 +175,61 @@ describe('피킹 대차 (e2e)', () => {
       expect(await pickedOf([b])).toEqual([[50, 6, 6]]);
     });
 
+    it('⭐ 대신 집을 재고가 없으면 마감할 때 모은다 — 7 · 6 이면 13 한 대, 비운 대차를 마감해도 옮겨 간 대차를 준다', async () => {
+      const { order, a, b, eleven } = await sevenAndSix();
+      await printed(order, 1);
+      await printed(order, 2);
+      await unpick(order, [eleven]);
+      expect(await live(order)).toEqual([[2, [6]], [3, [7]]]);
+
+      const { body } = await close(order, 2);
+
+      const validate = contractValidator('logistics-01자재창고.json', 'POST /logistics/picking-carts/{pickingCartId}:close');
+      expect(validate(body) ? [] : validate.errors).toEqual([]);
+      expect(body).toMatchObject({ cartNo: 3, qty: 13, closed: true, printable: true, changedCarts: [{ oldCartNo: 2, newCartNo: 4, qty: 0 }] });
+      const { body: out } = await issue([await idOf(order, 3)]);
+      expect(out.items.map((cart: { qty: number }) => cart.qty)).toEqual([13]);
+      expect(await pickedOf([a, b])).toEqual([[43, 0, 7], [44, 0, 6]]);
+    });
+
+    it('마감할 때 한 대가 가득 차면 나머지 덜 찬 대차를 마감한다', async () => {
+      const { order, a, b, c, eleven } = await sevenAndSix();
+      const [six] = await lotIdsOf(order, 2);
+      const hold = await prisma.lot_hold.create({ data: { lot_id: six, reason_code: 'OTHER', status_code: 'HELD', held_by: fx.ids.user, held_at: new Date() } });
+      await unpick(order, [eleven]);
+      await pick(order, c, 9);
+      await prisma.lot_hold.delete({ where: { lot_hold_id: hold.lot_hold_id } });
+
+      expect((await close(order, 1)).body).toMatchObject({ cartNo: 1, qty: 18, changedCarts: [] });
+
+      expect((await get(order, 2)).body).toMatchObject({ qty: 4, closed: true, printable: true });
+      expect(await pickedOf([a, b, c])).toEqual([[50, 7, 7], [50, 6, 6], [50, 9, 9]]);
+    });
+
+    it('⭐ 피킹을 빼면 라벨을 찍고 마감한 덜 찬 대차도 못 나가고, 다시 채우면 18 · 5 로 나간다', async () => {
+      const { order, c } = await sevenAndSix();
+      await close(order, 2);
+      await printed(order, 2);
+      await unpick(order, [(await lotIdsOf(order, 1))[0]]);
+      await unpick(order, await lotIdsOf(order, 1));
+
+      const six = await idOf(order, 2);
+      expect((await issue([six], 409)).body).toMatchObject({ code: 'STATE_LOCKED', message: '덜 찬 대차입니다. 자재를 마저 피킹하거나 대차를 마감한 뒤 출고하세요.' });
+      await pick(order, c, 17);
+      const left = await live(order);
+      expect(left.map(([, lots]) => (lots as number[]).reduce((sum, qty) => sum + qty, 0)).sort()).toEqual([18, 5]);
+    });
+
+    it('대신 집지 않기로 하면, 다시 마감한 대차가 붙여 둔 라벨 그대로 나간다', async () => {
+      const { order } = await sevenAndSix();
+      await printed(order, 2);
+      for (const lotId of await lotIdsOf(order, 1)) await unpick(order, [lotId]);
+      await issue([await idOf(order, 2)], 409);
+
+      expect((await close(order, 2)).body).toMatchObject({ cartNo: 2, qty: 6, changedCarts: [] });
+      await issue([await idOf(order, 2)]);
+    });
+
     it('보류가 걸린 LOT 은 나누지 않는다', async () => {
       const { order, c, eleven } = await sevenAndSix();
       await unpick(order, [eleven]);
@@ -757,7 +812,7 @@ describe('피킹 대차 (e2e)', () => {
     return [status, body.errors?.[0]?.message];
   }
 
-  const close = async (order: bigint, no: number, status = 200) => send(`picking-carts/${(await cartOf(order, no)).picking_cart_id}:close`, {}).expect(status);
+  const close = async (order: bigint, no: number, status = 200) => send(`picking-carts/${(await cartOf(order, no)).picking_cart_id}:close`, moments()).expect(status);
 
   const get = async (order: bigint, no: number, token = pda, status = 200) =>
     request(app.getHttpServer()).get(`/api/logistics/picking-carts/${(await cartOf(order, no)).picking_cart_id}`).set('Authorization', `Bearer ${token}`).expect(status);

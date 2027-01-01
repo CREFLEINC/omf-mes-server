@@ -352,6 +352,7 @@ export const LOGISTICS_VI: Readonly<Record<string, string>> = {
   '이미 출고한 대차입니다.': 'Xe đẩy này đã xuất kho rồi.',
   '못 쓰는 대차 라벨입니다. 라벨을 떼고 새 라벨을 붙이세요.': 'Nhãn xe đẩy này không còn dùng được. Hãy gỡ ra và dán nhãn mới.',
   '실은 자재가 없는 대차입니다.': 'Xe đẩy không có vật tư.',
+  '덜 찬 대차입니다. 자재를 마저 피킹하거나 대차를 마감한 뒤 출고하세요.': 'Xe đẩy chưa đầy. Hãy lấy tiếp vật tư hoặc đóng xe đẩy rồi mới xuất kho.',
   '대차에는 소포장 단위를 넣지 않습니다.': 'Với xe đẩy thì không nhập đơn vị của gói nhỏ.',
   '수량은 소수 6자리까지 넣을 수 있습니다. 다시 확인하세요.': 'Số lượng chỉ nhập được tối đa 6 chữ số thập phân. Hãy kiểm tra lại.',
 

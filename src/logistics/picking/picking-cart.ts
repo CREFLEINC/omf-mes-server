@@ -26,7 +26,7 @@ export interface OpenCart {
   room: Prisma.Decimal;
 }
 
-/** 번호가 바뀐 대차 — 옛 대차 → 새 대차. 피킹 응답의 `changedCarts` 가 된다. */
+/** 번호가 바뀐 대차 — 옛 대차 → 새 대차. 피킹 · 마감 응답의 `changedCarts` 가 된다. */
 export type RenumberedCarts = Map<bigint, bigint>;
 
 /**
@@ -122,22 +122,29 @@ async function newCarts(
 /**
  * 피킹에서 뺀 LOT 을 대차에서 내린다. 라벨을 찍기 전이면 그 대차를 다시 채울 수 있게 열어 두고, 찍은 뒤면 라벨의 수량이 실물과
  * 달라지므로 그 대차를 못 쓰게 하고 남은 LOT 을 새 대차로 옮긴다.
+ * 같은 요청 줄의 안 나간 대차는 모두 마감을 푼다(사용자 승인 2027-01-01) — 다시 채우기 전에 덜 찬 대차가 먼저 나가면 덜 찬 대차가 둘이 된다.
  */
 export async function unloadCarts(tx: Tx, pickingLineId: bigint, lotIds: readonly bigint[], userId: bigint | null): Promise<void> {
-  const carts = await tx.$queryRaw<CartRow[]>`
-    SELECT c.picking_cart_id, c.picking_order_id, c.material_issue_request_line_id, c.cart_load_qty FROM logistics.picking_cart c
-     WHERE c.voided_at IS NULL AND c.goods_issue_id IS NULL AND EXISTS (
+  const ofLine = await tx.$queryRaw<(CartRow & { unloaded: boolean })[]>`
+    SELECT c.picking_cart_id, c.picking_order_id, c.material_issue_request_line_id, c.cart_load_qty, EXISTS (
        SELECT 1 FROM logistics.picking_cart_lot l
-        WHERE l.picking_cart_id = c.picking_cart_id AND l.picking_line_id = ${pickingLineId} AND l.lot_id = ANY(${[...lotIds]}::bigint[]))
-     ORDER BY c.cart_no FOR UPDATE`;
+        WHERE l.picking_cart_id = c.picking_cart_id AND l.picking_line_id = ${pickingLineId} AND l.lot_id = ANY(${[...lotIds]}::bigint[])) AS unloaded
+      FROM logistics.picking_cart c
+      JOIN logistics.picking_line pl ON pl.picking_order_id = c.picking_order_id AND pl.material_issue_request_line_id = c.material_issue_request_line_id
+     WHERE pl.picking_line_id = ${pickingLineId} AND c.voided_at IS NULL AND c.goods_issue_id IS NULL
+     ORDER BY c.picking_cart_id FOR UPDATE OF c`;
+  const carts = ofLine.filter((cart) => cart.unloaded);
+  await tx.picking_cart.updateMany({
+    where: { picking_cart_id: { in: ofLine.map((cart) => cart.picking_cart_id) }, closed_at: { not: null } },
+    data: { closed_at: null, updated_by: userId, updated_at: new Date() },
+  });
   if (carts.length === 0) return;
   const cartIds = carts.map((cart) => cart.picking_cart_id);
   const printed = await tx.$queryRaw<{ picking_cart_id: bigint }[]>`
     SELECT c.picking_cart_id FROM logistics.picking_cart c WHERE c.picking_cart_id = ANY(${cartIds}::bigint[]) AND ${CART_PRINTED}`;
   const isPrinted = new Set(printed.map((row) => row.picking_cart_id));
   await tx.picking_cart_lot.deleteMany({ where: { picking_cart_id: { in: cartIds }, picking_line_id: pickingLineId, lot_id: { in: [...lotIds] } } });
-  const stamp = { updated_by: userId, updated_at: new Date() };
-  await tx.picking_cart.updateMany({ where: { picking_cart_id: { in: cartIds.filter((id) => !isPrinted.has(id)) } }, data: { closed_at: null, ...stamp } });
+  await tx.picking_cart.updateMany({ where: { picking_cart_id: { in: cartIds.filter((id) => !isPrinted.has(id)) } }, data: { updated_by: userId, updated_at: new Date() } });
   for (const cart of carts.filter((row) => isPrinted.has(row.picking_cart_id))) {
     const left = await tx.picking_cart_lot.aggregate({ where: { picking_cart_id: cart.picking_cart_id }, _sum: { qty: true } });
     if ((left._sum.qty ?? ZERO).greaterThan(0)) await replaceCart(tx, cart, 'UNPICKED', userId);
@@ -145,7 +152,7 @@ export async function unloadCarts(tx: Tx, pickingLineId: bigint, lotIds: readonl
   }
 }
 
-/** 피킹 응답의 `changedCarts` — 옛 라벨을 떼고 새 라벨을 붙일 대차. */
+/** 피킹 · 마감 응답의 `changedCarts` — 옛 라벨을 떼고 새 라벨을 붙일 대차. */
 export interface ChangedCart {
   oldCartNo: number;
   newCartNo: number;
