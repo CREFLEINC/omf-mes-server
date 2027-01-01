@@ -22118,6 +22118,171 @@
     }
    }
   },
+  "/inventory/stock-shortages": {
+   "post": {
+    "x-screens": [
+     "M-01-08"
+    ],
+    "tags": [
+     "inventory"
+    ],
+    "summary": "실재고 부족 기록",
+    "description": "위치에 전산 재고는 있는데 실물을 집을 수 없을 때 그 위치 · 품목의 집을 수 있는 수량을 모두 묶는다. 묶은 수량은 보유에는 그대로 있고 가용에서만 빠져, 위치 안내 · 피킹 · 출고 요청 계산에서 바로 없는 재고가 된다. 일부만 모자라면 있는 만큼 먼저 집고 부른다. 재고는 줄지 않는다 — 나중에 재고 조정으로 줄이거나 :cancel 로 되돌린다. 이유(reasonCode)는 표시일 뿐 처리는 같다: 불량 창고 이동 · 품질 판정 · 폐기를 하지 않는다. PDA(MOBILE) 단말만 부른다. 근거: PDA 실재고 부족(사용자 승인 2027-01-01)",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/IdempotencyKey"
+     },
+     {
+      "$ref": "#/components/parameters/WorkerNo"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/StockShortageCreate"
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "201": {
+      "description": "기록함",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/StockShortage"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패 — locationId INVALID 그 위치에 집을 수 있는 이 품목의 재고가 없음 · pickingOrderId INVALID 그 창고의 피킹 지시가 아님",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "PDA 단말 토큰이 아니거나 사번이 없다 · 단말 창고가 아닌 위치",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음 — M-01-08",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "SHORTAGE_QTY_CHANGED — 화면에서 본 수량(expectedQty)과 지금 집을 수 있는 수량이 다르다. 아무것도 기록하지 않는다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/StockShortageConflictResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/inventory/stock-shortages:cancel": {
+   "post": {
+    "x-screens": [
+     "M-01-08",
+     "W-01-07"
+    ],
+    "tags": [
+     "inventory"
+    ],
+    "summary": "실재고 부족 취소",
+    "description": "실물을 찾았을 때 그 LOT · 위치의 열린 기록을 모두 풀어 다시 집을 수 있게 한다. 기록이 여러 건이어도 한 번에 푼다. 불량 창고로 옮길 때도 먼저 취소한다 — 묶인 수량은 옮길 수 없다. 근거: PDA 실재고 부족(사용자 승인 2027-01-01)",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/IdempotencyKey"
+     },
+     {
+      "$ref": "#/components/parameters/WorkerNoOptional"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/StockShortageCancel"
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "풀었음",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/StockShortageCancelResult"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "STATE_LOCKED — 그 LOT · 위치에 열린 기록이 없다(이미 취소했거나 조정함)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다 — 단말 토큰 · 사번 또는 세션 · 단말 창고가 아닌 위치",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음 — M-01-08 · W-01-07",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/inventory/in-transit": {
    "get": {
     "tags": [
@@ -30020,6 +30185,163 @@
       "type": "array",
       "items": {
        "$ref": "#/components/schemas/LocationStockZone"
+      }
+     }
+    }
+   },
+   "StockShortageReasonCode": {
+    "type": "string",
+    "enum": [
+     "NOT_FOUND",
+     "DEFECTIVE"
+    ],
+    "description": "NOT_FOUND 못 찾음 · DEFECTIVE 불량이라 못 씀. 이유 표시이고 처리는 같다"
+   },
+   "StockShortageCreate": {
+    "type": "object",
+    "required": [
+     "locationId",
+     "itemId",
+     "reasonCode",
+     "expectedQty"
+    ],
+    "properties": {
+     "locationId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "itemId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "reasonCode": {
+      "$ref": "#/components/schemas/StockShortageReasonCode"
+     },
+     "expectedQty": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "description": "화면이 작업자에게 보인 수량 — 그 위치 · 품목의 LOT 가용 합(GET /inventory/balances 의 availableQty)"
+     },
+     "pickingOrderId": {
+      "type": "integer",
+      "format": "int64",
+      "description": "피킹 중에 적었으면 그 피킹 지시"
+     }
+    }
+   },
+   "StockShortage": {
+    "type": "object",
+    "required": [
+     "stockShortageId",
+     "lots"
+    ],
+    "properties": {
+     "stockShortageId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "lots": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "required": [
+        "lotId",
+        "lotNo",
+        "qty"
+       ],
+       "properties": {
+        "lotId": {
+         "type": "integer",
+         "format": "int64"
+        },
+        "lotNo": {
+         "type": "string"
+        },
+        "qty": {
+         "type": "number"
+        }
+       }
+      },
+      "description": "묶은 LOT 과 수량"
+     }
+    }
+   },
+   "StockShortageCancel": {
+    "type": "object",
+    "required": [
+     "lotId",
+     "locationId"
+    ],
+    "properties": {
+     "lotId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "locationId": {
+      "type": "integer",
+      "format": "int64"
+     }
+    }
+   },
+   "StockShortageCancelResult": {
+    "type": "object",
+    "required": [
+     "lotId",
+     "locationId",
+     "releasedQty"
+    ],
+    "properties": {
+     "lotId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "locationId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "releasedQty": {
+      "type": "number",
+      "description": "다시 집을 수 있게 된 수량"
+     }
+    }
+   },
+   "StockShortageConflictResponse": {
+    "type": "object",
+    "required": [
+     "conflictCause",
+     "message",
+     "code"
+    ],
+    "properties": {
+     "conflictCause": {
+      "type": "string",
+      "enum": [
+       "user"
+      ]
+     },
+     "message": {
+      "type": "string",
+      "description": "요청의 Accept-Language 첫 언어가 vi 이면 베트남어로 답한다"
+     },
+     "code": {
+      "type": "string",
+      "enum": [
+       "SHORTAGE_QTY_CHANGED",
+       "DUPLICATE_KEY",
+       "INVALID_STATE"
+      ]
+     },
+     "meta": {
+      "type": "object",
+      "description": "SHORTAGE_QTY_CHANGED 일 때만 있다",
+      "required": [
+       "availableQty"
+      ],
+      "properties": {
+       "availableQty": {
+        "type": "number",
+        "description": "지금 집을 수 있는 수량"
+       }
       }
      }
     }
