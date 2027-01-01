@@ -122,6 +122,72 @@ describe('피킹 대차 (e2e)', () => {
     ]);
   });
 
+  describe('덜 찬 대차를 하나만 남긴다', () => {
+    const live = async (order: bigint) => (await carts(order)).filter((cart) => !('voided' in cart)).map((cart) => [cart.no, cart.lots]);
+
+    /** 18 · 6 에서 18개 대차의 자재 11개를 빼 7 · 6 으로 만든다. */
+    async function sevenAndSix() {
+      const [a, b, c] = [await fx.stock(mat, 'X', 50), await fx.stock(mat, 'X', 50), await fx.stock(mat, 'X', 50)];
+      const order = await orderOf(24);
+      await pick(order, a, 11);
+      await pick(order, a, 7);
+      await pick(order, b, 6);
+      const [eleven] = await lotIdsOf(order, 1);
+      return { order, a, b, c, eleven };
+    }
+
+    it('17 · 6 이면 6개 대차에서 1개를 꺼내 18 · 5 로 만들고, 집은 수량과 재고는 그대로다', async () => {
+      const { order, a, b, c, eleven } = await sevenAndSix();
+      await unpick(order, [eleven]);
+      expect(await live(order)).toEqual([[1, [7]], [2, [6]]]);
+
+      expect(await pick(order, c, 10)).toEqual([]);
+
+      const after = await live(order);
+      expect(after.map(([, lots]) => (lots as number[]).reduce((sum, qty) => sum + qty, 0))).toEqual([18, 5]);
+      expect(await pickedOf([a, b, c])).toEqual([[50, 7, 7], [50, 6, 6], [50, 10, 10]]);
+      // 나간 수량도 대차에 적힌 그대로다.
+      await close(order, 2);
+      const { body } = await issue([await idOf(order, 1), await idOf(order, 2)]);
+      expect(body.items.map((cart: { qty: number }) => cart.qty)).toEqual([18, 5]);
+      expect(await pickedOf([a, b, c])).toEqual([[43, 0, 7], [44, 0, 6], [40, 0, 10]]);
+    });
+
+    it('라벨을 찍은 대차끼리면 둘 다 새 번호로 옮기고 알린다', async () => {
+      const { order, c, eleven } = await sevenAndSix();
+      await unpick(order, [eleven]);
+      await printed(order, 1);
+      await printed(order, 2);
+
+      expect(await pick(order, c, 10)).toEqual([{ oldCartNo: 1, newCartNo: 3, qty: 18 }, { oldCartNo: 2, newCartNo: 4, qty: 5 }]);
+      expect((await live(order)).map(([no]) => no)).toEqual([3, 4]);
+    });
+
+    it('다 옮길 수 있으면 LOT 을 나누지 않고 통째로 옮긴다', async () => {
+      const { order, b, c, eleven } = await sevenAndSix();
+      await unpick(order, [eleven]);
+      const [six] = await lotIdsOf(order, 2);
+
+      await pick(order, c, 3);
+
+      expect(await live(order)).toEqual([[1, [7, 6, 3]], [2, []]]);
+      expect(await lotIdsOf(order, 1)).toContain(six);
+      expect(await pickedOf([b])).toEqual([[50, 6, 6]]);
+    });
+
+    it('보류가 걸린 LOT 은 나누지 않는다', async () => {
+      const { order, c, eleven } = await sevenAndSix();
+      await unpick(order, [eleven]);
+      const [six] = await lotIdsOf(order, 2);
+      await prisma.lot_hold.create({ data: { lot_id: six, reason_code: 'OTHER', status_code: 'HELD', held_by: fx.ids.user, held_at: new Date() } });
+
+      await pick(order, c, 10);
+
+      expect(await live(order)).toEqual([[1, [7, 10]], [2, [6]]]);
+      expect(await lotIdsOf(order, 2)).toEqual([six]);
+    });
+  });
+
   it('이미 출고한 대차에는 이어 싣지 않는다', async () => {
     const lot = await fx.stock(mat, 'X', 50);
     const order = await orderOf(30);
@@ -661,6 +727,14 @@ describe('피킹 대차 (e2e)', () => {
 
   const issue = (pickingCartIds: number[], status = 200) =>
     send('picking-carts:issue', { pickingCartIds, ...moments(), issuedAt: new Date().toISOString() }).expect(status);
+
+  /** 원래 LOT 마다 [자재 창고 보유, 집힘, 피킹 줄의 집은 양] — 나눈 LOT 까지 더한다. */
+  const pickedOf = (lotIds: bigint[]) => Promise.all(lotIds.map(async (id) => {
+    const family = { OR: [{ lot_id: id }, { parent_lot_id: id }] };
+    const { _sum } = await prisma.inventory_balance.aggregate({ where: { lot: family, warehouse_id: mat.warehouseId, inventory_status_code: { not: 'IN_TRANSIT' } }, _sum: { on_hand_qty: true, picked_qty: true } });
+    const line = await prisma.picking_line.aggregate({ where: { lot_id: id }, _sum: { picked_qty: true } });
+    return [_sum.on_hand_qty, _sum.picked_qty, line._sum.picked_qty].map(Number);
+  }));
 
   const issuesOf = (order: bigint) => prisma.goods_issue.count({ where: { source_document_type_code: 'PICKING_ORDER', source_document_id: order } });
 

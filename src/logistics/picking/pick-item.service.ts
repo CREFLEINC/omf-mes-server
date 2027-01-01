@@ -4,9 +4,11 @@ import { Prisma } from '@prisma/client';
 import { recordTerminalWorkerAudit } from '../../audit/terminal-worker-audit';
 import { ERROR_CODE, field, one } from '../../common/errors';
 import type { WriteTransaction } from '../../common/master';
+import { InventoryPostingService } from '../../core/inventory-posting';
 import { LockedBalanceRow } from '../../core/inventory-posting/balance-lock';
 import { lockMaterialPick } from '../../core/material-issue/picking-lock';
 import { LogisticsWriteActor } from '../logistics-write-actor';
+import { gatherCarts } from './cart-gather';
 import { pickShortage } from './pick-shortage';
 import { ChangedCart, RenumberedCarts, changedCarts } from './picking-cart';
 import { PickingPickService, assertMoments } from './picking-pick.service';
@@ -46,6 +48,7 @@ type RequestLine = Prisma.material_issue_request_lineGetPayload<object>;
 @Injectable()
 export class PickItemService {
   constructor(
+    private readonly posting: InventoryPostingService,
     private readonly picks: PickingPickService,
     private readonly queries: PickingQueryService,
   ) {}
@@ -75,6 +78,10 @@ export class PickItemService {
       await tx.picking_line.update({
         where: { picking_line_id: line.picking_line_id },
         data: { picked_qty: { increment: qty }, version_no: { increment: 1 }, updated_by: userId, updated_at: new Date() },
+      });
+      await gatherCarts(tx, this.posting, this.picks, {
+        owner: { pickingOrderId: order.picking_order_id, requestLineId: target.material_issue_request_line_id },
+        warehouseId: order.warehouse_id, pickingOrderNo: order.picking_order_no, moments: body, appUserId: actor.appUserId ?? undefined, renumbered,
       });
       if (actor.terminalAudit !== undefined) {
         await recordTerminalWorkerAudit(tx, { actor: actor.terminalAudit, targetTypeCode: 'PICKING_LINE', targetId: line.picking_line_id, eventTypeCode: 'PICK' });
