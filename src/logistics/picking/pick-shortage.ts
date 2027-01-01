@@ -61,21 +61,22 @@ async function causeOf(
 }
 
 /**
- * 이 LOT·위치에서 집은 채 아직 안 낸 다른 피킹 줄의 지시 번호. 소포장으로 나눠 집었어도 줄 LOT 은 원래 LOT 이라 함께 잡힌다 —
+ * 이 LOT·위치에서 집은 채 아직 안 낸 다른 피킹 줄의 출고 요청 번호(없으면 피킹 번호 · 사용자 결정 2027-01-01). 소포장으로 나눠 집었어도 줄 LOT 은 원래 LOT 이라 함께 잡힌다 —
  * 그 소포장만큼 원래 LOT 재고가 줄어 있다.
  */
 async function otherHolders(tx: Tx, input: ShortageInput): Promise<string[]> {
-  const rows = await tx.$queryRaw<{ picking_order_no: string }[]>`
-    SELECT DISTINCT o.picking_order_no
+  const rows = await tx.$queryRaw<{ request_no: string }[]>`
+    SELECT DISTINCT COALESCE(mir.issue_request_no, o.picking_order_no) AS request_no
       FROM logistics.picking_line pl
       JOIN logistics.picking_order o ON o.picking_order_id = pl.picking_order_id
+      LEFT JOIN logistics.material_issue_request mir ON o.source_document_type_code = 'MATERIAL_ISSUE_REQUEST' AND mir.material_issue_request_id = o.source_document_id
      WHERE pl.lot_id = ${input.lotId} AND pl.location_id = ${input.locationId}
        AND pl.picking_line_id <> ${input.pickingLineId}
        AND o.status_code = 'REGISTERED'
        AND pl.picked_qty > ${PICKING_LINE_ISSUED_SQL}
-     ORDER BY o.picking_order_no
+     ORDER BY request_no
      LIMIT ${MAX_NAMES}`;
-  return rows.map((row) => row.picking_order_no);
+  return rows.map((row) => row.request_no);
 }
 
 /** 같은 창고에서 이 LOT 을 집을 수 있는 다른 위치(별칭 먼저). */

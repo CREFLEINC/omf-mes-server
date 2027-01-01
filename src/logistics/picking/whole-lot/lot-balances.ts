@@ -26,16 +26,17 @@ export { lockLots, lotBlockReason } from '../../../core/lot/lot-picking-lock';
 
 /**
  * 다른 열린 지시서가 집은 LOT(I-1) — 같은 LOT 을 가리키는 다른 REGISTERED 지시서 줄에 아직 출고되지 않은 집은 양이 있다.
- * 통째 집기는 가용을 0 으로 만들어 「재고 없음」으로만 보이므로 사유(지시서 번호)를 보이려고 명시적으로 본다.
+ * 통째 집기는 가용을 0 으로 만들어 「재고 없음」으로만 보이므로 사유(그 지시서의 번호)를 보이려고 명시적으로 본다.
  */
-export async function pickedElsewhere(tx: Prisma.TransactionClient, lotId: bigint, pickingOrderId: bigint): Promise<string | null> {
-  const [row] = await tx.$queryRaw<{ picking_order_no: string }[]>`
-    SELECT po.picking_order_no FROM logistics.picking_line pl
+export async function pickedElsewhere(tx: Prisma.TransactionClient, lotId: bigint, pickingOrderId: bigint): Promise<{ pickingOrderNo: string; issueRequestNo: string | null } | null> {
+  const [row] = await tx.$queryRaw<{ pickingOrderNo: string; issueRequestNo: string | null }[]>`
+    SELECT po.picking_order_no AS "pickingOrderNo", mir.issue_request_no AS "issueRequestNo" FROM logistics.picking_line pl
       JOIN logistics.picking_order po ON po.picking_order_id = pl.picking_order_id
+      LEFT JOIN logistics.material_issue_request mir ON po.source_document_type_code = 'MATERIAL_ISSUE_REQUEST' AND mir.material_issue_request_id = po.source_document_id
      WHERE pl.lot_id = ${lotId} AND po.status_code = 'REGISTERED' AND po.picking_order_id <> ${pickingOrderId}
        AND pl.picked_qty > ${PICKING_LINE_ISSUED_SQL}
      ORDER BY po.picking_order_id LIMIT 1`;
-  return row?.picking_order_no ?? null;
+  return row ?? null;
 }
 
 /** 지금 이 창고에서 집을 수 있는 LOT(#469) — 품목과 함께. */

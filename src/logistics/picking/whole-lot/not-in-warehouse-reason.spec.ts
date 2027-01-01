@@ -5,7 +5,8 @@ import { notInWarehouseReason } from './not-in-warehouse-reason';
 describe('notInWarehouseReason', () => {
   const query = jest.fn();
   const findFirst = jest.fn();
-  const tx = { $queryRaw: query, goods_issue_line: { findFirst } } as unknown as Prisma.TransactionClient;
+  const findUnique = jest.fn().mockResolvedValue({ issue_request_no: 'M' });
+  const tx = { $queryRaw: query, goods_issue_line: { findFirst }, material_issue_request: { findUnique } } as unknown as Prisma.TransactionClient;
 
   beforeEach(() => {
     query.mockResolvedValue([]);
@@ -18,9 +19,9 @@ describe('notInWarehouseReason', () => {
     expect(findFirst).not.toHaveBeenCalled();
   });
 
-  it('최근 전기 출고 라인에서 피킹 지시 번호를 찾는다', async () => {
-    findFirst.mockResolvedValue({ goods_issue: { goods_issue_no: 'G' }, picking_line: { picking_order: { picking_order_no: 'P' } } });
-    expect(await notInWarehouseReason(tx, 1n, 2n)).toEqual({ whereCode: 'ISSUED', goodsIssueNo: 'G', pickingOrderNo: 'P' });
+  it('최근 전기 출고 라인에서 피킹 지시 번호와 출고 요청 번호를 찾는다', async () => {
+    findFirst.mockResolvedValue({ goods_issue: { goods_issue_no: 'G' }, picking_line: { picking_order: { picking_order_no: 'P', source_document_type_code: 'MATERIAL_ISSUE_REQUEST', source_document_id: 3n } } });
+    expect(await notInWarehouseReason(tx, 1n, 2n)).toEqual({ whereCode: 'ISSUED', goodsIssueNo: 'G', pickingOrderNo: 'P', issueRequestNo: 'M' });
     expect(findFirst).toHaveBeenCalledWith(expect.objectContaining({
       where: { lot_id: 2n, goods_issue: { status_code: 'POSTED' } },
       orderBy: [{ goods_issue: { issued_at: 'desc' } }, { goods_issue_id: 'desc' }, { goods_issue_line_id: 'desc' }],

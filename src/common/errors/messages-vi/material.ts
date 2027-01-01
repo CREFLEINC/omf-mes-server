@@ -9,6 +9,10 @@ export const MATERIAL_VI: Readonly<Record<string, string>> = {
   '아직 생산 창고로 옮기지 않은 자재입니다. 자재 창고에 이동 처리를 요청하세요.':
     'Vật tư này chưa được chuyển đến kho sản xuất. Hãy yêu cầu kho vật tư làm thủ tục chuyển kho.',
   '다른 출고로 피킹한 자재입니다. 다른 자재를 스캔하세요.': 'Vật tư này đã được lấy cho phiếu xuất khác. Hãy quét vật tư khác.',
+  '피킹만 하고 출고하지 않은 자재입니다. PDA에서 출고를 완료한 뒤 다시 스캔하세요.':
+    'Vật tư này mới được lấy hàng, chưa xuất kho. Hãy hoàn tất xuất kho trên PDA rồi quét lại.',
+  '다른 W/O({0})로 출고된 자재입니다. 이 W/O로 출고된 자재를 스캔하거나, 같은 라인에서 이어 쓰려면 먼저 이관하세요.':
+    'Vật tư này đã được xuất kho cho W/O khác ({0}). Hãy quét vật tư đã xuất cho W/O này, hoặc chuyển vật tư trước nếu muốn dùng tiếp trên cùng chuyền.',
   '다른 작업지시에서 이미 쓴 자재입니다. 다른 자재를 스캔하세요.': 'Vật tư này đã được dùng ở lệnh sản xuất khác. Hãy quét vật tư khác.',
   '남은 수량이 없는 자재입니다. 다른 자재를 스캔하세요.': 'Vật tư này không còn số lượng. Hãy quét vật tư khác.',
   '그사이 이 자재의 상태가 바뀌었습니다. 다시 스캔하세요.': 'Trạng thái của vật tư này vừa thay đổi. Hãy quét lại.',

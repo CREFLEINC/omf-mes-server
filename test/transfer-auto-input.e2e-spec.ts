@@ -124,12 +124,12 @@ describe('이관 받은 LOT 자동 투입 (e2e)', () => {
     expect((await inputs(to)).map((row) => [row.lot_id, row.input_qty.toNumber()])).toEqual([[other.lotId, 30]]);
   });
 
-  it('다른 W/O 가 봉지를 스캔해 자동으로 맞바뀐 W/O 도 작업 시작을 취소할 수 있다 — 사람이 넘긴 이관이 있으면 막는다', async () => {
+  it('전에 자동으로 맞바뀐 W/O 도 작업 시작을 취소할 수 있다 — 사람이 넘긴 이관이 있으면 막는다', async () => {
     const { from, to: started, lot } = await pair();
     const taken = await fx.issuedLot(started, 25, AT(0, 10));
     const kept = await fx.issuedLot(started, 25, AT(0, 10));
     const session = await start(started);
-    await fx.wip.consumeOnly(from, taken, 25, AT(1, 30)).expect(201);
+    await fx.autoSwap({ workOrderId: from, lot }, { workOrderId: started, lot: taken }, 25);
     expect(await lotRow(started, taken)).toMatchObject({ transferredOutQty: 25 });
     expect(await lotRow(started, lot)).toMatchObject({ transferredInQty: 25 });
     const cancelStart = () => fx.asPop(fx.http().post(`/api/production/work-sessions/${session}:cancel-start`).set('Idempotency-Key', randomUUID()), pop).send();

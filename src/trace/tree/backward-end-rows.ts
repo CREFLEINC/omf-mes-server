@@ -1,4 +1,5 @@
 import { TraceEdge } from './forward-expand';
+import type { MaterialUnit } from './material-unit';
 import { MaterialFacts, Named, TraceLotNode, TraceTreeLot } from './trace-node-facts';
 
 /** 역방향 최종 LOT 줄(contracts §4 · R-4) — 원자재 LOT × 그것이 투입된 W/O 한 줄. */
@@ -13,6 +14,8 @@ export interface BackwardEndRow {
   consumedQty: number | null;
   uomCode: string;
   basis: string;
+  /** 자재를 묶어 볼 때만 — 그 W/O 에 넣은 LOT 을 센 묶음. */
+  materialUnit?: MaterialUnit;
 }
 
 export interface BackwardSummary {
@@ -65,9 +68,11 @@ export function backwardEndRows(graph: { nodes: readonly { nodeKey: string; kind
       inboundLot: inbound === undefined ? null : { inboundLotNo: inbound.inboundLotNo, receivedDate: inbound.receivedDate, iqcJudgmentCode: inbound.iqcJudgmentCode },
       workOrder: { workOrderNo: order.workOrderNo }, productLots: [...new Set(madeBy.get(edge.from) ?? [])].sort(),
       consumedQty: edge.qty, uomCode: input.uomCode, basis: edge.basis,
+      ...(edge.materialUnit === undefined ? {} : { materialUnit: edge.materialUnit }),
     });
   }
-  endRows.sort((a, b) => a.lot.lotNo.localeCompare(b.lot.lotNo) || a.workOrder.workOrderNo.localeCompare(b.workOrder.workOrderNo));
+  const numberOf = (row: BackwardEndRow) => row.materialUnit?.unitNo ?? row.lot.lotNo;
+  endRows.sort((a, b) => numberOf(a).localeCompare(numberOf(b)) || a.workOrder.workOrderNo.localeCompare(b.workOrder.workOrderNo));
   return {
     endRows,
     summary: {

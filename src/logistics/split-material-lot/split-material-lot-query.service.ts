@@ -84,7 +84,7 @@ export interface SplitMaterialLotView {
   /** 분할을 만든 출고 — 피킹 소포장은 출고 전 null, 출고 뒤엔 그 소포장을 낸 출고. 잔량 줄은 마지막 분할이 소포장이면 null. */
   goodsIssue: { goodsIssueId: number; goodsIssueNo: string; goodsIssueLineId: number; lineNo: number } | null;
   /** 분할이 난 피킹 지시·라인 — 라벨 화면이 피킹 지시로 묶는다(R4). */
-  pickingOrder: { pickingOrderId: number; pickingOrderNo: string; pickingLineId: number; lineNo: number } | null;
+  pickingOrder: { pickingOrderId: number; pickingOrderNo: string; issueRequestNo: string | null; pickingLineId: number; lineNo: number } | null;
   /** 라벨에 크게 찍는 자재창고 위치 — 잔량 줄은 원래 LOT 재고가 남은 자리, 소포장은 출고 전 있는 자리(R4). */
   location: { locationId: number; locationCode: string; aliasName: string | null } | null;
   sourceWarehouse: { warehouseId: number; warehouseCode: string; warehouseName: string };
@@ -106,7 +106,7 @@ export interface SplitLabelRow {
   item_id: bigint; item_code: string; item_name: string; erp_spec: string | null; uom_id: bigint; uom_code: string; label_qty: Prisma.Decimal; label_qty_changed: boolean;
   parent_lot_id: bigint | null; parent_lot_no: string | null; split_at: Date;
   goods_issue_id: bigint | null; goods_issue_no: string | null; goods_issue_line_id: bigint | null; line_no: number | null;
-  picking_order_id: bigint | null; picking_order_no: string | null; picking_line_id: bigint | null; picking_line_no: number | null;
+  picking_order_id: bigint | null; picking_order_no: string | null; issue_request_no: string | null; picking_line_id: bigint | null; picking_line_no: number | null;
   label_location_id: bigint | null; label_location_code: string | null; label_location_alias: string | null;
   source_warehouse_id: bigint; source_warehouse_code: string; source_warehouse_name: string;
   warehouse_code: string | null; location_code: string | null; location_system_role_code: LocationSystemRole | null;
@@ -185,7 +185,7 @@ function view(row: SplitLabelRow, supplier: LotSupplier | null, demand: DemandWo
       goodsIssueLineId: Number(row.goods_issue_line_id), lineNo: row.line_no,
     },
     pickingOrder: row.picking_order_id === null || row.picking_order_no === null || row.picking_line_id === null || row.picking_line_no === null ? null : {
-      pickingOrderId: Number(row.picking_order_id), pickingOrderNo: row.picking_order_no,
+      pickingOrderId: Number(row.picking_order_id), pickingOrderNo: row.picking_order_no, issueRequestNo: row.issue_request_no,
       pickingLineId: Number(row.picking_line_id), lineNo: row.picking_line_no,
     },
     location: row.label_location_id === null || row.label_location_code === null ? null : {
@@ -309,7 +309,7 @@ export function splitLabelRowsSql(plantId: bigint, warehouseIds: readonly bigint
            gi.goods_issue_id, gi.goods_issue_no, gil.goods_issue_line_id, gil.line_no,
            -- 「찍음」 기간은 출고일 — 출고 전 소포장은 나눈 날로 본다.
            COALESCE(gi.issued_at, CASE l.row_kind WHEN 'SPLIT' THEN l.own_split_at ELSE l.child_split_at END) AS issued_at,
-           po.picking_order_id, po.picking_order_no, pl.picking_line_id, pl.line_no AS picking_line_no,
+           po.picking_order_id, po.picking_order_no, mir.issue_request_no, pl.picking_line_id, pl.line_no AS picking_line_no,
            lloc.location_id AS label_location_id, lloc.location_code AS label_location_code, lloc.alias_name AS label_location_alias,
            sw.warehouse_id AS source_warehouse_id, sw.warehouse_code AS source_warehouse_code, sw.warehouse_name AS source_warehouse_name,
            CASE l.row_kind WHEN 'SPLIT' THEN w.warehouse_code END AS warehouse_code,
@@ -345,6 +345,7 @@ export function splitLabelRowsSql(plantId: bigint, warehouseIds: readonly bigint
          WHERE x.picking_line_id = CASE WHEN k.src = ${PICKING_SPLIT_SOURCE} THEN k.src_id ELSE gil.picking_line_id END OFFSET 0
       ) pl ON true
       LEFT JOIN logistics.picking_order po ON po.picking_order_id = pl.picking_order_id
+      LEFT JOIN logistics.material_issue_request mir ON po.source_document_type_code = 'MATERIAL_ISSUE_REQUEST' AND mir.material_issue_request_id = po.source_document_id
       -- 닫힌 피킹이 지운 라인의 소포장(선반 재고 · 사용자 결정 2026-12-21)은 재고가 있는 창고로 본다.
       JOIN mdm.warehouse sw ON sw.warehouse_id = COALESCE(gi.source_warehouse_id, po.warehouse_id,
         (SELECT b.warehouse_id FROM inventory.inventory_balance b WHERE b.lot_id = l.lot_id ORDER BY b.on_hand_qty DESC, b.inventory_balance_id DESC LIMIT 1))

@@ -51,6 +51,8 @@ export interface FollowGraphOptions<N extends { key: string }, E extends StepEdg
   expand: (frontier: string[]) => Promise<GraphStep<N, E>>;
   maxDepth?: number;
   lotCap?: number;
+  /** 상한에 견줄 LOT 수 — 여러 LOT 을 하나로 묶어 보는 호출자가 준다. 없으면 LOT 마다 하나다. */
+  countLots?: (keys: Iterable<string>) => number;
 }
 
 const edgeId = (edge: StepEdge): string => `${edge.from}|${edge.to}|${edge.kind}`;
@@ -60,6 +62,7 @@ export async function followGraph<N extends { key: string }, E extends StepEdge>
 ): Promise<TraceGraphResult<N, E>> {
   const maxDepth = options.maxDepth ?? TRACE_MAX_DEPTH;
   const lotCap = options.lotCap ?? TRACE_LOT_CAP;
+  const countLots = options.countLots ?? (() => depthOf.size);
   const nodes = new Map<string, N>();
   const edges: E[] = [];
   const seenEdges = new Set<string>();
@@ -86,7 +89,7 @@ export async function followGraph<N extends { key: string }, E extends StepEdge>
       next.push(lot);
     }
     frontier = next;
-    if (depthOf.size > lotCap) {
+    if (countLots(depthOf.keys()) > lotCap) {
       exceeded = true;
       break;
     }
@@ -96,7 +99,7 @@ export async function followGraph<N extends { key: string }, E extends StepEdge>
     nodes,
     edges,
     depthOf,
-    limit: { exceeded, maxDepthReached: !exceeded && frontier.length > 0, lotCount: depthOf.size, lotCap },
+    limit: { exceeded, maxDepthReached: !exceeded && frontier.length > 0, lotCount: countLots(depthOf.keys()), lotCap },
   };
 }
 
