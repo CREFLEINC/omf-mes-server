@@ -122,6 +122,14 @@ describe('LOT 추적 그래프 따라가기 (피처 015 · omf-all-around#355)',
     expect(exact.limit).toMatchObject({ exceeded: false, lotCount: 5000 });
   });
 
+  it('countLots 를 주면 상한을 그 수로 센다 — 묶음 하나의 봉지 6,000개는 넘지 않는다', async () => {
+    const bags = Array.from({ length: 6000 }, (_, i): [string | null, string] => [null, `L:B${i}`]);
+    const { expand } = fakeExpand({ 'L:A': bags });
+    const graph = await followGraph({ roots: ['L:A'], expand, countLots: (keys) => new Set([...keys].map((key) => key.slice(0, 3))).size });
+    expect(graph.limit).toMatchObject({ exceeded: false, lotCount: 2 });
+    expect(graph.depthOf.size).toBe(6001);
+  });
+
   it('US4-1 기준 여럿 — 한 번 따라가고 기준마다 닿는 항목을 구한다(겹치는 LOT 도 각 기준에 든다)', async () => {
     const { expand, calls } = fakeExpand({
       'L:A': [['W:1', 'L:P']],
