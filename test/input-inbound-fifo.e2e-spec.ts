@@ -70,8 +70,8 @@ describe('투입 선입선출 안내 (e2e)', () => {
     // 하노이 12-02 06:30 = UTC 12-01 23:30.
     const [early, sameDay, late] = [await bag('2026-12-01T23:30:00Z'), await bag('2026-12-02T03:00:00Z'), await bag('2026-12-05T03:00:00Z')];
     await fx.issue(early.lotId, 30, mine, AT);
-    await fx.stock(sameDay.lotId, 20);
-    await fx.stock(late.lotId, 40);
+    await fx.issue(sameDay.lotId, 20, mine, AT);
+    await fx.issue(late.lotId, 40, mine, AT);
 
     expect(await groups()).toEqual([
       expect.objectContaining({ itemId: Number(fx.itemA), receivedDate: '2026-12-02', remainingQty: 50, lotCount: 2 }),
@@ -80,10 +80,7 @@ describe('투입 선입선출 안내 (e2e)', () => {
     expect((await groups())[0]).not.toHaveProperty('inboundLotNo');
     expect(await check(late)).toEqual({ accepted: true, remainingQty: 40, uomCode: expect.any(String) as string, earlierStock: { receivedDate: '2026-12-02', remainingQty: 50, uomCode: expect.any(String) as string } });
     expect(await check(sameDay)).not.toHaveProperty('earlierStock');
-    // 투입 수량을 미리 채울 양 — 이 W/O 가 가진 봉지 · 다른 W/O 에서 가져올 봉지.
     expect(await check(early)).toMatchObject({ remainingQty: 30 });
-    const other = (await fx.released('x_10', 100, 1)).workOrderId;
-    expect(await check(await fx.issuedLot(other, 25, AT))).toMatchObject({ accepted: true, remainingQty: 25 });
 
     // 막지 않는다. 투입한 봉지는 남은 자재에서 빠진다.
     await fx.wip.consumeOnly(mine, early, 30, AT).expect(201);
@@ -97,7 +94,7 @@ describe('투입 선입선출 안내 (e2e)', () => {
     const parent = await bag('2026-12-05T03:00:00Z', { inbound_lot_id: older.id });
     const piece = await bag('2026-12-06T03:00:00Z', { parent_lot_id: parent.lotId });
     const other = await bag('2026-12-01T03:00:00Z', { inbound_lot_id: newer.id });
-    for (const lot of [parent, piece, other]) await fx.stock(lot.lotId, 10);
+    for (const lot of [parent, piece, other]) await fx.issue(lot.lotId, 10, mine, AT);
 
     expect((await groups()).map((row) => [row.inboundLotNo, row.receivedDate, row.remainingQty, row.lotCount])).toEqual([
       [older.no, '2026-11-10', 20, 2], [newer.no, '2026-11-20', 10, 1],
@@ -109,7 +106,8 @@ describe('투입 선입선출 안내 (e2e)', () => {
   it('생산 창고에 있는 생산 LOT 은 세지 않는다 — 스캔하면 거절되는 LOT 이다', async () => {
     const [material, produced] = [await bag('2026-12-05T03:00:00Z'), await bag('2026-12-01T03:00:00Z')];
     await prisma.lot.update({ where: { lot_id: produced.lotId }, data: { lot_type_code: 'PRODUCTION' } });
-    for (const lot of [material, produced]) await fx.stock(lot.lotId, 10);
+    await fx.issue(material.lotId, 10, mine, AT);
+    await fx.stock(produced.lotId, 10);
     expect(await check(produced)).toMatchObject({ accepted: false });
     expect(await groups()).toEqual([expect.objectContaining({ receivedDate: '2026-12-05', remainingQty: 10, lotCount: 1 })]);
     expect(await check(material)).not.toHaveProperty('earlierStock');
@@ -121,7 +119,7 @@ describe('투입 선입선출 안내 (e2e)', () => {
     try {
       const longer = await bag('2026-12-01T03:00:00Z', { expiry_date: new Date('2027-12-01') });
       const sooner = await bag('2026-12-05T03:00:00Z', { expiry_date: new Date('2027-01-31') });
-      for (const lot of [longer, sooner]) await fx.stock(lot.lotId, 10);
+      for (const lot of [longer, sooner]) await fx.issue(lot.lotId, 10, mine, AT);
       expect((await groups()).map((row) => row.expiryDate)).toEqual(['2027-01-31', '2027-12-01']);
       expect((await check(longer)).earlierStock).toMatchObject({ receivedDate: '2026-12-05', expiryDate: '2027-01-31' });
       expect(await check(sooner)).not.toHaveProperty('earlierStock');

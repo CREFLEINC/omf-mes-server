@@ -293,9 +293,8 @@ export class WorkOrderController {
     @Query('lotId', ParseIntPipe) lotId: number,
     @Headers('accept-language') acceptLanguage?: string,
   ): Promise<InputCheckResult> {
-    // PDA 가 부르면 등록과 같은 PDA 조건(작업 중인 W/O · 지정 창고의 봉지)까지 본다(사용자 결정 2026-12-26).
-    const terminal = currentTerminal(request);
-    const mobile = terminal?.terminalTypeCode === 'MOBILE' ? { warehouseIds: terminal.assignedWarehouseIds ?? [] } : undefined;
+    // PDA 가 부르면 등록과 같은 PDA 조건(작업 중인 W/O)까지 본다(사용자 결정 2026-12-26).
+    const mobile = currentTerminal(request)?.terminalTypeCode === 'MOBILE';
     return checkInput(this.prisma, BigInt(workOrderId), BigInt(lotId), messageLocale(acceptLanguage), mobile);
   }
 

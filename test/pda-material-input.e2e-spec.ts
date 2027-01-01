@@ -1,6 +1,6 @@
 /**
  * PDA 생산 자재 투입(사용자 결정 2026-12-26) — 지금 작업 창고가 생산 창고인 PDA 가 공정 배정 없이 단말 공장의 진행 중 W/O 에 투입한다.
- * PDA 에만 거는 조건은 둘이다: 작업 중인(열린 세션이 있는) W/O 에만 투입하고, 출고하지 않은 봉지는 그 PDA 에 지정된 창고의 것만 대신 출고한다.
+ * PDA 에만 거는 조건은 하나다: 작업 중인(열린 세션이 있는) W/O 에만 투입한다.
  */
 import { INestApplication } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
@@ -12,7 +12,8 @@ import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { MOBILE_INPUT_WAREHOUSE_MESSAGE } from '../src/auth/terminal-mobile-input-scope';
 import { PrismaService } from '../src/prisma/prisma.service';
-import { MOBILE_NOT_STARTED_MESSAGE, MOBILE_OTHER_WAREHOUSE_MESSAGE } from '../src/production/material-consumption/input-judgment';
+import { MOBILE_NOT_STARTED_MESSAGE } from '../src/production/material-consumption/input-judgment';
+import { BAG_MESSAGES } from '../src/production/material-consumption/issued-bag';
 import { FinalCloseFixture, PopTerminal } from './support/final-close-fixture';
 import { contractValidator } from './support/wip-lot-fixture';
 
@@ -284,27 +285,14 @@ describe('PDA 생산 자재 투입 (e2e)', () => {
       await popInput(workOrderId, lot, 30).expect(201);
     });
 
-    it('지정 창고 두 곳 중 작업 창고가 아닌 곳에 있는 출고 안 된 봉지를 PDA 가 스캔하면 그 창고에서 출고된다', async () => {
+    it('출고하지 않은 생산 창고 봉지는 지정된 창고의 것이어도 거절하고 재고가 움직이지 않는다', async () => {
       const workOrderId = await workOrder();
       const bag = await stocked(30, h.locationId);
+      const refusal = { field: 'lotId', code: 'INVALID', message: BAG_MESSAGES.NOT_ISSUED };
 
-      expect(await check(pdaBoth, workOrderId, bag)).toMatchObject({ accepted: true, remainingQty: 30 });
-      const consumptionId = BigInt((await input(pdaBoth, workOrderId, bag, 30).expect(201)).body.materialConsumptionId as number);
-      expect(await fx.onHand(bag.lotId)).toBe(0);
-      expect(await prisma.goods_issue.findFirstOrThrow({ where: { auto_consumption_id: consumptionId } })).toMatchObject({ source_warehouse_id: h.warehouseId });
-    });
-
-    it('지정되지 않은 생산 창고의 출고 안 된 봉지는 400 이고 재고가 움직이지 않는다 · POP 은 그 봉지를 받는다', async () => {
-      const workOrderId = await workOrder();
-      const bag = await stocked(30, h.locationId);
-      const refusal = { field: 'lotId', code: 'INVALID', message: MOBILE_OTHER_WAREHOUSE_MESSAGE };
-
-      expect(await check(pdaG, workOrderId, bag)).toEqual({ accepted: false, ...refusal });
-      expect((await input(pdaG, workOrderId, bag, 30).expect(400)).body.errors).toEqual([expect.objectContaining(refusal)]);
+      expect(await check(pdaBoth, workOrderId, bag)).toEqual({ accepted: false, ...refusal });
+      expect((await input(pdaBoth, workOrderId, bag, 30).expect(400)).body.errors).toEqual([expect.objectContaining(refusal)]);
       expect([await fx.onHand(bag.lotId), await inputsOf(workOrderId)]).toEqual([30, 0]);
-
-      await popInput(workOrderId, bag, 30).expect(201);
-      expect(await fx.onHand(bag.lotId)).toBe(0);
     });
 
     it('이 W/O 로 이미 출고된 봉지는 PDA 에 지정되지 않은 창고에서 나왔어도 투입한다', async () => {

@@ -4,7 +4,7 @@ import { PRODUCTION_WAREHOUSE } from '../../core/material-issue/production-wareh
 import { PICKABLE_BALANCE } from '../../core/picking';
 import { usableQty } from '../work-order/close-adjustment/close-adjustment-rules';
 import { IssuedLotFacts, loadIssuedLots } from '../work-order/issued-lots';
-import { isUnusedBag } from './bag-takeover';
+import { isUnusedBag } from './issued-bag';
 import { MATERIAL_LOT_TYPE } from './input-judgment';
 
 /**
