@@ -7635,7 +7635,7 @@
           },
           "inboundGroups": {
            "type": "array",
-           "description": "입하 묶음별 남은 자재(사용자 결정 2026-12-23) — POP 투입 화면이 봉지 번호 대신 보인다. 이 W/O 가 가진 안 쓴 LOT 과 같은 공장 생산 창고의 정상·가용 재고를 입하 LOT 으로 묶는다(분할 LOT 은 원래 입하 LOT · 직접 등록한 재고는 등록일). 품목은 W/O 소요 순이고, 품목 안에서는 먼저 쓸 순서다(입하일 순 · 유효기한 관리 품목은 유효기한이 먼저). 없으면 []",
+           "description": "입하 묶음별 남은 자재(사용자 결정 2026-12-23) — POP 투입 화면이 봉지 번호 대신 보인다. 이 W/O 가 가진 안 쓴 LOT 을 입하 LOT 으로 묶는다 — 출고하지 않은 생산 창고 재고는 세지 않는다(사용자 결정 2027-01-01)(분할 LOT 은 원래 입하 LOT · 직접 등록한 재고는 등록일). 품목은 W/O 소요 순이고, 품목 안에서는 먼저 쓸 순서다(입하일 순 · 유효기한 관리 품목은 유효기한이 먼저). 없으면 []",
            "items": {
             "$ref": "#/components/schemas/InboundGroupRow"
            }
@@ -11163,7 +11163,7 @@
    },
    "InputCheckResult": {
     "type": "object",
-    "description": "투입 미리 판정 결과. accepted 가 false 일 때만 code·field·message 가 있다. earlierStock 은 accepted 가 true 인 자재 LOT 에서, 스캔한 LOT 보다 먼저 쓸 입하 묶음이 남아 있을 때만 있다 — 막지 않고 안내만 한다(사용자 결정 2026-12-23).",
+    "description": "투입 미리 판정 결과. accepted 가 false 일 때만 code·field·message 가 있다. earlierStock 은 accepted 가 true 인 자재 LOT 에서, 이 W/O 가 가진 자재 가운데 스캔한 LOT 보다 먼저 쓸 입하 묶음이 남아 있을 때만 있다 — 막지 않고 안내만 한다(사용자 결정 2026-12-23).",
     "required": [
      "accepted"
     ],

@@ -103,14 +103,13 @@ describe('투입 선입선출 안내 (e2e)', () => {
     expect(await check(piece)).not.toHaveProperty('earlierStock');
   });
 
-  it('생산 창고에 있는 생산 LOT 은 세지 않는다 — 스캔하면 거절되는 LOT 이다', async () => {
-    const [material, produced] = [await bag('2026-12-05T03:00:00Z'), await bag('2026-12-01T03:00:00Z')];
-    await prisma.lot.update({ where: { lot_id: produced.lotId }, data: { lot_type_code: 'PRODUCTION' } });
-    await fx.issue(material.lotId, 10, mine, AT);
-    await fx.stock(produced.lotId, 10);
-    expect(await check(produced)).toMatchObject({ accepted: false });
+  it('출고하지 않은 생산 창고 재고는 더 일찍 들어왔어도 세지 않는다 — 스캔하면 거절되는 봉지다', async () => {
+    const [mineBag, inStock] = [await bag('2026-12-05T03:00:00Z'), await bag('2026-12-01T03:00:00Z')];
+    await fx.issue(mineBag.lotId, 10, mine, AT);
+    await fx.stock(inStock.lotId, 10);
+    expect(await check(inStock)).toMatchObject({ accepted: false });
     expect(await groups()).toEqual([expect.objectContaining({ receivedDate: '2026-12-05', remainingQty: 10, lotCount: 1 })]);
-    expect(await check(material)).not.toHaveProperty('earlierStock');
+    expect(await check(mineBag)).not.toHaveProperty('earlierStock');
   });
 
   it('유효기한 관리 품목은 유효기한이 이른 묶음이 먼저다', async () => {

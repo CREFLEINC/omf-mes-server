@@ -1,15 +1,12 @@
 import { Prisma } from '@prisma/client';
 
-import { PRODUCTION_WAREHOUSE } from '../../core/material-issue/production-warehouse';
-import { PICKABLE_BALANCE } from '../../core/picking';
 import { usableQty } from '../work-order/close-adjustment/close-adjustment-rules';
 import { IssuedLotFacts, loadIssuedLots } from '../work-order/issued-lots';
 import { isUnusedBag } from './issued-bag';
-import { MATERIAL_LOT_TYPE } from './input-judgment';
 
 /**
  * 투입 선입선출 안내(사용자 결정 2026-12-23) — 봉지가 아니라 입하 LOT 묶음으로 본다. 막지 않고 알리기만 한다.
- * 세는 재고는 이 W/O 가 가진 안 쓴 봉지와 같은 공장 생산 창고의 정상 · 가용 재고다.
+ * 세는 것은 이 W/O 가 가진 안 쓴 봉지다 — 생산 창고 재고는 출고하기 전에는 투입하지 못한다(사용자 결정 2027-01-01).
  */
 type Db = Prisma.TransactionClient;
 const FEFO = 'FEFO';
@@ -64,23 +61,7 @@ function compare(a: Pick<Origin, 'expiryDate' | 'receivedDate'>, b: Pick<Origin,
 export async function inboundGroups(db: Db, issued: IssuedLotFacts, itemIds: readonly bigint[]): Promise<InboundGroupRow[]> {
   const items = [...new Set(itemIds)];
   if (items.length === 0) return [];
-  const { production_plan: plan } = await db.work_order.findUniqueOrThrow({
-    where: { work_order_id: issued.workOrderId }, select: { production_plan: { select: { production_order: { select: { plant_id: true } } } } },
-  });
-  const qtyOf = new Map<bigint, Prisma.Decimal>();
-  const add = (lotId: bigint, qty: Prisma.Decimal) => qtyOf.set(lotId, (qtyOf.get(lotId) ?? new Prisma.Decimal(0)).plus(qty));
-  for (const lot of issued.lots) if (items.includes(lot.itemId) && isUnusedBag(lot)) add(lot.lotId, usableQty(lot.tally));
-  if (plan !== null) {
-    const stock = await db.inventory_balance.findMany({
-      where: {
-        // 창고에 있는 반제품 생산 LOT 은 투입이 거절한다 — 투입할 수 있는 자재 LOT 만 센다.
-        ...PICKABLE_BALANCE, item_id: { in: items }, lot: { lot_type_code: MATERIAL_LOT_TYPE },
-        warehouse: { warehouse_type_code: PRODUCTION_WAREHOUSE, is_active: true, plant_id: plan.production_order.plant_id },
-      },
-      select: { lot_id: true, available_qty: true },
-    });
-    for (const row of stock) if (row.lot_id !== null && row.available_qty !== null) add(row.lot_id, row.available_qty);
-  }
+  const qtyOf = new Map(issued.lots.filter((lot) => items.includes(lot.itemId) && isUnusedBag(lot)).map((lot) => [lot.lotId, usableQty(lot.tally)]));
   const origins = await originsOf(db, [...qtyOf.keys()]);
   const groups = new Map<string, Origin & { qty: Prisma.Decimal; lotCount: number }>();
   for (const [lotId, qty] of qtyOf) {
