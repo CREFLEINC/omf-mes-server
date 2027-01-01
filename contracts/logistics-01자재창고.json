@@ -22119,6 +22119,145 @@
    }
   },
   "/inventory/stock-shortages": {
+   "get": {
+    "x-screens": [
+     "W-01-07"
+    ],
+    "tags": [
+     "inventory"
+    ],
+    "summary": "실재고 부족 기록 목록",
+    "description": "PDA 에서 적은 실재고 부족을 LOT 마다 한 줄로 보인다. 최근 것부터다. 조정하거나 취소할 것은 statusCode=OPEN 이다. 근거: PDA 실재고 부족(사용자 승인 2027-01-01)",
+    "parameters": [
+     {
+      "name": "plantId",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      },
+      "description": "공장"
+     },
+     {
+      "name": "warehouseId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      }
+     },
+     {
+      "name": "locationId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      }
+     },
+     {
+      "name": "itemId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      }
+     },
+     {
+      "name": "lotId",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "format": "int64"
+      }
+     },
+     {
+      "name": "statusCode",
+      "in": "query",
+      "schema": {
+       "$ref": "#/components/schemas/StockShortageStatusCode"
+      }
+     },
+     {
+      "name": "page",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "default": 1
+      }
+     },
+     {
+      "name": "size",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "default": 50
+      }
+     }
+    ],
+    "security": [
+     {
+      "omfSession": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "목록",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "items",
+          "page"
+         ],
+         "properties": {
+          "items": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/StockShortageLine"
+           }
+          },
+          "page": {
+           "$ref": "#/components/schemas/PageMeta"
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "검증 실패",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "로그인이 필요하다",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "권한 없음 — W-01-07",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    }
+   },
    "post": {
     "x-screens": [
      "M-01-08"
@@ -30302,6 +30441,143 @@
      "releasedQty": {
       "type": "number",
       "description": "다시 집을 수 있게 된 수량"
+     }
+    }
+   },
+   "StockShortageStatusCode": {
+    "type": "string",
+    "enum": [
+     "OPEN",
+     "CANCELLED",
+     "ADJUSTED"
+    ],
+    "description": "OPEN 묶임 · CANCELLED 취소함 · ADJUSTED 재고 조정이 반영되며 풀림"
+   },
+   "StockShortageLine": {
+    "type": "object",
+    "required": [
+     "stockShortageLineId",
+     "stockShortageId",
+     "warehouseId",
+     "warehouseName",
+     "locationId",
+     "locationCode",
+     "locationAliasName",
+     "itemId",
+     "itemCode",
+     "itemName",
+     "lotId",
+     "lotNo",
+     "qty",
+     "uomId",
+     "reasonCode",
+     "statusCode",
+     "pickingOrderNo",
+     "workerNo",
+     "workerName",
+     "createdAt",
+     "releasedAt",
+     "inventoryAdjustmentId",
+     "inventoryAdjustmentNo"
+    ],
+    "properties": {
+     "stockShortageLineId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "stockShortageId": {
+      "type": "integer",
+      "format": "int64",
+      "description": "PDA 에서 한 번 적은 기록 — LOT 이 여럿이면 여러 줄이 같은 값이다"
+     },
+     "warehouseId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "warehouseName": {
+      "type": "string"
+     },
+     "locationId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "locationCode": {
+      "type": "string"
+     },
+     "locationAliasName": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "itemId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "itemCode": {
+      "type": "string"
+     },
+     "itemName": {
+      "type": "string"
+     },
+     "lotId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "lotNo": {
+      "type": "string"
+     },
+     "qty": {
+      "type": "number"
+     },
+     "uomId": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "reasonCode": {
+      "$ref": "#/components/schemas/StockShortageReasonCode"
+     },
+     "statusCode": {
+      "$ref": "#/components/schemas/StockShortageStatusCode"
+     },
+     "pickingOrderNo": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "workerNo": {
+      "type": "string",
+      "description": "적은 작업자 사번"
+     },
+     "workerName": {
+      "type": "string"
+     },
+     "createdAt": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "releasedAt": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time",
+      "description": "취소하거나 조정으로 풀린 시각"
+     },
+     "inventoryAdjustmentId": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "format": "int64"
+     },
+     "inventoryAdjustmentNo": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "이 기록을 푼 재고 조정. ADJUSTED 일 때만 있다"
      }
     }
    },
