@@ -20100,7 +20100,7 @@
      "logistics"
     ],
     "summary": "품목 단위 LOT 집기",
-    "description": "품목 단위 지시서(itemLevel)에서 LOT 을 스캔해 수량만큼 집는다. 지시서에는 품목과 남은 수량만 있고 LOT 은 정해져 있지 않다 — 이 창고의 같은 품목 LOT 이면 어느 것이든 집는다. 나중에 입고된 LOT 도 같은 지시서에서 집는다. 피킹 줄은 (LOT, 위치)마다 하나이고, 같은 LOT 을 다시 찍으면 그 줄의 집은 양이 늘어난다. 자재 LOT 은 :pick 과 같이 새 LOT 으로 나누어 집는다(lines[].pickedLots). 재고가 모자라 뒤 순서로 안내된 지시서라도 LOT 을 찍으면 막지 않는다. 출고는 POST /logistics/goods-issues, 빼기는 :unpick-lots 를 쓴다. 근거: 품목 단위 피킹 2단계 · 재고 없는 요청(사용자 결정 2026-12-26)",
+    "description": "품목 단위 지시서(itemLevel)에서 LOT 을 스캔해 수량만큼 집는다. 지시서에는 품목과 남은 수량만 있고 LOT 은 정해져 있지 않다 — 이 창고의 같은 품목 LOT 이면 어느 것이든 집는다. 나중에 입고된 LOT 도 같은 지시서에서 집는다. 피킹 줄은 (LOT, 위치)마다 하나이고, 같은 LOT 을 다시 찍으면 그 줄의 집은 양이 늘어난다. 자재 LOT 은 :pick 과 같이 새 LOT 으로 나누어 집는다(lines[].pickedLots). 대차로 나르는 자재는 출고 전 대차의 빈자리부터 채우고, 덜 찬 대차가 둘 이상이면 덜 실린 대차에서 꺼내 앞 대차를 채워 하나만 남긴다 — 17 · 6 이면 18 · 5 다(사용자 승인 2027-01-01). 번호가 바뀐 대차는 changedCarts 에 있다. 재고가 모자라 뒤 순서로 안내된 지시서라도 LOT 을 찍으면 막지 않는다. 출고는 POST /logistics/goods-issues, 빼기는 :unpick-lots 를 쓴다. 근거: 품목 단위 피킹 2단계 · 재고 없는 요청(사용자 결정 2026-12-26)",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -35303,7 +35303,7 @@
     "properties": {
      "changedCarts": {
       "type": "array",
-      "description": ":pick-item 응답에만 있다 — 이번에 실은 것이 바뀌어 번호가 바뀐 대차. 라벨을 찍은 대차에 이어 실으면 그 라벨은 못 쓰게 되고(voidReasonCode=RELOADED) 실은 것은 새 번호의 대차로 옮겨진다 — 옛 라벨을 떼고 새 라벨을 붙인다. 없으면 빈 배열. 근거: 사용자 승인 2027-01-01(대차 이어 채우기)",
+      "description": ":pick-item 응답에만 있다 — 이번에 실은 것이 바뀌어 번호가 바뀐 대차. 라벨을 찍은 대차에 이어 실으면 그 라벨은 못 쓰게 되고(voidReasonCode=RELOADED) 실은 것은 새 번호의 대차로 옮겨진다 — 옛 라벨을 떼고 새 라벨을 붙인다. qty 가 0 이면 실은 것이 모두 앞 대차로 옮겨 가 붙일 라벨이 없다. 없으면 빈 배열. 근거: 사용자 승인 2027-01-01(대차 이어 채우기)",
       "items": {
        "type": "object",
        "required": [
