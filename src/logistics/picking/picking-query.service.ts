@@ -209,7 +209,7 @@ async function orderMeta(
   db: Prisma.TransactionClient, rows: readonly PickingOrderRow[], demand: DemandWorkOrders, stock?: ItemLevelStock,
 ): Promise<(row: PickingOrderRow) => OrderMeta> {
   const requestIds = requestIdsOf(rows);
-  const [warehouses, requests, picked, empty, pickedItems, receipts, waitingLots] = await Promise.all([
+  const [warehouses, requests, picked, empty, doneItems, receipts, waitingLots] = await Promise.all([
     db.warehouse.findMany({
       where: { warehouse_id: { in: [...new Set(rows.map((row) => row.warehouse_id))] } },
       select: { warehouse_id: true, warehouse_name: true },
@@ -260,7 +260,8 @@ async function orderMeta(
       itemCount: new Set(request?.material_issue_request_line.map((line) => line.item_id) ?? []).size,
       pickedLotCount: new Set(picked.filter((line) => line.picking_order_id === row.picking_order_id).map((line) => line.lot_id)).size,
       waitingLotCount: waitingLots.get(row.picking_order_id) ?? 0,
-      pickedItemCount: pickedItems.get(row.picking_order_id) ?? 0,
+      pickedItemCount: doneItems.get(row.picking_order_id)?.picked ?? 0,
+      issuedItemCount: doneItems.get(row.picking_order_id)?.issued ?? 0,
       stockAvailable: !empty.has(row.picking_order_id),
       issueRequestNo: request?.issue_request_no ?? null,
       requestedAt: request?.created_at.toISOString() ?? null,

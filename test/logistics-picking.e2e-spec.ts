@@ -282,6 +282,60 @@ describe('피킹 지시 조회 2건 — 목록 · 상세 (e2e)', () => {
       expect(await counted(first)).toEqual({ itemCount: 3, pickedItemCount: 2 });
     });
 
+    /** 지시서의 한 품목에서 나간 출고 한 건. */
+    async function issueOf(pickingOrderId: number, key: string, qty: number): Promise<bigint> {
+      const line = await prisma.picking_line.findFirstOrThrow({ where: { picking_order_id: pickingOrderId, item_id: items[key] } });
+      seq += 1;
+      const issue = await prisma.goods_issue.create({
+        data: {
+          goods_issue_no: `${PREFIX}-GI-${seq}`, issue_type_code: 'PRODUCTION', source_document_type_code: 'PICKING_ORDER',
+          source_document_id: pickingOrderId, source_warehouse_id: warehouseId, issued_at: AT, status_code: 'POSTED',
+          goods_issue_line: {
+            create: { line_no: 1, picking_line_id: line.picking_line_id, item_id: items[key], lot_id: lotId, issue_qty: qty, uom_id: uomId, source_location_id: locationId },
+          },
+        },
+      });
+      return issue.goods_issue_id;
+    }
+
+    async function issuedCount(pickingOrderId: number): Promise<number[]> {
+      const detail = await request(app.getHttpServer()).get(`/api/logistics/picking-orders/${pickingOrderId}`).set('Cookie', cookie).expect(200);
+      const { issuedItemCount, pickedItemCount, itemCount } = detail.body.pickingOrder;
+      const list = await request(app.getHttpServer()).get(`/api/logistics/picking-orders?warehouseId=${warehouseId}&size=100`).set('Cookie', cookie).expect(200);
+      expect(list.body.items.find((row: { pickingOrderId: number }) => row.pickingOrderId === pickingOrderId).issuedItemCount).toBe(issuedItemCount);
+      return [issuedItemCount, pickedItemCount, itemCount];
+    }
+
+    it('맡은 양을 다 출고한 품목만 세고, 일부만 출고한 품목은 세지 않는다 — 나머지를 더 집어도 전체 품목 수는 그대로다(client#3463)', async () => {
+      const { requestId, lineOf } = await requestOf('ISS1', [['A', 10], ['B', 5], ['C', 7]]);
+      const order = await orderOf(requestId, [['A', lineOf.A, 10], ['B', lineOf.B, 2], ['C', lineOf.C, 7]]);
+      expect(await issuedCount(order)).toEqual([0, 2, 3]);
+      await issueOf(order, 'A', 10);
+      await issueOf(order, 'C', 4);
+      expect(await issuedCount(order)).toEqual([1, 2, 3]);
+
+      // B 는 집은 2 를 다 냈지만 요청은 5 다. 나머지 3 을 더 집고 마저 내야 센다.
+      await issueOf(order, 'B', 2);
+      expect(await issuedCount(order)).toEqual([1, 2, 3]);
+      await prisma.picking_line.updateMany({ where: { picking_order_id: order, item_id: items.B }, data: { planned_qty: 5, picked_qty: 5 } });
+      expect(await issuedCount(order)).toEqual([1, 3, 3]);
+      await issueOf(order, 'B', 3);
+      expect(await issuedCount(order)).toEqual([2, 3, 3]);
+    });
+
+    it('취소 요청 중인 출고는 나간 것으로 세고, 취소가 끝나면 뺀다(client#3463)', async () => {
+      const { requestId, lineOf } = await requestOf('ISS2', [['A', 10]]);
+      const order = await orderOf(requestId, [['A', lineOf.A, 10]]);
+      const issueId = await issueOf(order, 'A', 10);
+      await stock(await makeLot('2027-03-01'));
+      const ledger = await prisma.inventory_transaction_line.findFirstOrThrow({ orderBy: { inventory_transaction_line_id: 'desc' } });
+      await prisma.goods_issue_line.updateMany({ where: { goods_issue_id: issueId }, data: { inventory_transaction_line_id: ledger.inventory_transaction_line_id } });
+      await prisma.goods_issue.update({ where: { goods_issue_id: issueId }, data: { status_code: 'CANCEL_REQUESTED' } });
+      expect(await issuedCount(order)).toEqual([1, 1, 1]);
+      await prisma.goods_issue.update({ where: { goods_issue_id: issueId }, data: { status_code: 'CANCELLED', cancelled_at: new Date(AT) } });
+      expect(await issuedCount(order)).toEqual([0, 1, 1]);
+    });
+
     it('줄 피킹 지시서 상세도 요청 품목을 다 싣는다 — 줄이 없는 품목도 나오고, 집을 LOT 없음은 열린 지시서만 판정한다(P-06-05 · 사용자 결정 2026-12-25)', async () => {
       items.STOCKED = BigInt(itemId);
       await stock(await makeLot('2027-02-01'));
