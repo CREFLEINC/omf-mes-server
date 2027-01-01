@@ -19733,6 +19733,17 @@
        "format": "int64"
       },
       "description": "기준 LOT 하나(아무 종류 — 반제품 포함)"
+     },
+     {
+      "name": "groupBy",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "INBOUND"
+       ]
+      },
+      "description": "INBOUND 면 lotId 가 든 자재 묶음(material-trace-lots 의 groupBy 와 같은 묶음) 전체에서 시작하고, 자재 LOT 을 MATERIAL_UNIT 항목 하나로 묶는다. 묶음 안의 분할 줄은 없고 투입·재고는 합친다. 생산·반제품 LOT 은 그대로다. LOT 상한도 묶음을 하나로 센다. 비우면 묶지 않는다. 근거: 사용자 결정 2027-01-01"
      }
     ],
     "security": [
@@ -19831,6 +19842,17 @@
        "maxLength": 150
       },
       "description": "시리얼로 들어온 줄을 골랐을 때 — 뿌리가 SERIAL 항목이고 조립 기록(부품 시리얼)을 한 단계 보인다"
+     },
+     {
+      "name": "groupBy",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "INBOUND"
+       ]
+      },
+      "description": "INBOUND 면 투입 자재를 묶음(material-trace-lots 의 groupBy 와 같은 묶음)마다 MATERIAL_UNIT 항목 하나로 묶고, endRows 는 묶음 × W/O 한 줄이다(투입량 합). 생산·반제품 LOT 은 그대로다. LOT 상한도 묶음을 하나로 센다. 비우면 묶지 않는다. 근거: 사용자 결정 2027-01-01"
      }
     ],
     "security": [
@@ -44519,9 +44541,10 @@
        "STOCK",
        "SERIAL",
        "COMPONENT_SERIAL",
-       "INBOUND_LOT"
+       "INBOUND_LOT",
+       "MATERIAL_UNIT"
       ],
-      "description": "SPLIT_LOT = 008 부분 출고 분할·013 생산 LOT 분리 자식 · STOCK = 그 LOT 의 창고·위치 재고(on_hand > 0)"
+      "description": "SPLIT_LOT = 008 부분 출고 분할·013 생산 LOT 분리 자식 · STOCK = 그 LOT 의 창고·위치 재고(on_hand > 0) · MATERIAL_UNIT = groupBy=INBOUND 일 때 묶은 자재(nodeKey 머리글자 U) — lot 은 대표 LOT, qty 는 원래 LOT 수량의 합"
      },
      "lot": {
       "$ref": "#/components/schemas/TraceTreeLot"
@@ -44535,6 +44558,10 @@
      },
      "uomCode": {
       "type": "string"
+     },
+     "materialUnit": {
+      "$ref": "#/components/schemas/TraceMaterialUnit",
+      "description": "MATERIAL_UNIT 만. 정방향은 묶음의 LOT 전부, 역방향은 이 계보에서 투입한 LOT 만 센다"
      },
      "material": {
       "type": "object",
@@ -44851,6 +44878,10 @@
        "FINAL_CLOSE_ESTIMATE"
       ],
       "description": "연결 근거 — 투입·생산 이음만 추정(지금 규칙 그대로), 나머지는 RECORDED. 화면은 보이지 않고 내보낸 파일 근거 열에만 쓴다 FINAL_CLOSE_ESTIMATE = 최종 마감 일괄 매칭(투입 스캔·출고·앞 공정 반제품 순서로 덜어 냄, 추정 · 피처 017). 최종 마감 전 W/O 로는 잇지 않는다."
+     },
+     "materialUnit": {
+      "$ref": "#/components/schemas/TraceMaterialUnit",
+      "description": "groupBy=INBOUND 의 자재 CONSUMED 간선만 — 이 W/O 에 넣은 LOT 만 센 묶음"
      },
      "firstAt": {
       "type": "string",
@@ -45178,6 +45209,10 @@
      },
      "item": {
       "$ref": "#/components/schemas/TraceTreeItem"
+     },
+     "materialUnit": {
+      "$ref": "#/components/schemas/TraceMaterialUnit",
+      "description": "groupBy=INBOUND 일 때만 — 이 W/O 에 넣은 LOT 만 센 묶음. 그때 lot 은 대표 LOT, consumedQty 는 합이다"
      },
      "supplier": {
       "oneOf": [

@@ -122,4 +122,52 @@ describe('자재를 입고 단위로 묶는 추적 (e2e)', () => {
       expect((await get('trace-starts', { direction: 'FORWARD', q: `${PREFIX}-REG-1` })).matches).toEqual([]);
     });
   });
+
+  describe('정방향 계보', () => {
+    it.each(['b2', 'b1s2'])('어느 봉지(%s)로 열어도 묶음 전체가 간 제품과 남은 재고가 나온다', async (from) => {
+      const body = await get('forward-tree', { lotId: Number(lot[from]), ...INBOUND });
+      const root = body.nodes.find((node: Body) => node.nodeKey === body.root);
+      expect(root).toMatchObject({ kind: 'MATERIAL_UNIT', qty: 200, materialUnit: IL1, material: { inboundLotNo: `${PREFIX}-IL-1`, supplierLotNo: `${PREFIX}-SUP-1` } });
+      expect(body.nodes.filter((node: Body) => ['MATERIAL_LOT', 'SPLIT_LOT'].includes(node.kind))).toEqual([]);
+      expect(body.edges.filter((edge: Body) => edge.kind === 'SPLIT')).toEqual([]);
+      const consumed = body.edges.filter((edge: Body) => edge.kind === 'CONSUMED');
+      expect(consumed.map((edge: Body) => [edge.from, edge.qty, edge.materialUnit.lotCount])).toEqual(expect.arrayContaining([[body.root, 70, 2], [body.root, 10, 1]]));
+      expect(consumed).toHaveLength(2);
+      expect(consumed.find((edge: Body) => edge.qty === 70)).toMatchObject({ firstAt: at('2026-09-03', 8).toISOString(), lastAt: at('2026-09-03', 11).toISOString() });
+      const stocked = body.edges.filter((edge: Body) => edge.kind === 'STOCKED' && edge.from === body.root);
+      expect(stocked).toHaveLength(1);
+      expect(stocked[0].qty).toBe(115);
+      expect(body.nodes.find((node: Body) => node.nodeKey === stocked[0].to)).toMatchObject({ kind: 'STOCK', qty: 115 });
+      expect(body.endRows.map((row: Body) => row.lot.lotNo)).toEqual([`${PREFIX}-P1`, `${PREFIX}-P2`]);
+      expect(body.summary.lotCount).toBe(3);
+      expect(body.limit.lotCount).toBe(3);
+    });
+
+    it('groupBy 가 없으면 고른 봉지가 간 제품만, 지금 항목 그대로다', async () => {
+      const body = await get('forward-tree', { lotId: Number(lot.b1s1) });
+      expect(body.endRows.map((row: Body) => row.lot.lotNo)).toEqual([`${PREFIX}-P1`]);
+      expect(body.nodes.some((node: Body) => node.kind === 'MATERIAL_UNIT' || node.materialUnit !== undefined)).toBe(false);
+    });
+  });
+
+  describe('역방향 계보', () => {
+    it('투입 자재는 묶음 × W/O 한 줄 — 투입량 합, 넣은 봉지만 센다', async () => {
+      const body = await get('backward-tree', { lotId: Number(lot.p1), ...INBOUND });
+      expect(body.endRows.map((row: Body) => [row.materialUnit.unitNo.replace(`${PREFIX}-`, ''), row.consumedQty, row.materialUnit.lotCount, row.materialUnit.kind])).toEqual([
+        ['IL-1', 70, 2, 'INBOUND_LOT'], ['REG-1', 20, 2, 'DIRECT_REGISTRATION'], ['X', 5, 1, 'LOT'],
+      ]);
+      expect(body.endRows[0]).toMatchObject({ supplier: { code: `${PREFIX}-SUP-S` }, inboundLot: { inboundLotNo: `${PREFIX}-IL-1` }, productLots: [`${PREFIX}-P1`] });
+      expect(body.summary).toEqual({ rawLotCount: 3, supplierCount: 1, workOrderCount: 1, productLotCount: 1 });
+      expect(body.edges.filter((edge: Body) => edge.kind === 'SPLIT_FROM')).toEqual([]);
+      expect(body.nodes.find((node: Body) => node.materialUnit?.kind === 'INBOUND_LOT')).toMatchObject({ qty: 200, materialUnit: { lotCount: 2, heldLotCount: 0, statuses: [{ statusCode: 'NORMAL', lotCount: 2 }] } });
+    });
+
+    it('생산 LOT 은 묶지 않고, groupBy 가 없으면 봉지마다 한 줄이다', async () => {
+      const grouped = await get('backward-tree', { lotId: Number(lot.p1), ...INBOUND });
+      expect(grouped.nodes.find((node: Body) => node.nodeKey === grouped.root)).toMatchObject({ kind: 'PRODUCTION_LOT', lot: { lotNo: `${PREFIX}-P1` } });
+      const plain = await get('backward-tree', { lotId: Number(lot.p1) });
+      expect(plain.endRows).toHaveLength(5);
+      expect(plain.endRows.every((row: Body) => !('materialUnit' in row))).toBe(true);
+    });
+  });
 });
