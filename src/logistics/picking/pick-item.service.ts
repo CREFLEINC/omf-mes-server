@@ -8,6 +8,7 @@ import { LockedBalanceRow } from '../../core/inventory-posting/balance-lock';
 import { lockMaterialPick } from '../../core/material-issue/picking-lock';
 import { LogisticsWriteActor } from '../logistics-write-actor';
 import { pickShortage } from './pick-shortage';
+import { ChangedCart, RenumberedCarts, changedCarts } from './picking-cart';
 import { PickingPickService, assertMoments } from './picking-pick.service';
 import { PickingQueryService } from './picking-query.service';
 import { PickingOrderDetail } from './picking-view';
@@ -26,6 +27,9 @@ export interface PickingItemPick {
   businessDate: string;
   occurredAt: string;
 }
+
+/** 집은 뒤의 지시서 상세와, 이어 싣느라 번호가 바뀐 대차. */
+export type PickedItem = PickingOrderDetail & { changedCarts: ChangedCart[] };
 
 const REGISTERED = 'REGISTERED';
 const TRANSACTION_OPTIONS = { timeout: 15_000, maxWait: 5_000 };
@@ -47,8 +51,8 @@ export class PickItemService {
   ) {}
 
   async pickItem(
-    pickingOrderId: number, body: PickingItemPick, actor: LogisticsWriteActor, transact: WriteTransaction<PickingOrderDetail>,
-  ): Promise<PickingOrderDetail> {
+    pickingOrderId: number, body: PickingItemPick, actor: LogisticsWriteActor, transact: WriteTransaction<PickedItem>,
+  ): Promise<PickedItem> {
     assertMoments(body);
     return transact(async (tx) => {
       // 남은 수량은 지시서의 줄 전부에서 센다 — 같은 지시서의 집기끼리 줄을 세운다. 머리는 잠그지 않는다: 출고 확정이 줄 → 머리 순서로 잠근다.
@@ -66,7 +70,8 @@ export class PickItemService {
       const line = await lineFor(tx, order, target, { lotId: lot.lot_id, locationId, qty, userId });
       const place = { pickingLineId: line.picking_line_id, warehouseId: order.warehouse_id, locationId, lotId: lot.lot_id, uomId: target.uom_id };
       if (qty.gt(available)) throw await pickShortage(tx, { ...place, delta: qty }, 'qty');
-      await this.picks.move(tx, { ...line, picking_order_no: order.picking_order_no, warehouse_id: order.warehouse_id }, qty, body, actor.appUserId);
+      const renumbered: RenumberedCarts = new Map();
+      await this.picks.move(tx, { ...line, picking_order_no: order.picking_order_no, warehouse_id: order.warehouse_id }, qty, body, actor.appUserId, renumbered);
       await tx.picking_line.update({
         where: { picking_line_id: line.picking_line_id },
         data: { picked_qty: { increment: qty }, version_no: { increment: 1 }, updated_by: userId, updated_at: new Date() },
@@ -74,7 +79,7 @@ export class PickItemService {
       if (actor.terminalAudit !== undefined) {
         await recordTerminalWorkerAudit(tx, { actor: actor.terminalAudit, targetTypeCode: 'PICKING_LINE', targetId: line.picking_line_id, eventTypeCode: 'PICK' });
       }
-      return this.queries.get(pickingOrderId, tx);
+      return { ...(await this.queries.get(pickingOrderId, tx)), changedCarts: await changedCarts(tx, renumbered) };
     }, TRANSACTION_OPTIONS);
   }
 }

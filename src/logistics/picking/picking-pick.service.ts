@@ -15,6 +15,7 @@ import { lockMaterialPick } from '../../core/material-issue/picking-lock';
 import { PickingQueryService } from './picking-query.service';
 import { stateLocked } from './whole-lot/whole-lot-order';
 import { PickingLineView } from './picking-view';
+import type { RenumberedCarts } from './picking-cart';
 import { pickIntoBags } from './picking-split';
 import { pickShortage } from './pick-shortage';
 
@@ -159,7 +160,7 @@ export class PickingPickService {
    */
   async move(
     tx: Prisma.TransactionClient, line: Omit<LineRow, 'planned_qty' | 'picked_qty' | 'version_no' | 'order_status_code'>, delta: Prisma.Decimal,
-    body: Pick<PickingLinePick, 'businessDate' | 'occurredAt'>, appUserId?: number,
+    body: Pick<PickingLinePick, 'businessDate' | 'occurredAt'>, appUserId?: number, renumbered: RenumberedCarts = new Map(),
   ): Promise<void> {
     const warehouse = await tx.warehouse.findUniqueOrThrow({
       where: { warehouse_id: line.warehouse_id },
@@ -194,6 +195,7 @@ export class PickingPickService {
       businessDate: body.businessDate, occurredAt: new Date(body.occurredAt), appUserId,
       cartOwner: line.material_issue_request_line_id === null
         ? null : { pickingOrderId: line.picking_order_id, requestLineId: line.material_issue_request_line_id },
+      renumbered,
     }, line.inventory_reservation_id !== null);
     if (split) return;
     await this.posting.pick(tx, [
