@@ -27,6 +27,7 @@ interface StockRow {
   reserved_qty: Prisma.Decimal;
   picked_qty: Prisma.Decimal;
   blocked_qty: Prisma.Decimal;
+  shortage_qty: Prisma.Decimal;
   available_qty: Prisma.Decimal;
   in_transit_qty: Prisma.Decimal;
   last_transaction_at: Date | null;
@@ -122,6 +123,7 @@ function view(
     reservedQty: Number(stock?.reserved_qty ?? 0),
     pickedQty: Number(stock?.picked_qty ?? 0),
     blockedQty: Number(stock?.blocked_qty ?? 0),
+    stockShortageQty: Number(stock?.shortage_qty ?? 0),
     inTransitQty: Number(stock?.in_transit_qty ?? 0),
     openPurchaseQty: openPurchase === undefined ? 0 : (openPurchase?.toNumber() ?? null),
     unpickedRequestQty: unpicked?.toNumber() ?? 0,

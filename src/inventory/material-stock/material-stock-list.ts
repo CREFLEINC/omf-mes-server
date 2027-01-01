@@ -17,6 +17,8 @@ export interface MaterialStockView {
   reservedQty: number;
   pickedQty: number;
   blockedQty: number;
+  /** PDA 「실재고 부족」으로 묶은 양 — `shortageQty`(필요량보다 모자란 양)와 다르다. */
+  stockShortageQty: number;
   inTransitQty: number;
   openPurchaseQty: number | null;
   /** 출고 요청에서 아직 집지 않은 양 — 재고가 없어 피킹 줄이 안 만들어진 양도 들어간다. */
