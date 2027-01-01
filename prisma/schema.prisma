@@ -1464,6 +1464,7 @@ model picking_order {
   warehouse                 warehouse      @relation(fields: [warehouse_id], references: [warehouse_id], onDelete: NoAction, onUpdate: NoAction)
   picking_cart              picking_cart[]
   picking_zone_selection    picking_zone_selection[]
+  picking_issue_scan        picking_issue_scan[]
   stock_shortage stock_shortage[]
 
   @@index([warehouse_id], map: "ix_picking_order_warehouse")
@@ -1476,6 +1477,21 @@ model picking_zone_selection {
   terminal_id      BigInt
   worker_id        BigInt
   zones            String[]      @db.VarChar(50)
+  updated_at       DateTime      @db.Timestamptz(6)
+  picking_order    picking_order @relation(fields: [picking_order_id], references: [picking_order_id], onDelete: Cascade, onUpdate: NoAction)
+  terminal         terminal      @relation(fields: [terminal_id], references: [terminal_id], onDelete: Cascade, onUpdate: NoAction)
+  worker           worker        @relation(fields: [worker_id], references: [worker_id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@id([picking_order_id, terminal_id])
+  @@schema("logistics")
+}
+
+model picking_issue_scan {
+  picking_order_id BigInt
+  terminal_id      BigInt
+  worker_id        BigInt
+  lots             Json
+  picking_cart_ids Json
   updated_at       DateTime      @db.Timestamptz(6)
   picking_order    picking_order @relation(fields: [picking_order_id], references: [picking_order_id], onDelete: Cascade, onUpdate: NoAction)
   terminal         terminal      @relation(fields: [terminal_id], references: [terminal_id], onDelete: Cascade, onUpdate: NoAction)
@@ -2996,6 +3012,7 @@ model terminal {
   product_lot_split_confirmed product_lot_split[] @relation("product_lot_split_confirmed_terminal")
   document_cancellation document_cancellation[]
   picking_zone_selection picking_zone_selection[]
+  picking_issue_scan picking_issue_scan[]
   stock_shortage stock_shortage[]
 
   @@index([location_id], map: "ix_terminal_location")
@@ -3261,6 +3278,7 @@ model worker {
   work_order_transfer_plan       work_order_transfer_plan[]
   document_cancellation          document_cancellation[]
   picking_zone_selection         picking_zone_selection[]
+  picking_issue_scan             picking_issue_scan[]
   stock_shortage stock_shortage[]
   stock_shortage_line stock_shortage_line[]
   @@index([department_id], map: "ix_worker_department")
