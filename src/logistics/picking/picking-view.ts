@@ -79,6 +79,8 @@ export interface PickingOrderView {
   requiredAt: string | null;
   /** 긴급 — 2근무일 전 0시가 지난 뒤에 배포한 W/O 의 자재다(`arrivalDeadline`). */
   urgent: boolean;
+  /** 추가 지시서 — 같은 출고 요청에 먼저 만든, 취소되지 않은 지시서가 있다. 출하 피킹은 거짓. */
+  additional: boolean;
   /** 이 지시서의 자재를 쓸 W/O — 줄들의 W/O 를 합친 것(client#2727). */
   demandWorkOrders: DemandWorkOrderView[];
   /** 다른 창고로 보낸 지시서의 수령 상태 · 보낸 일시 · 수령 지연 근무일(client#3140). 아직 안 보냈거나 같은 창고 안의 출고면 null · null · 0. */

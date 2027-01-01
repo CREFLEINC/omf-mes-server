@@ -193,6 +193,30 @@ describe('생산 창고 LOT 통째 — 출고 완료 (e2e)', () => {
     expect((await prisma.picking_order.findUniqueOrThrow({ where: { picking_order_id: orderId } })).status_code).toBe('POSTED');
   });
 
+  it('덜 내보내고 끝난 요청의 나머지로 새로 낸 지시서만 additional 이 참이다 — 앞 지시서가 취소됐으면 거짓', async () => {
+    const { a, b, orderId, requestId, s } = await q1(false);
+    const other = await fx.released(await fx.lineBeside(s.lineId), 'X20');
+    await fx.pickLot(other.orderId, b.lotNo).expect(200);
+    await fx.pickLot(orderId, a.lotNo).expect(200);
+    const flags = async () => {
+      const list = await fx.http().get('/api/logistics/picking-orders').query({ sourceDocumentTypeCode: 'MATERIAL_ISSUE_REQUEST', sourceDocumentId: Number(requestId) })
+        .set('Cookie', fx.cookie).expect(200);
+      return (list.body.items as { pickingOrderId: number; additional: boolean }[])
+        .sort((x, y) => x.pickingOrderId - y.pickingOrderId).map((row) => row.additional);
+    };
+    expect(await flags()).toEqual([false]);
+
+    expect((await finish(orderId)).res.status).toBe(200);
+    expect(await flags()).toEqual([false, true]);
+    const next = await prisma.picking_order.findFirstOrThrow({
+      where: { source_document_type_code: 'MATERIAL_ISSUE_REQUEST', source_document_id: requestId, status_code: 'REGISTERED' },
+    });
+    expect((await fx.detail(Number(next.picking_order_id)).expect(200)).body.pickingOrder.additional).toBe(true);
+
+    await prisma.picking_order.update({ where: { picking_order_id: orderId }, data: { status_code: 'CANCELLED' } });
+    expect(await flags()).toEqual([false, false]);
+  });
+
   it('US3-5 모두 집기 취소하면 피킹 0건 방식(UNPICKED)으로 완료', async () => {
     const { a, b, orderId } = await q1(false);
     await fx.pickLot(orderId, a.lotNo).expect(200);

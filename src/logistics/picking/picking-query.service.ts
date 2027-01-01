@@ -209,7 +209,7 @@ async function orderMeta(
   db: Prisma.TransactionClient, rows: readonly PickingOrderRow[], demand: DemandWorkOrders, stock?: ItemLevelStock,
 ): Promise<(row: PickingOrderRow) => OrderMeta> {
   const requestIds = requestIdsOf(rows);
-  const [warehouses, requests, picked, empty, doneItems, receipts, waitingLots] = await Promise.all([
+  const [warehouses, requests, picked, empty, doneItems, receipts, waitingLots, firstOrders] = await Promise.all([
     db.warehouse.findMany({
       where: { warehouse_id: { in: [...new Set(rows.map((row) => row.warehouse_id))] } },
       select: { warehouse_id: true, warehouse_name: true },
@@ -245,6 +245,7 @@ async function orderMeta(
     pickedItemCounts(db, rows),
     orderReceipts(db, rows.map((row) => row.picking_order_id)),
     waitingLotCounts(db, { orderIds: rows.map((row) => row.picking_order_id) }),
+    firstOrderOf(db, requestIds),
   ]);
   const nameOf = new Map(warehouses.map((row) => [row.warehouse_id, row.warehouse_name]));
   const requestOf = new Map(requests.map((row) => [row.material_issue_request_id, row]));
@@ -267,11 +268,22 @@ async function orderMeta(
       requestedAt: request?.created_at.toISOString() ?? null,
       requiredAt: request?.required_at?.toISOString() ?? null,
       urgent: request?.is_urgent ?? false,
+      additional: request !== undefined && (firstOrders.get(row.source_document_id) ?? row.picking_order_id) < row.picking_order_id,
       demandWorkOrders: request === undefined ? [] : demand.ofRequest(request.material_issue_request_id),
       ...requestSummary(request),
       ...receiptSummary(receipts.get(row.picking_order_id)),
     };
   };
+}
+
+/** 출고 요청마다 취소되지 않은 첫 지시서 — 그보다 뒤에 만든 지시서가 「추가」다. */
+async function firstOrderOf(db: Prisma.TransactionClient, requestIds: readonly bigint[]): Promise<Map<bigint, bigint | null>> {
+  if (requestIds.length === 0) return new Map();
+  const rows = await db.picking_order.groupBy({
+    by: ['source_document_id'], _min: { picking_order_id: true },
+    where: { source_document_type_code: 'MATERIAL_ISSUE_REQUEST', source_document_id: { in: [...requestIds] }, status_code: { not: 'CANCELLED' } },
+  });
+  return new Map(rows.map((row) => [row.source_document_id, row._min.picking_order_id]));
 }
 
 function receiptSummary(receipt: OrderReceipt | undefined): Pick<OrderMeta, 'receiptStateCode' | 'issuedAt' | 'receiptLateDays'> {
