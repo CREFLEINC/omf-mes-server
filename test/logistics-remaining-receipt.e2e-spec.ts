@@ -44,8 +44,10 @@ describe('덜 받은 출고의 나머지 수령 (e2e)', () => {
     const base = await prisma.role.findUniqueOrThrow({ where: { role_code: `${PREFIX}-R` } });
     await prisma.role_permission.createMany({ data: ['W-01-05', 'W-CO-09'].map((permission_code) => ({ role_id: base.role_id, permission_code })) });
     lossRouteId = await seedRoute(prisma, 'INVENTORY_ADJUSTMENT', [fx.ids.user]);
-    await fx.stock(MAT, 'X', 1000);
-    await fx.manage(PROD.warehouseId, 'X', MAT.warehouseId);
+    for (const item of ['X', 'Y'] as const) {
+      await fx.stock(MAT, item, 1000);
+      await fx.manage(PROD.warehouseId, item, MAT.warehouseId);
+    }
   });
 
   afterAll(async () => {
@@ -66,6 +68,39 @@ describe('덜 받은 출고의 나머지 수령 (e2e)', () => {
     const id = BigInt(res.body.requests[0].materialIssueRequestId);
     await fx.pick(id, qty);
     return (await fx.issue(id, qty)).body.goodsIssue.goodsIssueId as number;
+  }
+  /** LOT 둘(X · Y)을 한 출고로 보낸다. */
+  async function shipTwo(qty: number): Promise<number> {
+    const res = await fx.create({ productionWarehouseId: PROD.warehouseId, lines: (['X', 'Y'] as const).map((item) => ({ item, qty, source: MAT.warehouseId })) }).expect(201);
+    const requestId = BigInt(res.body.requests[0].materialIssueRequestId);
+    const picked = [];
+    for (const { material_issue_request_line_id } of await prisma.material_issue_request_line.findMany({ where: { material_issue_request_id: requestId }, orderBy: { line_no: 'asc' } })) {
+      const line = await fx.pickingLineFor(material_issue_request_line_id);
+      await prisma.picking_line.update({ where: { picking_line_id: line.picking_line_id }, data: { picked_qty: qty, planned_qty: qty } });
+      await prisma.inventory_balance.updateMany({ where: { lot_id: line.lot_id, location_id: line.location_id }, data: { picked_qty: { increment: qty } } });
+      picked.push(line);
+    }
+    const [order] = await fx.pickings(requestId);
+    const now = new Date().toISOString();
+    const issued = await http().post('/api/logistics/goods-issues').set('Cookie', fx.cookie).set('Idempotency-Key', randomUUID()).send({
+      issueTypeCode: 'PRODUCTION', sourceDocumentTypeCode: 'PICKING_ORDER', sourceDocumentId: Number(order.picking_order_id),
+      sourceWarehouseId: Number(order.warehouse_id), issuedAt: now, postImmediately: true, businessDate: DAY, occurredAt: now,
+      lines: picked.map((line) => ({
+        pickingLineId: Number(line.picking_line_id), itemId: Number(line.item_id), lotId: Number(line.lot_id), issueQty: qty,
+        uomId: Number(line.uom_id), sourceLocationId: Number(line.location_id),
+      })),
+    }).expect(201);
+    return issued.body.goodsIssue.goodsIssueId as number;
+  }
+  const linesOf = async (goodsIssueId: number) =>
+    (await http().get(`/api/logistics/goods-issues/${goodsIssueId}`).set('Cookie', fx.cookie).expect(200)).body.lines as Awaited<ReturnType<typeof lineOf>>[];
+  /** 줄마다 [받은 양, 남은 양]. */
+  const leftsOf = async (goodsIssueId: number) => (await linesOf(goodsIssueId)).map((line) => [line.receivedQty, line.remainingQty]);
+  /** 그 자리의 줄 하나만 전량 싣는다. */
+  async function onlyLine(goodsIssueId: number, index: number) {
+    const { goodsIssueLineId, itemId, lotId, uomId, remainingQty } = (await linesOf(goodsIssueId))[index];
+    const now = new Date().toISOString();
+    return { businessDate: DAY, receivedAt: now, occurredAt: now, lines: [{ goodsIssueLineId, itemId, lotId, uomId, issuedQty: remainingQty, receivedQty: remainingQty }] };
   }
   /** 화면처럼 출고 상세를 먼저 읽는다. */
   async function lineOf(goodsIssueId: number) {
@@ -239,6 +274,19 @@ describe('덜 받은 출고의 나머지 수령 (e2e)', () => {
     await cancel(again.body.shopfloorReceipt.shopfloorReceiptId, 409);
   });
 
+  it('⭐ 서로 다른 LOT 을 실은 두 요청이 동시에 와도 둘 다 받고, 한 장만 취소하면 그 LOT 만 다시 남는다', async () => {
+    const id = await shipTwo(10);
+    const bodies = [await onlyLine(id, 0), await onlyLine(id, 1)];
+    const receipts = await Promise.all(bodies.map((body) => pda(id, body)));
+    expect(receipts.map((r) => r.status)).toEqual([201, 201]);
+    expect(await leftsOf(id)).toEqual([[10, 0], [10, 0]]);
+
+    await cancel(receipts[1].body.shopfloorReceipt.shopfloorReceiptId);
+    expect(await leftsOf(id)).toEqual([[10, 0], [0, 10]]);
+    await web(id, await onlyLine(id, 1)).expect(201);
+    expect(await leftsOf(id)).toEqual([[10, 0], [10, 0]]);
+  });
+
   it('⭐ 일괄 수령은 덜 받은 출고를 건드리지 않고, 받기 전에 일부를 되돌린 출고는 남은 양만 받는다', async () => {
     const partial = await ship(10);
     await web(partial, await bodyOf(partial, 8)).expect(201);
@@ -308,6 +356,24 @@ describe('덜 받은 출고의 나머지 수령 (e2e)', () => {
       await cancel(document.shopfloorReceipts[0].shopfloorReceiptId);
       expect(documentOf(await movements())).toMatchObject({ receivedQty: 3, shopfloorReceipts: [document.shopfloorReceipts[1]] });
       expect(await partial(id)).toBe(true);
+    });
+
+    it('⭐ 확인한 LOT 만 받으면 싣지 않은 LOT 은 차이가 아니라 이동 중으로 남고, 나머지 받기에 나온다', async () => {
+      const id = await shipTwo(10);
+      const first = await pda(id, await onlyLine(id, 0));
+      expect([first.status, first.body.lines?.length]).toEqual([201, 1]);
+      expect(await leftsOf(id)).toEqual([[10, 0], [0, 10]]);
+      expect([await waiting(id), await partial(id)]).toEqual([false, true]);
+
+      const unsent = (await linesOf(id))[1];
+      const movement = await http().get(`/api/logistics/warehouse-movements/${unsent.itemId}`)
+        .query({ plantId: Number(fx.ids.p1), dateFrom: DAY, dateTo: DAY }).set('Cookie', fx.replenishmentCookie).expect(200);
+      // 보낸 날이 지난 이동 중은 LATE 다.
+      expect(movement.body.documents.find((d: { documentLineId: number }) => d.documentLineId === unsent.goodsIssueLineId))
+        .toMatchObject({ statusCode: 'LATE', receivedQty: null, shopfloorReceipts: [] });
+
+      await web(id, await onlyLine(id, 1)).expect(201);
+      expect([await waiting(id), await partial(id)]).toEqual([false, false]);
     });
 
     it('⭐ 나머지를 분실로 올리면 빠지고, 반려하면 다시 나온다', async () => {

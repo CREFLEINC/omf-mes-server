@@ -17,6 +17,7 @@ const ZERO = new Prisma.Decimal(0);
 
 /** 출고 한 장의 수령 상태. `received` 는 취소 안 된 수령이 하나라도 있는가다. */
 export interface IssueRemaining {
+  inTransit: boolean;
   received: boolean;
   lines: IssueLineRemaining[];
 }
@@ -57,6 +58,7 @@ export async function issuesRemaining(db: Prisma.TransactionClient, goodsIssueId
   return new Map(issues.map((issue) => {
     const received = issue.shopfloor_receipt.length > 0;
     return [issue.goods_issue_id, {
+      inTransit: issue.in_transit,
       received,
       lines: issue.goods_issue_line.map((line) => {
         const receivedQty = receivedOf.get(line.goods_issue_line_id) ?? ZERO;
@@ -76,7 +78,7 @@ export async function issuesRemaining(db: Prisma.TransactionClient, goodsIssueId
 
 /** 출고 한 장 — 없는 출고면 줄이 없다. */
 export async function issueRemaining(db: Prisma.TransactionClient, goodsIssueId: bigint | number): Promise<IssueRemaining> {
-  return (await issuesRemaining(db, [BigInt(goodsIssueId)])).get(BigInt(goodsIssueId)) ?? { received: false, lines: [] };
+  return (await issuesRemaining(db, [BigInt(goodsIssueId)])).get(BigInt(goodsIssueId)) ?? { inTransit: false, received: false, lines: [] };
 }
 
 /**
@@ -123,7 +125,8 @@ export async function requestsWithUnreceivedIssue(db: Prisma.TransactionClient):
 }
 
 /**
- * 본문 줄 = 남은 양이 있는 출고 줄 전건이고 `issuedQty` 는 그 줄의 남은 양이다. 다르면 그사이 다른 사람이 받았거나 처리한 것이라
+ * 이동 중으로 보낸 출고는 남은 줄 가운데 확인한 것만 실어도 된다 — 안 실은 줄은 이동 중에 남아 나중에 받는다(사용자 승인 2027-01-02).
+ * 그 밖의 출고는 한 번만 받으므로 남은 줄 전건이다. `issuedQty` 는 그 줄의 남은 양이다. 다르면 그사이 다른 사람이 받았거나 처리한 것이라
  * 덮어쓰지 않고 거절한다 — 같은 물건이 두 번 들어가지 않는다.
  */
 export function assertLinesAgainstRemaining(
@@ -133,7 +136,7 @@ export function assertLinesAgainstRemaining(
 ): void {
   const byId = new Map(issue.lines.map((row) => [Number(row.goodsIssueLineId), row]));
   const bodyIds = new Set(lines.map((line) => line.goodsIssueLineId));
-  if (issue.lines.some((row) => row.remainingQty.greaterThan(0) && !bodyIds.has(Number(row.goodsIssueLineId)))) {
+  if (!issue.inTransit && issue.lines.some((row) => row.remainingQty.greaterThan(0) && !bodyIds.has(Number(row.goodsIssueLineId)))) {
     errors.push(field('lines', ERROR_CODE.LINE_REQUIRED, '출고 라인 전건을 실어야 합니다.'));
   }
   if (issue.received && lines.every((line) => line.receivedQty === 0)) {
