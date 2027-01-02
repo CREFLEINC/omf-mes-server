@@ -57,6 +57,9 @@ export interface PickingOrderView {
   issuedItemCount: number;
   /** 입고를 마친 품목 수 — 출고를 마친 품목 가운데 더 받을 양이 없는 것. 같은 창고 안의 출고와 출하 피킹은 0. */
   receivedItemCount: number;
+  /** 다른 창고로 일부라도 보낸 품목 수와, 그중 지금까지 보낸 것에 더 받을 양이 없는 품목 수 — PDA 자재 입고가 「1/8」로 보인다. */
+  sentItemCount: number;
+  sentReceivedItemCount: number;
   /** 집을 재고 있음 — 열린 통째 지시서만 거짓일 수 있다(집은 줄 없음 · 남은 품목의 집을 LOT 없음). PDA 홈 배지는 참만 센다. */
   stockAvailable: boolean;
   /** PDA 목록 카드 — 받는 창고 · 첫 줄 품목 · 요청 수량 합(단위가 하나일 때만). 출하 피킹은 null. */

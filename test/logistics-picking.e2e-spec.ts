@@ -302,7 +302,7 @@ describe('피킹 지시 조회 2건 — 목록 · 상세 (e2e)', () => {
       const detail = await request(app.getHttpServer()).get(`/api/logistics/picking-orders/${pickingOrderId}`).set('Cookie', cookie).expect(200);
       const { issuedItemCount, pickedItemCount, itemCount } = detail.body.pickingOrder;
       // 도착 창고가 없는 출고는 입고할 것이 없다.
-      expect(detail.body.pickingOrder.receivedItemCount).toBe(0);
+      expect(detail.body.pickingOrder).toMatchObject({ receivedItemCount: 0, sentItemCount: 0, sentReceivedItemCount: 0 });
       const list = await request(app.getHttpServer()).get(`/api/logistics/picking-orders?warehouseId=${warehouseId}&size=100`).set('Cookie', cookie).expect(200);
       expect(list.body.items.find((row: { pickingOrderId: number }) => row.pickingOrderId === pickingOrderId).issuedItemCount).toBe(issuedItemCount);
       return [issuedItemCount, pickedItemCount, itemCount];
