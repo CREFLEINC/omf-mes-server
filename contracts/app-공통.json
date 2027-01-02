@@ -8683,6 +8683,12 @@
       "example": 1,
       "description": "모바일 생산창고 입고(M-01-09) — 덜 받아서 나머지를 더 받을 수 있는 출고(GET /logistics/goods-issues?partiallyReceivedOnly=true) 가운데 단말 창고로 오는 것. 범위는 shopfloorReceipt 와 같고 두 수는 겹치지 않는다. 근거: omf-mes-client#2727 (사용자 결정 2026-12-25)"
      },
+     "shopfloorReceiptOrder": {
+      "type": "integer",
+      "minimum": 0,
+      "example": 2,
+      "description": "모바일 생산창고 입고(M-01-09) 요청 단위 목록 — 받을 출고가 남은 피킹 지시서 수. GET /logistics/picking-orders?shopfloorReceiptWaiting=true(창고가 지정된 단말은 toWarehouseId=단말 창고)의 건수와 같다. shopfloorReceipt · shopfloorReceiptPartial 은 출고 전표 수라 이 값과 다르다. 근거: 사용자 승인 2027-01-02"
+     },
      "materialReturn": {
       "type": "integer",
       "minimum": 0,

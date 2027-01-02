@@ -53,9 +53,9 @@ describe('단말 작업 수 (e2e)', () => {
     await app.close();
   });
 
-  it('US3-1 US3-5 SC-003 모바일 M1(창고 A) — 여덟 키가 같은 단말로 부른 각 목록의 건수와 같다', async () => {
+  it('US3-1 US3-5 SC-003 모바일 M1(창고 A) — 아홉 키가 같은 단말로 부른 각 목록의 건수와 같다', async () => {
     const counts = await countsOf('M1');
-    expect(Object.keys(counts).sort()).toEqual(['materialPicking', 'materialReturn', 'productionIssue', 'putaway', 'shipmentPicking', 'shopfloorReceipt', 'shopfloorReceiptPartial', 'stockTransferArrival']);
+    expect(Object.keys(counts).sort()).toEqual(['materialPicking', 'materialReturn', 'productionIssue', 'putaway', 'shipmentPicking', 'shopfloorReceipt', 'shopfloorReceiptOrder', 'shopfloorReceiptPartial', 'stockTransferArrival']);
     expect(contractValidator()(counts)).toBe(true);
 
     // D-11 US5-7 — 적치 = PENDING 지시 + 적치 대기 LOT(공장 기준 — LOT 은 아직 창고에 없다 · 피처 009).

@@ -7169,6 +7169,14 @@
       "description": "이 LOT 이 출고 대기인 지시서만 — 라벨을 스캔해 찾는다. LOT 번호 전체가 같아야 한다. 피킹 때 나눈 LOT 과 나누지 않고 집은 LOT 을 모두 찾고, 여러 지시서가 나눠 집었으면 모두 준다. 집은 것을 모두 나눈 원래 LOT · 이미 출고한 LOT · 없는 LOT 이면 빈 목록이다. 근거: 사용자 승인 2026-12-30(피킹 라벨 규칙 · 포장 단위 등록 · 출고 대기 조회)"
      },
      {
+      "name": "shopfloorReceiptWaiting",
+      "in": "query",
+      "schema": {
+       "type": "boolean"
+      },
+      "description": "참이면 받을 출고가 남은 지시서만 — 다른 창고로 보냈고, 한 번도 안 받았거나 덜 받은 출고가 하나라도 있다. 지금까지 나온 것을 다 받았거나 되돌림 · 분실로 모두 처리하면 빠지고, 새로 출고하거나 입고를 취소하면 다시 나온다. 창고가 지정된 단말은 toWarehouseId 에 자기 창고를 함께 보낸다. 창고가 없는 단말은 단말 공장의 생산 창고로 온 것 전체다. 거짓이거나 비우면 거르지 않는다. 다른 조건과 함께 보내면 모두 건다. 단말의 건수는 GET /app/terminal-work-counts 의 shopfloorReceiptOrder 와 같다. 근거: PDA 자재 입고(M-01-09) 요청 단위 목록 · 사용자 승인 2027-01-02"
+     },
+     {
       "name": "withProgressCounts",
       "in": "query",
       "schema": {
@@ -35243,6 +35251,12 @@
       "minimum": 0,
       "example": 1,
       "description": "출고를 마친 품목 수 — 이 지시서가 맡은 양을 다 출고한 품목 수다. itemCount 와 함께 「1/3」으로 보인다. 맡은 양은 pickedItemCount 와 같은 식이라 다른 지시서가 다 집은 품목은 이 지시서에서도 마친 것으로 센다. 일부만 출고한 품목은 세지 않는다. 취소를 요청한 출고는 취소가 끝나기 전까지 나간 것으로 본다. 항상 pickedItemCount 이하다. 출고 요청이 원천이 아닌 지시서(출하 피킹)는 0. 근거: omf-mes-client#3463 · 사용자 결정 2027-01-01"
+     },
+     "receivedItemCount": {
+      "type": "integer",
+      "minimum": 0,
+      "example": 1,
+      "description": "입고를 마친 품목 수 — issuedItemCount 에 드는 품목 가운데 이 지시서의 출고 줄에 더 받을 양(출고 상세 lines[].remainingQty)이 하나도 없는 것이다. itemCount 와 함께 「5/18」로 보인다. 항상 issuedItemCount 이하다. 일부만 출고했거나 일부만 받은 품목은 세지 않는다. 되돌림 · 분실로 처리(결재 대기 포함)해 남은 양이 0 이 된 줄은 더 받을 것이 없는 것으로 본다. 입고를 취소하면 다시 줄어든다. 재생재로 보낸 양은 신재 품목으로 센다. 같은 창고 안의 라인 출고와 출하 피킹은 0. 근거: PDA 자재 입고(M-01-09) 요청 단위 목록 · 사용자 승인 2027-01-02"
      },
      "stockAvailable": {
       "type": "boolean",

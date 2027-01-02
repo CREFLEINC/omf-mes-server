@@ -10,6 +10,7 @@ import { AppModule } from '../src/app.module';
 import { MobileWorkCounts, TerminalWorkCountService } from '../src/app/terminal-work/terminal-work-count.service';
 import { configureApp } from '../src/app.setup';
 import { InventoryPostingService } from '../src/core/inventory-posting';
+import { PickingQueryService } from '../src/logistics/picking/picking-query.service';
 import type { TerminalContext } from '../src/auth/terminal-context';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { seedRoute } from './approval-request.fixture';
@@ -383,6 +384,82 @@ describe('덜 받은 출고의 나머지 수령 (e2e)', () => {
       expect(await partial(id)).toBe(false);
       await decide(lost, 'reject');
       expect(await partial(id)).toBe(true);
+    });
+  });
+
+  describe('피킹 요청마다 한 줄로 보는 자재 입고', () => {
+    const orderOf = async (goodsIssueId: number) =>
+      Number((await prisma.goods_issue.findUniqueOrThrow({ where: { goods_issue_id: goodsIssueId } })).source_document_id);
+    /** [입고를 마친 품목 수, 출고를 마친 품목 수] */
+    async function done(pickingOrderId: number): Promise<number[]> {
+      const { pickingOrder } = (await http().get(`/api/logistics/picking-orders/${pickingOrderId}`).set('Cookie', fx.cookie).expect(200)).body;
+      return [pickingOrder.receivedItemCount, pickingOrder.issuedItemCount];
+    }
+    /** 받을 출고가 남은 지시서 — 창고 있는 PDA · 없는 PDA 모두 목록과 홈 건수가 같다. */
+    async function waiting(pickingOrderId: number): Promise<boolean> {
+      const listed: boolean[] = [];
+      for (const warehouseId of [PROD.warehouseId, null]) {
+        const scope = { plantId: fx.ids.p1, warehouseId };
+        const query = { shopfloorReceiptWaiting: 'true', size: 200, ...(warehouseId === null ? {} : { toWarehouseId: Number(warehouseId) }) };
+        const list = await app.get(PickingQueryService).list(query, scope);
+        const counts = (await app.get(TerminalWorkCountService).counts({ terminalTypeCode: 'MOBILE', ...scope } as TerminalContext)) as MobileWorkCounts;
+        expect([list.page.total, counts.shopfloorReceiptOrder]).toEqual([list.items.length, list.items.length]);
+        listed.push(list.items.some((row) => row.pickingOrderId === pickingOrderId));
+      }
+      expect(listed[0]).toBe(listed[1]);
+      return listed[0];
+    }
+
+    it('⭐ 한 품목을 출고 두 장으로 보내면 둘 다 다 받아야 센다 — 나온 것을 다 받으면 목록에서 빠지고, 새로 출고하거나 입고를 취소하면 다시 나온다', async () => {
+      const res = await fx.create({ productionWarehouseId: PROD.warehouseId, lines: [{ item: 'X', qty: 10, source: MAT.warehouseId }] }).expect(201);
+      const requestId = BigInt(res.body.requests[0].materialIssueRequestId);
+      await fx.pick(requestId, 10);
+      const first = (await fx.issue(requestId, 4)).body.goodsIssue.goodsIssueId as number;
+      const order = await orderOf(first);
+      expect([await done(order), await waiting(order)]).toEqual([[0, 0], true]);
+      await web(first, await bodyOf(first, 4)).expect(201);
+      expect([await done(order), await waiting(order)]).toEqual([[0, 0], false]);
+
+      const second = (await fx.issue(requestId, 6)).body.goodsIssue.goodsIssueId as number;
+      expect([await done(order), await waiting(order)]).toEqual([[0, 1], true]);
+      await web(second, await bodyOf(second, 5)).expect(201);
+      expect([await done(order), await waiting(order)]).toEqual([[0, 1], true]);
+      const last = await web(second, await bodyOf(second, 1)).expect(201);
+      expect([await done(order), await waiting(order)]).toEqual([[1, 1], false]);
+
+      await cancel(last.body.shopfloorReceipt.shopfloorReceiptId);
+      expect([await done(order), await waiting(order)]).toEqual([[0, 1], true]);
+    });
+
+    it('LOT 일부만 받으면 받은 품목만 세고, 추가 지시서가 있어도 출고를 마친 품목 수를 넘지 않는다', async () => {
+      const id = await shipTwo(10);
+      const order = await orderOf(id);
+      await web(id, await onlyLine(id, 0)).expect(201);
+      expect([await done(order), await waiting(order)]).toEqual([[1, 2], true]);
+
+      const { picking_order_id: _id, picking_order_no: no, ...head } = await prisma.picking_order.findUniqueOrThrow({ where: { picking_order_id: order } });
+      const extra = await prisma.picking_order.create({ data: { ...head, picking_order_no: `${no}-2` } });
+      for (const each of [order, Number(extra.picking_order_id)]) {
+        const [received, issued] = await done(each);
+        expect(received).toBeLessThanOrEqual(issued);
+      }
+      expect(await waiting(Number(extra.picking_order_id))).toBe(false);
+    });
+
+    it('모두 되돌린 출고만 있으면 받을 것이 없어 목록에서 빠진다', async () => {
+      const id = await ship(5);
+      const order = await orderOf(id);
+      expect(await waiting(order)).toBe(true);
+      await resolve(id, 5, 'RETURN_TO_SENDER');
+      expect([await done(order), await waiting(order)]).toEqual([[1, 1], false]);
+    });
+
+    it('이동 중으로 보내지 않은 출고도 받기 전이면 목록에 나온다', async () => {
+      const id = await beforeAlwaysOn(prisma, MAT.warehouseId, () => ship(10));
+      const order = await orderOf(id);
+      expect([await done(order), await waiting(order)]).toEqual([[0, 1], true]);
+      await web(id, await bodyOf(id, 10)).expect(201);
+      expect([await done(order), await waiting(order)]).toEqual([[1, 1], false]);
     });
   });
 
