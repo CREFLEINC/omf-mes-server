@@ -171,6 +171,8 @@ const WORKER_TABLE_READERS = [
   // PDA 적치 기록 「내 기록」(피처 011) — 읽기라 단말 범위가 사번을 심지 않는다. 이 공장 재직 작업자만 받고 없으면 계약대로
   // 400 INVALID(부재 포함 — 공용 함수는 부재를 REQUIRED 로 내고 공장을 보지 않는다).
   'logistics/putaway-record/putaway-record.service.ts',
+  // 생산창고 입고를 PDA 로 등록한 작업자 이름 — 감사 기록에 남은 작업자 id 로 이름만 읽는다. 사번 헤더 판정이 아니다.
+  'logistics/shopfloor-receipt/shopfloor-receipt-view.ts',
   'logistics/terminal-access/terminal-logistics-scope.ts',
   // 자재 관리 LOT 발행·폐기(POP · 피처 005) — 단말 작업자를 사번으로 찾는다.
   'logistics/terminal-access/terminal-material-lot-scope.ts',
