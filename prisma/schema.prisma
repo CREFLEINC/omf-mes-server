@@ -1959,6 +1959,7 @@ model shopfloor_receipt_line {
   putaway_location_id           BigInt?
   putaway_location              location?                   @relation(fields: [putaway_location_id], references: [location_id], onDelete: NoAction, onUpdate: NoAction)
 
+  @@index([goods_issue_line_id], map: "ix_shopfloor_receipt_line_issue_line")
   @@schema("logistics")
 }
 
