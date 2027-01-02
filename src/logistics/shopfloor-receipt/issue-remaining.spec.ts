@@ -9,18 +9,20 @@ const row = (id: number, remaining: number): IssueLineRemaining => ({
 });
 const line = (id: number, issuedQty: number, receivedQty: number) => ({ goodsIssueLineId: id, itemId: 10, lotId: 20 + id, uomId: 30, issuedQty, receivedQty });
 
-function errorsOf(received: boolean, rows: IssueLineRemaining[], lines: ReturnType<typeof line>[]): string[] {
+function errorsOf(received: boolean, rows: IssueLineRemaining[], lines: ReturnType<typeof line>[], inTransit = true): string[] {
   const errors: ErrorItem[] = [];
-  assertLinesAgainstRemaining(lines, { received, lines: rows }, errors);
+  assertLinesAgainstRemaining(lines, { inTransit, received, lines: rows }, errors);
   return errors.map((e) => `${'field' in e ? e.field : ''} ${e.code}`);
 }
 
 describe('나머지 수령의 줄 대조', () => {
-  it('⭐ 남은 양이 있는 줄만 다 실으면 된다 — 하나라도 빠지면 LINE_REQUIRED', () => {
+  it('⭐ 이동 중 출고는 남은 줄 가운데 확인한 것만 실어도 되고, 그 밖은 하나라도 빠지면 LINE_REQUIRED', () => {
     const rows = [row(1, 0), row(2, 10), row(3, 0.3)];
 
     expect(errorsOf(true, rows, [line(2, 10, 6), line(3, 0.3, 0)])).toEqual([]);
-    expect(errorsOf(true, rows, [line(2, 10, 6)])).toEqual(['lines LINE_REQUIRED']);
+    expect(errorsOf(true, rows, [line(2, 10, 6)])).toEqual([]);
+    expect(errorsOf(false, rows, [line(2, 10, 6), line(3, 0.3, 0)], false)).toEqual([]);
+    expect(errorsOf(false, rows, [line(2, 10, 6)], false)).toEqual(['lines LINE_REQUIRED']);
   });
 
   it('다 받은 줄을 실으면 INVALID', () => {

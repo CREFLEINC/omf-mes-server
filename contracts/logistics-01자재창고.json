@@ -14807,7 +14807,7 @@
      "logistics"
     ],
     "summary": "창고 보충 출고 웹 개별 수령",
-    "description": "W-02-12 도착 대기의 「하나씩 받기」. 생산창고 입고(POST /shopfloor-receipts)와 같은 서비스 함수로 확정한다 — 덜 받은 출고의 나머지도 받는다. 남은 양이 있는 라인 전건 필수, 0 ≤ 받은 ≤ 남은 양, 차이면 사유. 도착 위치는 출고 도착 위치를 서버가 채운다. 창고 보충 출고가 아니면 400 INVALID, 남은 양이 없으면 409 ALREADY_RECEIVED. 근거: 피처 004 생산 창고 보충 · omf-all-around#230",
+    "description": "W-02-12 도착 대기의 「하나씩 받기」. 생산창고 입고(POST /shopfloor-receipts)와 같은 서비스 함수로 확정한다 — 덜 받은 출고의 나머지도 받는다. 라인은 ShopfloorReceiptCreate.lines 와 같다(이동 중 출고는 확인한 라인만 실어도 된다), 0 ≤ 받은 ≤ 남은 양, 차이면 사유. 도착 위치는 출고 도착 위치를 서버가 채운다. 창고 보충 출고가 아니면 400 INVALID, 남은 양이 없으면 409 ALREADY_RECEIVED. 근거: 피처 004 생산 창고 보충 · omf-all-around#230",
     "parameters": [
      {
       "$ref": "#/components/parameters/IdempotencyKey"
@@ -37121,7 +37121,7 @@
       "items": {
        "$ref": "#/components/schemas/ShopfloorReceiptLineCreate"
       },
-      "description": "남은 양(GoodsIssueLine.remainingQty)이 있는 출고 라인 전건 — 빠진 라인이 있으면 400 LINE_REQUIRED, 남은 양이 없는 라인을 실으면 400 INVALID. 받지 못한 라인도 receivedQty 0 과 차이 사유로 싣는다. 나머지를 받을 때(살아 있는 수령이 있을 때) 받은 양이 모두 0 이면 400 RANGE."
+      "description": "이번에 받을 출고 라인(1건 이상 · 비우면 400 LINE_REQUIRED). 이동 중으로 보낸 출고(GoodsIssue.inTransit=true)는 남은 양(GoodsIssueLine.remainingQty)이 있는 라인 가운데 확인한 것만 실어도 된다 — 싣지 않은 라인은 받지 않은 것으로 두어 수령 라인과 차이 사유가 없고, 남은 양이 그대로라 나중에 받는다(사용자 승인 2027-01-02). inTransit=false 인 출고는 한 번만 받으므로 남은 양이 있는 라인을 모두 싣는다(빠지면 400 LINE_REQUIRED). 남은 양이 없는 라인을 실으면 400 INVALID. 나머지를 받을 때(살아 있는 수령이 있을 때) 받은 양이 모두 0 이면 400 RANGE."
      }
     },
     "x-internal-note": "⛔ 되살리기 잔여 — 호퍼 잔량 입력을 화면이 비활성으로 두고 계약에도 필드를 만들지 않은 것은 «담을 자리가 없어서»였고, 그 근거는 A-11 v4.6 이 철회했다(data-model-boundary.md). 되살리려면 계약 신설이 따르므로 별건으로 추적한다. ⭐ 근본 원인: mdm.equipment ↔ mdm.location 매핑 컬럼이 어느 방향으로도 없다(공유계약 §I-18 · omf-mes#81) — 후보 ① mdm.equipment.location_id 신설 ② mdm.location.equipment_id 신설. 물러난 수준 = Location 코드로만 지정."
@@ -39863,7 +39863,7 @@
      "occurredAt",
      "lines"
     ],
-    "description": "웹 개별 수령 본문 — 줄은 POST /shopfloor-receipts 의 줄과 같은 모양(남은 양이 있는 라인 전건 필수·0 ≤ 받은 ≤ 남은 양·차이면 사유). 도착 위치·W/O 는 받지 않고 서버가 채운다. 근거: 피처 004 생산 창고 보충 · omf-all-around#230 본문에 다른 칸(goodsIssueId·workOrderId·destinationLocationId 등)을 실으면 400 — 출고는 경로, 도착 위치는 서버가 정한다. 근거: 피처 004 생산 창고 보충 G2 보완 · omf-all-around#230",
+    "description": "웹 개별 수령 본문 — 줄은 POST /shopfloor-receipts 의 줄과 같은 모양(이동 중 출고는 확인한 라인만 실어도 된다·0 ≤ 받은 ≤ 남은 양·차이면 사유). 도착 위치·W/O 는 받지 않고 서버가 채운다. 근거: 피처 004 생산 창고 보충 · omf-all-around#230 본문에 다른 칸(goodsIssueId·workOrderId·destinationLocationId 등)을 실으면 400 — 출고는 경로, 도착 위치는 서버가 정한다. 근거: 피처 004 생산 창고 보충 G2 보완 · omf-all-around#230",
     "properties": {
      "businessDate": {
       "type": "string",
