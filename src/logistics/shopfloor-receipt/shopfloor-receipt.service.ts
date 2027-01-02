@@ -12,6 +12,7 @@ import { LogisticsWriteActor } from '../logistics-write-actor';
 import {
   SHOPFLOOR_RECEIPT_INCLUDE,
   ShopfloorReceiptDetail,
+  receiverWorkerNames,
   shopfloorReceiptView,
 } from './shopfloor-receipt-view';
 import { assertLinesAgainstRemaining, IssueRemaining, issueRemaining } from './issue-remaining';
@@ -198,7 +199,7 @@ export class ShopfloorReceiptService {
       where: { shopfloor_receipt_id: header.shopfloor_receipt_id },
       include: SHOPFLOOR_RECEIPT_INCLUDE,
     });
-    const view = shopfloorReceiptView(row);
+    const view = shopfloorReceiptView(row, await receiverWorkerNames(tx, [row]));
     // 상세와 같은 모양(§4-3) — 바깥과 `shopfloorReceipt.lines` 둘 다 같은 배열을 싣는다. 만든 적치 지시는 확정 응답에만 싣는다.
     return { shopfloorReceipt: { ...view, putawayTaskIds: putawayTaskIds.map(Number) }, lines: view.lines };
   }

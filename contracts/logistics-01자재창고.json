@@ -26711,7 +26711,10 @@
      "versionNo",
      "inTransit",
      "pickingCart",
-     "issuedByName"
+     "issuedByName",
+     "cancelledAt",
+     "cancelledByName",
+     "cancelReason"
     ],
     "description": "출고 전표. 일반 출고·공급사 반품·기타 출고가 경로를 나누지 않고 issueTypeCode 로 갈린다 — 경로를 나누면 같은 전표가 세 벌로 갈라지고 조회가 세 곳을 봐야 한다. 근거: M-01-08 · W-01-05 · W-01-06",
     "properties": {
@@ -27002,6 +27005,28 @@
        "null"
       ],
       "description": "실제로 내보낸 사람 이름. 등록해 둔 출고를 나중에 확정했으면(postedAt 있음) postedByName 과 같고, 등록과 함께 확정했으면 PDA 작업자, 관리웹이면 등록한 사용자다. 취소한 출고에도 내보낸 사람이 그대로 남는다. 아직 나가지 않은 출고, 확정 전에 취소한 출고, 사람 기록이 없는 출고(투입 스캔 자동 출고 등)는 null"
+     },
+     "cancelledAt": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time",
+      "description": "실제로 취소된 시각 — 결재 취소면 승인 뒤 취소를 실행한 시각이다. 취소하지 않은 출고와 취소 요청 중(CANCEL_REQUESTED)인 출고, 출하 취소로 함께 취소된 출고(sourceDocumentTypeCode=SHIPMENT — 출고 취소 기록이 없다)는 null"
+     },
+     "cancelledByName": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "취소한 사람 이름 — PDA 에서 취소했으면 작업자, 관리웹에서 확정 전 출고를 취소했으면 그 사용자, 결재를 거쳤으면 승인 뒤 취소를 실행한 사용자다(요청한 사람·결재한 사람과 다를 수 있다). 취소하지 않은 출고와 취소 요청 중(CANCEL_REQUESTED)인 출고, 출하 취소로 함께 취소된 출고(sourceDocumentTypeCode=SHIPMENT — 출고 취소 기록이 없다)는 null"
+     },
+     "cancelReason": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "취소 사유 — 결재를 거쳤으면 취소를 요청할 때 적은 사유다. 취소하지 않은 출고와 취소 요청 중(CANCEL_REQUESTED)인 출고, 출하 취소로 함께 취소된 출고(sourceDocumentTypeCode=SHIPMENT — 출고 취소 기록이 없다)는 null"
      },
      "destinationPartnerName": {
       "type": [
@@ -36936,6 +36961,7 @@
      "workOrderId",
      "destinationLocationId",
      "receivedAt",
+     "receivedByName",
      "statusCode",
      "versionNo",
      "stockPosted",
@@ -37003,6 +37029,13 @@
       ],
       "format": "int64",
       "example": 1001
+     },
+     "receivedByName": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "입고한 사람 이름 — PDA 에서 입고했으면 작업자, 관리웹에서 입고했으면 사용자. 취소한 입고에도 그대로 남는다. 사람 기록이 없으면 null"
      },
      "statusCode": {
       "x-source-column": "status_code",

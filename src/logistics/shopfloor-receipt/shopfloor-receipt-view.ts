@@ -21,6 +21,7 @@ export const SHOPFLOOR_RECEIPT_LINE_INCLUDE = {
 
 export const SHOPFLOOR_RECEIPT_INCLUDE = {
   goods_issue: { select: { in_transit: true, goods_issue_no: true } },
+  app_user: { select: { user_name: true } },
   cancelled_by_user: { select: { user_name: true } },
   cancelled_worker: { select: { worker_name: true } },
   shopfloor_receipt_line: {
@@ -46,6 +47,8 @@ export interface ShopfloorReceiptView {
   destinationLocationId: number | null;
   receivedAt: string;
   receivedBy: number | null;
+  /** PDA 에서 입고했으면 작업자, 관리웹에서 입고했으면 사용자 이름. */
+  receivedByName: string | null;
   statusCode: string;
   versionNo: number;
   /** 이동 중 출고의 수령이면 받은 양을 생산 창고 재고로 옮겼다. 켜기 전 확정한 출고의 수령은 기록만 했다(사용자 결정 2026-12-20). */
@@ -83,8 +86,26 @@ export interface ShopfloorReceiptDetail {
   lines: ShopfloorReceiptLineView[];
 }
 
+/** PDA 로 입고한 작업자 이름 — 전표에 작업자 칸이 없고 감사 기록에만 남는다. */
+export async function receiverWorkerNames(
+  db: Pick<Prisma.TransactionClient, 'audit_event' | 'worker'>, rows: readonly Pick<ShopfloorReceiptRow, 'shopfloor_receipt_id' | 'received_by'>[],
+): Promise<Map<bigint, string>> {
+  const ids = rows.filter((row) => row.received_by === null).map((row) => row.shopfloor_receipt_id);
+  if (ids.length === 0) return new Map();
+  const audits = await db.audit_event.findMany({
+    where: { target_type_code: 'SHOPFLOOR_RECEIPT', target_id: { in: ids }, event_type_code: 'CREATE', terminal_id: { not: null } },
+    select: { target_id: true, after_value: true },
+  });
+  const workerOf = new Map(audits.map((audit) => [audit.target_id, BigInt((audit.after_value as { workerId: string }).workerId)]));
+  const workers = workerOf.size === 0 ? [] : await db.worker.findMany({
+    where: { worker_id: { in: [...new Set(workerOf.values())] } }, select: { worker_id: true, worker_name: true },
+  });
+  const nameOf = new Map(workers.map((worker) => [worker.worker_id, worker.worker_name]));
+  return new Map([...workerOf].flatMap(([id, workerId]) => { const name = nameOf.get(workerId); return name === undefined ? [] : [[id, name] as const]; }));
+}
+
 /** 목록도 상세도 이 하나로 낸다 — `lines` 를 계약 description 대로 항상 채운다(1+N 회피). */
-export function shopfloorReceiptView(row: ShopfloorReceiptRow): ShopfloorReceiptView {
+export function shopfloorReceiptView(row: ShopfloorReceiptRow, workerNames: ReadonlyMap<bigint, string>): ShopfloorReceiptView {
   return {
     shopfloorReceiptId: Number(row.shopfloor_receipt_id),
     shopfloorReceiptNo: row.shopfloor_receipt_no,
@@ -94,6 +115,7 @@ export function shopfloorReceiptView(row: ShopfloorReceiptRow): ShopfloorReceipt
     destinationLocationId: row.destination_location_id === null ? null : Number(row.destination_location_id),
     receivedAt: row.received_at.toISOString(),
     receivedBy: row.received_by === null ? null : Number(row.received_by),
+    receivedByName: row.app_user?.user_name ?? workerNames.get(row.shopfloor_receipt_id) ?? null,
     statusCode: row.status_code,
     versionNo: row.version_no,
     stockPosted: row.goods_issue.in_transit,

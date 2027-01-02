@@ -62,7 +62,7 @@ function stub(options: StubOptions = {}) {
       const result = await work({
         worker: { findFirst: async () => ({ worker_id: 8n }) },
         terminal: { findFirst: async () => ({ terminal_id: 4n }) },
-        audit_event: { create: async () => {
+        audit_event: { findMany: async () => [], create: async () => {
           calls.push('audit');
           if (options.auditFails) throw new Error('audit unavailable');
           return {};

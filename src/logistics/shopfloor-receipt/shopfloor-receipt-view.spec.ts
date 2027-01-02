@@ -59,7 +59,7 @@ describe('shopfloorReceiptView', () => {
       shopfloor_receipt_line: [baseLine()],
     } as unknown as ShopfloorReceiptRow;
 
-    const view = shopfloorReceiptView(row);
+    const view = shopfloorReceiptView(row, new Map());
     expect(view).toHaveProperty('receivedBy', null);
     expect(view.lines).toHaveLength(1);
   });

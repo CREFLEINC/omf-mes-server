@@ -162,6 +162,11 @@ describe('PDA 자재 피킹 출고 취소 (e2e)', () => {
     const detail = await request(app.getHttpServer()).get(`/api/logistics/document-progress/GOODS_ISSUE/${id}`).set('Cookie', fx.cookie).expect(200);
     const steps = detail.body.steps as { stepCode: string; actorName?: string; inventoryTransactionNo?: string }[];
     expect(steps.find((step) => step.stepCode === 'CANCELLED')).toMatchObject({ actorName: '창고 작업자', inventoryTransactionNo: expect.stringMatching(/-R$/) });
+    const list = await request(app.getHttpServer()).get('/api/logistics/goods-issues')
+      .query({ sourceWarehouseId: Number(w.MAT.warehouseId), size: 200 }).set('Authorization', `Bearer ${tokens.own}`).expect(200);
+    expect(contractValidator(CONTRACT, 'GET /logistics/goods-issues')(list.body)).toBe(true);
+    expect(list.body.items.find((row: { goodsIssueId: number }) => row.goodsIssueId === id))
+      .toMatchObject({ cancelledAt: body.cancelledAt, cancelledByName: '창고 작업자', cancelReason: REASON });
     const ledgers = await prisma.inventory_transaction.findMany({ where: { source_document_type_code: 'GOODS_ISSUE', source_document_id: BigInt(id) } });
     expect(ledgers).toHaveLength(2);
     expect(await prisma.integration_message.count({

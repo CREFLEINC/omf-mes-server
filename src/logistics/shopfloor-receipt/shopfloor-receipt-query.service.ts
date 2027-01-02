@@ -9,6 +9,7 @@ import {
   SHOPFLOOR_RECEIPT_INCLUDE,
   ShopfloorReceiptDetail,
   ShopfloorReceiptView,
+  receiverWorkerNames,
   shopfloorReceiptView,
 } from './shopfloor-receipt-view';
 
@@ -61,7 +62,8 @@ export class ShopfloorReceiptQueryService {
       }),
       this.prisma.shopfloor_receipt.count({ where }),
     ]);
-    return pagedResponse(rows.map(shopfloorReceiptView), total, page);
+    const workerNames = await receiverWorkerNames(this.prisma, rows);
+    return pagedResponse(rows.map((row) => shopfloorReceiptView(row, workerNames)), total, page);
   }
 
   /** 없으면 404(계약 선언). 라인은 두 벌 — 바깥과 `shopfloorReceipt.lines` 가 같은 배열(§4-3). */
@@ -72,7 +74,7 @@ export class ShopfloorReceiptQueryService {
     });
     if (!row) throw new NotFoundException('없는 생산창고 입고입니다.');
 
-    const view = shopfloorReceiptView(row);
+    const view = shopfloorReceiptView(row, await receiverWorkerNames(db, [row]));
     return { shopfloorReceipt: view, lines: view.lines };
   }
 }
