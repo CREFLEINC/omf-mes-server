@@ -76,7 +76,7 @@ describe('반품 · 폐기 출고의 PDA 반출 확정 (e2e)', () => {
     const posted = await expectOnceAfterFailure(prisma, () => scanPost('DEFECT', issue, [second, first]).set('Idempotency-Key', key), 200);
 
     expect(contractOf(SCAN_POST)(posted.body)).toBe(true);
-    expect(posted.body).toMatchObject({ statusCode: 'POSTED', postedByName: WORKER_NAME });
+    expect(posted.body).toMatchObject({ statusCode: 'POSTED', postedByName: WORKER_NAME, issuedByName: WORKER_NAME, pickingCart: null });
     expect(Date.parse(posted.body.postedAt as string)).not.toBeNaN();
     expect([await fx.stockOf(first.lotId), await fx.stockOf(second.lotId)]).toEqual([[], []]);
     expect(await followUpQty(decisionId)).toBe(20);
@@ -173,7 +173,7 @@ describe('반품 · 폐기 출고의 PDA 반출 확정 (e2e)', () => {
     expect(contractOf('/logistics/goods-issues', 'get')(first.body)).toBe(true);
     const supplier = await prisma.partner.findUniqueOrThrow({ where: { partner_id: rejected.supplierId } });
     expect(first.body.items.find((item: { goodsIssueId: number }) => item.goodsIssueId === toReturn.goodsIssueId)).toMatchObject({
-      statusCode: 'REGISTERED', destinationPartnerName: supplier.partner_name, postedAt: null, postedByName: null,
+      statusCode: 'REGISTERED', destinationPartnerName: supplier.partner_name, postedAt: null, postedByName: null, issuedByName: null,
     });
     // 승인을 올리지 않은 폐기와 다른 창고의 반품은 이 단말에 안 나온다. 관리웹은 창고를 가리지 않는다.
     expect([await listed('DEFECT'), await listed('NORMAL'), (await listed(null)).sort()]).toEqual([[toReturn.goodsIssueId], [fromNormal], [toReturn.goodsIssueId, fromNormal].sort()]);
@@ -230,7 +230,7 @@ describe('반품 · 폐기 출고의 PDA 반출 확정 (e2e)', () => {
       const cancelled = await cancel(issue).expect(200);
 
       expect(contractOf(CANCEL)(cancelled.body)).toBe(true);
-      expect(cancelled.body.statusCode).toBe('CANCELLED');
+      expect(cancelled.body).toMatchObject({ statusCode: 'CANCELLED', issuedByName: null });
       expect(await fx.stockOf(lot.lotId)).toEqual([['defect', 'DEFECTIVE', 10]]);
       expect(await prisma.document_cancellation.findFirstOrThrow({ where: { document_type_code: 'GOODS_ISSUE', document_id: BigInt(issue.goodsIssueId) } }))
         .toMatchObject({ previous_status_code: 'REGISTERED', reason_detail: '다른 LOT 을 등록했다', cancelled_by: fx.ids.user });

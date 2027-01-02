@@ -26709,7 +26709,9 @@
      "demandWorkOrders",
      "bundled",
      "versionNo",
-     "inTransit"
+     "inTransit",
+     "pickingCart",
+     "issuedByName"
     ],
     "description": "출고 전표. 일반 출고·공급사 반품·기타 출고가 경로를 나누지 않고 issueTypeCode 로 갈린다 — 경로를 나누면 같은 전표가 세 벌로 갈라지고 조회가 세 곳을 봐야 한다. 근거: M-01-08 · W-01-05 · W-01-06",
     "properties": {
@@ -26969,6 +26971,37 @@
        "null"
       ],
       "description": "등록해 둔 출고를 확정한 사람 이름 — PDA 에서 확정했으면 작업자, 관리웹에서 확정했으면 사용자. postedAt 이 null 이면 null"
+     },
+     "pickingCart": {
+      "type": [
+       "object",
+       "null"
+      ],
+      "required": [
+       "pickingCartId",
+       "cartNo"
+      ],
+      "properties": {
+       "pickingCartId": {
+        "type": "integer",
+        "format": "int64",
+        "example": 1001
+       },
+       "cartNo": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "피킹 지시 안의 대차 번호 — 지시서마다 1부터 다시 시작한다",
+        "example": 2
+       }
+      },
+      "description": "이 출고로 내보낸 대차. 대차로 내보내지 않은 출고와 취소가 끝난 출고(대차를 다시 내보낼 수 있게 푼다)는 null"
+     },
+     "issuedByName": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "실제로 내보낸 사람 이름. 등록해 둔 출고를 나중에 확정했으면(postedAt 있음) postedByName 과 같고, 등록과 함께 확정했으면 PDA 작업자, 관리웹이면 등록한 사용자다. 취소한 출고에도 내보낸 사람이 그대로 남는다. 아직 나가지 않은 출고, 확정 전에 취소한 출고, 사람 기록이 없는 출고(투입 스캔 자동 출고 등)는 null"
      },
      "destinationPartnerName": {
       "type": [
