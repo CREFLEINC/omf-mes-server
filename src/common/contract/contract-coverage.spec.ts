@@ -250,7 +250,8 @@ describe('계약 커버리지', () => {
     // PDA 실재고 부족 기록 · 취소 2(사용자 승인 2027-01-01): 783 → 785.
     // 실재고 부족 기록 목록 1(사용자 승인 2027-01-01): 785 → 786.
     // PDA 가 스캔한 것 저장 1(사용자 승인 2027-01-01): 786 → 787.
-    expect(registry.size).toBe(787);
+    // 생산창고 입고 스캔 조회 1(사용자 승인 2027-01-02): 787 → 788.
+    expect(registry.size).toBe(788);
     expect(implemented).toBeLessThanOrEqual(registry.size);
   });
 });
