@@ -1,6 +1,8 @@
 import { Prisma } from '@prisma/client';
 
 import { ERROR_CODE, ErrorItem, field } from '../../common/errors';
+import { PRODUCTION_WAREHOUSE } from '../../core/material-issue/production-warehouse';
+import type { TerminalListScope } from '../terminal-list-scope';
 import type { ShopfloorReceiptCreateLine } from './shopfloor-receipt.service';
 
 /** 출고 한 줄의 지금까지 받은 양과 아직 받을 수 있는 양. */
@@ -104,9 +106,17 @@ export async function partiallyReceivedIssueIds(db: Prisma.TransactionClient): P
 }
 
 /**
- * 나갔지만 생산 창고가 아직 다 받지 않은 출고가 있는 창고 보충 요청(사용자 결정 2026-12-26) — 한 번도 안 받았거나 덜 받은 것.
+ * 나갔지만 아직 다 받지 않은 출고(`gi`) — 한 번도 안 받았거나 덜 받은 것(`partial` = `partiallyReceivedIssueIds`).
  * 되돌림 · 분실로 모두 처리한 출고는 더 받을 것이 없어 뺀다.
  */
+const unreceivedIssue = (partial: bigint[]) => Prisma.sql`gi.status_code = 'POSTED'
+       AND (gi.goods_issue_id = ANY(${partial}::bigint[])
+         OR (NOT EXISTS (SELECT 1 FROM logistics.shopfloor_receipt sr WHERE sr.goods_issue_id = gi.goods_issue_id AND sr.status_code <> 'CANCELLED')
+           AND EXISTS (SELECT 1 FROM logistics.goods_issue_line gil WHERE gil.goods_issue_id = gi.goods_issue_id
+                          AND gil.issue_qty > COALESCE((SELECT SUM(x.qty) FROM logistics.in_transit_resolution x
+                                WHERE x.goods_issue_line_id = gil.goods_issue_line_id AND x.status_code IN ('DONE', 'PENDING_APPROVAL')), 0))))`;
+
+/** 생산 창고가 아직 다 받지 않은 출고가 있는 창고 보충 요청(사용자 결정 2026-12-26). */
 export async function requestsWithUnreceivedIssue(db: Prisma.TransactionClient): Promise<bigint[]> {
   const partial = await partiallyReceivedIssueIds(db);
   const rows = await db.$queryRaw<{ id: bigint }[]>`
@@ -115,12 +125,26 @@ export async function requestsWithUnreceivedIssue(db: Prisma.TransactionClient):
       JOIN logistics.picking_order po ON gi.source_document_type_code = 'PICKING_ORDER' AND po.picking_order_id = gi.source_document_id
       JOIN logistics.material_issue_request r
         ON po.source_document_type_code = 'MATERIAL_ISSUE_REQUEST' AND r.material_issue_request_id = po.source_document_id
-     WHERE r.request_type_code = 'REPLENISHMENT' AND gi.status_code = 'POSTED'
-       AND (gi.goods_issue_id = ANY(${partial}::bigint[])
-         OR (NOT EXISTS (SELECT 1 FROM logistics.shopfloor_receipt sr WHERE sr.goods_issue_id = gi.goods_issue_id AND sr.status_code <> 'CANCELLED')
-           AND EXISTS (SELECT 1 FROM logistics.goods_issue_line gil WHERE gil.goods_issue_id = gi.goods_issue_id
-                          AND gil.issue_qty > COALESCE((SELECT SUM(x.qty) FROM logistics.in_transit_resolution x
-                                WHERE x.goods_issue_line_id = gil.goods_issue_line_id AND x.status_code IN ('DONE', 'PENDING_APPROVAL')), 0))))`;
+     WHERE r.request_type_code = 'REPLENISHMENT' AND ${unreceivedIssue(partial)}`;
+  return rows.map((row) => row.id);
+}
+
+/**
+ * 받을 출고가 남은 피킹 지시서(PDA 자재 입고 · 사용자 승인 2027-01-02). 단말이면 `shopfloorReceiptWhere` 처럼 그 창고로 온 것만,
+ * 창고 없는 단말이면 공장의 생산 창고로 온 것이다.
+ */
+export async function ordersWithUnreceivedIssue(db: Prisma.TransactionClient, terminal?: TerminalListScope): Promise<bigint[]> {
+  const partial = await partiallyReceivedIssueIds(db);
+  const receiving = terminal === undefined ? Prisma.empty
+    : terminal.warehouseId === null ? Prisma.sql`AND tw.plant_id = ${terminal.plantId} AND tw.warehouse_type_code = ${PRODUCTION_WAREHOUSE}`
+      : Prisma.sql`AND tw.warehouse_id = ${terminal.warehouseId}`;
+  const rows = await db.$queryRaw<{ id: bigint }[]>`
+    SELECT DISTINCT po.picking_order_id AS id
+      FROM logistics.goods_issue gi
+      JOIN logistics.picking_order po ON gi.source_document_type_code = 'PICKING_ORDER' AND po.picking_order_id = gi.source_document_id
+      JOIN mdm.location dl ON gi.destination_type_code = 'LOCATION' AND dl.location_id = gi.destination_id
+      JOIN mdm.warehouse tw ON tw.warehouse_id = dl.warehouse_id AND tw.warehouse_id <> po.warehouse_id
+     WHERE ${unreceivedIssue(partial)} ${receiving}`;
   return rows.map((row) => row.id);
 }
 

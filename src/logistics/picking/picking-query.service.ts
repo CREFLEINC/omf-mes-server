@@ -6,6 +6,7 @@ import { filter } from '../../common/master';
 import { PagedResponse, pageRequest, pagedResponse } from '../../common/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
 import { DemandWorkOrders, demandWorkOrders } from '../demand-work-orders';
+import { ordersWithUnreceivedIssue } from '../shopfloor-receipt/issue-remaining';
 import { TerminalListScope } from '../terminal-list-scope';
 import {
   DEMAND_WORK_ORDER_SELECT,
@@ -61,6 +62,8 @@ export interface PickingOrderQuery {
   /** PDA 출고 대기 — 집었지만 내지 않은 LOT 이 있는 지시서만 · 그 LOT 이 이 번호인 지시서만. */
   issueWaiting?: unknown;
   waitingLotNo?: string;
+  /** PDA 자재 입고 — 받을 출고가 남은 지시서만. */
+  shopfloorReceiptWaiting?: unknown;
   page?: unknown;
   size?: unknown;
 }
@@ -80,7 +83,7 @@ export class PickingQueryService {
 
   async list(query: PickingOrderQuery, terminal?: TerminalListScope): Promise<PagedResponse<PickingOrderView> & { progressCounts?: PickingProgressCounts }> {
     const page = pageRequest({ page: number(query.page), size: number(query.size) });
-    const onlyWaiting = await this.issueWaitingWhere(query);
+    const onlyWaiting = { AND: await Promise.all([this.issueWaitingWhere(query), receiptWaitingWhere(this.prisma, query, terminal)]) };
     const where = { AND: [pickingOrderWhere(query, terminal), onlyWaiting] };
     const counting = query.withProgressCounts === true || query.withProgressCounts === 'true';
     const waiting: WaitingReceipts = counting || needsReceipts(query) ? await waitingReceipts(this.prisma) : new Map();
@@ -263,6 +266,7 @@ async function orderMeta(
       waitingLotCount: waitingLots.get(row.picking_order_id) ?? 0,
       pickedItemCount: doneItems.get(row.picking_order_id)?.picked ?? 0,
       issuedItemCount: doneItems.get(row.picking_order_id)?.issued ?? 0,
+      receivedItemCount: doneItems.get(row.picking_order_id)?.received ?? 0,
       stockAvailable: !empty.has(row.picking_order_id),
       issueRequestNo: request?.issue_request_no ?? null,
       requestedAt: request?.created_at.toISOString() ?? null,
@@ -443,6 +447,18 @@ function number(value: unknown): number | undefined {
 export function receivingWarehouseId(query: PickingOrderQuery): bigint | undefined {
   const id = numeric('toWarehouseId', query.toWarehouseId);
   return id === undefined ? undefined : BigInt(id);
+}
+
+async function receiptWaitingWhere(db: Prisma.TransactionClient, query: PickingOrderQuery, terminal?: TerminalListScope): Promise<Prisma.picking_orderWhereInput> {
+  if (query.shopfloorReceiptWaiting !== true && query.shopfloorReceiptWaiting !== 'true') return {};
+  return { picking_order_id: { in: await ordersWithUnreceivedIssue(db, terminal) } };
+}
+
+/** PDA 자재 입고 배지 — 단말이 부르는 목록(`shopfloorReceiptWaiting` · 자기 창고의 `toWarehouseId`)의 건수. */
+export async function shopfloorReceiptOrderCount(db: Prisma.TransactionClient, terminal: TerminalListScope): Promise<number> {
+  const query: PickingOrderQuery = { shopfloorReceiptWaiting: true, toWarehouseId: terminal.warehouseId ?? undefined };
+  const where = { AND: [pickingOrderWhere(query, terminal), await receiptWaitingWhere(db, query, terminal)] };
+  return (await orderedPickings(db, where, query, new Map(), receivingWarehouseId(query))).length;
 }
 
 /** 피킹 지시 목록의 조건 — 단말 작업 수가 같은 함수로 센다(배지 = 목록 · omf-all-around#190). */
