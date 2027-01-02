@@ -54,7 +54,8 @@ describe('이관 받은 LOT 자동 투입 (e2e)', () => {
       .send({ workOrderId: Number(workOrderId), startedAt: AT(1) }).expect(201);
     return BigInt(response.body.workSessionId);
   };
-  const INPUT_BY_TRANSFER = '이관할 때 이미 투입된 자재입니다. 등록 전 목록에서 취소하세요.';
+  const ALL_INPUT = '이미 모두 투입된 자재입니다. 다시 등록하지 않아도 됩니다.';
+  const PARTLY_INPUT = '이관할 때 일부가 이미 투입된 자재입니다. 남은 수량만 등록해 주세요.';
   const register = (workOrderId: bigint, workSessionId: bigint, lot: { lotId: bigint; itemId: bigint }, inputQty: number) =>
     post('material-consumptions').set('X-Worker-No', pop.workerNo).send({
       workOrderId: Number(workOrderId), workSessionId: Number(workSessionId), itemId: Number(lot.itemId), lotId: Number(lot.lotId),
@@ -151,7 +152,7 @@ describe('이관 받은 LOT 자동 투입 (e2e)', () => {
     const workSessionId = await start(to);
     await transfer(from, to, lot, 10).expect(201);
     const check = async () => (await fx.http().get(`/api/production/work-orders/${to}/input-check`).query({ lotId: Number(lot.lotId) }).set('Cookie', fx.cookie).expect(200)).body;
-    const refused = { code: 'INVALID', field: 'lotId', message: INPUT_BY_TRANSFER };
+    const refused = { code: 'INVALID', field: 'lotId', message: ALL_INPUT };
 
     expect((await register(to, workSessionId, lot, 10).expect(400)).body.errors[0]).toMatchObject(refused);
     expect(await check()).toMatchObject({ accepted: false, ...refused });
@@ -159,8 +160,9 @@ describe('이관 받은 LOT 자동 투입 (e2e)', () => {
     // 같은 봉지에서 이 W/O 로 직접 출고된 몫은 자동으로 적히지 않는다 — 그만큼은 작업자가 등록한다.
     await fx.issue(lot.lotId, 20, to, AT(0, 30));
     expect(await check()).toMatchObject({ accepted: true });
-    await register(to, workSessionId, lot, 21).expect(400);
+    expect((await register(to, workSessionId, lot, 21).expect(400)).body.errors[0]).toMatchObject({ ...refused, message: PARTLY_INPUT });
     await register(to, workSessionId, lot, 20).expect(201);
+    expect((await register(to, workSessionId, lot, 1).expect(400)).body.errors[0]).toMatchObject(refused);
     expect((await inputs(to)).map((row) => row.input_qty.toNumber())).toEqual([10, 20]);
 
     const [auto] = await inputs(to);
@@ -183,7 +185,7 @@ describe('이관 받은 LOT 자동 투입 (e2e)', () => {
       await new Promise((resolve) => setTimeout(resolve, 700));
       await tx.material_consumption.update({ where: { material_consumption_id: auto.material_consumption_id }, data: { input_path_code: 'TRANSFER' } });
     }, { timeout: 10_000 });
-    expect(await registering).toEqual({ status: 400, message: INPUT_BY_TRANSFER });
+    expect(await registering).toEqual({ status: 400, message: ALL_INPUT });
     expect(await inputs(to)).toHaveLength(1);
   });
 

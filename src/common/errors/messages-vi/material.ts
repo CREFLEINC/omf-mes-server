@@ -13,8 +13,9 @@ export const MATERIAL_VI: Readonly<Record<string, string>> = {
     'Vật tư này mới được lấy hàng, chưa xuất kho. Hãy hoàn tất xuất kho trên PDA rồi quét lại.',
   '다른 W/O({0})로 출고된 자재입니다. 이 W/O로 출고된 자재를 스캔하거나, 같은 라인에서 이어 쓰려면 먼저 이관하세요.':
     'Vật tư này đã được xuất kho cho W/O khác ({0}). Hãy quét vật tư đã xuất cho W/O này, hoặc chuyển vật tư trước nếu muốn dùng tiếp trên cùng chuyền.',
-  '이관할 때 이미 투입된 자재입니다. 등록 전 목록에서 취소하세요.':
-    'Vật tư này đã được đưa vào khi chuyển vật tư. Hãy hủy trong danh sách chưa đăng ký.',
+  '이미 모두 투입된 자재입니다. 다시 등록하지 않아도 됩니다.': 'Vật tư này đã được đưa vào hết. Không cần đăng ký lại.',
+  '이관할 때 일부가 이미 투입된 자재입니다. 남은 수량만 등록해 주세요.':
+    'Một phần vật tư này đã được đưa vào khi chuyển vật tư. Hãy chỉ đăng ký số lượng còn lại.',
   '다른 작업지시에서 이미 쓴 자재입니다. 다른 자재를 스캔하세요.': 'Vật tư này đã được dùng ở lệnh sản xuất khác. Hãy quét vật tư khác.',
   '남은 수량이 없는 자재입니다. 다른 자재를 스캔하세요.': 'Vật tư này không còn số lượng. Hãy quét vật tư khác.',
   '그사이 이 자재의 상태가 바뀌었습니다. 다시 스캔하세요.': 'Trạng thái của vật tư này vừa thay đổi. Hãy quét lại.',
