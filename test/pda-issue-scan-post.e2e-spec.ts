@@ -230,7 +230,7 @@ describe('반품 · 폐기 출고의 PDA 반출 확정 (e2e)', () => {
       const cancelled = await cancel(issue).expect(200);
 
       expect(contractOf(CANCEL)(cancelled.body)).toBe(true);
-      expect(cancelled.body).toMatchObject({ statusCode: 'CANCELLED', issuedByName: null });
+      expect(cancelled.body).toMatchObject({ statusCode: 'CANCELLED', issuedByName: null, cancelledByName: `${PREFIX} ALL`, cancelReason: '다른 LOT 을 등록했다' });
       expect(await fx.stockOf(lot.lotId)).toEqual([['defect', 'DEFECTIVE', 10]]);
       expect(await prisma.document_cancellation.findFirstOrThrow({ where: { document_type_code: 'GOODS_ISSUE', document_id: BigInt(issue.goodsIssueId) } }))
         .toMatchObject({ previous_status_code: 'REGISTERED', reason_detail: '다른 LOT 을 등록했다', cancelled_by: fx.ids.user });

@@ -237,7 +237,7 @@ describe('보충 출고 이동 중 (e2e)', () => {
       expect(await putawayOf(rc.X)).toEqual(['PENDING']);
       const body = await cancel(rc.X);
 
-      expect(body.shopfloorReceipt).toMatchObject({ statusCode: 'CANCELLED', cancelReason: '잘못 받음', cancelledByName: '보충' });
+      expect(body.shopfloorReceipt).toMatchObject({ statusCode: 'CANCELLED', cancelReason: '잘못 받음', cancelledByName: '보충', receivedByName: '보충' });
       expect(await arrived('X')).toEqual({ IN_TRANSIT: 35, AVAILABLE: 25 });
       expect(await putawayOf(rc.X)).toEqual(['CANCELLED']);
       const arrivals = await request(app.getHttpServer()).get('/api/logistics/replenishment-requests/arrivals')
@@ -294,8 +294,11 @@ describe('보충 출고 이동 중 (e2e)', () => {
       const id = await ship('Y', 6, w.MAT);
       expect(await stockOf(w.PROD.warehouseId, 'Y', 'IN_TRANSIT')).toBe(before.moving + 6);
 
+      const shown = async () => (await request(app.getHttpServer()).get(`/api/logistics/goods-issues/${id}`).set('Cookie', fx.cookie).expect(200)).body.goodsIssue;
+      expect(await shown()).toMatchObject({ cancelledAt: null, cancelledByName: null, cancelReason: null });
       await cancelIssue(id);
 
+      expect(await shown()).toMatchObject({ statusCode: 'CANCELLED', cancelledAt: expect.any(String), cancelledByName: '출고요청시험', cancelReason: '잘못 보냄' });
       expect(await stockOf(w.PROD.warehouseId, 'Y', 'IN_TRANSIT')).toBe(before.moving);
       expect(await stockOf(w.MAT.warehouseId, 'Y', 'AVAILABLE')).toBe(before.source);
     });

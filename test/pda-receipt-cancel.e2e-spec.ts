@@ -75,7 +75,7 @@ describe('생산 창고 PDA 의 수령 취소 (e2e)', () => {
 
     const issue = await prisma.goods_issue.findUniqueOrThrow({ where: { goods_issue_id: issueId } });
     expect(response.body.shopfloorReceipt).toMatchObject({
-      statusCode: 'CANCELLED', cancelledByName: COWORKER_NAME, cancelReason: '수량을 잘못 넣음', goodsIssueNo: issue.goods_issue_no,
+      statusCode: 'CANCELLED', receivedByName: '받은 작업자', cancelledByName: COWORKER_NAME, cancelReason: '수량을 잘못 넣음', goodsIssueNo: issue.goods_issue_no,
     });
     expect(contractOf('/logistics/shopfloor-receipts/{shopfloorReceiptId}:cancel', 'post', 200)(response.body)).toBe(true);
     expect(await arrived(issueId)).toEqual({ IN_TRANSIT: 10 });
@@ -111,7 +111,8 @@ describe('생산 창고 PDA 의 수령 취소 (e2e)', () => {
     const listed = await list('PROD', { destinationWarehouseId: Number(w.PROD.warehouseId) }).expect(200);
 
     const items = listed.body.items as { shopfloorReceiptId: number; goodsIssueId: number; goodsIssueNo: string; destinationLocationId: number }[];
-    expect(items.map((item) => item.shopfloorReceiptId)).toContain(mine.shopfloorReceiptId);
+    expect(contractOf('/logistics/shopfloor-receipts', 'get', 200)(listed.body)).toBe(true);
+    expect(items.find((item) => item.shopfloorReceiptId === mine.shopfloorReceiptId)).toMatchObject({ receivedByName: '받은 작업자' });
     expect(items.map((item) => item.shopfloorReceiptId)).not.toContain(other.shopfloorReceiptId);
     const destinations = await prisma.location.findMany({ where: { location_id: { in: items.map((item) => BigInt(item.destinationLocationId)) } } });
     expect(new Set(destinations.map((location) => location.warehouse_id))).toEqual(new Set([w.PROD.warehouseId]));
