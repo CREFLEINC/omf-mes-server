@@ -86,22 +86,27 @@ export async function issueRemaining(db: Prisma.TransactionClient, goodsIssueId:
 /**
  * 덜 받은 출고 — 취소 안 된 수령이 있고 더 받을 양이 남은 출고 id. 목록 · 단말 건수 · 요청 상세가 이 하나를 쓴다.
  * 이동 중 재고에서 거꾸로 찾는다 — 다 받은 출고는 계속 쌓이지만 이동 중 재고는 늘 적다.
+ * `MATERIALIZED` 를 빼지 않는다 — 빼면 PostgreSQL 이 다 받은 출고의 수령부터 더한다.
  */
 export async function partiallyReceivedIssueIds(db: Prisma.TransactionClient): Promise<bigint[]> {
   const rows = await db.$queryRaw<{ goods_issue_id: bigint }[]>`
-    SELECT DISTINCT gi.goods_issue_id
-      FROM inventory.inventory_balance b
-      JOIN logistics.goods_issue_line gil ON gil.lot_id = b.lot_id
-      JOIN logistics.goods_issue gi ON gi.goods_issue_id = gil.goods_issue_id
-     WHERE b.inventory_status_code = 'IN_TRANSIT' AND b.on_hand_qty > 0
-       AND gi.in_transit AND gi.status_code = 'POSTED' AND gi.source_document_type_code = 'PICKING_ORDER'
-       AND EXISTS (SELECT 1 FROM logistics.shopfloor_receipt sr WHERE sr.goods_issue_id = gi.goods_issue_id AND sr.status_code <> 'CANCELLED')
-       AND gil.issue_qty
+    WITH line AS MATERIALIZED (
+      SELECT DISTINCT gil.goods_issue_line_id, gil.goods_issue_id, gil.issue_qty
+        FROM inventory.inventory_balance b
+        JOIN logistics.goods_issue_line gil ON gil.lot_id = b.lot_id
+        JOIN logistics.goods_issue gi ON gi.goods_issue_id = gil.goods_issue_id
+       WHERE b.inventory_status_code = 'IN_TRANSIT' AND b.on_hand_qty > 0
+         AND gi.in_transit AND gi.status_code = 'POSTED' AND gi.source_document_type_code = 'PICKING_ORDER'
+         AND EXISTS (SELECT 1 FROM logistics.shopfloor_receipt sr WHERE sr.goods_issue_id = gi.goods_issue_id AND sr.status_code <> 'CANCELLED')
+    )
+    SELECT DISTINCT line.goods_issue_id
+      FROM line
+     WHERE line.issue_qty
            > COALESCE((SELECT SUM(srl.received_qty) FROM logistics.shopfloor_receipt_line srl
                          JOIN logistics.shopfloor_receipt sr ON sr.shopfloor_receipt_id = srl.shopfloor_receipt_id
-                        WHERE srl.goods_issue_line_id = gil.goods_issue_line_id AND sr.status_code <> 'CANCELLED'), 0)
+                        WHERE srl.goods_issue_line_id = line.goods_issue_line_id AND sr.status_code <> 'CANCELLED'), 0)
            + COALESCE((SELECT SUM(r.qty) FROM logistics.in_transit_resolution r
-                        WHERE r.goods_issue_line_id = gil.goods_issue_line_id AND r.status_code IN ('DONE', 'PENDING_APPROVAL')), 0)`;
+                        WHERE r.goods_issue_line_id = line.goods_issue_line_id AND r.status_code IN ('DONE', 'PENDING_APPROVAL')), 0)`;
   return rows.map((row) => row.goods_issue_id);
 }
 
