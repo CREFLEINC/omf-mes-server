@@ -157,6 +157,8 @@ import { ShipmentRequestQueryService } from './shipment-request/shipment-request
 import { ShipmentRequestController } from './shipment-request/shipment-request.controller';
 import { ShipmentRequestService } from './shipment-request/shipment-request.service';
 import { ShopfloorReceiptController } from './shopfloor-receipt/shopfloor-receipt.controller';
+import { ShopfloorReceiptLookupController } from './goods-issue/shopfloor-receipt-lookup.controller';
+import { ShopfloorReceiptLookupService } from './goods-issue/shopfloor-receipt-lookup.service';
 import { ShopfloorReceiptQueryService } from './shopfloor-receipt/shopfloor-receipt-query.service';
 import { ShopfloorReceiptService } from './shopfloor-receipt/shopfloor-receipt.service';
 import { ShopfloorReceiptCancelService } from './shopfloor-receipt/shopfloor-receipt-cancel.service';
@@ -254,6 +256,7 @@ import { TransferDispatchCancelService } from './stock-transfer/transfer-dispatc
     MaterialIssueRequestEditController,
     RecycleEntryController,
     ShopfloorReceiptController,
+    ShopfloorReceiptLookupController,
     StockTransferController,
     TransferDispatchCancelController,
   ],
@@ -428,6 +431,7 @@ import { TransferDispatchCancelService } from './stock-transfer/transfer-dispatc
     MaterialIssueRequestService,
     RecycleEntryService,
     ShopfloorReceiptQueryService,
+    ShopfloorReceiptLookupService,
     ShopfloorReceiptService,
     ShopfloorReceiptCancelService,
     MovementDifferenceService,

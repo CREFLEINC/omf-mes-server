@@ -6,7 +6,7 @@ import { filter } from '../../common/master';
 import { PagedResponse, pageRequest, pagedResponse } from '../../common/pagination';
 import { PRODUCTION_WAREHOUSE } from '../../core/material-issue/production-warehouse';
 import { PrismaService } from '../../prisma/prisma.service';
-import { issueRemaining, partiallyReceivedIssueIds } from '../shopfloor-receipt/issue-remaining';
+import { issuesRemaining, partiallyReceivedIssueIds } from '../shopfloor-receipt/issue-remaining';
 import { TerminalListScope } from '../terminal-list-scope';
 import {
   GoodsIssueDetail,
@@ -201,18 +201,25 @@ export class GoodsIssueQueryService {
   }
 
   private async linesOf(goodsIssueId: number): Promise<GoodsIssueLineView[]> {
-    const rows = await this.prisma.goods_issue_line.findMany({
-      where: { goods_issue_id: goodsIssueId },
-      orderBy: { line_no: 'asc' },
-      include: GOODS_ISSUE_LINE_INCLUDE,
-    });
-    const { lines } = await issueRemaining(this.prisma, goodsIssueId);
-    const remainingOf = new Map(lines.map((line) => [line.goodsIssueLineId, line]));
-    return rows.map((row) => {
-      const line = remainingOf.get(row.goods_issue_line_id);
-      return { ...goodsIssueLineView(row), receivedQty: Number(line?.receivedQty ?? 0), remainingQty: Number(line?.remainingQty ?? 0) };
+    return (await goodsIssueLinesWithRemaining(this.prisma, [BigInt(goodsIssueId)])).get(BigInt(goodsIssueId)) ?? [];
+  }
+}
+
+/** 출고마다 모든 줄과 받은 · 남은 양. */
+export async function goodsIssueLinesWithRemaining(db: Prisma.TransactionClient, goodsIssueIds: readonly bigint[]): Promise<Map<bigint, GoodsIssueLineView[]>> {
+  const [rows, remaining] = await Promise.all([
+    db.goods_issue_line.findMany({ where: { goods_issue_id: { in: [...goodsIssueIds] } }, orderBy: { line_no: 'asc' }, include: GOODS_ISSUE_LINE_INCLUDE }),
+    issuesRemaining(db, goodsIssueIds),
+  ]);
+  const remainingOf = new Map([...remaining.values()].flatMap((issue) => issue.lines).map((line) => [line.goodsIssueLineId, line]));
+  const linesOf = new Map<bigint, GoodsIssueLineView[]>(goodsIssueIds.map((id) => [id, []]));
+  for (const row of rows) {
+    const line = remainingOf.get(row.goods_issue_line_id);
+    linesOf.get(row.goods_issue_id)?.push({
+      ...goodsIssueLineView(row), receivedQty: Number(line?.receivedQty ?? 0), remainingQty: Number(line?.remainingQty ?? 0),
     });
   }
+  return linesOf;
 }
 
 function supplierWhere(supplierId: number | undefined): Prisma.goods_issueWhereInput {
