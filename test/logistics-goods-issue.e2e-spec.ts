@@ -578,7 +578,7 @@ describe('출고 7건 — 조회 3 · 전기 · 등록 · 라인 치환 · 상�
     }).expect(201);
 
     // 「등록과 전기가 같은 트랜잭션이다」(계약) — 상태를 옮긴 것이 아니라 처음부터 POSTED 다.
-    expect(response.body.goodsIssue.statusCode).toBe('POSTED');
+    expect(response.body.goodsIssue).toMatchObject({ statusCode: 'POSTED', issuedByName: '출고조회검사' });
     expect(response.headers.etag).toBe('1');
     expect(response.body.lines[0].inventoryTransactionLineId).not.toBeNull();
     const balance = await prisma.inventory_balance.findFirstOrThrow({

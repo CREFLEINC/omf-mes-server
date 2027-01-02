@@ -631,6 +631,30 @@ describe('피킹 대차 (e2e)', () => {
       expect(await stateOf(order)).toEqual({ picked: LOAD, held: 0, issued: LOAD, order: 'POSTED', request: 'POSTED' });
     });
 
+    it('출고 목록과 상세가 내보낸 대차와 작업자를 준다 — 다른 작업자가 취소하면 대차는 비고 작업자는 그대로다', async () => {
+      const order = await orderOf(LOAD + 6);
+      const lot = await fx.stock(mat, 'X', 50);
+      await pick(order, lot, LOAD);
+      await pick(order, lot, 6);
+      const ids = [await idOf(order, 1), await idOf(order, 2)];
+      const { body } = await issue(ids);
+      const canceller = await prisma.worker.create({ data: { worker_no: `${WORKER_NO}-C${seq}`, worker_name: '취소한 작업자', business_unit_id: fx.ids.unit, plant_id: fx.ids.p1, status_code: 'EMPLOYED' } });
+      await send(`goods-issues/${body.items[1].goodsIssueId}:cancel`, { cancelReason: '잘못 보냄' }).set('X-Worker-No', canceller.worker_no).expect(200);
+      await prisma.document_cancellation.deleteMany({ where: { cancelled_worker_id: canceller.worker_id } });
+
+      const web = (path: string) => request(app.getHttpServer()).get(`/api/logistics/goods-issues${path}`).set('Cookie', fx.cookie).expect(200);
+      const { body: list } = await web(`?sourceWarehouseId=${mat.warehouseId}`);
+      const validate = contractValidator('logistics-01자재창고.json', 'GET /logistics/goods-issues');
+      expect(validate(list) ? [] : validate.errors).toEqual([]);
+      const shown = (row: { goodsIssueId: number; pickingCart: object; issuedByName: string }) => [row.goodsIssueId, row.pickingCart, row.issuedByName];
+      const expected = [
+        [body.items[0].goodsIssueId, { pickingCartId: ids[0], cartNo: 1 }, '자재 창고 작업자'],
+        [body.items[1].goodsIssueId, null, '자재 창고 작업자'],
+      ];
+      expect(list.items.map(shown).sort((a: number[], b: number[]) => a[0] - b[0])).toEqual(expected);
+      expect(shown((await web(`/${body.items[0].goodsIssueId}`)).body.goodsIssue)).toEqual(expected[0]);
+    });
+
     it('취소한 뒤에 자재를 뺄 수 있다', async () => {
       const order = await loadedOrder();
       const { body } = await issue([await idOf(order, 1)]);

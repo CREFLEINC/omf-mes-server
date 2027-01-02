@@ -19,6 +19,10 @@ export interface GoodsIssueSummary {
   replacedQty: number;
   /** 등록해 둔 출고를 확정한 사람 — PDA 면 작업자, 관리웹이면 사용자. */
   postedByName: string | null;
+  /** 이 출고로 내보낸 대차 — 취소가 끝나면 대차가 풀려 null 이다. */
+  pickingCart: { pickingCartId: number; cartNo: number } | null;
+  /** 실제로 내보낸 사람 — 나중에 확정했으면 확정한 사람, 등록과 함께 확정했으면 PDA 작업자나 등록한 사용자. 안 나갔거나 기록이 없으면 null. */
+  issuedByName: string | null;
   /** 도착지가 거래처 · 폐기 업체일 때의 이름 — 자체 폐기(도착지 없음)와 위치 도착은 null. */
   destinationPartnerName: string | null;
 }
@@ -26,13 +30,13 @@ export interface GoodsIssueSummary {
 const PARTNER_DESTINATION_TYPES = ['PARTNER', 'DISPOSAL_SITE'];
 
 type Db = Pick<Prisma.TransactionClient, 'location' | 'goods_issue_line' | 'picking_order' | 'material_issue_request' | 'disposition_decision' | 'inbound_lot_replacement' | 'app_user' | 'worker' | 'partner'
-  | 'picking_line' | 'material_issue_request_line_demand' | 'work_order'>;
+  | 'picking_cart' | 'audit_event' | 'picking_line' | 'material_issue_request_line_demand' | 'work_order'>;
 
 /** 출고 전표 여럿의 요약을 한 번에 — 목록이 줄마다 lines 를 다시 부르지 않게 한다. */
 export async function goodsIssueSummaries(db: Db, rows: readonly GoodsIssueRow[]): Promise<(row: GoodsIssueRow) => GoodsIssueSummary> {
   const locationIds = rows.flatMap((row) => (row.destination_type_code === 'LOCATION' && row.destination_id !== null ? [row.destination_id] : []));
   const pickingOrderIds = rows.flatMap((row) => (row.source_document_type_code === 'PICKING_ORDER' ? [row.source_document_id] : []));
-  const [locations, lines, pickingOrders] = await Promise.all([
+  const [locations, lines, pickingOrders, carts, audits] = await Promise.all([
     locationIds.length === 0 ? [] : db.location.findMany({
       where: { location_id: { in: [...new Set(locationIds)] } },
       select: { location_id: true, warehouse: { select: { warehouse_id: true, warehouse_code: true, warehouse_name: true } } },
@@ -40,11 +44,19 @@ export async function goodsIssueSummaries(db: Db, rows: readonly GoodsIssueRow[]
     rows.length === 0 ? [] : db.goods_issue_line.findMany({
       where: { goods_issue_id: { in: rows.map((row) => row.goods_issue_id) } },
       orderBy: [{ goods_issue_id: 'asc' }, { line_no: 'asc' }],
-      select: { goods_issue_id: true, item_id: true, lot_id: true, picking_line_id: true, item: { select: { item_code: true, item_name: true } } },
+      select: { goods_issue_id: true, item_id: true, lot_id: true, picking_line_id: true, inventory_transaction_line_id: true, item: { select: { item_code: true, item_name: true } } },
     }),
     pickingOrderIds.length === 0 ? [] : db.picking_order.findMany({
       where: { picking_order_id: { in: [...new Set(pickingOrderIds)] }, source_document_type_code: 'MATERIAL_ISSUE_REQUEST' },
       select: { picking_order_id: true, source_document_id: true },
+    }),
+    pickingOrderIds.length === 0 ? [] : db.picking_cart.findMany({
+      where: { goods_issue_id: { in: rows.map((row) => row.goods_issue_id) } }, select: { goods_issue_id: true, picking_cart_id: true, cart_no: true },
+    }),
+    // 단말이 만든 출고는 전표에 작업자 칸이 없고 감사 기록에만 남는다.
+    rows.length === 0 ? [] : db.audit_event.findMany({
+      where: { target_type_code: 'GOODS_ISSUE', target_id: { in: rows.map((row) => row.goods_issue_id) }, event_type_code: 'CREATE', terminal_id: { not: null } },
+      select: { target_id: true, after_value: true },
     }),
   ]);
   const requests = pickingOrders.length === 0 ? [] : await db.material_issue_request.findMany({
@@ -66,9 +78,10 @@ export async function goodsIssueSummaries(db: Db, rows: readonly GoodsIssueRow[]
     }),
   ]);
   const planOf = new Map(decisions.map((decision) => [decision.disposition_decision_id, decision.return_plan_code]));
-  // 등록과 함께 확정한 출고(대부분)는 확정한 사람 칸이 비어 아래 두 조회를 하지 않는다.
-  const userIds = rows.flatMap((row) => (row.posted_by == null ? [] : [row.posted_by]));
-  const workerIds = rows.flatMap((row) => (row.posted_worker_id == null ? [] : [row.posted_worker_id]));
+  const cartOf = new Map(carts.map((cart) => [cart.goods_issue_id, { pickingCartId: Number(cart.picking_cart_id), cartNo: cart.cart_no }]));
+  const creatorOf = new Map(audits.map((audit) => [audit.target_id, BigInt((audit.after_value as { workerId: string }).workerId)]));
+  const userIds = rows.flatMap((row) => [row.posted_by, row.created_by].filter((id) => id != null));
+  const workerIds = [...creatorOf.values(), ...rows.flatMap((row) => row.posted_worker_id ?? [])];
   const [users, workers] = await Promise.all([
     userIds.length === 0 ? [] : db.app_user.findMany({ where: { app_user_id: { in: [...new Set(userIds)] } }, select: { app_user_id: true, user_name: true } }),
     workerIds.length === 0 ? [] : db.worker.findMany({ where: { worker_id: { in: [...new Set(workerIds)] } }, select: { worker_id: true, worker_name: true } }),
@@ -81,6 +94,8 @@ export async function goodsIssueSummaries(db: Db, rows: readonly GoodsIssueRow[]
   const partners = partnerIds.length === 0 ? [] : await db.partner.findMany({ where: { partner_id: { in: [...new Set(partnerIds)] } }, select: { partner_id: true, partner_name: true } });
   const partnerNameOf = new Map(partners.map((partner) => [partner.partner_id, partner.partner_name]));
   const workerNameOf = new Map(workers.map((worker) => [worker.worker_id, worker.worker_name]));
+  const nameOf = (workerId: bigint | null | undefined, userId: bigint | null): string | null =>
+    (workerId == null ? undefined : workerNameOf.get(workerId)) ?? (userId == null ? undefined : userNameOf.get(userId)) ?? null;
   const replacedOf = new Map(replaced.map((row) => [row.goods_issue_id, Number(row._sum.replaced_qty ?? 0)]));
 
   const warehouseOf = new Map(locations.map((location) => [location.location_id, location.warehouse]));
@@ -93,6 +108,9 @@ export async function goodsIssueSummaries(db: Db, rows: readonly GoodsIssueRow[]
     const warehouse = row.destination_type_code === 'LOCATION' && row.destination_id !== null ? warehouseOf.get(row.destination_id) : undefined;
     const own = linesOf.get(row.goods_issue_id) ?? [];
     const lead = own[0];
+    const postedByName = nameOf(row.posted_worker_id, row.posted_by);
+    // 확정 전에 취소한 출고는 원장 줄이 없다.
+    const issued = row.status_code === 'POSTED' || own.some((line) => line.inventory_transaction_line_id !== null);
     const request = row.source_document_type_code === 'PICKING_ORDER' ? requestOfOrder.get(row.source_document_id) : undefined;
     return {
       destinationWarehouse: warehouse === undefined
@@ -106,8 +124,9 @@ export async function goodsIssueSummaries(db: Db, rows: readonly GoodsIssueRow[]
       demandWorkOrders: demandOf(own.flatMap((line) => line.picking_line_id ?? [])),
       returnPlanCode: row.source_document_type_code === 'DISPOSITION_DECISION' ? planOf.get(row.source_document_id) ?? null : null,
       replacedQty: replacedOf.get(row.goods_issue_id) ?? 0,
-      postedByName: (row.posted_worker_id == null ? undefined : workerNameOf.get(row.posted_worker_id))
-        ?? (row.posted_by == null ? undefined : userNameOf.get(row.posted_by)) ?? null,
+      postedByName,
+      pickingCart: cartOf.get(row.goods_issue_id) ?? null,
+      issuedByName: row.posted_at != null ? postedByName : issued ? nameOf(creatorOf.get(row.goods_issue_id), row.created_by) : null,
       destinationPartnerName: partnerNameOf.get(partnerIdOf(row) ?? -1n) ?? null,
     };
   };
