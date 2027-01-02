@@ -33,7 +33,8 @@ export const BAG_MESSAGES = {
   PICKED: '다른 출고로 피킹한 자재입니다. 다른 자재를 스캔하세요.',
   NOT_MOVED: '아직 생산 창고로 옮기지 않은 자재입니다. 자재 창고에 이동 처리를 요청하세요.',
   USED_ELSEWHERE: '다른 작업지시에서 이미 쓴 자재입니다. 다른 자재를 스캔하세요.',
-  INPUT_BY_TRANSFER: '이관할 때 이미 투입된 자재입니다. 등록 전 목록에서 취소하세요.',
+  ALL_INPUT: '이미 모두 투입된 자재입니다. 다시 등록하지 않아도 됩니다.',
+  PARTLY_INPUT_BY_TRANSFER: '이관할 때 일부가 이미 투입된 자재입니다. 남은 수량만 등록해 주세요.',
   CHANGED: '그사이 이 자재의 상태가 바뀌었습니다. 다시 스캔하세요.',
   EMPTY: '남은 수량이 없는 자재입니다. 다른 자재를 스캔하세요.',
 } as const;
@@ -94,7 +95,8 @@ export async function assertNotInputByTransfer(db: Db, workOrderId: bigint, lotI
   const lot = (await loadIssuedLots(db, workOrderId)).lots.find((row) => row.lotId === lotId);
   const usable = lot === undefined ? new Prisma.Decimal(0) : usableQty(lot.tally);
   const used = sumOf(inputs.map((row) => row.input_qty));
-  if (qty === null ? used.greaterThanOrEqualTo(usable) : used.plus(qty).greaterThan(usable)) throw refuse(BAG_MESSAGES.INPUT_BY_TRANSFER);
+  if (used.greaterThanOrEqualTo(usable)) throw refuse(BAG_MESSAGES.ALL_INPUT);
+  if (qty !== null && used.plus(qty).greaterThan(usable)) throw refuse(BAG_MESSAGES.PARTLY_INPUT_BY_TRANSFER);
 }
 
 /** 그 봉지를 어디서 가져오나. 받을 수 없으면 까닭을 400 으로 던진다. 생산 창고 재고가 있으면 그쪽이 먼저다 — 봉지가 창고로 돌아온 것이다. */
