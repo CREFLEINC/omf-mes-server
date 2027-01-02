@@ -29,6 +29,7 @@ import { ItemReceiptView, NO_ITEM_RECEIPT, OrderReceipt, itemReceipts, orderRece
 import { PickingProgressCounts, WaitingReceipts, needsReceipts, needsRequestOrder, orderedPickings, progressCountsOf, progressWhere } from './picking-list-order';
 import { pickedLotsByLine } from './picking-picked-lots';
 import { waitingLotCounts } from './picking-waiting-lots';
+import { receivedPeriodWhere } from './received-period';
 import { completionOf } from './whole-lot/completion-record';
 import { LocationGuide, locationGuide } from './whole-lot/location-guide';
 import { PickableLot, exhaustedOf, pickableLots } from './whole-lot/lot-balances';
@@ -64,6 +65,9 @@ export interface PickingOrderQuery {
   waitingLotNo?: string;
   /** PDA 자재 입고 — 받을 출고가 남은 지시서만. */
   shopfloorReceiptWaiting?: unknown;
+  /** PDA 입고 이력 — 이 기간(양 끝 포함)에 입고한 지시서만. */
+  shopfloorReceivedFrom?: string;
+  shopfloorReceivedTo?: string;
   page?: unknown;
   size?: unknown;
 }
@@ -83,7 +87,7 @@ export class PickingQueryService {
 
   async list(query: PickingOrderQuery, terminal?: TerminalListScope): Promise<PagedResponse<PickingOrderView> & { progressCounts?: PickingProgressCounts }> {
     const page = pageRequest({ page: number(query.page), size: number(query.size) });
-    const onlyWaiting = { AND: await Promise.all([this.issueWaitingWhere(query), receiptWaitingWhere(this.prisma, query, terminal)]) };
+    const onlyWaiting = { AND: await Promise.all([this.issueWaitingWhere(query), receiptWaitingWhere(this.prisma, query, terminal), receivedPeriodWhere(this.prisma, query, terminal)]) };
     const where = { AND: [pickingOrderWhere(query, terminal), onlyWaiting] };
     const counting = query.withProgressCounts === true || query.withProgressCounts === 'true';
     const waiting: WaitingReceipts = counting || needsReceipts(query) ? await waitingReceipts(this.prisma) : new Map();
@@ -267,6 +271,8 @@ async function orderMeta(
       pickedItemCount: doneItems.get(row.picking_order_id)?.picked ?? 0,
       issuedItemCount: doneItems.get(row.picking_order_id)?.issued ?? 0,
       receivedItemCount: doneItems.get(row.picking_order_id)?.received ?? 0,
+      sentItemCount: doneItems.get(row.picking_order_id)?.sent ?? 0,
+      sentReceivedItemCount: doneItems.get(row.picking_order_id)?.sentReceived ?? 0,
       stockAvailable: !empty.has(row.picking_order_id),
       issueRequestNo: request?.issue_request_no ?? null,
       requestedAt: request?.created_at.toISOString() ?? null,

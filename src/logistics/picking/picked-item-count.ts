@@ -10,8 +10,8 @@ const REQUEST = 'MATERIAL_ISSUE_REQUEST';
 
 type OrderRow = { picking_order_id: bigint; source_document_type_code: string; source_document_id: bigint; warehouse_id: bigint };
 
-/** 지시서 하나에서 피킹 · 출고 · 입고를 마친 품목 수. */
-export interface DoneItemCounts { picked: number; issued: number; received: number }
+/** 지시서 하나에서 피킹 · 출고 · 입고를 마친 품목 수와, 일부라도 보낸 품목 수(`sent`) · 그중 보낸 만큼 다 받은 품목 수(`sentReceived`). */
+export interface DoneItemCounts { picked: number; issued: number; received: number; sent: number; sentReceived: number }
 
 /**
  * 지시서마다 「피킹을 마친 품목 수」(omf-mes-client#2758 · 사용자 결정 2026-12-25)와 「출고를 마친 품목 수」(client#3463 ·
@@ -76,9 +76,11 @@ export async function pickedItemCounts(db: Prisma.TransactionClient, rows: reado
     }
     const done = (qtyOf: Map<bigint, Prisma.Decimal>) => [...share].filter(([itemId, qty]) => (qtyOf.get(itemId) ?? ZERO).gte(qty)).map(([itemId]) => itemId);
     const issuedItems = done(issued);
+    const sentItems = sent.has(row.picking_order_id) ? [...share.keys()].filter((itemId) => issued.get(itemId)?.gt(0)) : [];
     counts.set(row.picking_order_id, {
       picked: done(mine).length, issued: issuedItems.length,
       received: sent.has(row.picking_order_id) ? issuedItems.filter((itemId) => !toReceive.has(itemId)).length : 0,
+      sent: sentItems.length, sentReceived: sentItems.filter((itemId) => !toReceive.has(itemId)).length,
     });
   }
   return counts;

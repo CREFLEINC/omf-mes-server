@@ -134,22 +134,24 @@ export async function requestsWithUnreceivedIssue(db: Prisma.TransactionClient):
   return rows.map((row) => row.id);
 }
 
+/** 단말이 받는 창고(`tw`) — 그 창고, 창고 없는 단말이면 공장의 생산 창고. */
+export const receivingAt = (terminal?: TerminalListScope): Prisma.Sql => terminal === undefined ? Prisma.empty
+  : terminal.warehouseId === null ? Prisma.sql`AND tw.plant_id = ${terminal.plantId} AND tw.warehouse_type_code = ${PRODUCTION_WAREHOUSE}`
+    : Prisma.sql`AND tw.warehouse_id = ${terminal.warehouseId}`;
+
 /**
  * 받을 출고가 남은 피킹 지시서(PDA 자재 입고 · 사용자 승인 2027-01-02). 단말이면 `shopfloorReceiptWhere` 처럼 그 창고로 온 것만,
  * 창고 없는 단말이면 공장의 생산 창고로 온 것이다.
  */
 export async function ordersWithUnreceivedIssue(db: Prisma.TransactionClient, terminal?: TerminalListScope): Promise<bigint[]> {
   const partial = await partiallyReceivedIssueIds(db);
-  const receiving = terminal === undefined ? Prisma.empty
-    : terminal.warehouseId === null ? Prisma.sql`AND tw.plant_id = ${terminal.plantId} AND tw.warehouse_type_code = ${PRODUCTION_WAREHOUSE}`
-      : Prisma.sql`AND tw.warehouse_id = ${terminal.warehouseId}`;
   const rows = await db.$queryRaw<{ id: bigint }[]>`
     SELECT DISTINCT po.picking_order_id AS id
       FROM logistics.goods_issue gi
       JOIN logistics.picking_order po ON gi.source_document_type_code = 'PICKING_ORDER' AND po.picking_order_id = gi.source_document_id
       JOIN mdm.location dl ON gi.destination_type_code = 'LOCATION' AND dl.location_id = gi.destination_id
       JOIN mdm.warehouse tw ON tw.warehouse_id = dl.warehouse_id AND tw.warehouse_id <> po.warehouse_id
-     WHERE ${unreceivedIssue(partial)} ${receiving}`;
+     WHERE ${unreceivedIssue(partial)} ${receivingAt(terminal)}`;
   return rows.map((row) => row.id);
 }
 

@@ -257,6 +257,7 @@ export const LOGISTICS_VI: Readonly<Record<string, string>> = {
 
   // 생산창고 입고(M-01-09)
   '없는 출고입니다.': 'Phiếu xuất kho không tồn tại.',
+  '시작일과 종료일을 모두 고르세요.': 'Hãy chọn cả ngày bắt đầu và ngày kết thúc.',
   '이미 수령한 출고입니다.': 'Phiếu xuất kho này đã được nhận rồi.',
   '받을 수량이 남지 않은 출고입니다.': 'Phiếu xuất kho này không còn số lượng để nhận.',
   '취소(요청)된 출고입니다.': 'Phiếu xuất kho này đã hủy hoặc đang yêu cầu hủy.',
